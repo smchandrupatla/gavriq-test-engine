@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import { ENV } from "../lib/env.ts";
 
 const LOGIN = `${ENV.apiBase}/api/v1/session/login`;
-const PASSWORD = `${ENV.apiBase}/api/v1/session/password`;
+const PASSWORD = `${ENV.apiBase}/api/v1/session/change-password`;
 
 async function postLogin(body: unknown) {
   const res = await fetch(LOGIN, {

@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  NAMED_SCRIPTS, RUNNER_FILES, classifyCase, extractNamedScript, extractTestBlock, matchBrace, resolveDefinition,
+  NAMED_SCRIPTS, RUNNER_FILES, classifyCase, extractFrom, extractNamedScript, extractTestBlock, matchBrace, resolveDefinition,
 } from '../apps/api/src/case-definition.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -47,7 +47,8 @@ describe('NAMED_SCRIPTS matches the runner sources', () => {
   for (const runner of ['selenium', 'playwright'] as const) {
     it(`${runner} named scripts`, () => {
       const src = readFileSync(path.join(root, RUNNER_FILES[runner]!), 'utf8');
-      const block = src.slice(src.indexOf('Record<string,'), src.indexOf('};', src.indexOf('Record<string,')));
+      const marker = runner === 'selenium' ? 'const NAMED_SCRIPTS:' : 'const NAMED:';
+      const block = extractFrom(src, src.indexOf(marker)) || '';
       const defined = [...block.matchAll(/^\s{2}async\s+(\w+)\s*\(/gm)].map((m) => m[1]).sort();
       assert.deepEqual(defined, [...NAMED_SCRIPTS[runner]!].sort());
     });

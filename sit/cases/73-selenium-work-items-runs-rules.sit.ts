@@ -5,13 +5,15 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { expectedDeliveryStatus } from "../lib/client.ts";
-import { apiJson, captureDownloads, click, count, saveShot, setValue, sharedBrowser, sleep, text, typeInto, value, visible, waitDownload, waitFor } from "../lib/selenium/flow.mjs";
+import { apiJson, captureDownloads, click, clickText, count, saveShot, selectOption, setValue, sharedBrowser, sleep, text, typeInto, value, visible, waitDownload, waitFor } from "../lib/selenium/flow.mjs";
 import {
-  apiRule, countByName, createRuleViaWizard, ensureRuleFixtureSchema, field, fieldInvalid, fieldMessage, listOf, makeRule, raw,
-  ready, refreshScreen, runDeliveries, runsList, rwApplyAdvancedJson, rwBuildCondition, rwConditionInterpretation, rwConditionStatus,
-  rwFillDetails, rwNext, rwOpen, rwPickExistingSchema, rwReviewStatus, rwReviewUnmappableText, rwSaveDisabled, rwSaveRule, rwStatus,
-  screenFill, screenReady, screenRowFor, screenRows, screenSave, screenStatus, stageRuleApi, startRun, uniqueName, waitByName,
-  waitStatus,
+  apiRule, countByName, createRuleViaWizard, ensureNamespacedXmlFixtureSchema, ensureRepeatedFieldFixtureSchema, ensureRuleFixtureSchema,
+  ensureRuleFixtureSchemaTwoVersions, existingRulesRowFor, field, fieldInvalid, fieldMessage, listOf, makeRule, raw,
+  ready, refreshScreen, runDeliveries, runsList, rwAddCondition, rwApplyAdvancedJson, rwBack, rwBuildCondition, rwConditionInterpretation, rwConditionStatus,
+  rwFillDetails, rwNext, rwOpen, rwPickExistingSchema, rwReviewStatus, rwReviewUnmappableText, rwSaveDisabled, rwSaveRule, rwSetItemMatch, rwSetLastLeaf, rwStatus,
+  rwTestFillSample, rwTestMatchStatus, rwTestRun, rwTestStale,
+  screenFill, screenReady, screenRowFor, screenRows, screenSave, screenStatus, screenViewReady, stageRuleApi, startRun, uniqueName,
+  waitByName, waitStatus,
 } from "../lib/selenium/work-items.mjs";
 
 const browser = sharedBrowser({ prompts: true });
@@ -517,11 +519,23 @@ test("RB25 a new rule appears in Existing rules with its category, severity and 
     const name = uniqueName("SitRuleListed");
     const row = await savedRule(sess, { name, category: "fraud", severity: "critical" });
     await browser.open("/rule-bench-existing.html");
-    const line = await screenRowFor(sess, name);
-    assert.ok(line.includes(row.id));
+    // rule-bench-existing.html does not use the generic console-screen.js #screen-view
+    // tr[data-row] convention screenRowFor() reads -- it was rewritten with its own bespoke
+    // #rows tbody (confirmed by reading its source: window.SbeRuleBench.listRules(), plain
+    // <tr>s, no data-row attribute). screenRowFor() timing out here was a real, separate,
+    // pre-existing mismatch, not a save-latency timing issue -- the row was already in the
+    // API response the instant Save returned (confirmed directly against the live API).
+    const line = await existingRulesRowFor(sess, name);
+    // The row's id is a link href (detail page), never shown as visible text, so it isn't
+    // part of `line` -- read the href directly to confirm this row really links to the
+    // rule Save just created, not a same-named coincidence.
+    const href = await sess.exec("const row=[...document.querySelectorAll('#rows tr')].find(r=>r.innerText.includes(arguments[0]));return row?row.querySelector('a.rb-open-link')?.getAttribute('href'):null;", [name]);
+    assert.ok(href && href.includes(row.id), `expected the row's link to reference ${row.id}, got ${href}`);
+    // This page renders the raw stored values verbatim (lowercase, underscored), not the
+    // Title Case/spaced labels the old console-screen.js-bound page used.
     assert.match(line, /fraud/);
-    assert.match(line, /Critical/);
-    assert.match(line, /In review/);
+    assert.match(line, /critical/);
+    assert.match(line, /in_review/);
   });
 });
 
@@ -543,7 +557,11 @@ test("RB27 Stage rules lists the rules that are staged, and a rule appears there
   await gui("rb27", t, async (sess) => {
     const rule = await makeRule(uniqueName("SitRuleToStage"));
     await browser.open("/rule-bench-stage.html");
-    await waitFor(async () => (await screenRows(sess)).length > 0, { message: "staged rows" });
+    // IMP-RBW008: this used to wait for screenRows().length > 0, which is indistinguishable
+    // from "hasn't loaded yet" when the real, valid answer is zero staged rules (nothing has
+    // ever been staged in this environment) -- it could never resolve. #screen-view's mere
+    // existence means the first read has actually settled, empty or not.
+    await screenViewReady(sess);
     assert.ok(!(await screenRows(sess)).some((r: string) => r.includes(rule.name)), "an in-review rule is not on the staged list");
     const staged = await stageRuleApi(rule);
     assert.equal(staged.status, "staged");
@@ -612,7 +630,9 @@ test("RB32 Export rules shows the rule export including a new rule, and matches 
     const mine = shown.rules.find((r: any) => r.name === rule.name);
     assert.ok(mine, "the new rule is in the export");
     assert.deepEqual([mine.category, mine.severity, mine.status], ["fraud", "high", "in_review"]);
-    assert.deepEqual(mine.condition, { kind: "amount_gte", field: "amount", value: 1 });
+    // IMP-RBW007: makeRule()'s default condition field changed from "amount" to "instdAmt"
+    // (a real field on pain.001.001.09, the message type a rule defaults to).
+    assert.deepEqual(mine.condition, { kind: "amount_gte", field: "instdAmt", value: 1 });
   });
 });
 
@@ -670,3 +690,195 @@ test("RB35 a rule saved from the wizard keeps its values when the API is asked f
 // tests/condition-tree.test.ts, alongside RB22's retired "condition.kind must be ..."
 // message (also unreachable from the wizard, for the same reason: toLegacyCondition() only
 // ever emits the 4 known kinds).
+
+// ==========================================================================================
+// RULE BENCH -- IMP-RBW006: wizard-specific behaviours RB1-RB35 never exercised. Each of
+// these drives the real deployed wizard through Selenium and confirms the outcome
+// independently via the API, matching this file's existing pattern.
+// ==========================================================================================
+
+test("RB37 Back preserves every entered value across all 5 steps, and Save draft round-trips through a page reload", async (t) => {
+  await gui("rb37", t, async (sess) => {
+    const rootTitle = await ensureRuleFixtureSchema();
+    const name = uniqueName("SitRuleBack");
+    await rwOpen(browser);
+    await rwFillDetails(sess, { name, category: "aml", severity: "high", source: "Fraud Engine", description: "back-nav check" });
+    await rwNext(sess); // Details -> Schema
+    await rwPickExistingSchema(sess, rootTitle);
+    await rwNext(sess); // Schema -> Conditions
+    await rwBuildCondition(sess, rootTitle, { field: "amount", operator: "gte", value: 10000 });
+    await rwNext(sess); // Conditions -> Test
+    await rwTestFillSample(sess, JSON.stringify({ amount: 20000 }));
+    await rwNext(sess); // Test -> Review
+    await rwBack(sess); await rwBack(sess); await rwBack(sess); await rwBack(sess); // Review -> ... -> Details
+    assert.equal(await value(sess, field("name")), name);
+    assert.equal(await value(sess, field("category")), "aml");
+    assert.equal(await value(sess, field("severity")), "high");
+    assert.equal(await value(sess, field("source")), "Fraud Engine");
+    assert.equal(await value(sess, field("description")), "back-nav check");
+    await click(sess, "#rw-save-draft");
+    await waitFor(async () => /saved/i.test(await text(sess, "#rw-status")), { message: "draft saved status" });
+    await browser.open("/rule-bench-create.html");
+    await ready(sess, "#rw-next");
+    assert.equal(await value(sess, field("name")), name, "the saved draft must restore the name after a reload");
+  });
+});
+
+test("RB38 a rule is bound to the explicit schema version chosen, not silently upgraded to the latest", async (t) => {
+  await gui("rb38", t, async (sess) => {
+    const { title, v1JobId } = await ensureRuleFixtureSchemaTwoVersions();
+    const name = uniqueName("SitRuleVersion");
+    await rwOpen(browser);
+    await rwFillDetails(sess, { name, category: "aml", severity: "medium" });
+    await rwNext(sess); // Details -> Schema
+    await rwPickExistingSchema(sess, title); // binds the latest (v2) by default
+    assert.equal(await text(sess, "#rw-schema-sel-version"), "v2");
+    await selectOption(sess, "#rw-schema-version-select", v1JobId); // explicitly rebind to v1
+    await waitFor(async () => (await text(sess, "#rw-schema-sel-version")) === "v1", { message: "schema panel to show v1 after rebind" });
+    await rwNext(sess); // Schema -> Conditions
+    await rwBuildCondition(sess, title, { field: "amount", operator: "gte", value: 10000 });
+    await rwNext(sess); // Conditions -> Test
+    await rwNext(sess); // Test -> Review
+    assert.equal(await text(sess, "#rw-review-schema-version"), "v1", "Review must show the version actually bound, not the latest");
+    await rwSaveRule(sess);
+    await waitFor(async () => /saved/i.test(await rwReviewStatus(sess)), { message: "save to succeed" });
+    assert.equal(await countByName("/api/v1/rules", name), 1);
+  });
+});
+
+test("RB39 a field from an XML schema gets an absolute XPath-style path, distinct from a JSON field's bare dot path (RB8)", async (t) => {
+  await gui("rb39", t, async (sess) => {
+    const nsTitle = await ensureNamespacedXmlFixtureSchema();
+    const name = uniqueName("SitRuleNamespace");
+    await rwOpen(browser);
+    await rwFillDetails(sess, { name, category: "sanctions", severity: "high" });
+    await rwNext(sess); // Details -> Schema
+    // The catalogue row shows isoImport.ts's "humanized" display name for an XSD upload
+    // (e.g. "SitRuleNsFixturemw8gfjipp13" -> "Sit Rule Ns Fixturemw8gfjipp13"), not the raw
+    // title -- search on the tail of the random suffix uniqueName() appends, which is pure
+    // lowercase/digits and so is never itself split by that camelCase-boundary transform.
+    await rwPickExistingSchema(sess, nsTitle.slice(-10));
+    assert.ok((await text(sess, "#rw-schema-sel-namespace")).includes(nsTitle), "the bound schema's namespace must be shown");
+    await rwNext(sess); // Schema -> Conditions
+    assert.match(await text(sess, "#rw-condition-namespace"), /Namespace:/);
+    await rwAddCondition(sess, "Amount", { operator: "gte", value: 100 });
+    const leafPath = await raw(sess, ".rw-cond-leaf code");
+    assert.match(leafPath, /^\//, "an XML field's path is absolute (XPath style), unlike RB8's bare JSON dot path (\"amount\")");
+    assert.match(leafPath, /Amount$/);
+    await rwNext(sess); await rwNext(sess); // Conditions -> Test -> Review
+    assert.equal(await rwSaveDisabled(sess), false);
+    await rwSaveRule(sess);
+    await waitFor(async () => /saved/i.test(await rwReviewStatus(sess)), { message: "save to succeed" });
+    assert.ok(await waitByName("/api/v1/rules", name));
+  });
+});
+
+test("RB40 a nested ALL-of-ANY group evaluates and saves correctly, not just a single level of grouping", async (t) => {
+  await gui("rb40", t, async (sess) => {
+    const rootTitle = await ensureRuleFixtureSchema();
+    const name = uniqueName("SitRuleNested");
+    await rwOpen(browser);
+    await rwFillDetails(sess, { name, category: "aml", severity: "critical" });
+    await rwNext(sess); await rwPickExistingSchema(sess, rootTitle); await rwNext(sess);
+    await clickText(sess, "#rw-condition-tree .sbe-st-name", rootTitle); // expand the schema tree's root
+    await click(sess, "#rw-cond-add-all"); // creates the root ALL group (tree starts empty)
+    await rwAddCondition(sess, "amount", { operator: "gte", value: 10000 }); // #rw-field-use always targets the root group
+    // The root ALL group's own "Add ANY group" button is the only one on the page right now
+    // (the nested group it creates does not exist yet, so it has no "Add..." buttons of its own).
+    await clickText(sess, "#rw-condition-nodes button", "Add ANY group");
+    // Two leaves inside the new nested ANY group, via ITS OWN "Add condition" button, which is
+    // a descendant of .rw-cond-children (the root's own equivalent button is a sibling of
+    // .rw-cond-children, not a descendant of it, so this selector can only match the nested one).
+    await clickText(sess, "#rw-condition-tree .sbe-st-name", "country");
+    await clickText(sess, "#rw-condition-nodes .rw-cond-children button", "Add condition");
+    await rwSetLastLeaf(sess, { operator: "in_list", value: ["IR", "KP"] });
+    await clickText(sess, "#rw-condition-tree .sbe-st-name", "status");
+    await clickText(sess, "#rw-condition-nodes .rw-cond-children button", "Add condition");
+    await rwSetLastLeaf(sess, { operator: "equals", value: "blocked" });
+    const interp = await rwConditionInterpretation(sess);
+    assert.match(interp, /amount/);
+    await rwNext(sess); await rwNext(sess); // Conditions -> Test -> Review
+    await rwSaveRule(sess);
+    await waitFor(async () => /saved/i.test(await rwReviewStatus(sess)), { message: "save to succeed" });
+    const row = await waitByName("/api/v1/rules", name);
+    assert.equal(row.condition_json.kind, "all");
+    assert.equal(row.condition_json.conditions.length, 2);
+    const nested = row.condition_json.conditions.find((c: any) => c.kind === "any");
+    assert.ok(nested, `expected a nested ANY group among the root ALL's children: ${JSON.stringify(row.condition_json)}`);
+    assert.equal(nested.conditions.length, 2);
+  });
+});
+
+test("RB41 repeated-field any/all item-match semantics are evaluated correctly on the Test step", async (t) => {
+  await gui("rb41", t, async (sess) => {
+    const repTitle = await ensureRepeatedFieldFixtureSchema();
+    const name = uniqueName("SitRuleRepeated");
+    await rwOpen(browser);
+    await rwFillDetails(sess, { name, category: "fraud", severity: "high" });
+    await rwNext(sess); await rwPickExistingSchema(sess, repTitle); await rwNext(sess);
+    await clickText(sess, "#rw-condition-tree .sbe-st-name", repTitle); // expand root
+    // "gte" exercises the numeric operator set on a repeated numeric field -- restored after
+    // KAN-1717's fix (normalizeFieldType now unwraps schemaStructure.ts's "array of number"
+    // composite type string instead of falling through to the generic "string" default), so
+    // numeric operators are correctly on offer here.
+    await rwAddCondition(sess, "amounts", { operator: "gte", value: "1000" });
+    await rwSetItemMatch(sess, "any");
+    await rwNext(sess); // Conditions -> Test
+    // The Test step sends the raw typed tree (not the legacy-mapped, root-stripped shape
+    // RB1-RB40's saved condition_json uses), and its path includes the schema's own root
+    // segment (rule-path-grammar.js's segmentsOf() walks the whole parent chain) -- so the
+    // sample must be wrapped under the root the same way a real document would be.
+    await rwTestFillSample(sess, JSON.stringify({ [repTitle]: { amounts: [500, 20000, 300] } })); // one item (20000) is >= 1000
+    await rwTestRun(sess);
+    assert.equal(await rwTestMatchStatus(sess), "Matched", "itemMatch 'any' needs only one qualifying item");
+    await rwBack(sess); // Test -> Conditions
+    await rwSetItemMatch(sess, "all");
+    await rwNext(sess); // Conditions -> Test (same sample)
+    await rwTestRun(sess);
+    assert.equal(await rwTestMatchStatus(sess), "Did not match", "itemMatch 'all' needs every item to qualify, and two of three don't");
+  });
+});
+
+test("RB42 editing the condition after a Test run marks that result stale", async (t) => {
+  await gui("rb42", t, async (sess) => {
+    const rootTitle = await ensureRuleFixtureSchema();
+    const name = uniqueName("SitRuleStale");
+    await rwOpen(browser);
+    await rwFillDetails(sess, { name, category: "aml", severity: "low" });
+    await rwNext(sess); await rwPickExistingSchema(sess, rootTitle); await rwNext(sess);
+    await rwBuildCondition(sess, rootTitle, { field: "amount", operator: "gte", value: 10000 });
+    await rwNext(sess); // Conditions -> Test
+    await rwTestFillSample(sess, JSON.stringify({ amount: 20000 }));
+    await rwTestRun(sess);
+    assert.equal(await rwTestStale(sess), false, "a freshly run result is not stale");
+    await rwBack(sess); // Test -> Conditions
+    await rwSetLastLeaf(sess, { value: 999999 }); // change the condition the prior run was tested against
+    await rwNext(sess); // Conditions -> Test
+    assert.equal(await rwTestStale(sess), true, "changing the condition after a run must flag the old result stale");
+  });
+});
+
+test("RB43 a sample containing an XXE payload is rejected/sanitized by the Test step, never resolved", async (t) => {
+  await gui("rb43", t, async (sess) => {
+    const nsTitle = await ensureNamespacedXmlFixtureSchema();
+    const name = uniqueName("SitRuleXxe");
+    await rwOpen(browser);
+    await rwFillDetails(sess, { name, category: "sanctions", severity: "critical" });
+    await rwNext(sess); await rwPickExistingSchema(sess, nsTitle.slice(-10)); await rwNext(sess); // see RB39 re: the humanized catalogue row text
+    await rwAddCondition(sess, "Amount", { operator: "gte", value: 1 });
+    await rwNext(sess); // Conditions -> Test
+    const xxePayload = `<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><${nsTitle}><Amount>&xxe;</Amount><Country>US</Country></${nsTitle}>`;
+    await rwTestFillSample(sess, xxePayload);
+    await rwTestRun(sess);
+    // The point of this case is the negative: whatever the UI shows, the external entity must
+    // never actually have been dereferenced -- /etc/passwd's recognisable first line must never
+    // appear anywhere on the page (ruleConditionEvaluator.ts's xmldom-based parser is confirmed
+    // by construction to leave an unresolvable SYSTEM entity as literal, undereferenced text).
+    // Check the whole page body, not just #rw-test-evidence: the schema-status label
+    // (Valid/Invalid/Could not check) could never plausibly carry a leak regardless of
+    // whether the entity resolved, so asserting against it alone would pass even if a
+    // future regression surfaced the leak somewhere else entirely (e.g. a schema error).
+    const page = await raw(sess, "body");
+    assert.doesNotMatch(page, /root:.*:0:0:/);
+  });
+});

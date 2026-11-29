@@ -154,18 +154,11 @@ test("NAV23 Test Suites -> All test suites opens with its title, highlights its 
 test("NAV24 Test Suites -> New test suite opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
   await screen(t, { id: "nav24", group: "Test Suites", label: "New test suite", url: "/test-suite-form.html", title: "New test suite" });
 });
-test("NAV25 AI Authoring -> Generate from story opens with its title and no script errors", async (t) => {
-  await screen(t, { id: "nav25", group: "AI Authoring", label: "Generate from story", url: "/ai-authoring-generate.html", title: "AI draft generate", sidebar: false });
-});
-test("NAV26 AI Authoring -> Generate from use case opens with its title and no script errors", async (t) => {
-  await screen(t, { id: "nav26", group: "AI Authoring", label: "Generate from use case", url: "/ai-authoring-from-use-case.html", title: "Generate from use-case text", sidebar: false });
-});
-test("NAV27 AI Authoring -> Drafts opens with its title and no script errors", async (t) => {
-  await screen(t, { id: "nav27", group: "AI Authoring", label: "Drafts", url: "/ai-authoring-drafts.html", title: "AI draft list", sidebar: false });
-});
-test("NAV28 AI Authoring -> Review queue opens with its title and no script errors", async (t) => {
-  await screen(t, { id: "nav28", group: "AI Authoring", label: "Review queue", url: "/ai-authoring-review.html", title: "AI draft review", sidebar: false });
-});
+// NAV25-28 (AI Authoring -> Generate from story/use case/Drafts/Review queue) removed: the group
+// no longer exists in this console (KAN-2215, IMP-ASSIST003, 2026-11-25 -- relocated apps/web ->
+// apps/app-assist). App Assist's equivalent sidebar coverage is
+// tests/gui/ai-authoring-menu-live.spec.ts; live proxy coverage is sit/cases/136-app-assist-
+// portal.sit.ts's APPASSIST8.
 test("NAV29 Test Runs -> Active runs opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
   await screen(t, { id: "nav29", group: "Test Runs", label: "Active runs", url: "/test-runs-active.html", title: "Active runs" });
 });
@@ -199,68 +192,110 @@ test("NAV38 Reports -> Compliance reports opens with its title, highlights its s
 test("NAV39 Reports -> Scheduled exports opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
   await screen(t, { id: "nav39", group: "Reports", label: "Scheduled exports", url: "/reports-scheduled.html", title: "Scheduled exports" });
 });
-test("NAV40 Configuration header opens its group, and its page opens with its title and no script errors", async (t) => {
-  await screen(t, { id: "nav40", group: "Configuration", label: "Configuration", url: "/?page=configuration", title: "Configuration", header: ["Environment defaults", "Notifications", "API access", "Naming conventions"], activeDirect: false });
+// IMP-NAV135 split the single "Configuration" master menu into six independent,
+// independently-expandable top-level master menus: User Management, Application
+// Configuration, Testing Configuration, Analytics (all-standalone, so consoleHidden in the
+// console -- see app-nav-parity.test.ts), Use Cases & Documentation, and Administration.
+// Every item below keeps its page/href/title; only its `group` (the sidebar header that must
+// be clicked to reach it) changed. IMP-NAV136 moved Cryptography from the old "Security" item
+// (now removed) into Application Configuration. IMP-NAV137 relabeled Connections so it is
+// discoverable by searching "external systems" -- see the dedicated Connections NAV test
+// (ops-console-connections-nav.test.ts / connections-page.test.ts) for that item itself.
+test("NAV40 Application Configuration header opens its group, and its page opens with its title and no script errors", async (t) => {
+  await screen(t, { id: "nav40", group: "Application Configuration", label: "Application Configuration", url: "/?page=configuration", title: "Configuration", header: ["Environment defaults", "Notifications", "API access", "Naming conventions"], activeDirect: false });
 });
-test("NAV41 Configuration -> Environment defaults opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav41", group: "Configuration", label: "Environment defaults", url: "/?page=configurationEnvironmentDefaults", title: "Environment defaults", activeDirect: false });
+test("NAV40B User Management header opens its group and has no script errors", async (t) => {
+  // "User management" itself needs the "viewUsers" capability this SIT session's signed-in
+  // user (analyst.acme) does not have (see NAV45's own "not offered" case) -- the group still
+  // opens and lists its other, "any"-gated child.
+  await screen(t, { id: "nav40b", group: "User Management", label: "User Management", url: "/?page=functionalAccess", title: "Functional access", header: ["Functional access"], activeDirect: false });
 });
-test("NAV42 Configuration -> Notifications opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav42", group: "Configuration", label: "Notifications", url: "/?page=configurationNotifications", title: "Notifications", activeDirect: false });
+test("NAV40C Testing Configuration header opens its group and has no script errors", async (t) => {
+  await screen(t, { id: "nav40c", group: "Testing Configuration", label: "Testing Configuration", url: "/?page=testCoverage", title: "Test coverage", header: ["Test coverage"], activeDirect: false });
 });
-test("NAV43 Configuration -> API access opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav43", group: "Configuration", label: "API access", url: "/?page=configurationApiAccess", title: "API access", activeDirect: false });
+test("NAV40D Use Cases & Documentation header opens its group and has no script errors", async (t) => {
+  await screen(t, { id: "nav40d", group: "Use Cases & Documentation", label: "Use Cases & Documentation", url: "/?page=useCaseTemplates", title: "Use-case templates", header: ["Use-case templates", "Feature IDs", "Use-case review"], activeDirect: false });
 });
-test("NAV44 Configuration -> Data retention opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav44", group: "Configuration", label: "Data retention", url: "/?page=configurationDataRetention", title: "Data retention", activeDirect: false });
+test("NAV40E Administration header opens its group and has no script errors", async (t) => {
+  // "Onboarding Journey" needs the "admin:tenant" capability this SIT session's signed-in
+  // user (analyst.acme) does not have -- the group still opens and lists its other,
+  // "any"-gated children ("Administration" itself and "Attacks" are consoleHidden, so they
+  // never appear here even for a full admin).
+  await screen(t, { id: "nav40e", group: "Administration", label: "Administration", url: "/?page=agentControlDesk", title: "Agent Control Desk", header: ["Agent Control Desk", "Improvements Log"], activeDirect: false });
 });
-test("NAV45 Configuration -> User management is not offered to this operator, and its direct URL opens with its title and no script errors", async (t) => {
+test("NAV41 Application Configuration -> Environment defaults opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav41", group: "Application Configuration", label: "Environment defaults", url: "/?page=configurationEnvironmentDefaults", title: "Environment defaults", activeDirect: false });
+});
+test("NAV42 Application Configuration -> Notifications opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav42", group: "Application Configuration", label: "Notifications", url: "/?page=configurationNotifications", title: "Notifications", activeDirect: false });
+});
+test("NAV43 Application Configuration -> API access opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav43", group: "Application Configuration", label: "API access", url: "/?page=configurationApiAccess", title: "API access", activeDirect: false });
+});
+test("NAV44 Application Configuration -> Data retention opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav44", group: "Application Configuration", label: "Data retention", url: "/?page=configurationDataRetention", title: "Data retention", activeDirect: false });
+});
+test("NAV45 User Management -> User management is not offered to this operator, and its direct URL opens with its title and no script errors", async (t) => {
   // 2026-11-02 (IMP-QA054): Configuration > Users and Configuration > User roles merged into
   // one tabbed screen, user-management.html (relabelled "User management" in the sidebar).
-  await screen(t, { id: "nav45", group: "Configuration", label: "User management", url: "/user-management.html", title: "User management", offered: false, sidebar: false });
+  await screen(t, { id: "nav45", group: "User Management", label: "User management", url: "/user-management.html", title: "User management", offered: false, sidebar: false });
 });
 test("NAV46 User management's #roles deep link opens the User roles tab with its title and no script errors", async (t) => {
   // configuration-user-roles.html is now a thin redirect to /user-management.html#roles (same
   // page, same title "User management" -- the Users/User roles split is now an in-page tab,
   // not a separate screen or sidebar entry; "User roles" never had its own sidebar entry even
   // before the merge).
-  await screen(t, { id: "nav46", group: "Configuration", label: "User management", url: "/user-management.html#roles", title: "User management", offered: false, sidebar: false });
+  await screen(t, { id: "nav46", group: "User Management", label: "User management", url: "/user-management.html#roles", title: "User management", offered: false, sidebar: false });
 });
-test("NAV47 Configuration -> Eventing opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav47", group: "Configuration", label: "Eventing", url: "/?page=configurationEventing", title: "Eventing", activeDirect: false });
+test("NAV47 Application Configuration -> Eventing opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav47", group: "Application Configuration", label: "Eventing", url: "/?page=configurationEventing", title: "Eventing", activeDirect: false });
 });
-test("NAV48 Configuration -> App configs opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav48", group: "Configuration", label: "App configs", url: "/?page=configurationAppConfigs", title: "App configs", activeDirect: false });
+test("NAV48 Application Configuration -> App configs opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav48", group: "Application Configuration", label: "App configs", url: "/?page=configurationAppConfigs", title: "App configs", activeDirect: false });
 });
-test("NAV49 Configuration -> List boxes opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav49", group: "Configuration", label: "List boxes", url: "/configuration-list-boxes.html", title: "List boxes" });
+test("NAV49 Application Configuration -> List boxes opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav49", group: "Application Configuration", label: "List boxes", url: "/configuration-list-boxes.html", title: "List boxes" });
 });
-test("NAV50 Configuration -> Improvements Log opens with its title and no script errors", async (t) => {
-  await screen(t, { id: "nav50", group: "Configuration", label: "Improvements Log", url: "/improvements.html", title: "Improvements Log", sidebar: false });
+test("NAV50 Administration -> Improvements Log opens with its title and no script errors", async (t) => {
+  await screen(t, { id: "nav50", group: "Administration", label: "Improvements Log", url: "/improvements.html", title: "Improvements Log", sidebar: false });
 });
-test("NAV51 Configuration -> Functional access opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav51", group: "Configuration", label: "Functional access", url: "/?page=functionalAccess", title: "Functional access", activeDirect: false });
+test("NAV51 User Management -> Functional access opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav51", group: "User Management", label: "Functional access", url: "/?page=functionalAccess", title: "Functional access", activeDirect: false });
 });
-test("NAV52 Configuration -> Naming conventions opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav52", group: "Configuration", label: "Naming conventions", url: "/?page=naming", title: "Naming conventions", activeDirect: false });
+test("NAV52 Application Configuration -> Naming conventions opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav52", group: "Application Configuration", label: "Naming conventions", url: "/?page=naming", title: "Naming conventions", activeDirect: false });
 });
-test("NAV53 Configuration -> External systems opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav53", group: "Configuration", label: "External systems", url: "/?page=externalSystems", title: "External systems", activeDirect: false });
+test("NAV53 Application Configuration -> External systems opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav53", group: "Application Configuration", label: "External systems", url: "/?page=externalSystems", title: "External systems", activeDirect: false });
 });
-test("NAV54 Configuration -> Event Catalog opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav54", group: "Configuration", label: "Event Catalog", url: "/?page=eventCatalog", title: "Event Catalog", activeDirect: false });
+test("NAV54 Application Configuration -> Event Catalog opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav54", group: "Application Configuration", label: "Event Catalog", url: "/?page=eventCatalog", title: "Event Catalog", activeDirect: false });
 });
-test("NAV55 Configuration -> Application events opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav55", group: "Configuration", label: "Application events", url: "/?page=applicationEvents", title: "Application Events", activeDirect: false });
+test("NAV55 Application Configuration -> Application events opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav55", group: "Application Configuration", label: "Application events", url: "/?page=applicationEvents", title: "Application Events", activeDirect: false });
 });
-test("NAV56 Configuration -> Use-case templates opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav56", group: "Configuration", label: "Use-case templates", url: "/?page=useCaseTemplates", title: "Use-case templates", activeDirect: false });
+test("NAV56 Use Cases & Documentation -> Use-case templates opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav56", group: "Use Cases & Documentation", label: "Use-case templates", url: "/?page=useCaseTemplates", title: "Use-case templates", activeDirect: false });
 });
-test("NAV57 Configuration -> Feature IDs opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav57", group: "Configuration", label: "Feature IDs", url: "/?page=featureIds", title: "Feature IDs", activeDirect: false });
+test("NAV57 Use Cases & Documentation -> Feature IDs opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav57", group: "Use Cases & Documentation", label: "Feature IDs", url: "/?page=featureIds", title: "Feature IDs", activeDirect: false });
 });
-test("NAV58 Configuration -> Use-case review opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav58", group: "Configuration", label: "Use-case review", url: "/?page=useCaseReview", title: "Use-case review", activeDirect: false });
+test("NAV58 Use Cases & Documentation -> Use-case review opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav58", group: "Use Cases & Documentation", label: "Use-case review", url: "/?page=useCaseReview", title: "Use-case review", activeDirect: false });
+});
+test("NAV59 Business Use Cases header opens its group, and its page opens with its title and no script errors", async (t) => {
+  // IMP-BUC003: promoted out of the admin-only Configuration group into its own top-level
+  // entry with one child per industry (25) plus "All industries".
+  await screen(t, { id: "nav59", group: "Business Use Cases", label: "Business Use Cases", url: "/business-use-cases.html", title: "Sand Bench — Business Use Cases", header: ["All industries", "Agriculture", "Banking & Payments", "Government & Public Sector"], active: "All industries" });
+});
+test("NAV60 Business Use Cases -> All industries opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav60", group: "Business Use Cases", label: "All industries", url: "/business-use-cases.html", title: "Sand Bench — Business Use Cases" });
+});
+test("NAV61 Business Use Cases -> Government & Public Sector pre-filters by ?industry=government and highlights that industry, not \"All industries\"", async (t) => {
+  // IMP-BUC004: app-nav.js's findActive() used to match on location.pathname only, so every
+  // industry link (sharing /business-use-cases.html with "All industries") always highlighted
+  // "All industries" instead of the real one. This case is exactly the regression guard for that.
+  await screen(t, { id: "nav61", group: "Business Use Cases", label: "Government & Public Sector", url: "/business-use-cases.html?industry=government", title: "Sand Bench — Business Use Cases" });
 });
 test("PG01 about.html opens with its title and no script errors", async (t) => {
   await staticPage(t, { id: "pg01", url: "/about.html", title: "Good rules survive bad data.", docTitle: "About — GARVIQ Labs" });
@@ -665,33 +700,48 @@ test("DEEP8 an unknown page id (/?page=doesNotExist) does not break the console:
 // ------------------------------------------------------------------------------------------
 // Known gaps, kept truthful (todo: they run, show in the engine, and do not fail the gate)
 // ------------------------------------------------------------------------------------------
-const CONFIG_CONSOLE_PAGES: Array<[string, string]> = [
-  ["configuration", "Configuration"], ["configurationEnvironmentDefaults", "Environment defaults"], ["configurationNotifications", "Notifications"],
-  ["configurationApiAccess", "API access"], ["configurationDataRetention", "Data retention"], ["configurationEventing", "Eventing"],
-  ["configurationAppConfigs", "App configs"], ["functionalAccess", "Functional access"], ["naming", "Naming conventions"],
-  ["externalSystems", "External systems"], ["eventCatalog", "Event Catalog"], ["applicationEvents", "Application events"],
-  ["useCaseTemplates", "Use-case templates"], ["featureIds", "Feature IDs"], ["useCaseReview", "Use-case review"],
+// IMP-NAV135 split the single "Configuration" master menu into six independent ones, each
+// now carrying only the item(s) that moved to it. "configuration" and "externalSystems" (dead
+// page ids with no sidebar entry of their own even before the split) are dropped.
+const CONFIG_CONSOLE_PAGES: Array<[string, string, string]> = [
+  ["configurationEnvironmentDefaults", "Application Configuration", "Environment defaults"],
+  ["configurationNotifications", "Application Configuration", "Notifications"],
+  ["configurationApiAccess", "Application Configuration", "API access"],
+  ["configurationDataRetention", "Application Configuration", "Data retention"],
+  ["configurationEventing", "Application Configuration", "Eventing"],
+  ["configurationAppConfigs", "Application Configuration", "App configs"],
+  ["functionalAccess", "User Management", "Functional access"],
+  ["naming", "Application Configuration", "Naming conventions"],
+  ["eventCatalog", "Application Configuration", "Event Catalog"],
+  ["applicationEvents", "Application Configuration", "Application events"],
+  ["useCaseTemplates", "Use Cases & Documentation", "Use-case templates"],
+  ["featureIds", "Use Cases & Documentation", "Feature IDs"],
+  ["useCaseReview", "Use Cases & Documentation", "Use-case review"],
 ];
 
-test("NAVH1 a deep link or reload on any Configuration screen keeps the Configuration group open and its entry highlighted", { todo: "part-02.js Sidebar.findParentKey() only searches CONFIG.nav.workspace, so /?page=<configuration page> loads with nothing expanded or highlighted (clicking the entry does highlight it)" }, async (t) => {
+test("NAVH1 a deep link or reload on any Configuration-family screen keeps its master menu open and its entry highlighted", { todo: "part-02.js Sidebar.findParentKey() only searches CONFIG.nav.workspace, so /?page=<configuration-family page> loads with nothing expanded or highlighted (clicking the entry does highlight it)" }, async (t) => {
   const h = await handle();
   if (!h) { t.skip("Selenium not reachable"); return; }
   const lost: string[] = [];
-  for (const [id, label] of CONFIG_CONSOLE_PAGES) {
+  for (const [id, group, label] of CONFIG_CONSOLE_PAGES) {
     await h.sess.go(`${ENV.webBase}/?page=${id}`);
     await waitFor(() => h.sess.find("css selector", "#console-root:not(.hidden) .opsc-sidebar"), { timeout: 30000, message: "the console" });
     await sleep(1200);
     const s = await sidebarState(h.sess);
-    if (!(s.expanded.includes("Configuration") && s.active.includes(label))) lost.push(label);
+    if (!(s.expanded.includes(group) && s.active.includes(label))) lost.push(label);
   }
-  assert.deepEqual(lost, [], "these Configuration screens lose their sidebar position on a deep link");
+  assert.deepEqual(lost, [], "these Configuration-family screens lose their sidebar position on a deep link");
 });
 
-test("NAVH2 AI Authoring pages and the Improvements Log keep the console sidebar so the person can see where they are", { todo: "ai-authoring-*.html and improvements.html are bare documents with no sidebar: after one sidebar click the menu is gone" }, async (t) => {
+// The ai-authoring-*.html entries this test used to check moved apps/web -> apps/app-assist
+// (KAN-2215, 2026-11-25) and no longer exist on this console at all, so they are removed from
+// the list below rather than exercised against a 404. /improvements.html's own staleness here
+// predates this change (it moved under IMP-ASSIST001, 2026-11-24) and is left as-is.
+test("NAVH2 the Improvements Log keeps the console sidebar so the person can see where they are", { todo: "improvements.html is a bare document with no sidebar: after one sidebar click the menu is gone" }, async (t) => {
   const h = await handle();
   if (!h) { t.skip("Selenium not reachable"); return; }
   const bare: string[] = [];
-  for (const url of ["/ai-authoring-generate.html", "/ai-authoring-from-use-case.html", "/ai-authoring-drafts.html", "/ai-authoring-review.html", "/improvements.html"]) {
+  for (const url of ["/improvements.html"]) {
     await h.sess.go(`${ENV.webBase}${url}`);
     await sleep(1500);
     if (!(await sidebarState(h.sess)).present) bare.push(url);

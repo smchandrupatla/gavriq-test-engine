@@ -38,7 +38,7 @@ function buildFirefoxOptions(config: SeleniumBaselineConfig): InstanceType<typeo
   if (config.headless) {
     options.addArguments('-headless');
   }
-  options.setWindowSize(config.windowWidth, config.windowHeight);
+  options.windowSize({ width: config.windowWidth, height: config.windowHeight });
   return options;
 }
 

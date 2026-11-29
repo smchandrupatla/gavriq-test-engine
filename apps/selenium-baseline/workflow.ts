@@ -76,7 +76,7 @@ async function enterConsole(driver: WebDriver, config: SeleniumBaselineConfig): 
   await driver.wait(
     async () => {
       try {
-        const els = await driver.findElements('.opsc-sidebar');
+        const els = await driver.findElements(By.css('.opsc-sidebar'));
         return els.length > 0;
       } catch {
         return false;
@@ -89,7 +89,7 @@ async function enterConsole(driver: WebDriver, config: SeleniumBaselineConfig): 
 
 async function clickSubItem(driver: WebDriver, topLabel: string, subLabel?: string): Promise<void> {
   // Click top-level item
-  const topItems = await driver.findElements('.opsc-navitem');
+  const topItems = await driver.findElements(By.css('.opsc-navitem'));
   let found = false;
   for (const el of topItems) {
     const text = (await el.getText()).trim();
@@ -103,7 +103,7 @@ async function clickSubItem(driver: WebDriver, topLabel: string, subLabel?: stri
 
   if (subLabel) {
     await new Promise((resolve) => setTimeout(resolve, 400));
-    const subEls = await driver.findElements('.opsc-subnav div, .opsc-subnav a');
+    const subEls = await driver.findElements(By.css('.opsc-subnav div, .opsc-subnav a'));
     let subFound = false;
     for (const el of subEls) {
       const text = (await el.getText()).trim();
@@ -120,14 +120,14 @@ async function clickSubItem(driver: WebDriver, topLabel: string, subLabel?: stri
 }
 
 async function setField(driver: WebDriver, label: string, value: string): Promise<void> {
-  const fields = await driver.findElements('.opsc-field');
+  const fields = await driver.findElements(By.css('.opsc-field'));
   for (const field of fields) {
-    const labelEls = await field.findElements('.opsc-field-label');
-    if (labelEls.length && (await labelEls[0].getText()).trim() === label) {
-      const inputs = await field.findElements('input, textarea');
+    const labelEls = await field.findElements(By.css('.opsc-field-label'));
+    if (labelEls.length && (await labelEls[0]!.getText()).trim() === label) {
+      const inputs = await field.findElements(By.css('input, textarea'));
       if (inputs.length) {
-        await inputs[0].clear();
-        await inputs[0].sendKeys(value);
+        await inputs[0]!.clear();
+        await inputs[0]!.sendKeys(value);
         return;
       }
     }
@@ -136,15 +136,16 @@ async function setField(driver: WebDriver, label: string, value: string): Promis
 }
 
 async function selectOption(driver: WebDriver, label: string, optionText: string): Promise<void> {
-  const fields = await driver.findElements('.opsc-field');
+  const fields = await driver.findElements(By.css('.opsc-field'));
   for (const field of fields) {
-    const labelEls = await field.findElements('.opsc-field-label');
-    if (labelEls.length && (await labelEls[0].getText()).trim() === label) {
-      const selects = await field.findElements('select');
+    const labelEls = await field.findElements(By.css('.opsc-field-label'));
+    if (labelEls.length && (await labelEls[0]!.getText()).trim() === label) {
+      const selects = await field.findElements(By.css('select'));
       if (selects.length) {
-        await selects[0].click();
+        const select = selects[0]!;
+        await select.click();
         await new Promise((resolve) => setTimeout(resolve, 200));
-        const opts = await selects[0].findElements('option');
+        const opts = await select.findElements(By.css('option'));
         for (const opt of opts) {
           if ((await opt.getText()).trim() === optionText) {
             await opt.click();
@@ -159,13 +160,13 @@ async function selectOption(driver: WebDriver, label: string, optionText: string
 }
 
 async function clickButton(driver: WebDriver, label: string): Promise<void> {
-  const buttons = await driver.findElements(`[role="button"][aria-label="${label}"]`);
+  const buttons = await driver.findElements(By.css(`[role="button"][aria-label="${label}"]`));
   if (buttons.length) {
-    await buttons[0].click();
+    await buttons[0]!.click();
     return;
   }
   // Fallback: text-based button
-  const all = await driver.findElements('button');
+  const all = await driver.findElements(By.css('button'));
   for (const btn of all) {
     const text = (await btn.getText()).trim();
     if (text === label) {

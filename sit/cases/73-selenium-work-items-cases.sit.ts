@@ -160,6 +160,41 @@ test("TS9 the suite form is refused an unknown case id with a validation error r
   });
 });
 
+// IMP-PLAT001 (Universal History, Notes & Versioning): the suite detail panel on All test
+// suites mounts the same shared asset-activity-panel.js widget Test Cases and Rule Bench use,
+// against registerTestSuites.ts' new registerAssetActivityRoutes() call. GUI action followed
+// by an independent API confirmation, same pattern as every other case in this file.
+test("TS10 the suite detail panel's History, Versions & Notes widget adds a note (seen in both Notes and History) and a save produces a real version snapshot", async (t) => {
+  await gui("ts10", t, async (sess) => {
+    const c = await makeTestCase(uniqueName("SitTsActivityCase"));
+    const s = await makeSuite(uniqueName("SitTsActivitySuite"), [c.id]);
+    await browser.open("/test-suites.html");
+    await waitFor(async () => (await count(sess, `#suite-rows tr[data-id="${s.id}"]`)) === 1, { message: "the suite in the list" });
+    await click(sess, `#suite-rows tr[data-id="${s.id}"] [data-act="open"]`);
+    await ready(sess, "#activity-mount .sbe-aa-tabs");
+
+    const noteText = uniqueName("SitTsNote");
+    await click(sess, "#activity-mount [data-tab='notes']");
+    await typeInto(sess, "#activity-mount [data-role='note-text']", noteText);
+    await click(sess, "#activity-mount [data-role='note-add']");
+    await waitFor(async () => (await text(sess, "#activity-mount [data-role='notes-list']")).includes(noteText), { message: "note listed in Notes" });
+    await click(sess, "#activity-mount [data-tab='history']");
+    await waitFor(async () => (await text(sess, "#activity-mount [data-role='history-list']")).includes(noteText), { message: "note merged into History" });
+
+    const renamed = `${s.name}Renamed`;
+    await setValue(sess, "#d-name", renamed);
+    await click(sess, "#d-save");
+    await waitFor(async () => (await text(sess, "#status-msg")) === "Saved.", { message: "suite save confirmed" });
+    await click(sess, "#activity-mount [data-tab='versions']");
+    await waitFor(async () => (await text(sess, "#activity-mount [data-role='versions-list']")).includes(renamed), { message: "renamed suite appears as a version snapshot" });
+
+    const history = await apiJson(`/api/v1/test-suites/${s.id}/history`);
+    assert.ok((history.body?.data || []).some((e: any) => e.action === "note.added" && e.detail?.text === noteText), "note.added is in the audit-backed history via the API too");
+    const versions = await apiJson(`/api/v1/test-suites/${s.id}/versions`);
+    assert.ok((versions.body?.data || []).some((v: any) => v.after?.name === renamed), "the rename is a real version snapshot via the API too");
+  });
+});
+
 // ==========================================================================================
 // TEST CASES
 // ==========================================================================================
@@ -611,5 +646,41 @@ test("TC33 Save and Run leads to a run that actually executes rather than being 
     await tcWaitStatus(sess, new RegExp(`Saved and run queued for ${id}`));
     const run = await waitFor(async () => { const r = await apiJson(`/api/v1/test-cases/${id}/runs`); return (r.body?.data || [])[0] || null; }, { message: "a run" });
     assert.notEqual(run.status, "blocked", `run logs: ${JSON.stringify(run.logs)}`);
+  });
+});
+
+// IMP-PLAT001 (Universal History, Notes & Versioning): the edit-mode "History, Versions &
+// Notes" panel on test-case-form.html mounts the same shared asset-activity-panel.js widget,
+// against registerTestCases.ts' registerAssetActivityRoutes() call -- the retirement of the
+// old bespoke POST /test-cases/:id/notes-into-notes-column route. GUI action followed by an
+// independent API confirmation, same pattern as every other case in this file.
+test("TC34 the case detail panel's History, Versions & Notes widget adds a note (seen in both Notes and History) and an edit-save produces a real version snapshot", async (t) => {
+  await gui("tc34", t, async (sess) => {
+    const id = await newCase(sess, { title: uniqueName("SitTcActivity") });
+    await saveDraft(sess, id);
+    await tcOpen(browser, sess, `?id=${id}`);
+    await ready(sess, "#activity-mount .sbe-aa-tabs");
+
+    const noteText = uniqueName("SitTcNote");
+    await click(sess, "#activity-mount [data-tab='notes']");
+    await typeInto(sess, "#activity-mount [data-role='note-text']", noteText);
+    await click(sess, "#activity-mount [data-role='note-add']");
+    await waitFor(async () => (await text(sess, "#activity-mount [data-role='notes-list']")).includes(noteText), { message: "note listed in Notes" });
+    await click(sess, "#activity-mount [data-tab='history']");
+    await waitFor(async () => (await text(sess, "#activity-mount [data-role='history-list']")).includes(noteText), { message: "note merged into History" });
+
+    const renamed = `${id}Renamed`;
+    await tcTitle(sess, renamed);
+    await click(sess, "#btn-save-draft");
+    await tcWaitStatus(sess, new RegExp(`Saved ${id}`));
+    await click(sess, "#activity-mount [data-tab='versions']");
+    await waitFor(async () => (await text(sess, "#activity-mount [data-role='versions-list']")).includes(renamed), { message: "the renamed case appears as a version snapshot" });
+
+    const history = await apiJson(`/api/v1/test-cases/${id}/history`);
+    assert.ok((history.body?.data || []).some((e: any) => e.action === "note.added" && e.detail?.text === noteText), "note.added is in the audit-backed history via the API too");
+    const versions = await apiJson(`/api/v1/test-cases/${id}/versions`);
+    assert.ok((versions.body?.data || []).some((v: any) => v.after?.name === renamed), "the rename is a real version snapshot via the API too");
+    const notes = await apiJson(`/api/v1/test-cases/${id}/notes`, { method: "POST", body: JSON.stringify({ text: "" }) });
+    assert.equal(notes.status, 422, "the shared route still rejects an empty note, same contract as before IMP-PLAT001");
   });
 });

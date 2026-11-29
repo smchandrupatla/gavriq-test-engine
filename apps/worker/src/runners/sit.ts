@@ -10,7 +10,7 @@
  * instance (one per page) and the case passes only when all of them pass.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,6 +61,24 @@ const MAX_OUTPUT = 200_000;
 
 // apps/worker/src/runners → repo root is FOUR levels up.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+let engineOwnedFiles: Set<string> | undefined;
+
+function isEngineOwnedSitFile(fileRel: string): boolean {
+  if (!engineOwnedFiles) {
+    try {
+      const manifest = JSON.parse(readFileSync(path.join(root, 'sit/SYNCED-FROM-SANDBENCH.json'), 'utf8')) as { files?: Record<string, string> };
+      const synced = new Set(Object.keys(manifest.files || {}));
+      engineOwnedFiles = new Set(
+        readdirSync(path.join(root, 'sit/cases'))
+          .filter((file) => file.endsWith('.sit.ts') && !synced.has(`sit/cases/${file}`))
+          .map((file) => `sit/cases/${file}`)
+      );
+    } catch {
+      engineOwnedFiles = new Set();
+    }
+  }
+  return engineOwnedFiles.has(fileRel);
+}
 
 function parseScript(script: string): { fileRel: string; testName?: string } | null {
   const s = script.trim();
@@ -108,7 +126,7 @@ export function tapCounts(tap: string): { pass: number; fail: number; skipped: n
 export function sitBaseFor(sourceRoot: string | undefined, fileRel: string): string {
   if (!sourceRoot) return root;
   if (existsSync(path.join(sourceRoot, fileRel))) return sourceRoot;
-  return /-te-[^/]*.sit.ts$/.test(fileRel) && existsSync(path.join(root, fileRel)) ? root : sourceRoot;
+  return isEngineOwnedSitFile(fileRel) && existsSync(path.join(root, fileRel)) ? root : sourceRoot;
 }
 
 export function sitSourceRoot(commit: unknown): string | undefined {
@@ -204,6 +222,7 @@ function sitEnv(input: SitRunInput): NodeJS.ProcessEnv {
   set('SIT_TESTHUB_BASE', vars.testhub);
   set('SIT_DBVIEWER_BASE', vars.dbviewer);
   set('SIT_AURORA_BASE', vars.aurora);
+  set('SIT_APP_ASSIST_BASE', vars.appAssist);
   // A few business end-to-end files read these older names for the same two targets.
   set('SBE_API_BASE', vars.api);
   set('SBE_GUI_BASE', vars.web || input.baseUrl);

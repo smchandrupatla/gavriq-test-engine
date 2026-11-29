@@ -81,7 +81,7 @@ export async function registerTarget(m: TargetManifest, query: Query): Promise<v
       `INSERT INTO environments (key, name, env_type, base_url, config)
        VALUES ($1, $2, $3::environment_type, $4, $5::jsonb)
        ON CONFLICT (key) DO UPDATE SET base_url = EXCLUDED.base_url, env_type = EXCLUDED.env_type,
-         config = EXCLUDED.config, updated_at = now()`,
+         config = environments.config || EXCLUDED.config, updated_at = now()`,
       [`${m.key}-${env.name}`, `${m.name} / ${env.name}`, environmentType(env), env.base_url, JSON.stringify({ application_key: m.key })],
     );
   }

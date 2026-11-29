@@ -86,7 +86,7 @@ export async function suitePlanRoutes(app: FastifyInstance) {
     if (missing.length) return reply.status(400).send({ error: 'Unknown test case ids', missing });
 
     const key = typeof b.key === 'string' && b.key.trim() ? b.key.trim() : slugKey(name);
-    const suiteType = typeof b.suite_type === 'string' && b.suite_type ? b.suite_type : CUSTOM_SUITE_TYPE;
+    const suiteType = CUSTOM_SUITE_TYPE;
     try {
       const suite = await withTransaction(async (client) => {
         const { rows } = await client.query(
@@ -183,6 +183,9 @@ export async function suitePlanRoutes(app: FastifyInstance) {
     async (req, reply) => {
       const suite = await findSuite(req.params.id);
       if (!suite) return reply.status(404).send({ error: 'Suite not found' });
+      if (suite.suite_type !== CUSTOM_SUITE_TYPE) {
+        return reply.status(409).send({ error: 'Seeded and imported suites are read-only. Copy it into a new suite to change it.' });
+      }
       const { ids, invalid } = cleanCaseIds(req.body?.test_case_ids);
       if (invalid.length) return reply.status(400).send({ error: 'test_case_ids must be test case UUIDs', invalid });
       const found = await existingCaseIds(ids);
@@ -253,10 +256,12 @@ export async function suitePlanRoutes(app: FastifyInstance) {
   // are untouched — they just lose this grouping. Executions built from this suite
   // keep their history (test_suite_id is set null, not the row deleted).
   app.delete<{ Params: { id: string } }>('/api/v1/suites/:id', async (req, reply) => {
-    const { rows } = await query(
-      `DELETE FROM test_suites WHERE id::text = $1 OR key = $1 RETURNING id`,
-      [req.params.id]
-    );
+    const suite = await findSuite(req.params.id);
+    if (!suite) return reply.status(404).send({ error: 'Suite not found' });
+    if (suite.suite_type !== CUSTOM_SUITE_TYPE) {
+      return reply.status(409).send({ error: 'Seeded and imported suites are read-only.' });
+    }
+    const { rows } = await query(`DELETE FROM test_suites WHERE id = $1 RETURNING id`, [suite.id]);
     if (!rows[0]) return reply.status(404).send({ error: 'Suite not found' });
     return reply.send({ data: { deleted: rows[0].id } });
   });
@@ -267,9 +272,17 @@ export async function suitePlanRoutes(app: FastifyInstance) {
   app.delete('/api/v1/suites', async (req, reply) => {
     const q = req.query as Record<string, string>;
     if (!q.application_id) return reply.status(400).send({ error: 'application_id is required' });
+    const protectedSuites = await query(
+      `SELECT count(*)::int AS count FROM test_suites
+        WHERE application_id = $1 AND suite_type <> $2`,
+      [q.application_id, CUSTOM_SUITE_TYPE]
+    );
+    if (protectedSuites.rows[0]?.count) {
+      return reply.status(409).send({ error: 'Seeded and imported suites are read-only. Use the single-suite endpoint for custom suites.' });
+    }
     const { rows } = await query(
-      `DELETE FROM test_suites WHERE application_id = $1 RETURNING id`,
-      [q.application_id]
+      `DELETE FROM test_suites WHERE application_id = $1 AND suite_type = $2 RETURNING id`,
+      [q.application_id, CUSTOM_SUITE_TYPE]
     );
     return reply.send({ data: { deleted: rows.length } });
   });

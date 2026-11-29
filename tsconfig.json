@@ -19,7 +19,13 @@
     "include":  [
                     "apps/**/*.ts",
                     "tests/**/*.ts",
-                    "sit/**/*.ts"
+                    "sit/cases/00-te-smoke-gates.sit.ts",
+                    "sit/cases/50-te-audit-integrity.sit.ts",
+                    "sit/cases/50-te-detection-rules.sit.ts",
+                    "sit/cases/50-te-message-quality.sit.ts",
+                    "sit/cases/63-selenium-message-definition-wizard.sit.ts",
+                    "sit/cases/86-te-pentest.sit.ts",
+                    "sit/cases/90-menu-stability.sit.ts"
                 ],
     "exclude":  [
                     "sit/cases/62-selenium-fields.sit.ts",

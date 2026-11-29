@@ -3,7 +3,7 @@
 // the page shows; results are confirmed independently through the API (apiJson) by the
 // callers in sit/cases/74f-74h, never from the page's own success banner alone.
 import {
-  apiJson, click, clickText, count, selectOption, setChecked, setValue, text, typeInto, uploadText, waitFor, waitVisible,
+  apiJson, click, clickText, count, selectOption, setChecked, setValue, text, typeInto, waitFor, waitVisible,
 } from "./flow.mjs";
 
 export async function openCreateSchema(sess, browser) {
@@ -17,14 +17,11 @@ export async function setupSchema(sess, { name, format }) {
   if (format) await click(sess, `input[name=format][value=${format}]`);
 }
 
-/** Step 0: "blank" (the default), "existing" (a registered schema) or "upload" (a file). */
+/** Step 0: "blank" (the default) or "existing" (a registered schema). "Upload a definition"
+ *  was removed (operator instruction, 2026-11-06); a definition's content now only reaches
+ *  loadSource() via a registered scheme, picked with selectExistingSource() below. */
 export async function setSourceMode(sess, mode) {
   await selectOption(sess, "#source-mode", mode);
-}
-
-/** Attaches a definition file to #source-file, triggering loadSource(). */
-export async function uploadSource(sess, fileName, content, mime = "application/xml") {
-  await uploadText(sess, "#source-file", fileName, content, mime);
 }
 
 export async function sourceStatus(sess) {

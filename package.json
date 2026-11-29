@@ -27,6 +27,8 @@
     "parse:junit": "node scripts/parse-junit.mjs",
     "report:build": "bash scripts/post-build-results.sh",
     "report:unit-container": "node scripts/in-container-unit-report.mjs",
+    "monitor:workload": "node scripts/continuous-workload.mjs",
+    "monitor:cve": "node scripts/cve-monitor.mjs",
     "sit": "node sit/run.mjs",
     "sit:console": "PORT=8098 node sit/console.mjs",
     "typecheck": "tsc --noEmit",
@@ -48,9 +50,9 @@
     "@ai-sdk/openai-compatible": "^3.0.67",
     "@anthropic-ai/sdk": "^0.129.0",
     "@aws-sdk/client-s3": "^3.864.0",
-    "@e2e-dev/web": "^0.14.0",
+    "@e2e-dev/web": "^0.17.0",
     "ai": "^7.0.137",
-    "e2e": "^0.19.0",
+    "e2e": "^0.25.0",
     "fastify": "^5.2.1",
     "hash-wasm": "^4.12.0",
     "jose": "^6.0.10",
@@ -66,6 +68,7 @@
     "@playwright/test": "^1.56.1",
     "@types/node": "^22.13.10",
     "@types/pg": "^8.15.4",
+    "@types/selenium-webdriver": "^4.35.7",
     "typescript": "^5.8.2"
   },
   "license": "UNLICENSED"

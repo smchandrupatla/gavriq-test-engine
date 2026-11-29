@@ -133,11 +133,11 @@ test("wizard: the family and message tiles and Back work from the keyboard", asy
     await openWizard(driver);
     const family = (await familyNames(driver))[0]!;
     const familyCard = (await driver.findElements(By.css(`[data-testid="wizard-family-card"][data-family="${family}"]`)))[0];
-    await familyCard.sendKeys(ENTER);
+    await familyCard!.sendKeys(ENTER);
     await waitFor(driver, "wizard-message-card", "Enter on a family tile did not open its messages");
     const message = (await messageKeys(driver))[0]!;
     const card = (await driver.findElements(By.css(`[data-testid="wizard-message-card"][data-message="${message}"]`)))[0];
-    await card.sendKeys(ENTER);
+    await card!.sendKeys(ENTER);
     await driver.wait(async () => (await selection(driver)).message === message, 15000, "Enter on a message tile did not choose it");
     await (await waitFor(driver, "wizard-back")).sendKeys(ENTER);
     await waitFor(driver, "wizard-message-card", "Enter on Back did not return to the messages");

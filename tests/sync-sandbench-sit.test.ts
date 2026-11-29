@@ -1,4 +1,4 @@
-import { describe, it, beforeEach } from 'node:test';
+import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import os from 'node:os';
@@ -14,8 +14,8 @@ function put(root: string, rel: string, body: string) {
 }
 
 describe('sync-sandbench-sit', () => {
-  let src: string;
-  let dest: string;
+  let src = '';
+  let dest = '';
 
   beforeEach(() => {
     src = mkdtempSync(path.join(os.tmpdir(), 'sbe-src-'));
@@ -24,6 +24,15 @@ describe('sync-sandbench-sit', () => {
     put(src, 'sit/cases/71-e2e.sit.ts', 'e2e\n');
     put(src, 'tests/helpers/r1.mjs', 'r1\n');
     put(dest, 'sit/cases/90-agents.sit.ts', 'engine only\n');
+  });
+
+  it('syncs the use-case inventory required to name generated application tests', () => {
+    const synced = ['docs/use-cases/test-cases.json'];
+    put(src, synced[0]!, '{"cases":[]}\n');
+    const result = sync({ src, dest, synced });
+    assert.equal(result.copied, 1);
+    assert.equal(readFileSync(path.join(dest, synced[0]!), 'utf8'), '{"cases":[]}\n');
+    assert.equal(check({ src, dest, synced }).clean, true);
   });
 
   it('copies synced files and keeps engine-only cases', () => {
@@ -61,6 +70,14 @@ describe('sync-sandbench-sit', () => {
     assert.ok(existsSync(path.join(dest, 'sit/cases/90-agents.sit.ts')));
   });
 
+  it('removes the obsolete pre-manifest Sand Bench screen suite and keeps engine-owned cases', () => {
+    put(dest, 'sit/cases/71-selenium-screen-coverage.sit.ts', 'obsolete duplicate\n');
+    const r = sync({ src, dest, synced: SYNCED });
+    assert.ok(r.deleted.includes('sit/cases/71-selenium-screen-coverage.sit.ts'));
+    assert.ok(!existsSync(path.join(dest, 'sit/cases/71-selenium-screen-coverage.sit.ts')));
+    assert.ok(existsSync(path.join(dest, 'sit/cases/90-agents.sit.ts')));
+  });
+
   it('reads a git ref, so uncommitted Sand Bench edits never leak in', () => {
     const git = (...args: string[]) => execFileSync('git', ['-C', src, ...args], { stdio: 'pipe' });
     git('init', '-q');
@@ -81,5 +98,10 @@ describe('sync-sandbench-sit', () => {
 
   it('ignores CRLF vs LF differences', () => {
     assert.equal(hashContent(Buffer.from('a\r\nb\r\n')), hashContent(Buffer.from('a\nb\n')));
+  });
+
+  afterEach(() => {
+    if (src) rmSync(src, { recursive: true, force: true });
+    if (dest) rmSync(dest, { recursive: true, force: true });
   });
 });

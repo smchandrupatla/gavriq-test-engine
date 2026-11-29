@@ -89,6 +89,14 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 -- the fly so the API's enum cast does not 500 on these reports.
 ALTER TYPE failure_classification ADD VALUE IF NOT EXISTS 'cleanup_failure';
 
+-- worker.ts refuses to run a case whose var references it cannot resolve
+-- (validateCaseShape) and reports that refusal as atomic_contract_violation.
+-- That classification was never added here, so saving the result 500'd with
+-- "invalid input value for enum failure_classification" and the execution
+-- never finished — permanently holding its identity lane (observed 2026-11-20
+-- running the full Sand Bench catalog against sand-bench-local).
+ALTER TYPE failure_classification ADD VALUE IF NOT EXISTS 'atomic_contract_violation';
+
 -- ---------------------------------------------------------------------------
 -- Hierarchy: Application → Release → Component → Feature → Requirement
 -- ---------------------------------------------------------------------------

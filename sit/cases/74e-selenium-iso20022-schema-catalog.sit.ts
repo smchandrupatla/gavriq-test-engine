@@ -17,7 +17,7 @@
 //            each element's occurrence reads "1", "0..1" or "1..∞". The tree is virtualised, so the case
 //            scrolls it from top to bottom and collects the rows it draws.
 //   List     a row per group and per field with its full Path; a field's Occurs reads "1..1", "0..n"...
-//   Diagram  a card per group and per field (its tooltip starts with the path); the root card counts
+//   Diagram  a box per group and per field (data-path is its path); the root box counts
 //            "N fields", N being the leaf elements plus the attributes.
 //   Message card on the family page: FIELDS = N.
 import { after, test as nodeTest, type TestContext } from "node:test";
@@ -89,8 +89,8 @@ async function treeRows(sess: Sess): Promise<Map<string, string>> {
 
 /** The details page's rows of the List view: [path, occurs, mandatory]. */
 const listRows = (sess: Sess) => sess.exec("return [...document.querySelectorAll('.sbe-flist tbody tr')].map(tr=>[tr.children[2]?.textContent.trim()||'',tr.children[4]?.textContent.trim()||'',tr.children[5]?.textContent.trim()||'']);") as Promise<string[][]>;
-/** The Diagram's cards: the first line of each tooltip is the path. */
-const diagramPaths = (sess: Sess) => sess.exec("return [...document.querySelectorAll('.sbe-fdiag-card')].map(c=>(c.getAttribute('title')||'').split('\\n')[0]);") as Promise<string[]>;
+/** The Diagram's boxes, by their own data-path. */
+const diagramPaths = (sess: Sess) => sess.exec("return [...document.querySelectorAll('.sbe-dg-box')].map(c=>c.getAttribute('data-path')||'');") as Promise<string[]>;
 
 const missing = (expected: Iterable<string>, shown: Set<string>) => [...expected].filter((p) => !shown.has(p));
 
@@ -165,11 +165,14 @@ for (const file of files) {
       await clickDetail(sess, "Diagram");
       await waitFor(async () => /\d+ fields/.test(await mainText(sess)), { message: "the diagram" });
       await clickDetail(sess, "Expand all");
-      await waitFor(async () => (await sess.exec("return document.querySelectorAll('.sbe-fdiag-card').length;")) as number >= fieldPaths.length + groupPaths.length, { message: "every diagram card to be drawn" });
+      await waitFor(async () => (await sess.exec("return document.querySelectorAll('.sbe-dg-box').length;")) as number >= fieldPaths.length + groupPaths.length, { message: "every diagram box to be drawn" });
       const cards = new Set(await diagramPaths(sess));
       const notInDiagram = missing([...fieldPaths, ...groupPaths], cards);
       assert.deepEqual(notInDiagram.slice(0, 20), [], `${notInDiagram.length} paths are missing from the diagram`);
-      const rootText = (await sess.exec("const c=[...document.querySelectorAll('.sbe-fdiag-card')].find(c=>(c.getAttribute('title')||'').split('\\n')[0]===arguments[0]);const n=c&&c.querySelector('.sbe-ftree-count');return n?n.textContent.trim():null;", [root])) as string | null;
+      // PEER REVIEW: find by attribute equality in JS, not a concatenated CSS selector string --
+      // a root path containing a quote would otherwise produce an invalid selector and fail
+      // the whole case with an unrelated-looking syntax error instead of this assertion.
+      const rootText = (await sess.exec("const c=[...document.querySelectorAll('.sbe-dg-box')].find(e=>e.getAttribute('data-path')===arguments[0]);const n=c&&c.querySelector('.sbe-ftree-count');return n?n.textContent.trim():null;", [root])) as string | null;
       const rootCount = /^(\d+) fields?(?: · (\d+) mandatory)?$/.exec(rootText || "");
       assert.ok(rootCount, `the diagram's root card should count its fields, it reads: ${rootText}`);
       assert.equal(Number(rootCount[1]), counts.fields, "the diagram's root card field count");

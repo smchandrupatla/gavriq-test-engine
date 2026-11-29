@@ -3,10 +3,22 @@ import assert from 'node:assert/strict';
 import { SANDBENCH_ALL_CASES, SANDBENCH_ALL_SUITES } from '../apps/api/src/catalog/sandbench-catalog.js';
 import { SANDBENCH_API_COVERAGE_CASES } from '../apps/api/src/catalog/sandbench-api-coverage-cases.js';
 import { SANDBENCH_EVENT_RT_CASES } from '../apps/api/src/catalog/sandbench-event-roundtrip-cases.js';
+import { ENGINE_UI_CASES } from '../apps/api/src/catalog/engine-ui-cases.js';
 
 type Step = Record<string, any>;
 
 describe('complete Sand Bench catalog', () => {
+  it('distinguishes similarly named cases by application and endpoint scope', () => {
+    const engineHealth = ENGINE_UI_CASES.find(c => c.key === 'TE-SEL-API-HEALTH')!;
+    const sandBenchHealth = SANDBENCH_ALL_CASES.find(c => c.key === 'TC-SB-HEALTH')!;
+    const tenantUser = SANDBENCH_API_COVERAGE_CASES.find(c => c.key === 'SB-API-PATCH-ADMIN-TENANTS-TENANTID-USERS-USERID')!;
+    const platformUser = SANDBENCH_API_COVERAGE_CASES.find(c => c.key === 'SB-API-PATCH-ADMIN-USERS-USERID')!;
+    assert.notEqual(engineHealth.name, sandBenchHealth.name);
+    assert.match(tenantUser.name, /tenant user/i);
+    assert.match(platformUser.name, /platform user/i);
+    assert.notEqual(tenantUser.name, platformUser.name);
+  });
+
   it('keeps case keys unique and every case attached to a registered suite', () => {
     const keys = new Set<string>();
     const suites = new Set(SANDBENCH_ALL_SUITES.map(suite => suite.key));

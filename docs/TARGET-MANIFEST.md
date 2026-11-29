@@ -9,6 +9,8 @@ Registration today: `POST /api/v1/applications` + `POST /api/v1/environments`, r
 ## Engine changes
 Done:
 - Loader (`apps/api/src/targets.ts`): at boot, validates `targets/*/target.json` and upserts the application and one environment per entry (`<app>-<env>`). `TARGETS_DIR` overrides the folder. Suites are not loaded yet.
+- Registration updates the manifest-owned `application_key` without replacing existing environment configuration such as `vars`, `secret_env`, or deployment settings. It still updates the base URL and environment type from the manifest. Configuration already lost before this fix must be restored from a trusted source; the manifest's global services are not assumed to apply to every environment.
+- To exercise the registration regression against PostgreSQL, set `TEST_TARGETS_DATABASE_URL` and run `npx tsx --test tests/targets.test.ts`. The database account must be able to create temporary tables and types; the test closes its session without modifying persistent tables. Without this variable, the database regression is skipped.
 - Default app key is now `DEFAULT_APPLICATION_KEY` (env, default `sand-bench`) in `build-status.ts`, `schedule/service.ts`, `import-sit-catalog.ts`; the scheduler options take an app key. `post-build-results.sh` warns when `APPLICATION_KEY` is unset.
 
 Still to do:

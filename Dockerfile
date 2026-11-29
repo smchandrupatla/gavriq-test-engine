@@ -35,6 +35,7 @@ COPY docs ./docs
 COPY data ./data
 COPY config ./config
 COPY targets ./targets
+COPY scripts/continuous-workload.mjs scripts/cve-monitor.mjs ./scripts/
 COPY tsconfig.json* ./
 COPY scripts/consolidated-entrypoint.mjs ./scripts/consolidated-entrypoint.mjs
 

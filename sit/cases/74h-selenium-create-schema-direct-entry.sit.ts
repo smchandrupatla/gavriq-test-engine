@@ -94,8 +94,9 @@ nodeTest("the Direct Entry (ABA) format builds in the wizard's multi-record mode
     // --- Build and generate -------------------------------------------------------------
     await openCreateSchema(sess, browser);
     await setupSchema(sess, { name, format: "flat" });
+    await nextStep(sess, 1); // Layout: Record types now lives here, alongside the rest of
+    // the flat layout controls (moved out of step 0, operator instruction 2026-11-06).
     await setRecordMode(sess, "multi");
-    await nextStep(sess, 1); // Layout: the record type field and the record list
 
     await addRecord(sess); // the default two (Header/Detail) plus this one makes three
     await setRecordTypeField(sess, DIRECT_ENTRY.recordTypeField);

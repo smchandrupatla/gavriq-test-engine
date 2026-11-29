@@ -17,8 +17,8 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { click, saveShot, sharedBrowser, waitFor as baseWaitFor } from "../lib/selenium/flow.mjs";
-import { openCreateSchema, setSourceMode, setupSchema, statusText, uploadSource } from "../lib/selenium/create-schema-page.mjs";
+import { apiJson, click, saveShot, sharedBrowser, waitFor as baseWaitFor } from "../lib/selenium/flow.mjs";
+import { openCreateSchema, selectExistingSource, setSourceMode, setupSchema, statusText, waitForSourceList } from "../lib/selenium/create-schema-page.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURE = process.env.SBE_PACS008_FIXTURE || join(here, "../../tests/fixtures/iso20022/pacs.008.001.14.xsd");
@@ -33,27 +33,40 @@ nodeTest("the real pacs.008.001.14.xsd is available and really does use xs:choic
   assert.match(xsd, /<xs:choice\b/, "the fixture no longer uses xs:choice; this case's premise (and the rejection it tests) may no longer hold");
 });
 
-nodeTest("create-schema's Upload path refuses the real pacs.008.001.14.xsd with a clear, actionable reason, not a silent misconversion", async (t: TestContext) => {
+nodeTest("create-schema's Existing-schema path refuses the real pacs.008.001.14.xsd with a clear, actionable reason, not a silent misconversion", async (t: TestContext) => {
   if (!existsSync(FIXTURE)) { t.skip(`${FIXTURE} is missing`); return; }
   if (!(await browser.available("create-schema-pacs008-choice"))) { t.skip(browser.reason); return; }
   const xsd = readFileSync(FIXTURE, "utf8").replace(/^﻿/, "");
+  // "Upload a definition" was removed from create-schema.html (operator instruction,
+  // 2026-11-06): the only way a definition's own content now reaches loadSource() -- and
+  // so the wizard's strict converter (fromXsd()/portable(), which is what actually rejects
+  // xs:choice) -- is "Existing registered schema" + "Load editable copy". Registers the real
+  // file through the lenient Import Scheme path first (parseIsoSource, same as 74e), exactly
+  // as it would already exist in the catalogue for an operator to pick from; the rejection
+  // under test happens only once this same content is loaded INTO the wizard, same as before.
+  const registered = await apiJson("/api/v1/catalog/iso/uploads", { method: "POST", body: JSON.stringify({ fileName: "pacs.008.001.14.xsd", content: xsd, confirm: true }) });
+  const code = (registered.body as { code?: string } | undefined)?.code;
+  assert.ok(registered.status === 200 || registered.status === 202, `registering the real pacs.008.001.14.xsd must succeed: ${JSON.stringify(registered.body)}`);
+  assert.ok(code, `registration must return a code to find it by: ${JSON.stringify(registered.body)}`);
   const sess = await browser.signedIn();
   try {
     await openCreateSchema(sess, browser);
-    await setupSchema(sess, { name: "SIT pacs.008.001.14 upload", format: "xml" });
-    await setSourceMode(sess, "upload");
-    await uploadSource(sess, "pacs.008.001.14.xsd", xsd, "application/xml");
+    await setupSchema(sess, { name: "SIT pacs.008.001.14 existing", format: "xml" });
+    await setSourceMode(sess, "existing");
+    await waitForSourceList(sess);
+    await selectExistingSource(sess, code!);
+    await click(sess, "#source-load");
     const message = await waitFor(async () => {
       const t2 = await statusText(sess);
       return t2 && !/^Loading definition/i.test(t2) ? t2 : null;
-    }, { message: "a status message after the upload is rejected" });
+    }, { message: "a status message after the load is rejected" });
     assert.match(message, /choice/i, `expected the refusal to name "choice"; got: ${message}`);
     // Refused, not silently accepted: loadSource() never set loadedSource, so Setup's own
     // Next button must still refuse to advance -- actually attempting the transition, not
     // just checking the current step, so a future regression that silently marks the load
     // "successful" (while still showing the choice message) would still be caught here.
     await click(sess, "#schema-next");
-    assert.equal(await sess.exec("return document.querySelector('[data-step=\"0\"]').hidden;"), false, "the wizard must stay on Setup after a refused upload");
+    assert.equal(await sess.exec("return document.querySelector('[data-step=\"0\"]').hidden;"), false, "the wizard must stay on Setup after a refused load");
     assert.match(await statusText(sess), /Load the chosen source/i, "Next should refuse to advance past an unloaded source");
   } catch (error) {
     await saveShot(sess, "create-schema-pacs008-choice");

@@ -80,8 +80,29 @@ export async function fieldInvalid(sess, name) {
 export async function screenRows(sess) {
   return sess.exec("return [...document.querySelectorAll('#screen-view tr[data-row]')].map(r=>(r.innerText||r.textContent).replace(/\\s+/g,' ').trim());");
 }
-export async function screenRowFor(sess, needle) {
-  return waitFor(async () => (await screenRows(sess)).find((r) => r.includes(needle)) || null, { timeout: 12000, message: `a row containing ${needle}` });
+export async function screenRowFor(sess, needle, { timeout = 12000 } = {}) {
+  return waitFor(async () => (await screenRows(sess)).find((r) => r.includes(needle)) || null, { timeout, message: `a row containing ${needle}` });
+}
+/** True once console-screen.js's renderView() has run at least once for this page's read --
+ *  #screen-view is created unconditionally on the very first render pass, whether the list
+ *  came back empty (rendered as "Nothing here yet."/a branded empty state) or populated, so
+ *  its mere existence is a reliable "the fetch settled" signal. screenRows().length > 0 is
+ *  NOT: it is indistinguishable from "hasn't loaded yet" when the real answer is a genuinely
+ *  empty list (e.g. no rule has ever been staged in this environment), and waiting on it
+ *  directly can never resolve in that case. */
+export async function screenViewReady(sess, { timeout = 12000 } = {}) {
+  return waitFor(async () => Boolean(await sess.exec("return !!document.getElementById('screen-view');")) || null, { timeout, message: "#screen-view to render (first read to settle)" });
+}
+
+/** rule-bench-existing.html does not use the generic console-screen.js `#screen-view
+ *  tr[data-row]` convention screenRows() reads -- it was rewritten with its own bespoke
+ *  `<tbody id="rows">` of plain `<tr>`s (window.SbeRuleBench.listRules(), rendered inline in
+ *  the page) with no equivalent data attribute. Reads that table directly instead. */
+export async function existingRulesRowFor(sess, needle, { timeout = 20000 } = {}) {
+  return waitFor(
+    async () => (await sess.exec("return [...document.querySelectorAll('#rows tr')].map(r=>(r.innerText||r.textContent).replace(/\\s+/g,' ').trim());")).find((r) => r.includes(needle)) || null,
+    { timeout, message: `a row containing ${needle} in #rows` }
+  );
 }
 export async function refreshScreen(sess) { await click(sess, "#screen-refresh"); await sleep(600); }
 
@@ -235,7 +256,11 @@ export async function apiRule(id) {
   return res.status === 200 ? res.body.data : null;
 }
 export async function makeRule(name, extra = {}) {
-  const res = await apiJson("/api/v1/rules", { method: "POST", body: JSON.stringify({ name, category: "aml", severity: "low", condition: { kind: "amount_gte", field: "amount", value: 1 }, ...extra }) });
+  // IMP-RBW007: assertConditionMatchesMessageType() (detectionRules.ts) now rejects any
+  // condition field not registered on the rule's messageTypeCode (default pain.001.001.09
+  // when omitted, as here) -- "amount" was never a real field on it; "instdAmt" is (also
+  // conditionTree.ts's own defaultFieldFor('amount_gte') fallback).
+  const res = await apiJson("/api/v1/rules", { method: "POST", body: JSON.stringify({ name, category: "aml", severity: "low", condition: { kind: "amount_gte", field: "instdAmt", value: 1 }, ...extra }) });
   if (res.status !== 200) throw new Error(`rule setup failed: ${res.status} ${JSON.stringify(res.body)}`);
   return res.body;
 }
@@ -285,6 +310,106 @@ export async function ensureRuleFixtureSchema() {
     })();
   }
   return ruleFixturePromise;
+}
+
+let twoVersionFixturePromise = null;
+/**
+ * IMP-RBW006: a fixture with two real versions of the same schema family (v1, then v2 with
+ * an extra field, uploaded with newVersionOf: v1's job id -- isoImport.ts's
+ * storeImportBatch/resolveSchemaVersion), so a case can bind the wizard to v1 specifically
+ * and confirm it is NOT silently upgraded to v2 (the "latest") on save.
+ */
+export async function ensureRuleFixtureSchemaTwoVersions() {
+  if (!twoVersionFixturePromise) {
+    twoVersionFixturePromise = (async () => {
+      const title = uniqueName("SitRuleVersionedFixture");
+      const v1Schema = { $schema: "http://json-schema.org/draft-07/schema#", title, type: "object", properties: { amount: { type: "number" } } };
+      const v1Res = await apiJson("/api/v1/catalog/iso/uploads", {
+        method: "POST",
+        body: JSON.stringify({ schemas: [{ fileName: `${title}.json`, content: JSON.stringify(v1Schema) }], confirm: true }),
+      });
+      if (v1Res.status !== 202 && v1Res.status !== 200) throw new Error(`versioned fixture v1 setup failed: ${v1Res.status} ${JSON.stringify(v1Res.body)}`);
+      const v1JobId = v1Res.body?.data?.job_id || v1Res.body?.job_id;
+      if (!v1JobId) throw new Error(`versioned fixture v1 response had no job_id: ${JSON.stringify(v1Res.body)}`);
+      const v2Schema = { $schema: "http://json-schema.org/draft-07/schema#", title, type: "object", properties: { amount: { type: "number" }, extraField: { type: "string" } } };
+      const v2Res = await apiJson("/api/v1/catalog/iso/uploads", {
+        method: "POST",
+        body: JSON.stringify({ schemas: [{ fileName: `${title}.json`, content: JSON.stringify(v2Schema) }], confirm: true, newVersionOf: v1JobId }),
+      });
+      if (v2Res.status !== 202 && v2Res.status !== 200) throw new Error(`versioned fixture v2 setup failed: ${v2Res.status} ${JSON.stringify(v2Res.body)}`);
+      return { title, v1JobId };
+    })();
+  }
+  return twoVersionFixturePromise;
+}
+
+let namespacedXmlFixturePromise = null;
+/**
+ * IMP-RBW006: a namespaced XSD fixture, registered directly via the API (same pattern as
+ * ensureRuleFixtureSchema's JSON fixture) rather than through the wizard's file-upload input
+ * -- this SIT suite has no existing file-upload helper, and generate-from-sample can't help
+ * either (schemaWorkbench.ts's inferFromSample() only regex-extracts tag names from an XML
+ * sample, discarding any xmlns/targetNamespace entirely). Registering the XSD directly and
+ * picking it via "Existing schemas" (rwPickExistingSchema) exercises the real namespace-aware
+ * XPath generation path (rule-path-grammar.js) the same as a real upload would.
+ */
+export async function ensureNamespacedXmlFixtureSchema() {
+  if (!namespacedXmlFixturePromise) {
+    namespacedXmlFixturePromise = (async () => {
+      const title = uniqueName("SitRuleNsFixture");
+      const xsd = `<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns="urn:sandbench:xsd:${title}"
+           targetNamespace="urn:sandbench:xsd:${title}"
+           elementFormDefault="qualified">
+  <xs:element name="${title}" type="${title}"/>
+  <xs:complexType name="${title}">
+    <xs:sequence>
+      <xs:element name="Amount" type="xs:decimal"/>
+      <xs:element name="Country" type="xs:string"/>
+    </xs:sequence>
+  </xs:complexType>
+</xs:schema>`;
+      const res = await apiJson("/api/v1/catalog/iso/uploads", {
+        method: "POST",
+        body: JSON.stringify({ schemas: [{ fileName: `${title}.xsd`, content: xsd }], confirm: true }),
+      });
+      if (res.status !== 202 && res.status !== 200) throw new Error(`namespaced XML fixture setup failed: ${res.status} ${JSON.stringify(res.body)}`);
+      return title;
+    })();
+  }
+  return namespacedXmlFixturePromise;
+}
+
+let repeatedFieldFixturePromise = null;
+/**
+ * IMP-RBW006: a second, separate fixture (not added to ensureRuleFixtureSchema's flat shape,
+ * to avoid any risk to RB1-RB35's existing assertions) with one repeated/array field --
+ * amounts: number[] -- so the Conditions step's "Any/all items" control (rendered only when
+ * schemaStructure.ts reports `kind: "array"`, rule-bench-create.js's renderLeaf()) has
+ * something real to exercise. The root object also carries a plain scalar amount so a case
+ * can mix a repeated and a non-repeated leaf in the same tree if it needs to.
+ */
+export async function ensureRepeatedFieldFixtureSchema() {
+  if (!repeatedFieldFixturePromise) {
+    repeatedFieldFixturePromise = (async () => {
+      const title = uniqueName("SitRuleRepeatedFixture");
+      const schema = {
+        $schema: "http://json-schema.org/draft-07/schema#", title, type: "object",
+        properties: {
+          amounts: { type: "array", items: { type: "number" } },
+          amount: { type: "number" },
+        },
+      };
+      const res = await apiJson("/api/v1/catalog/iso/uploads", {
+        method: "POST",
+        body: JSON.stringify({ schemas: [{ fileName: `${title}.json`, content: JSON.stringify(schema) }], confirm: true }),
+      });
+      if (res.status !== 202 && res.status !== 200) throw new Error(`repeated-field fixture schema setup failed: ${res.status} ${JSON.stringify(res.body)}`);
+      return title;
+    })();
+  }
+  return repeatedFieldFixturePromise;
 }
 
 export async function rwOpen(browser) {
@@ -399,9 +524,39 @@ export async function createRuleViaWizard(sess, browser, o = {}) {
   await rwNext(sess); // Conditions -> Test
   await rwNext(sess); // Test -> Review (no run required)
   await rwSaveRule(sess);
-  const status = await rwReviewStatus(sess);
+  // IMP-RBW007: Save now does two extra round trips (GET the bound schema, POST to register
+  // it as a message type) before POSTing the rule itself -- #rw-review-status can still be
+  // empty for a moment after the click, so poll instead of reading it once immediately.
+  const status = await waitFor(async () => (await rwReviewStatus(sess)) || null, { timeout: 15000, message: "#rw-review-status to report an outcome" }).catch(() => rwReviewStatus(sess));
   if (/saved/i.test(status)) return { status, row: await waitByName("/api/v1/rules", o.name) };
   return { status };
+}
+
+// --- Test step (IMP-RBW006): drives the wizard's "Test rule" step against a real sample ---
+
+export async function rwTestFillSample(sess, content) { await setValue(sess, "#rw-test-sample-text", content); }
+export async function rwTestRun(sess) {
+  // #rw-test-results is already visible after a prior run on this same visit to the Test
+  // step (re-running after flipping Any/all items, for instance), so waiting on its mere
+  // visibility would resolve instantly, before this click's async request/render finishes,
+  // and read the PRIOR run's result. Comparing #rw-test-meta's text before/after is not
+  // reliable either: it embeds a toLocaleString() timestamp at SECOND granularity, so two
+  // runs completed within the same clock-second render identical text. Blank the element
+  // directly (synchronously, before the click can race it) and wait for renderTestResult()
+  // to repopulate it -- true regardless of how fast two runs land relative to the clock.
+  await sess.exec("const e=document.querySelector('#rw-test-meta'); if (e) e.textContent='';");
+  await click(sess, "#rw-test-run");
+  await waitFor(async () => (await text(sess, "#rw-test-meta")) !== "", { message: "#rw-test-meta to repopulate after Run test" });
+}
+export async function rwTestSchemaStatus(sess) { return text(sess, "#rw-test-schema-status"); }
+export async function rwTestMatchStatus(sess) { return text(sess, "#rw-test-match-status"); }
+export async function rwTestStale(sess) { return visible(sess, "#rw-test-stale"); }
+export async function rwTestStatus(sess) { return text(sess, "#rw-test-status"); }
+/** Sets the Any/all items selector on the single leaf currently in the condition tree --
+ *  valid only once a repeated field's leaf has been added (rwAddCondition on a `[]` path),
+ *  which is the only time rule-bench-create.js's renderLeaf() renders this control at all. */
+export async function rwSetItemMatch(sess, mode) {
+  await selectOption(sess, "[aria-label='Any/all items']", mode);
 }
 
 export { findByText, pageText, selectOptionContaining };

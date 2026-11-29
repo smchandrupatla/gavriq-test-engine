@@ -28,12 +28,11 @@
  * side writes it, so its registration script finds every test already present
  * and adds nothing.
  */
-import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool, query, migrate, withTransaction } from './db/client.js';
-import { listSitTests, sharesSuite, sitKeyFor, sitScreenFields, sitScriptFor, sitTimeoutFor } from './sit-inventory.js';
+import { listEngineOwnedSitTests, listSitTests, sharesSuite, sitScreenFields, sitScriptFor, sitTimeoutFor, uniqueSitKeyFor } from './sit-inventory.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const argv = process.argv.slice(2);
@@ -78,7 +77,10 @@ function identityOf(row: { script?: string | null; automation_link?: string | nu
 async function main() {
   await migrate();
   const { dir, origin } = await sourceRoot();
-  const { files, tests } = await listSitTests(dir);
+  const deployed = await listSitTests(dir);
+  const engineOwned = path.resolve(dir) === path.resolve(root) ? { files: [], tests: [] } : await listEngineOwnedSitTests(root);
+  const files = [...new Set([...deployed.files, ...engineOwned.files])].sort();
+  const tests = [...deployed.tests, ...engineOwned.tests];
 
   const app = await query(
     `INSERT INTO applications (key, name, description, status)
@@ -153,7 +155,8 @@ async function main() {
         name, sf.description, meta.type, meta.method, identity, tags,
         sf.objective, sf.owner, sf.component, sf.environment, sf.estimated_duration, sf.visibility, sf.automation_link,
         sf.test_data, JSON.stringify(sf.attachments), sf.flakiness_notes, sf.known_workarounds, sf.common_failure_causes,
-        sf.preconditions, JSON.stringify(sf.steps), budget.seconds,
+        sf.preconditions, JSON.stringify(sf.steps), budget.seconds, sf.priority, sf.severity,
+        sf.expected_results, sf.test_level,
       ];
       const canonical = (byIdentity.get(identity) || [])[0];
       let id: string;
@@ -168,13 +171,15 @@ async function main() {
              estimated_duration = $12, visibility = COALESCE(NULLIF(visibility, ''), $13), automation_link = $14,
              test_data = $15, attachments = $16::jsonb, flakiness_notes = $17, known_workarounds = $18,
              common_failure_causes = $19, preconditions = $20, steps = $21::jsonb, timeout_seconds = $22,
+             priority = CASE WHEN priority = 'p2' THEN $23::priority ELSE priority END,
+             severity = CASE WHEN priority = 'p2' AND severity = 'medium' THEN $24::severity ELSE severity END,
+             expected_results = $25, test_level = $26::test_level,
              updated_at = now(), updated_by = 'sit-import'
            WHERE id = $1`,
           [id, ...fields]
         );
       } else {
-        let key = sitKeyFor(test.fileKey, test.name);
-        if (takenKeys.has(key)) key = `${key.slice(0, 111)}-${createHash('sha1').update(identity).digest('hex').slice(0, 8)}`;
+        const key = uniqueSitKeyFor(test.fileKey, test.name, identity, takenKeys);
         takenKeys.add(key);
         const { rows } = await client.query(
           `INSERT INTO test_cases (
@@ -182,9 +187,9 @@ async function main() {
              automation_status, lifecycle, tags, author_id, created_by,
              objective, owner_id, component, environment, estimated_duration, visibility, automation_link,
              test_data, attachments, flakiness_notes, known_workarounds, common_failure_causes, preconditions, steps,
-             timeout_seconds
+             timeout_seconds, priority, severity, expected_results, test_level
            ) VALUES ($1,$2,$3,$4,$5::test_type,$6,$7,'automated','active',$8,'sit-import','sit-import',
-             $9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18,$19,$20,$21,$22::jsonb,$23)
+             $9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18,$19,$20,$21,$22::jsonb,$23,$24::priority,$25::severity,$26,$27::test_level)
            RETURNING id`,
           [key, appId, ...fields]
         );

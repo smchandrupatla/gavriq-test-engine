@@ -220,6 +220,7 @@ function isSubResource(url: string): boolean {
     if (ADMIN_SETTINGS.test(path)) continue;
     if (NON_PERSISTING_LEAF.test(path)) continue;
     if (PATHWISE_ACTION.test(path)) continue;
+    if (s.body && typeof s.body === 'object' && s.body.dry_run === true) continue;
     const expected = Array.isArray(s.expected_status) ? s.expected_status : [s.expected_status];
     const only2xx = expected.every((x: number) => x && x >= 200 && x < 300);
     if (!only2xx) continue;

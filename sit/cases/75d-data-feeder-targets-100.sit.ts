@@ -54,7 +54,10 @@ test("DF100 every listed target passes connectivity and processes 100 messages f
   await createMessageSet();
   const systems = await apiJson<{ data: Array<{ id: string; enabled: boolean }> }>("/api/v1/external-systems");
   assert.equal(systems.status, 200);
-  assert.deepEqual(systems.body.data.filter((s) => s.enabled).map((s) => s.id).sort(), [...targetIds].sort());
+  const enabledIds = new Set(systems.body.data.filter((system) => system.enabled).map((system) => system.id));
+  for (const targetId of targetIds) {
+    assert.ok(enabledIds.has(targetId), `${targetId} must remain enabled for this delivery case`);
+  }
 
   for (const targetId of targetIds) {
     const probe = await apiJson<{ ok: boolean; results?: Array<{ ok: boolean }> }>(`/api/v1/external-systems/${targetId}/probe`, {

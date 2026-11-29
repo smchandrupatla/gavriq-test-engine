@@ -44,11 +44,21 @@ Test suites: name, member cases, status. Test runs: one result per case with `re
 6. Keep `description` as the precise technical statement (endpoints, verified values, dates probed). Do not water it down.
 7. Never put a secret, a token or a real password in any field; "the demo password" is the wording.
 
+## Review standard
+
+- Link each case to an authoritative requirement, story, or use-case acceptance criterion when one exists. If the engine has no structured link, retain the exact source-test/use-case reference and report the missing requirement link as a gap; never invent an ID.
+- Cover the relevant positive, negative, boundary, and error paths according to risk. Keep each case focused on one behavior; compare titles and intent to avoid duplicate coverage. Add a checkpoint only for a meaningful, separately verifiable milestone, not to pad a case.
+- State the actual environment, role, fixtures, and setup needed. Steps must be executable in order without guessing, and expected results must be observable and measurable. Do not claim a case signs in, creates data, or cleans up unless its source actually does so.
+- Keep cases independently runnable and repeatable from the documented baseline. Give each case ownership of its mutable data and make cleanup run after success, assertion failure, exception, timeout, and cancellation; read-only cases must remain non-mutating.
+- Set type, priority, severity, owner, component, environment, and duration from the case's risk and known execution profile. Preserve explicit operator triage; do not lower an existing priority or severity during catalog refresh. Populate review/version/date fields only where the engine supports them and the source of truth is known.
+- Review suite membership and automation tags as well as case text. Run each changed case alone and in its suite, and report exact execution scope and results; do not describe an unrun case as passing.
+
 ## Enforcement
 
 - `tests/plain-language-catalog.test.ts` fails the build when a case has no objective, when an objective contains jargon (`findJargon` in `catalog/plain-language.ts`), when a step cannot be narrated, or when a screen field is invalid.
 - `npm run seed` writes the representation into the repository (`seed-realistic-catalog.ts` → `screenFields`); `npm run docs:catalog` regenerates `docs/TEST-CASE-CATALOG.md` with the objective and the Step / Expected result / Test data table per case.
 - The console shows it under **Test cases**, **Test suites** and on each run's **Remarks** (`apps/api/public/catalog/testbench.js`).
+- `apps/api/src/import-sit-catalog.ts` keeps one active registration per named Sand Bench source test; its case wording and metadata must remain truthful to that source.
 
 ## When adding or changing a case
 

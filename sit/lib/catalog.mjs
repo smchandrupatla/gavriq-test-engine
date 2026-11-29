@@ -52,6 +52,7 @@ export const GROUPS = {
     { id: "definitions", title: "Systems, definitions and schemes" },
     { id: "feeders", title: "Data feeder variations" },
     { id: "client-uat", title: "Client acceptance walkthroughs (UAT)" },
+    { id: "business-use-cases", title: "Business use case walkthroughs" },
   ],
   security: [
     { id: "authentication", title: "Authentication (ASVS V6)" },
@@ -89,6 +90,11 @@ export function suiteOf(fileName) {
   // against a documented use case, one feature area per lettered file (98, 98b, 98c, ...),
   // the same growing-without-new-two-digit-numbers pattern 74/74b.. and 75/75b.. already use.
   if (/^98[a-z]?-/.test(fileName)) return "e2e";
+  // Business use cases (docs/business-cases/NN-*.md -> sit/cases/1NN-business-use-case-*.sit.ts):
+  // one pure-GUI acceptance file per catalogued industry/persona case, numbered 100-119 for the
+  // 20 cases that exist today with room to grow, the same "own numeric band, own file per slice"
+  // pattern 98[a-z]? already uses for client-uat.
+  if (/^1\d{2}-business-use-case-/.test(fileName)) return "e2e";
   return "other";
 }
 
@@ -102,6 +108,7 @@ export function groupOf(fileName, testName = "") {
   if (/^75[a-z]?-/.test(fileName)) return 'feeders';
   if (/^76[a-z]?-/.test(fileName)) return 'navigation';
   if (/^98[a-z]?-/.test(fileName)) return 'client-uat';
+  if (/^1\d{2}-business-use-case-/.test(fileName)) return 'business-use-cases';
   const n = `${fileName} ${testName}`.toLowerCase();
   // Pentest cases (86-89 API, 93-94 screens): explicit, so the heuristics below never
   // second-guess a case this suite wrote on purpose.

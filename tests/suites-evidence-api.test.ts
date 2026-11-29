@@ -82,6 +82,8 @@ describe('suites, run links, definitions and audit', () => {
     if (!seeded) return t.skip('no seeded suite');
     const r = await api(`/api/v1/suites/${seeded.id}`, json('PATCH', { name: 'nope' }));
     assert.equal(r.status, 409);
+    const membership = await api(`/api/v1/suites/${seeded.id}/cases`, json('POST', { test_case_ids: [caseA] }));
+    assert.equal(membership.status, 409);
     const d = await api(`/api/v1/suites/${seeded.id}`, { method: 'DELETE' });
     assert.equal(d.status, 409);
   });

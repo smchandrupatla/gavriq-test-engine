@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import pg from 'pg';
 import { environmentType, readManifests, registerTarget, registerTargets, validateManifest } from '../apps/api/src/targets.ts';
 
 const good = { key: 'demo-app', name: 'Demo', environments: [{ name: 'local', base_url: 'http://localhost:3000' }] };
@@ -49,6 +50,37 @@ describe('target manifests', () => {
     assert.deepEqual(calls.slice(1).map((c) => c.params[0]), ['demo-app-local', 'demo-app-prod']);
     assert.equal(calls[2]!.params[2], 'production');
     assert.ok(calls.every((c) => /ON CONFLICT/.test(c.text)), 'idempotent upserts');
+    assert.match(calls[1]!.text, /config\s*=\s*environments\.config\s*\|\|\s*EXCLUDED\.config/);
+  });
+
+  it('preserves environment configuration when registering an existing target', { skip: !process.env.TEST_TARGETS_DATABASE_URL }, async () => {
+    const client = new pg.Client({ connectionString: process.env.TEST_TARGETS_DATABASE_URL });
+    await client.connect();
+    try {
+      await client.query('CREATE TEMP TABLE applications (key text PRIMARY KEY, name text, description text, status text, metadata jsonb, updated_at timestamptz)');
+      await client.query("CREATE TYPE pg_temp.environment_type AS ENUM ('localhost', 'remote', 'staging')");
+      await client.query('CREATE TEMP TABLE environments (key text PRIMARY KEY, name text, env_type pg_temp.environment_type, base_url text, config jsonb, updated_at timestamptz)');
+      await client.query('SET search_path TO pg_temp, public');
+      const query = (text: string, params?: unknown[]) => client.query(text, params);
+      await registerTarget(good, query);
+      const originalConfig = {
+        application_key: 'old-key',
+        applications: ['demo-app'],
+        vars: { api: 'http://example.test:8787', web: 'http://example.test:8080', custom: 'kept' },
+        secret_env: { password: 'DEMO_PASSWORD' },
+        deployment: { region: 'test' },
+      };
+      await client.query('UPDATE environments SET config = $1::jsonb WHERE key = $2', [JSON.stringify(originalConfig), 'demo-app-local']);
+      const changed = { ...good, environments: [{ name: 'local', base_url: 'https://updated.example.test', type: 'staging' }] };
+      await registerTarget(changed, query);
+      await registerTarget(changed, query);
+      const { rows } = await client.query('SELECT config, base_url, env_type FROM environments WHERE key = $1', ['demo-app-local']);
+      assert.deepEqual(rows[0].config, { ...originalConfig, application_key: 'demo-app' });
+      assert.equal(rows[0].base_url, 'https://updated.example.test');
+      assert.equal(rows[0].env_type, 'staging');
+    } finally {
+      await client.end();
+    }
   });
 
   it('the committed sand-bench manifest is valid and registers', async () => {

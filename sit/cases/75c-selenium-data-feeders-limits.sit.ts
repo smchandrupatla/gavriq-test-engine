@@ -248,7 +248,7 @@ test("TXT7 the page title is 'New data feeder' while new and becomes the feeder'
 // ------------------------------------------------------------------------------------------
 // Message count bounds: inline message and API 422
 // ------------------------------------------------------------------------------------------
-const COUNT_MSG = "Enter a whole number from 1 to 500,000.";
+const COUNT_MSG = "Enter a whole number from 1 to 1,000,000.";
 async function refusedCount(sess: any, fx: any, typed: string, apiValue: unknown) {
   await openNewFeeder(browser);
   const name = await fillBasic(sess, fx.a);
@@ -259,18 +259,18 @@ async function refusedCount(sess: any, fx: any, typed: string, apiValue: unknown
   assert.equal(await feederCountNamed(name), 0, "nothing was created");
   const api = await postFeeder(feederBody(fx.a.id, { messageCount: apiValue }));
   assert.equal(api.status, 422, `API ${JSON.stringify(apiValue)}`);
-  assert.equal(api.body.error.fields.messageCount, "whole_number_1_to_500000");
-  assert.equal(api.body.error.message, "Check the feeder settings: messageCount (whole_number_1_to_500000)");
+  assert.equal(api.body.error.fields.messageCount, "whole_number_1_to_1000000");
+  assert.equal(api.body.error.message, "Check the feeder settings: messageCount (whole_number_1_to_1000000)");
 }
 
-test("CNT1 a blank message count is refused: inline 'Enter a whole number from 1 to 500,000.' and API 422", async (t) => {
+test("CNT1 a blank message count is refused: inline 'Enter a whole number from 1 to 1,000,000.' and API 422", async (t) => {
   await gui("cnt1", t, async (sess: any, fx: any) => refusedCount(sess, fx, "", ""));
 });
 test("CNT2 a message count of 0 is refused: inline message and API 422", async (t) => {
   await gui("cnt2", t, async (sess: any, fx: any) => refusedCount(sess, fx, "0", 0));
 });
-test("CNT3 a message count of 500001 is refused: inline message and API 422", async (t) => {
-  await gui("cnt3", t, async (sess: any, fx: any) => refusedCount(sess, fx, "500001", 500001));
+test("CNT3 a message count of 1000001 is refused: inline message and API 422", async (t) => {
+  await gui("cnt3", t, async (sess: any, fx: any) => refusedCount(sess, fx, "1000001", 1000001));
 });
 test("CNT4 a decimal message count (2.5) and a negative one (-3) are refused: inline message and API 422", async (t) => {
   await gui("cnt4", t, async (sess: any, fx: any) => { await refusedCount(sess, fx, "2.5", 2.5); await refusedCount(sess, fx, "-3", -3); });
@@ -285,14 +285,14 @@ test("CNT5 the lower bound 1 is accepted and stored", async (t) => {
   });
 });
 
-test("CNT6 the upper bound 500000 is accepted: stored, the plan still lists 200 rows, and the table says so", async (t) => {
+test("CNT6 the upper bound 1000000 is accepted: stored, the plan still lists 200 rows, and the table says so", async (t) => {
   await gui("cnt6", t, async (sess: any, fx: any) => {
     await openNewFeeder(browser);
-    await fillBasic(sess, fx.a, { count: 500000 });
-    await planMessages(sess, 500000);
-    await waitFor(async () => /^Showing the first 200 of 500,000\./.test(await text(sess, "#df-sample p")), { message: "the 200 of 500,000 note" });
+    await fillBasic(sess, fx.a, { count: 1000000 });
+    await planMessages(sess, 1000000);
+    await waitFor(async () => /^Showing the first 200 of 1,000,000\./.test(await text(sess, "#df-sample p")), { message: "the 200 of 1,000,000 note" });
     const id = await saveNew(sess);
-    assert.equal((await getFeeder(id)).messageCount, 500000);
+    assert.equal((await getFeeder(id)).messageCount, 1000000);
     assert.equal((await planFor(id)).sample.length, 200);
   });
 });

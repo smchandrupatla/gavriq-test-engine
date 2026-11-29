@@ -112,9 +112,9 @@ const NAMED_SCRIPTS: Record<string, (driver: WebDriver, baseUrl: string) => Prom
     if (!links.length) {
       const alt = await driver.findElements(By.css('a[href*="login"]'));
       if (!alt.length) throw new Error('Login link not found');
-      await alt[0].click();
+      await alt[0]!.click();
     } else {
-      await links[0].click();
+      await links[0]!.click();
     }
     await driver.wait(async () => (await driver.getCurrentUrl()).includes('login'), 8000);
     return `navigated to ${await driver.getCurrentUrl()}`;
@@ -177,7 +177,7 @@ const NAMED_SCRIPTS: Record<string, (driver: WebDriver, baseUrl: string) => Prom
     parts.push(body.includes('active') || body.length > 20 ? 'widgets:OK' : 'widgets:SKIP');
     const links = await driver.findElements(By.partialLinkText('Login'));
     if (links.length) {
-      await links[0].click();
+      await links[0]!.click();
       await driver.sleep(500);
       parts.push('nav:OK');
     } else {
@@ -295,7 +295,8 @@ async function execute(input: SeleniumRunInput, log: RunLog): Promise<SeleniumRu
               break;
             }
             case 'navigate':
-              await driver.get(step.value || vars.base);
+              if (!step.value && !vars.base) throw new Error('navigate requires a URL');
+              await driver.get(step.value || vars.base!);
               break;
             case 'click':
               if (!step.selector) throw new Error('click requires selector');

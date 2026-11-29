@@ -42,7 +42,7 @@ export const NAMED_SCRIPTS: Record<string, string[]> = {
     'smoke_home', 'nav_to_login', 'login_page_elements', 'login_submit',
     'header_branding', 'dashboard_widgets', 'full_smoke_suite',
   ],
-  playwright: ['smoke_home', 'nav_to_login', 'login_page_elements', 'full_smoke_suite'],
+  playwright: ['smoke_home', 'full_smoke_suite'],
   http: ['health', 'smoke_health'],
 };
 

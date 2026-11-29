@@ -566,7 +566,7 @@ test("IMP11 an XSD picked under the JSON Schema format is refused or read as an 
   assert.ok(!outcome.stored || (stored && stored.fieldCount === 5), `stored ${stored?.code} with ${stored?.fieldCount} fields: ${outcome.text}`);
 });
 
-test("IMP12 a flat file (header line of columns) imported under Flat file is stored with a field per column", { todo: "Flat file is offered as a source format but no parser reads it: the import is stored as 'custom.message' with 0 fields" }, async (sess) => {
+test("IMP12 a flat file (header line of columns) imported under Flat file is stored with a field per column", async (sess) => {
   const r = root("SitFlat");
   await importSchema(sess, browser, { format: "Flat file", fileName: `${r}.csv`, content: "CustomerId,Name,Country\nC1,Alex,AU\n", mime: "text/csv" });
   const outcome = await importOutcome(sess);
@@ -575,7 +575,7 @@ test("IMP12 a flat file (header line of columns) imported under Flat file is sto
   assert.equal(stored.fieldCount, 3, `stored ${stored.code} with ${stored.fieldCount} fields`);
 });
 
-test("IMP13 a Sand Bench flat-file layout (the template the converter offers) is stored with its three fields", { todo: "the flat-schema JSON is stored as a scheme with 0 fields (its `fields` list is not read)" }, async (sess) => {
+test("IMP13 a Sand Bench flat-file layout (the template the converter offers) is stored with its three fields", async (sess) => {
   const r = root("SitFlt");
   await importSchema(sess, browser, { format: "Flat file", fileName: `${r}.flat.json`, content: JSON.stringify({ ...FLAT_TEMPLATE, name: r }), mime: "application/json" });
   await importOutcome(sess);
@@ -661,4 +661,71 @@ test("IMP19 Clear test data asks for CLEAR: cancelling the prompt, or accepting 
   assert.ok(await uploadByCode(r), "empty answer: the import must remain");
 });
 
-void clickText; void typeInto;
+test("IMP20 Import from URL toggles the file/URL sections, and Validate with no URL says so", async (sess) => {
+  await openImport(sess);
+  assert.equal(await sess.exec("return document.getElementById('sbe-url-section').style.display;"), "none");
+  await click(sess, "#sbe-source-mode-url");
+  await waitFor(async () => (await sess.exec("return document.getElementById('sbe-url-section').style.display;")) !== "none", { message: "the URL section to show" });
+  assert.equal(await sess.exec("return document.getElementById('sbe-file-section').style.display;"), "none");
+  await click(sess, "#sbe-validate-md");
+  await waitFor(async () => (await text(sess, "#sbe-import-result")) === "Enter a URL first.", { message: "the empty-URL guard" });
+  assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), true);
+});
+
+test("IMP21 Import from URL refuses a blocked address without storing anything -- the SSRF guard reaches the live UI", async (sess) => {
+  await openImport(sess);
+  await click(sess, "#sbe-source-mode-url");
+  await waitVisible(sess, "#sbe-schema-url");
+  await typeInto(sess, "#sbe-schema-url", "https://169.254.169.254/latest/meta-data/");
+  await click(sess, "#sbe-validate-md");
+  await waitFor(async () => /blocked address/i.test(await text(sess, "#sbe-import-result")), { timeout: 20000, message: "the blocked-address refusal" });
+  assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), true, "Confirm upload must stay off after a refused Validate");
+});
+
+test("IMP22 switching from URL mode back to Upload file resets Confirm's enabled state", async (sess) => {
+  const r = root("SitModeSwitch");
+  await openImport(sess);
+  await uploadText(sess, "#sbe-schema-file", `${r}.xsd`, xsdFor(r), "application/xml");
+  await waitFor(async () => !(await isDisabled(sess, "#sbe-confirm-upload")), { message: "Confirm to enable for the chosen file" });
+  await click(sess, "#sbe-source-mode-url");
+  await waitFor(async () => (await isDisabled(sess, "#sbe-confirm-upload")) === true, { message: "Confirm to reset after switching to URL mode" });
+  await click(sess, "#sbe-source-mode-file");
+  assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), true, "switching back must not resurrect the earlier file's enabled state without re-choosing it");
+});
+
+// KAN-1763 (operator report: "the import from URL ... is not working"): every IMP20-22 case
+// above only ever exercises a REJECTED url -- empty, or resolving to a blocked address.
+// Nothing proved the actual happy path: a real, public, reachable https URL downloads,
+// Validate succeeds, and Confirm upload stores it, the same as a locally-chosen file.
+// https://www.w3.org/2001/XMLSchema.xsd is the XML Schema meta-schema -- a long-stable,
+// always-public XSD, used here as a known-good external fixture (the one legitimate reason
+// this suite reaches the real internet rather than a fixture server, since the whole point
+// of IMP-UX405 is the server's own outbound fetch).
+test("IMP23 Import from URL: a real public URL downloads, validates and stores exactly like a local file upload", async (sess) => {
+  await openImport(sess);
+  await click(sess, "#sbe-source-mode-url");
+  await waitVisible(sess, "#sbe-schema-url");
+  await typeInto(sess, "#sbe-schema-url", "https://www.w3.org/2001/XMLSchema.xsd");
+  await selectOption(sess, "#sbe-source-format", "XSD");
+  await click(sess, "#sbe-validate-md");
+  await waitFor(async () => /schema is valid/i.test(await text(sess, "#sbe-import-result")), { timeout: 20000, message: "Validate to accept the downloaded schema" });
+  assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), false, "Confirm upload must enable after a successful URL download+validate");
+  await click(sess, "#sbe-confirm-upload");
+  await answerAlert(sess, true);
+  await waitFor(async () => /^Stored\.?/.test((await text(sess, "#sbe-import-result")) || ""), { timeout: 20000, message: "Confirm upload to store the URL-sourced schema" });
+});
+
+// KAN-1763: the operator's expected wording for a missing file -- "cannot find a valid file" --
+// not a bare "HTTP 404" trace (importUrlGuard.ts's httpErrorMessage(), tests/import-url-guard
+// .test.ts). www.w3.org reliably 404s a path that was never a real resource on that host.
+test("IMP24 Import from URL: a URL that 404s reads like 'cannot find a valid file', not a bare HTTP code", async (sess) => {
+  await openImport(sess);
+  await click(sess, "#sbe-source-mode-url");
+  await waitVisible(sess, "#sbe-schema-url");
+  await typeInto(sess, "#sbe-schema-url", "https://www.w3.org/2001/this-path-does-not-exist-sit-fixture.xsd");
+  await click(sess, "#sbe-validate-md");
+  await waitFor(async () => /could not find a valid schema file/i.test(await text(sess, "#sbe-import-result")), { timeout: 20000, message: "the 'cannot find a valid file' wording" });
+  assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), true, "Confirm upload must stay off after a 404");
+});
+
+void clickText;

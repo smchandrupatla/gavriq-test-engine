@@ -93,7 +93,7 @@ export class MenuNavigator {
    */
   private async hasSubNav(itemElement: WebElement): Promise<boolean> {
     try {
-      const subNav = await itemElement.findElement(this.config.subNavSelector as unknown as By);
+      const subNav = await itemElement.findElement(By.css(this.config.subNavSelector));
       const visible = await subNav.isDisplayed();
       return visible;
     } catch {
@@ -106,8 +106,8 @@ export class MenuNavigator {
    */
   private async discoverChildren(itemElement: WebElement): Promise<string[]> {
     try {
-      const subNav = await itemElement.findElement(this.config.subNavSelector as unknown as By);
-      const childElements = await subNav.findElements('css selector', 'a, div, span');
+      const subNav = await itemElement.findElement(By.css(this.config.subNavSelector));
+      const childElements = await subNav.findElements(By.css('a, div, span'));
       const labels: string[] = [];
       for (const el of childElements) {
         const text = (await el.getText()).trim();
@@ -154,7 +154,7 @@ export class MenuNavigator {
    * Find a top-level menu item element by its display label.
    */
   private async findItemByLabel(label: string): Promise<WebElement | null> {
-    const items = await this.driver.findElements(this.config.menuItemSelector as unknown as By);
+    const items = await this.driver.findElements(By.css(this.config.menuItemSelector));
     for (const el of items) {
       const text = (await el.getText()).trim();
       if (text === label) return el;
@@ -169,8 +169,8 @@ export class MenuNavigator {
     const parent = await this.findItemByLabel(parentLabel);
     if (!parent) return null;
     try {
-      const subNav = await parent.findElement(this.config.subNavSelector as unknown as By);
-      const children = await subNav.findElements('css selector', 'a, div, span');
+      const subNav = await parent.findElement(By.css(this.config.subNavSelector));
+      const children = await subNav.findElements(By.css('a, div, span'));
       for (const el of children) {
         const text = (await el.getText()).trim();
         if (text === subLabel) return el;
@@ -219,9 +219,9 @@ export class MenuNavigator {
    */
   async getCurrentScreenName(): Promise<string | null> {
     try {
-      const headers = await this.driver.findElements(this.config.pageHeaderSelector as unknown as By);
+      const headers = await this.driver.findElements(By.css(this.config.pageHeaderSelector));
       if (headers.length === 0) return null;
-      const text = (await headers[0].getText()).trim();
+      const text = (await headers[0]!.getText()).trim();
       return text || null;
     } catch {
       return null;

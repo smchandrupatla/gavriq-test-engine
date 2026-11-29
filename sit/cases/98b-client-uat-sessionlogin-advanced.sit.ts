@@ -143,14 +143,19 @@ test("UC-sessionLogin AC-07: signing in beyond the per-user session cap evicts o
     for (let i = 0; i < EXPECTED_SESSION_CAP + 1; i++) {
       const login = await signIn(username, password);
       assert.equal(login.status, 200, `setup: disposable sign-in #${i + 1} of ${EXPECTED_SESSION_CAP + 1} must succeed`);
+      assert.ok(login.json.token, `setup: sign-in #${i + 1} must return a token`);
       tokens.push(login.json.token as string);
     }
 
-    const oldest = await getAuthed(ME, tokens[0]);
+    const oldestToken = tokens[0];
+    assert.ok(oldestToken, "setup: at least one disposable token must have been captured above");
+    const oldest = await getAuthed(ME, oldestToken);
     assert.equal(oldest.status, 401, "the oldest session beyond the cap must be evicted, not left live");
 
     for (let i = 1; i < tokens.length; i++) {
-      const stillLive = await getAuthed(ME, tokens[i]);
+      const liveToken = tokens[i];
+      assert.ok(liveToken, `setup: token #${i + 1} must have been captured above`);
+      const stillLive = await getAuthed(ME, liveToken);
       assert.equal(stillLive.status, 200, `session #${i + 1} (within the cap of ${EXPECTED_SESSION_CAP}) must remain live`);
     }
 

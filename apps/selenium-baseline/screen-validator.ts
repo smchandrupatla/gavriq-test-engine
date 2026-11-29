@@ -6,7 +6,7 @@
  * unexpected popups, and navigation failures.
  */
 
-import type { By, WebDriver } from 'selenium-webdriver';
+import { By, type WebDriver } from 'selenium-webdriver';
 import type { SeleniumBaselineConfig } from './config.js';
 
 export interface ScreenValidationResult {
@@ -121,7 +121,7 @@ export class ScreenValidator {
    */
   private async checkForErrors(): Promise<boolean> {
     try {
-      const errorEls = await this.driver.findElements(this.config.errorSelector as unknown as By);
+      const errorEls = await this.driver.findElements(By.css(this.config.errorSelector));
       for (const el of errorEls) {
         const visible = await el.isDisplayed();
         if (visible) {
@@ -143,7 +143,7 @@ export class ScreenValidator {
     const checks = customChecks || this.getDefaultChecks();
     for (const check of checks) {
       try {
-        const elements = await this.driver.findElements(check.selector as unknown as By);
+        const elements = await this.driver.findElements(By.css(check.selector));
         let found = false;
         for (const el of elements) {
           if (await el.isDisplayed()) {
@@ -184,7 +184,7 @@ export class ScreenValidator {
         '.loading-failed',
       ];
       for (const selector of brokenSelectors) {
-        const els = await this.driver.findElements(selector as unknown as By);
+        const els = await this.driver.findElements(By.css(selector));
         for (const el of els) {
           const visible = await el.isDisplayed();
           if (visible) {
@@ -206,7 +206,7 @@ export class ScreenValidator {
    */
   private async checkPopups(): Promise<boolean> {
     try {
-      const popups = await this.driver.findElements(this.config.popupSelector as unknown as By);
+      const popups = await this.driver.findElements(By.css(this.config.popupSelector));
       for (const popup of popups) {
         const visible = await popup.isDisplayed();
         if (visible) {
@@ -240,9 +240,9 @@ export class ScreenValidator {
    */
   private async getCurrentScreenName(): Promise<string | null> {
     try {
-      const headers = await this.driver.findElements(this.config.pageHeaderSelector as unknown as By);
+      const headers = await this.driver.findElements(By.css(this.config.pageHeaderSelector));
       if (headers.length === 0) return null;
-      const text = (await headers[0].getText()).trim();
+      const text = (await headers[0]!.getText()).trim();
       return text || null;
     } catch {
       return null;

@@ -283,13 +283,18 @@ function buildCase(row: RouteRow): CaseDef {
   const operation = { GET: 'read', POST: 'send a request to', PUT: 'replace', PATCH: 'update', DELETE: 'remove a record from' }[method];
   const who = asAdmin ? 'the administrator' : 'a caller';
   const signedInAs = asAdmin ? ' with the administrator\'s Bearer token' : asOperator ? ' with an operator Bearer token' : '';
+  const authTarget = path === '/api/v1/admin/tenants/:tenantId/users/:userId'
+    ? 'a selected tenant user'
+    : path === '/api/v1/admin/users/:userId'
+    ? 'a selected platform user'
+    : describeTarget(url);
   return {
     key,
-    name: invalidPublicMessage ? `Incomplete ${path.endsWith('password-reset') ? 'password reset' : 'inbound event'} requests are rejected` : authBoundary ? `Sign-in is required to ${operation} ${describeTarget(url)}` : `${method} ${path}`,
+    name: invalidPublicMessage ? `Incomplete ${path.endsWith('password-reset') ? 'password reset' : 'inbound event'} requests are rejected` : authBoundary ? `Sign-in is required to ${operation} ${authTarget}` : `${method} ${path}`,
     objective: invalidPublicMessage
       ? `Confirm the public ${path.endsWith('password-reset') ? 'password reset' : 'inbound event'} entry point rejects missing information before it changes application data.`
       : authBoundary
-      ? `Confirm a visitor must sign in before being allowed to ${operation} ${describeTarget(url)}, so an anonymous request cannot change application data.`
+      ? `Confirm a visitor must sign in before being allowed to ${operation} ${authTarget}, so an anonymous request cannot change application data.`
       : requiredQuery
       ? `Confirm that asking to ${operation} ${describeTarget(url)} without saying what to look up is turned away with a clear explanation instead of an error or an empty answer.`
       : optional

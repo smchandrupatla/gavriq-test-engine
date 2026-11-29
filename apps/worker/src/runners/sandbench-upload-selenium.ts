@@ -131,6 +131,7 @@ async function openPacsFamily(driver: WebDriver, timeout: number) {
     }
     return null;
   }, timeout, 'pacs family card not found');
+  requireCondition(target, 'pacs family card not found');
   await target.click();
 }
 

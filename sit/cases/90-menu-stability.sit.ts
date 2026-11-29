@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import type { WebDriver } from "selenium-webdriver";
+import { By, type WebDriver } from "selenium-webdriver";
 import { newDriver, openConsole, openNav } from "../lib/selenium.ts";
 
 // Selenium-driven menu structure stability: navigates every leaf page
@@ -20,11 +20,11 @@ after(async () => {
 });
 
 async function menuSnapshot(driver: WebDriver): Promise<Array<{ label: string; children: string[] }>> {
-  const items = await driver.findElements(".opsc-navitem");
+  const items = await driver.findElements(By.css(".opsc-navitem"));
   const snapshot: Array<{ label: string; children: string[] }> = [];
   for (const item of items) {
     const text = (await item.getText()).trim();
-    const subEls = await item.findElements(".opsc-subnav div, .opsc-subnav a");
+    const subEls = await item.findElements(By.css(".opsc-subnav div, .opsc-subnav a"));
     const children: string[] = [];
     for (const sub of subEls) {
       const subText = (await sub.getText()).trim();

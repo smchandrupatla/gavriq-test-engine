@@ -1545,7 +1545,7 @@ C.push(
   },
   {
     key: 'TC-SB-HEALTH',
-    name: 'API: health endpoint (baseline)',
+    name: 'Sand Bench API: health check (baseline)',
     objective: 'Baseline check that the application\'s health check answers OK.',
     description: 'GET {{api}}/health returns 200 — the HTTP baseline case kept alongside the Selenium ones so the suite proves both runner families.',
     suiteKey: 'sb-selenium-baseline', testType: 'selenium-baseline', method: 'http', severity: 'critical', priority: 'p0',

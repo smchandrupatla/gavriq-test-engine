@@ -52,6 +52,8 @@ services:
       SBE_API_PORTAL_BASE: http://host.docker.internal:8093
       SBE_MQ_PORTAL_BASE: http://host.docker.internal:8092
       SBE_KAFKA_PORTAL_BASE: http://host.docker.internal:8095
+      SBE_CORS_ALLOWED_ORIGINS: http://127.0.0.1:${STAGING_WEB_PORT:-18080}
+      LOGIN_LOCK_MINUTES: "1"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -107,7 +109,21 @@ services:
     ports: !override
       - "127.0.0.1:${STAGING_TESTHUB_PORT:-18091}:8091"
 
+  app-assist:
+    image: sand-bench-staging-app-assist:${SBE_STAGING_TAG}
+    ports: !override
+      - "127.0.0.1:${STAGING_APP_ASSIST_PORT:-18103}:8101"
+    environment:
+      APP_ASSIST_USERNAME: admin
+      APP_ASSIST_PASSWORD: password
+      JIRA_BASE_URL: ""
+      JIRA_EMAIL: ""
+      JIRA_API_TOKEN: ""
+      JIRA_PROJECT_KEY: ""
+      CONFLUENCE_BASE_URL: ""
+    volumes: !reset []
+
 volumes:
   sbe-shared-ftp:
     external: true
-    name: sbe-shared-ftp
+    name: ${SBE_STAGING_FTP_VOLUME:-sbe-shared-ftp}

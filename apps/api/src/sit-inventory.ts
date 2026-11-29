@@ -4,6 +4,7 @@
  * cases screen. No database here — import-sit-catalog.ts writes the result.
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -147,6 +148,18 @@ export async function listSitTests(sourceDir: string): Promise<{ files: string[]
   return { files, tests };
 }
 
+/** Test Engine-only SIT files are the bundle's local files absent from the Sand Bench sync manifest. */
+export async function listEngineOwnedSitTests(sourceDir: string): Promise<{ files: string[]; tests: SitTest[] }> {
+  const manifestPath = path.join(sourceDir, 'sit/SYNCED-FROM-SANDBENCH.json');
+  if (!existsSync(manifestPath)) throw new Error(`SIT source manifest not found at ${manifestPath}`);
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { files?: Record<string, string> };
+  const synced = new Set(Object.keys(manifest.files || {}));
+  const all = await listSitTests(sourceDir);
+  const files = all.files.filter((file) => !synced.has(`sit/cases/${file}`));
+  const owned = new Set(files);
+  return { files, tests: all.tests.filter((test) => owned.has(test.file)) };
+}
+
 const slug = (text: string) => text.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
 /** The key the application side's registration would give this test, so both sides name it alike. */
@@ -157,6 +170,19 @@ export function sitKeyFor(fileKey: string, name: string | null): string {
   const group = slug(m ? m[2]! : '').replace(/-/g, '_');
   const full = `SIT-${num}_${group}-${slug(name)}`;
   return full.length > 120 ? full.slice(0, 120).replace(/-+$/, '') : full;
+}
+
+/** Add a deterministic suffix when a shortened title collides with an existing key. */
+export function uniqueSitKeyFor(fileKey: string, name: string | null, identity: string, takenKeys: Set<string>): string {
+  const base = sitKeyFor(fileKey, name);
+  if (!takenKeys.has(base)) return base;
+  const hash = createHash('sha1').update(identity).digest('hex');
+  for (let length = 8; length <= hash.length; length += 2) {
+    const suffix = hash.slice(0, length);
+    const key = `${base.slice(0, 119 - suffix.length)}-${suffix}`;
+    if (!takenKeys.has(key)) return key;
+  }
+  throw new Error(`could not construct a unique SIT key for ${identity}`);
 }
 
 /** A test's identity in the repository, written exactly as the application side writes it. */
@@ -194,7 +220,7 @@ export function sitObjectiveFor(name: string | null, file: string): string {
     .replace(/\b([1-5]\d\d)\b(?=\s|[,.;)]|$)/g, (code) => STATUS_WORDS[code] || code);
   // "A user signs in…" → "a user signs in…"; a screen or product name at the start keeps its capital.
   const body = /^(A|An|The|Every|Each|No|When|If|Any|All)\b/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text;
-  return `Confirm that ${body.replace(/[.!?]+$/, '')}. This is one of the application team's own checks, run against the deployed Sand Bench.`;
+  return `Confirm that ${body.replace(/[.!?]+$/, '')}.`;
 }
 
 /** The Test cases screen fields of one imported SIT test. */
@@ -203,27 +229,46 @@ export function sitScreenFields(test: SitTest) {
   const browser = meta.method !== 'http';
   const perf = meta.type === 'performance';
   const security = meta.type === 'security';
+  const highRisk = security || meta.type === 'smoke';
+  const timeout = sitTimeoutFor(fileKey, meta);
+  const duration = timeout.seconds >= 1800 ? '15-60m' : perf ? '5-15m' : browser ? '1-5m' : 'Under 1m';
+  const useCaseId = name?.match(/^(UC-[A-Za-z0-9-]+)\s+\|/)?.[1];
+  const step = name
+    ? {
+        text: `Run the named check "${name}" from the linked source file against the deployed Sand Bench.`,
+        expected: `The check passes only when its own assertions verify "${name}"; a failed, skipped, or missing result is not a pass.`,
+        testData: 'Use only the inputs, identities, and cleanup declared by this named source check.',
+      }
+    : {
+        text: `Run the checks declared in the linked source file ${file} against the deployed Sand Bench.`,
+        expected: 'Each check is reported separately; failed, skipped, or missing results are not passes.',
+        testData: 'Use only the inputs, identities, and cleanup declared by the source checks.',
+      };
   return {
     objective: sitObjectiveFor(name, file),
     owner: security || perf ? 'Quality control team' : 'Quality assurance team',
     component: sitComponentFor(fileKey),
     environment: 'sand-bench-staging',
-    estimated_duration: perf ? '5-15m' : browser ? '1-5m' : 'Under 1m',
+    estimated_duration: duration,
+    priority: highRisk ? 'p1' : 'p2',
+    severity: highRisk ? 'high' : 'medium',
+    test_level: 'system',
+    expected_results: step.expected,
     visibility: 'Team',
     automation_link: sitLinkFor(file, name),
-    test_data: 'Defined inside the SIT script: the administrator identity of the environment, plus throwaway users, records and messages the check creates for itself and removes.',
-    attachments: [{ name: `SIT script ${file}`, url: `sit/cases/${file}` }, { name: 'Catalog documentation', url: 'docs/TEST-CASE-CATALOG.md' }],
-    flakiness_notes: browser
-      ? 'A browser check: on a heavily loaded host a page can take longer than the check waits.'
-      : 'None known — a scripted request-and-check; round-trip checks poll for up to a few seconds.',
-    known_workarounds: 'The script is the application team\'s, at the commit deployed on the environment — it is not edited here. A failure is either the deployment missing something the check needs, or a finding for the application team.',
-    common_failure_causes: `${browser ? 'No browser driver on the worker; ' : ''}the worker cannot see the exported source of the deployed commit; a service the check talks to (test hub, database viewer, second portal) is not part of the deployment; the administrator identity is not the one registered on the environment.`,
-    preconditions: 'The deployed Sand Bench stack is up; the environment records the deployed commit and the worker has that commit\'s exported source; the administrator can sign in.',
-    description: `The application team's SIT check sit/cases/${file}${name ? ` — test "${name}"` : ' (every test in the file)'}, run with the suite of the commit deployed on the environment.`,
-    steps: [
-      { text: `Start the application team's check${name ? ` "${name}"` : 's'} from the file ${file} against this environment`, expected: 'The check starts and signs in as the administrator.', testData: 'The environment\'s addresses and administrator identity.' },
-      { text: 'Let the check carry out its actions on the deployed application', expected: 'Every action is answered the way the check requires.', testData: 'Records the check creates for itself and removes afterwards.' },
-      { text: 'Read the outcome the check reports', expected: 'The check reports a pass. A failure is recorded with the check\'s own message.' },
+    test_data: 'Use only the data and identities declared by the linked source check; do not rely on records created by another test.',
+    attachments: [
+      { name: `SIT script ${file}`, url: `sit/cases/${file}` },
+      ...(useCaseId ? [{ name: `Sand Bench use-case index (${useCaseId})`, url: 'docs/use-cases/test-cases.json' }] : []),
+      { name: 'Catalog documentation', url: 'docs/TEST-CASE-CATALOG.md' },
     ],
+    flakiness_notes: browser
+      ? 'Browser checks may exceed their wait limit when the host is heavily loaded.'
+      : 'No known flakiness; any polling or retry behavior is defined by the source check.',
+    known_workarounds: 'Run the source for the commit recorded on the environment. If a check fails, retain its assertion and execution evidence, then triage whether the cause is the application, the test, or the environment before retrying.',
+    common_failure_causes: `${browser ? 'No browser driver on the worker; ' : ''}the worker cannot access the source for the deployed commit; a companion service, required identity, or baseline fixture declared by the check is unavailable.`,
+    preconditions: 'The deployed Sand Bench stack is healthy, its deployed commit is recorded, and the worker has that commit\'s source. Any required identity, companion service, or baseline fixture must be declared by the named check.',
+    description: `The application team's SIT check sit/cases/${file}${name ? ` — test "${name}"` : ' (every test in the file)'}, run with the suite of the commit deployed on the environment.`,
+    steps: [step],
   };
 }

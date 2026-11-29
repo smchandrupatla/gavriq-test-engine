@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 export const SYNCED = [
   "sit/cases",
   "sit/lib",
+  "docs/use-cases/test-cases.json",
   "apps/secportal/zap-report.mjs",
   "apps/secportal/semgrep-report.mjs",
   "tests/helpers/e2e-business-catalog.mjs",
@@ -38,6 +39,9 @@ export const SYNCED = [
 ];
 
 export const MANIFEST = "sit/SYNCED-FROM-SANDBENCH.json";
+
+// This pre-manifest Sand Bench copy duplicates the page-header checks in 70-ui-pages.
+const LEGACY_STALE_FILES = ["sit/cases/71-selenium-screen-coverage.sit.ts"];
 
 /**
  * @typedef {{ label: string, commit: string | null, list: (rel: string) => string[], read: (file: string) => Buffer }} Source
@@ -140,7 +144,10 @@ export function sync({ src, dest, synced = SYNCED, sourceCommit }) {
       writeFileSync(target, body);
     }
   }
-  const deleted = Object.keys(previous).filter((f) => !(f in files));
+  const deleted = [...new Set([
+    ...Object.keys(previous).filter((f) => !(f in files)),
+    ...LEGACY_STALE_FILES.filter((f) => !(f in files) && existsSync(path.join(dest, f))),
+  ])];
   for (const file of deleted) rmSync(path.join(dest, file), { force: true });
   const manifest = { source: "sand-bench-enterprise", sourceCommit: sourceCommit ?? source.commit, synced, files };
   writeFileSync(path.join(dest, MANIFEST), JSON.stringify(manifest, null, 2) + "\n");

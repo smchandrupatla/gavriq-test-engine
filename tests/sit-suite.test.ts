@@ -8,8 +8,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { extractTestNames, listSitTests, sitKeyFor, sitLinkFor, sitMetaFor, sitObjectiveFor, sitScriptFor } from '../apps/api/src/sit-inventory.js';
-import { namePattern, parseTapTests, runSitGroup, sitSourceRoot, sitTestOf } from '../apps/worker/src/runners/sit.js';
+import { extractTestNames, listEngineOwnedSitTests, listSitTests, sitKeyFor, sitLinkFor, sitMetaFor, sitObjectiveFor, sitScreenFields, sitScriptFor, uniqueSitKeyFor } from '../apps/api/src/sit-inventory.js';
+import { namePattern, parseTapTests, runSitGroup, sitBaseFor, sitSourceRoot, sitTestOf } from '../apps/worker/src/runners/sit.js';
 
 describe('SIT inventory', () => {
   it('finds tests declared with the usual name, an import alias, or a local wrapper', () => {
@@ -23,12 +23,38 @@ describe('SIT inventory', () => {
     assert.deepEqual(extractTestNames('import { test } from "node:test";\ntest(`GUI page ${page.path} is served`, () => {});\n'), ['GUI page ${page.path} is served']);
   });
 
+  it('keeps every character of quoted and backslash-heavy source names', () => {
+    const nav = 'NAV61 Business Use Cases -> Government & Public Sector highlights "All industries" only when it is the selected item';
+    const regex = 'NAVX1 the old `.replace(/"/g, "")` remains a visible regression name';
+    const parsed = extractTestNames([
+      'import { test } from "node:test";',
+      `test(${JSON.stringify(nav)}, () => {});`,
+      `test(${JSON.stringify(regex)}, () => {});`,
+    ].join('\n'));
+    assert.deepEqual(parsed, [nav, regex]);
+    assert.ok(parsed.every((name) => !/[\\]\s*$/.test(name)));
+  });
+
   it('names a test the way the application side does, so both sides agree on it', () => {
     assert.equal(sitKeyFor('00-health', 'main application is healthy'), 'SIT-00_HEALTH-MAIN-APPLICATION-IS-HEALTHY');
     assert.equal(sitKeyFor('97c-aurora-rule-bench', 'TC5'), 'SIT-97C_AURORA_RULE_BENCH-TC5');
     assert.ok(sitKeyFor('76-selenium-navigation-health', 'x'.repeat(300)).length <= 120);
     assert.equal(sitLinkFor('00-health.sit.ts', 'db is up'), 'sit/cases/00-health.sit.ts::db is up (SIT runner, node:test)');
     assert.equal(sitScriptFor('00-health.sit.ts', null), 'sit/cases/00-health.sit.ts');
+  });
+
+  it('disambiguates repeated shortened keys deterministically without exceeding the key limit', () => {
+    const fileKey = '126-load-100-user-concurrent-session-soak';
+    const name = 'IMP-LOAD002: 100 distinct users signed in concurrently, held open for a sustained soak window';
+    const identity = sitScriptFor(`${fileKey}.sit.ts`, name);
+    const base = sitKeyFor(fileKey, name);
+    const taken = new Set([base]);
+    const first = uniqueSitKeyFor(fileKey, name, identity, taken);
+    taken.add(first);
+    const second = uniqueSitKeyFor(fileKey, name, identity, taken);
+    assert.notEqual(first, second);
+    assert.ok(second.length <= 120);
+    assert.ok(!taken.has(second));
   });
 
   it('classifies a file it has no entry for from its name', () => {
@@ -49,6 +75,50 @@ describe('SIT inventory', () => {
     assert.match(sitObjectiveFor(null, '00-health.sit.ts'), /every check in the application team's SIT file 00-health\.sit\.ts/);
   });
 
+  it('shows a named check as one measurable step with truthful setup, data, duration, and risk fields', () => {
+    const smoke = sitScreenFields({
+      file: '00-health.sit.ts',
+      fileKey: '00-health',
+      name: 'main application is healthy',
+      meta: sitMetaFor('00-health'),
+    });
+    assert.equal(smoke.steps.length, 1);
+    assert.match(smoke.steps[0]!.text, /main application is healthy/);
+    assert.match(smoke.steps[0]!.expected, /failed, skipped, or missing results? is not a pass/i);
+    assert.equal(smoke.expected_results, smoke.steps[0]!.expected);
+    assert.equal(smoke.test_level, 'system');
+    assert.match(smoke.preconditions, /Any required identity, companion service, or baseline fixture/);
+    assert.match(smoke.test_data, /do not rely on records created by another test/);
+    assert.doesNotMatch(smoke.test_data, /administrator identity|creates.*removes/i);
+    assert.equal(smoke.priority, 'p1');
+    assert.equal(smoke.severity, 'high');
+
+    const security = sitScreenFields({
+      file: '86-pentest-authn.sit.ts',
+      fileKey: '86-pentest-authn',
+      name: 'invalid session is refused',
+      meta: sitMetaFor('86-pentest-authn'),
+    });
+    assert.equal(security.priority, 'p1');
+    assert.equal(security.severity, 'high');
+
+    const business = sitScreenFields({
+      file: '101-business-use-case-card-payments-fraud-rule-engineering.sit.ts',
+      fileKey: '101-business-use-case-card-payments-fraud-rule-engineering',
+      name: 'case is accepted',
+      meta: sitMetaFor('101-business-use-case-card-payments-fraud-rule-engineering'),
+    });
+    assert.equal(business.estimated_duration, '15-60m');
+
+    const traceable = sitScreenFields({
+      file: '51-use-case-api.sit.ts',
+      fileKey: '51-use-case-api',
+      name: 'UC-overview | See first-run status | backend catalogue contract',
+      meta: sitMetaFor('51-use-case-api'),
+    });
+    assert.ok(traceable.attachments.some((attachment) => attachment.url === 'docs/use-cases/test-cases.json'));
+  });
+
   it('lists every test of a suite on disk, and a file with no listable test as one whole-file entry', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'te-sit-inv-'));
     try {
@@ -61,6 +131,17 @@ describe('SIT inventory', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('keeps the seven engine-owned files when importing a deployed Sand Bench commit', async () => {
+    const owned = await listEngineOwnedSitTests(process.cwd());
+    assert.equal(owned.files.length, 7);
+    assert.ok(owned.tests.length > 7);
+    assert.ok(owned.files.includes('63-selenium-message-definition-wizard.sit.ts'));
+    assert.ok(owned.files.includes('90-menu-stability.sit.ts'));
+    const deployed = path.join(tmpdir(), 'missing-deployed-sit');
+    assert.equal(sitBaseFor(deployed, 'sit/cases/90-menu-stability.sit.ts'), process.cwd());
+    assert.equal(sitBaseFor(deployed, 'sit/cases/00-health.sit.ts'), deployed);
   });
 });
 

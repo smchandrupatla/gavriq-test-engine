@@ -11,11 +11,17 @@ export const ENV = {
   // the existing console's webBase if this is ever left unset.
   auroraBase: trimSlash(process.env.SIT_AURORA_BASE || "http://web-aurora:80"),
   dbviewerBase: trimSlash(process.env.SIT_DBVIEWER_BASE || "http://dbviewer:8090"),
-  tenantSlug: process.env.SIT_TENANT_SLUG || "acme-demo",
-  username: process.env.SIT_USERNAME || "operator.acme",
-  // SIT_PASSWORD="" (explicit empty) opts into passwordless demo sign-in on
-  // development builds; unset falls back to the documented demo password.
-  password: process.env.SIT_PASSWORD !== undefined ? process.env.SIT_PASSWORD : "SandBenchDemo1234!",
+  // App Assist: the independently deployable, login-free dev-tooling portal (AGENTS.md "App
+  // Assist" / IMP-ASSIST001). Dev-only -- never part of a client release -- but still SIT-covered
+  // like every other service here.
+  appAssistBase: trimSlash(process.env.SIT_APP_ASSIST_BASE || "http://app-assist:8101"),
+  // The product collapsed to one hidden tenant and dropped the tenant field from
+  // login entirely (2026-10-02); tenantSlug is no longer read anywhere but is left
+  // here rather than removed, in case a SIT case still references {{tenantSlug}}.
+  tenantSlug: process.env.SIT_TENANT_SLUG || "default",
+  username: process.env.SIT_USERNAME || "admin",
+  // Must match dev/demo-seed/sand-bench-demo-tenants-users.json's temporaryPassword.
+  password: process.env.SIT_PASSWORD || "password",
   messageTypeCode: process.env.SIT_MESSAGE_TYPE || "pain.001.001.09",
   // Performance cases (91-performance-soak, 92-performance-burst) are bounded-duration by
   // design -- see those files for why. Defaults are kept short so they don't meaningfully
@@ -26,6 +32,17 @@ export const ENV = {
   burstSize: Number(process.env.SIT_BURST_SIZE) || 30,
   burstWaves: Number(process.env.SIT_BURST_WAVES) || 3,
   burstWaveGapMs: Number(process.env.SIT_BURST_WAVE_GAP_MS) || 500,
+  // IMP-INT002: DEV.QUEUE.1 is a real, point-to-point IBM MQ queue -- unlike Kafka's per-run
+  // random consumer group, there is no independent read position per test run, so a message
+  // the outbound-only check (126/127/128's first test) PUTs and never consumes sits there until
+  // something else GETs it. 127's inbound test drains the queue of any such leftover before
+  // producing its own message, so the live poller's very next real message is guaranteed to be
+  // the one this run actually cares about. Matches the shared stack's own mqmgr port
+  // (docker-compose.yml) by default; compose.e2e.yml's isolated stack remaps it to 29443.
+  mqRestBase: (process.env.SIT_MQ_REST_BASE || "https://localhost:9443").replace(/\/$/, ""),
+  mqUser: process.env.SIT_MQ_REST_USER || "app",
+  mqPassword: process.env.SIT_MQ_REST_PASSWORD || "passw0rd",
+  mqQmgr: process.env.SIT_MQ_QMGR || "QM1",
 };
 
 export const SERVICES: Array<{ name: string; healthUrl: string }> = [
@@ -33,4 +50,5 @@ export const SERVICES: Array<{ name: string; healthUrl: string }> = [
   { name: "test hub (MQ/Kafka/API mimic)", healthUrl: `${ENV.testhubBase}/health` },
   { name: "db viewer", healthUrl: `${ENV.dbviewerBase}/health` },
   { name: "web front end", healthUrl: `${ENV.webBase}/index.html` },
+  { name: "app assist", healthUrl: `${ENV.appAssistBase}/health` },
 ];

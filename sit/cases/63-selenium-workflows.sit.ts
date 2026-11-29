@@ -65,7 +65,10 @@ test("workflow: Configuration test-connection controls", async (t) => {
   if (!(await needChrome(t, "wf-config"))) return;
   const run = await withBrowser(async (sess: any) => {
     await enterConsole(sess);
-    await clickLabel(sess, "Configuration");
+    // IMP-NAV135 split the single "Configuration" master menu into six independent
+    // ones; the Connections (Kafka/MQ/FTP/API) item now lives under "Application
+    // Configuration".
+    await clickLabel(sess, "Application Configuration");
     return { html: await sess.source(), shot: await saveShot(sess, "wf-config") };
   });
   if (run.skipped) { t.skip(run.reason); return; }

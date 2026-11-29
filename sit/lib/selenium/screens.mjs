@@ -1,24 +1,8 @@
-import { ENV } from "../env.ts";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-// officialNav()/ensureOfficialNav() live in live-bind-parts/part-00.js, the part that
-// live-bind.js loads. The Sand Bench repository reads it from its own source tree; this
-// engine ships without the application's sources and tests a deployment, so it reads the
-// file the deployed web host actually serves -- which is also the navigation an operator
-// gets. Fetched once, when a case file imports this module.
-async function fetchOfficialNavSource() {
-  const url = `${ENV.webBase}/js/live-bind-parts/part-00.js`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
-  if (!res.ok) throw new Error(`official navigation source not served: GET ${url} -> ${res.status}`);
-  const src = await res.text();
-  if (!src.includes("function officialNav")) throw new Error(`${url} no longer defines officialNav()`);
-  return src;
-}
-
-const NAV_SOURCE = await fetchOfficialNavSource();
-
-function officialNavSource() {
-  return NAV_SOURCE;
-}
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
 // officialNav()/ensureOfficialNav() live in live-bind-parts/part-00.js (the source part
 // that live-bind.js loads, either via the built live-bind.bundle.js or by joining the
@@ -62,7 +46,8 @@ export const SCREEN_CONTRACTS = {
   msgViewSaved: { family: "Message Designer", texts: ["Saved definitions"], controls: ["Open"] },
   msgDataFiles: { family: "Message Designer", texts: ["Saved test data"], controls: ["Download"] },
   msgImportSchema: { family: "Message Designer", texts: ["Import schema", "XSD"], controls: ["Upload"], fields: ["name"] },
-  msgExportTemplate: { family: "Message Designer", texts: ["Export template"], controls: ["Download"] },
+  msgExportTemplate: { family: "Message Designer", texts: ["Export message definition"], controls: ["Download"] },
+  msgImportDefinition: { family: "Message Designer", texts: ["Import message definition"], fields: ["file"], controls: ["Import"] },
   msgSchemaRegister: { family: "Message Designer", texts: ["Schema register"], controls: ["Imported schemes"] },
   schemeDefinitions: { family: "Message Designer", texts: ["Scheme definitions"], controls: ["Import Scheme", "Download"] },
   msgCreateSchema: { family: "Message Designer", texts: ["Create schema"], controls: ["Generate schema"] },
@@ -111,13 +96,16 @@ export const SCREEN_CONTRACTS = {
   dfAll: { family: "Data Feeders", texts: ["All feeders", "Data feeders"], controls: ["New feeder"] },
   dfCurrentRuns: { family: "Data Feeders", texts: ["Current runs", "Monitor feeder runs"], controls: ["Past runs", "Refresh"] },
   dfPastRuns: { family: "Data Feeders", texts: ["Past runs", "Review completed"], controls: ["Current runs", "Refresh"] },
+  drAll: { family: "Data Responders", texts: ["All stubs", "Data Responder"], controls: ["New stub"] },
+  drNew: { family: "Data Responders", texts: ["New stub", "New Data Responder stub"], controls: ["Save stub"] },
+  drAudit: { family: "Data Responders", texts: ["Audit", "Data Responder Audit"], controls: ["Apply filters"] },
   configurationListBoxes: { family: "Configuration", texts: ["List boxes"], controls: ["Add item"] },
   configurationImportSchemaLimits: { family: "Configuration", texts: ["Import schema limits"], controls: ["Save configuration"] },
-  configurationKafkaEndpoints: { family: "Configuration", texts: ["Kafka Endpoints"], controls: ["Test connection", "Send dummy"] },
-  externalSystemsKafka: { family: "Configuration", texts: ["Kafka System", "External systems"], controls: ["Test connection", "Send dummy"] },
-  externalSystemsMq: { family: "Configuration", texts: ["MQ System", "External systems"], controls: ["Test connection", "Send dummy"] },
-  externalSystemsFtp: { family: "Configuration", texts: ["FTP System", "External systems"], controls: ["Test connection", "Send dummy"] },
-  externalSystemsApi: { family: "Configuration", texts: ["API System", "External systems"], controls: ["Test connection", "Send dummy"] },
+  testCoverage: { family: "Configuration", texts: ["Test coverage"], controls: ["Choose what to show"] },
+  connectionsKafka: { family: "Configuration", texts: ["Connections", "Kafka"], controls: ["Test connection", "Send dummy message", "Check broker connectivity"] },
+  connectionsMq: { family: "Configuration", texts: ["Connections", "MQ"], controls: ["Test connection", "Send dummy message"] },
+  connectionsFtp: { family: "Configuration", texts: ["Connections", "FTP"], controls: ["Test connection", "Send dummy message"] },
+  connectionsApi: { family: "Configuration", texts: ["Connections", "API"], controls: ["Test connection", "Send dummy message"] },
   eventCatalog: { family: "Configuration", texts: ["Event Catalog", "Event template"], controls: ["Technical events"] },
 };
 

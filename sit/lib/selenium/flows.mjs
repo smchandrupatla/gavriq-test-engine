@@ -31,13 +31,29 @@ export async function selectOptionContaining(sess, css, fragment) {
 // Message Schemes → Import Scheme
 // ------------------------------------------------------------------------------------------
 /**
- * Clicks Confirm upload and answers the "Are you sure you want to store this schema?" browser
- * dialog, so the browser must be opened with prompts: true. Returns the dialog's text.
+ * Clicks Confirm upload. Historically (and still the behaviour this helper's callers that pass
+ * accept:false rely on) this answered a native "Are you sure you want to store this schema?"
+ * browser dialog. confirmUpload() in the live import-schema-fix.js workbench (IMP-UX405, the
+ * "Import from URL" rework) no longer opens one at all -- Confirm upload POSTs straight to
+ * /api/v1/catalog/iso/uploads with confirm:true and paints "Storing..." then the verdict, with
+ * no window.confirm() in between. Tried, not assumed: if a dialog does appear, it is answered
+ * exactly as before; if none appears within a short wait (today's real behaviour), the click
+ * itself is treated as the confirmation for accept:true. There is no way to "decline" a
+ * confirmation that is never offered, so accept:false still surfaces the timeout.
  */
 export async function confirmImport(sess, { accept = true } = {}) {
   await waitFor(async () => !(await sess.exec("return document.getElementById('sbe-confirm-upload').disabled;")), { message: "Confirm upload to enable" });
-  await sess.exec("document.getElementById('sbe-confirm-upload').click();");
-  const prompt = await waitFor(async () => { try { return await sess.alertText(); } catch { return null; } }, { timeout: 8000, message: "the store confirmation dialog" });
+  // A real WebDriver click (not a synthetic DOM .click() via exec), the same path click() in
+  // flow.mjs uses everywhere else -- confirmUpload()'s own listener did not reliably fire from
+  // the exec path while a hover tooltip (tooltips-bind.js, console-wide) sat over the button.
+  await click(sess, "#sbe-confirm-upload");
+  let prompt = null;
+  try {
+    prompt = await waitFor(async () => { try { return await sess.alertText(); } catch { return null; } }, { timeout: 4000, message: "the store confirmation dialog" });
+  } catch (error) {
+    if (!accept) throw error;
+    return "(no confirmation dialog; Confirm upload stores directly)";
+  }
   if (!CONFIRM_STORE.test(prompt)) throw new Error(`unexpected confirmation text: ${prompt}`);
   if (accept) await sess.acceptAlert(); else await sess.dismissAlert();
   return prompt;
@@ -47,19 +63,50 @@ export async function confirmImport(sess, { accept = true } = {}) {
 export async function importSchema(sess, browser, { format = "XSD", fileName, content, mime = "application/xml", accept = true }) {
   await browser.open("/?page=msgImportSchema");
   await waitVisible(sess, "#sbe-confirm-upload", { timeout: 20000 });
+  // The format dropdown's options load from GET /api/v1/list-boxes/sourceFormat
+  // (import-schema-fix.js's loadSourceFormats()), which marks the <select> itself
+  // data-sbe-formats="configured" once that fetch resolves -- exactly so a caller can tell
+  // "populated from the real list" apart from the brief window right after the page mounts,
+  // before then. Selecting a format in that window finds an empty <select> (a real race,
+  // sharper on a busy shared stack where the fetch is slower): wait for the signal first.
+  await waitFor(async () => (await sess.exec("return document.getElementById('sbe-source-format')?.getAttribute('data-sbe-formats');")) === "configured", { timeout: 20000, message: "the source-format list to load" });
   await selectOption(sess, "#sbe-source-format", format);
   await uploadText(sess, "#sbe-schema-file", fileName, content, mime);
-  await waitFor(async () => (await pageText(sess)).includes(`Chosen: ${fileName}`), { message: `the chosen file ${fileName}` });
+  // import-schema-fix.js's wireDropzone()/paintChosen() (IMP-UX405) replaced the original
+  // "Chosen: <name>" text node with a dropzone chip -- #sbe-schema-chosen's own text is now
+  // just the bare filename, in a <span data-sbe-chosen>, with a separate remove button
+  // alongside it. Matched by file name alone (not a "Chosen:" prefix that no longer renders).
+  await waitFor(async () => (await pageText(sess)).includes(fileName), { message: `the chosen file ${fileName}` });
+  // Owner decision 2026-11-03 (import-schema-fix.js's own comment): Confirm upload is gated on
+  // the schema's own well-formedness, proven by clicking Validate first (POST
+  // /api/v1/catalog/iso/validate-markdown) -- it no longer auto-enables from choosing a file
+  // alone. Click it and wait for a verdict before confirmImport() waits for Confirm upload.
+  await click(sess, "#sbe-validate-md");
+  // paintResult() writes whatever message the server returned (e.g. "Well-formed XSD schema.
+  // N fields detected." for a well-formed schema, not a fixed "Schema is valid." literal) --
+  // wait for any verdict to land, then let confirmImport()'s own wait for Confirm upload to
+  // enable be the actual, authoritative pass/fail signal (setConfirmEnabled() only runs true
+  // when report.ok === true).
+  await waitFor(async () => (await text(sess, "#sbe-import-result")) || null, { timeout: 30000, message: "a Validate verdict in #sbe-import-result" });
   const prompt = await confirmImport(sess, { accept });
   return { prompt };
 }
 
-/** Waits for the import screen's verdict: a stored line, or the reason it was refused. */
+/**
+ * Waits for the import screen's verdict: a stored line, or the reason it was refused.
+ *
+ * confirmUpload()'s own success text used to be "Stored <code> · <N> fields" directly in
+ * #sbe-import-result. It is now a bare "Stored." (optionally with a non-blocking markdown
+ * note appended) -- the code and field count moved into a separate panel, renderNextSteps()'s
+ * #sbe-next-steps, as "Ready · <code> · <N> field(s)". Both are read here so this stays one
+ * outcome object regardless of which of the two panels actually carries the code today.
+ */
 export async function importOutcome(sess) {
   return waitFor(async () => {
     const t = (await text(sess, "#sbe-import-result")) || "";
-    if (/^Stored\s/.test(t)) {
-      const m = /^Stored\s+(\S+)(?:\s+·\s+(\d+) fields)?/.exec(t);
+    if (/^Stored\b/.test(t)) {
+      const next = (await text(sess, "#sbe-next-steps")) || "";
+      const m = /Ready\s+·\s+(\S+)\s+·\s+(\d+)\s+field/.exec(next);
       return { stored: true, code: m?.[1], fieldCount: m?.[2] ? Number(m[2]) : null, text: t };
     }
     if (t && !/^Storing|^…$/.test(t) && (await sess.exec("return document.getElementById('sbe-import-result').style.color;")) !== "rgb(125, 255, 179)") {

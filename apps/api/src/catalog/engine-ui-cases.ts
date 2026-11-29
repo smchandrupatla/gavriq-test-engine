@@ -653,7 +653,7 @@ C.push(
     tags: ['selenium', 'sit-console'], expected: 'Title and the catalog section.',
   }),
   selenium({
-    key: 'TE-SEL-API-HEALTH', name: 'API: health endpoint (baseline)',
+    key: 'TE-SEL-API-HEALTH', name: 'Test Engine API: health check (baseline)',
     objective: 'Baseline check that the engine\'s health check answers OK.',
     description: 'GET {{engine}}/health returns 200 — the HTTP baseline case kept alongside the Selenium ones so the suite proves both runner families against the engine.',
     method: 'http', severity: 'critical', priority: 'p0', preconditions: PRE.readOnly, dataProfile: NO_DATA,

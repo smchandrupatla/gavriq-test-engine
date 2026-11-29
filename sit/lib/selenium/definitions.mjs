@@ -10,77 +10,113 @@ import {
 export const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // ------------------------------------------------------------------------------------------
-// External systems (/external-systems.html)
+// Connections (/connections.html?tech=kafka|mq|ftp|api) -- IMP-CONN002, 2026-11-09.
+// Supersedes the retired /external-systems.html (tabbed catalogue, dashboard, inbound-events
+// box -- the dashboard and inbound box were not carried over to Connections, see IMP-CONN002's
+// SIT-rewrite report) and the retired Kafka-only /kafka-endpoints.html. One screen per
+// technology, no tabs: family isolation is proven by opening each tech's own URL, not by
+// switching panels within one page. The underlying API (/api/v1/external-systems) is unchanged.
 // ------------------------------------------------------------------------------------------
-export async function openExternalSystems(sess, browser) {
-  await browser.open("/external-systems.html");
-  await waitVisible(sess, "#add");
-  await waitFor(async () => /^\d+ external systems?$/.test(await text(sess, "#view-status")), { message: "the external systems list to load" });
+export async function openConnections(sess, browser, tech = "kafka") {
+  await browser.open(`/connections.html?tech=${tech}`);
+  await waitVisible(sess, "#conn-create");
+  await waitFor(async () => /^\d+ \S+ connections?\.$/.test(await text(sess, "#conn-status")), { message: "the connections list to load" });
 }
 
-/** Fills the Add form (only what is given) and clicks Create. Returns the status line the page shows. */
-export async function addSystem(sess, f) {
-  if (f.id !== undefined) await typeInto(sess, "#new-id", f.id);
-  else await typeInto(sess, "#new-id", "");
-  await typeInto(sess, "#new-name", f.name ?? "");
-  if (f.channel) await selectOption(sess, "#new-channel", f.channel);
-  await typeInto(sess, "#new-endpoint", f.endpoint ?? "");
-  await typeInto(sess, "#new-dest", f.dest ?? "");
-  if (f.headers !== undefined) await setValue(sess, "#new-headers", f.headers);
-  await sess.exec("document.getElementById('status').textContent='';");
-  await click(sess, "#add");
-  const status = await waitFor(async () => (await text(sess, "#status")) || null, { message: "a status line after Create" });
-  // The status line is written before the list reloads; wait for the new row so callers can edit it.
-  const made = /^created (\S+)$/.exec(status)?.[1];
-  if (made) await waitFor(async () => (await idsInPanel(sess, "all")).includes(made), { message: `the row ${made} to be listed` });
+async function fillTechFields(sess, tech, f) {
+  if (tech === "kafka") {
+    if (f.endpoint !== undefined) await typeInto(sess, "#f-endpoint", f.endpoint);
+    if (f.topic !== undefined) await typeInto(sess, "#f-topic", f.topic);
+    if (f.headers !== undefined) await setValue(sess, "#f-headers", f.headers);
+  } else if (tech === "mq") {
+    for (const key of ["host", "port", "queueManager", "channel", "user", "password", "ccdtPath"]) if (f[key] !== undefined) await typeInto(sess, `#f-${key}`, f[key]);
+    if (f.queue !== undefined) await typeInto(sess, "#f-queue", f.queue);
+  } else if (tech === "ftp") {
+    for (const key of ["host", "port", "username", "password", "remotePath"]) if (f[key] !== undefined) await typeInto(sess, `#f-${key}`, f[key]);
+    if (f.protocol) await selectOption(sess, "#f-protocol", f.protocol);
+  } else {
+    if (f.endpoint !== undefined) await typeInto(sess, "#f-endpoint", f.endpoint);
+    if (f.authType) await selectOption(sess, "#f-authType", f.authType);
+    if (f.timeoutMs !== undefined) await typeInto(sess, "#f-timeoutMs", String(f.timeoutMs));
+  }
+}
+
+/** Fills the Create form for the given technology (only what is given) and clicks Create.
+    Returns the status line the page shows ("Created <name>." or "Not created: <reason>"). */
+export async function addConnection(sess, tech, f) {
+  const beforeIds = new Set(await idsInConnectionsList(sess));
+  await typeInto(sess, "#conn-name", f.name ?? "");
+  if (f.enabled === false) await sess.exec("const c=document.getElementById('conn-enabled');if(c.checked)c.click();");
+  await fillTechFields(sess, tech, f);
+  // #conn-status still holds the "N connections." text from page load -- clear both status
+  // fields, or waitFor's very first poll would return that stale text immediately instead of
+  // the real post-submit outcome.
+  await sess.exec("document.getElementById('conn-form-error').textContent='';document.getElementById('conn-status').textContent='';");
+  await click(sess, "#conn-create");
+  const status = await waitFor(async () => (await text(sess, "#conn-status")) || (await text(sess, "#conn-form-error")) || null, { message: "a status line after Create" });
+  const made = /^Created (.+)\.$/.exec(status);
+  // A genuinely NEW row, not merely "the list is non-empty" -- a tenant with existing
+  // connections would satisfy length > 0 even if this specific create silently failed to list.
+  if (made) await waitFor(async () => (await idsInConnectionsList(sess)).some((id) => !beforeIds.has(id)), { message: "the new row to be listed" });
   return status;
 }
 
-export async function systemFromApi(id) {
+/** Opens Edit on a row, edits the given fields (same shape as addConnection) and clicks
+    Save changes. Returns the status line ("Updated <name>." or "Not updated: <reason>"). */
+export async function updateConnection(sess, tech, id, f) {
+  await clickRowAction(sess, id, "Edit");
+  await waitFor(async () => (await text(sess, "#conn-add-title")).startsWith("Edit"), { message: "the form to enter edit mode" });
+  if (f.name !== undefined) await typeInto(sess, "#conn-name", f.name);
+  if (f.enabled !== undefined) await sess.exec("const c=document.getElementById('conn-enabled');if(c.checked!==arguments[0])c.click();", [f.enabled]);
+  await fillTechFields(sess, tech, f);
+  // Same stale-value hazard as addConnection: #conn-status already reads "N connections."
+  // from the list load, so it must be cleared too, not just #conn-form-error.
+  await sess.exec("document.getElementById('conn-form-error').textContent='';document.getElementById('conn-status').textContent='';");
+  await click(sess, "#conn-create"); // same element id; its label reads "Save changes" while editing
+  return waitFor(async () => (await text(sess, "#conn-status")) || (await text(sess, "#conn-form-error")) || null, { message: "a status line after Save changes" });
+}
+
+export async function connectionFromApi(id) {
   const res = await apiJson("/api/v1/external-systems");
   return rowsOf(res.body).find((s) => s.id === id) || null;
 }
-export async function allSystems() {
+export async function allConnections() {
   return rowsOf((await apiJson("/api/v1/external-systems")).body);
 }
-export async function dropSystem(id) {
+export async function dropConnection(id) {
   await apiJson(`/api/v1/external-systems/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
-/** The ids listed in a tab's table (all = the main table, mq | kafka | ftp | api = a family panel). */
-export async function idsInPanel(sess, tab) {
-  const body = tab === "all" ? "#view-rows" : `#rows-${tab}`;
-  return sess.exec("return [...document.querySelectorAll(arguments[0]+' [data-save]')].map(b=>b.getAttribute('data-save'));", [body]);
-}
-/** The family tab a row belongs to, by the rule the page applies (explicit family, else the channel). */
+/** The family a row belongs to, by the rule the API applies (explicit family, else the channel). */
 export function familyOf(row) {
   if (row.family) return row.family;
   if (row.channel === "file" || row.channel === "ftp") return "ftp";
   return row.channel === "mq" || row.channel === "kafka" ? row.channel : "api";
 }
-export async function showTab(sess, tab) {
-  await click(sess, `#tab-${tab}`);
-  await waitFor(async () => (await sess.exec("return document.getElementById('tab-'+arguments[0]).getAttribute('aria-selected');", [tab])) === "true", { message: `tab ${tab} selected` });
+
+/** The ids listed in the current (single, tech-scoped) connections table. */
+export async function idsInConnectionsList(sess) {
+  return sess.exec("return [...document.querySelectorAll('#conn-rows tr[data-connection-id]')].map(tr=>tr.getAttribute('data-connection-id'));");
 }
-export async function panelActive(sess) {
-  return sess.exec("const p=[...document.querySelectorAll('.panel')].filter(x=>x.classList.contains('active')&&getComputedStyle(x).display!=='none');return p.map(x=>x.id);");
+
+/** The Destination column's text for one row. */
+export async function destinationCell(sess, id) {
+  return sess.exec("const r=document.querySelector(\"#conn-rows tr[data-connection-id='\"+arguments[0]+\"']\");return r?r.cells[1].textContent.trim():null;", [id]);
 }
-/** Edits the row's fields in the main table and clicks its Update button. */
-export async function updateRow(sess, id, { channel, endpoint, dest, headers }) {
-  const q = (k) => `#view-rows [data-${k}='${id}']`;
-  if (channel !== undefined) await selectOption(sess, q("ch"), channel);
-  if (endpoint !== undefined) await typeInto(sess, q("ep"), endpoint);
-  if (dest !== undefined) await typeInto(sess, q("dest"), dest);
-  if (headers !== undefined) await setValue(sess, q("hd"), headers);
-  await sess.exec("document.getElementById('status').textContent='';");
-  await click(sess, q("save"));
-  return waitFor(async () => (await text(sess, "#status")) || null, { message: "a status line after Update" });
+
+/** The Last check column's text for one row (e.g. "Not checked", "Healthy (...)", "Unhealthy: ..."). */
+export async function lastCheckCell(sess, id) {
+  return sess.exec("const r=document.querySelector(\"#conn-rows tr[data-connection-id='\"+arguments[0]+\"']\");return r?r.querySelector('[data-result]').textContent.trim():null;", [id]);
 }
-export async function rowValues(sess, id) {
-  return sess.exec(
-    "const g=(k)=>{const e=document.querySelector(\"#view-rows [data-\"+k+\"='\"+arguments[0]+\"']\");return e?e.value:null};return {channel:g('ch'),endpoint:g('ep'),dest:g('dest'),headers:g('hd')};",
-    [id]);
+
+/** Clicks a row's named action button (Edit, Test connection, Send dummy message, Delete) by its visible text. */
+export async function clickRowAction(sess, id, label) {
+  const ok = await sess.exec(
+    "const r=document.querySelector(\"#conn-rows tr[data-connection-id='\"+arguments[0]+\"']\");if(!r)return false;const b=[...r.querySelectorAll('button')].find(b=>b.textContent.trim().startsWith(arguments[1]));if(!b)return false;b.scrollIntoView({block:'center'});b.click();return true;",
+    [id, label]);
+  if (!ok) throw new Error(`no "${label}" button on connection row "${id}"`);
 }
+
 export async function integration() {
   return (await apiJson("/api/v1/integration")).body;
 }
@@ -225,7 +261,13 @@ export async function saveStatusText(sess) {
   return text(sess, "[data-testid='studio-save']");
 }
 export async function publishState(sess) {
-  return sess.exec("const b=document.querySelector(\"[data-testid='studio-publish']\");return b?{disabled:b.disabled,label:b.textContent.trim(),title:b.title||''}:null;");
+  // IMP-MSG101 (2026-11-22, confirmed live): there is no separate "Publish" control -- the
+  // studio's one save action (StudioHeader's "Save definition" button, data-testid
+  // 'studio-save-button') both saves and publishes in one call (ops-console-preview.js's
+  // saveVersion(): saveNow() then POST .../publish, same click). '[data-testid=\'studio-
+  // publish\']' does not exist anywhere in the deployed bundle and never has for this build --
+  // confirmed by grepping the whole built output, not just one render path.
+  return sess.exec("const b=document.querySelector(\"[data-testid='studio-save-button']\");return b?{disabled:b.disabled,label:b.textContent.trim(),title:b.title||''}:null;");
 }
 /** Waits until the working copy is saved (the definition exists in the API) and returns it. */
 export async function savedDefinition(name, { timeout = 60000 } = {}) {
@@ -277,10 +319,16 @@ export async function datasetsLinkedTo(defId) {
 }
 /** The line the studio shows once a publish has stored its dataset. */
 export async function waitPublished(sess, defName) {
+  // IMP-MSG101 (2026-11-22, confirmed live): a many-mode save/publish's own toast is "Saved.
+  // Test cases and test runs can use it." -- not the "Dataset ... holds N messages" phrase this
+  // function originally only looked for (whichever flow that belonged to, it is not what the
+  // studio's single Save definition button shows today for a many-mode definition). Accepting
+  // either keeps whatever still produces the older, more specific phrase working unchanged.
   const line = await waitFor(async () => {
     const t = await pageText(sess);
-    return new RegExp(`Dataset .${esc(defName)} v\\d+. holds (\\d+) messages?`).exec(t);
+    return new RegExp(`Dataset .${esc(defName)} v\\d+. holds (\\d+) messages?`).exec(t) || /Saved\. Test cases and test runs can use it\./.test(t);
   }, { timeout: 90000, message: "the published-dataset notice" });
+  if (line === true) return { datasetName: defName, held: null };
   return { datasetName: /Dataset .([^”"]+)./.exec(line[0])?.[1], held: Number(line[1]) };
 }
 
@@ -291,8 +339,8 @@ export async function publishNew(sess, browser, { tile, name, messages = 1 }) {
   await chooseMode(sess, messages > 1, { count: messages > 1 ? messages : undefined });
   await nameDefinition(sess, name);
   await savedDefinition(name);
-  await waitFor(async () => { const p = await publishState(sess); return p && !p.disabled; }, { timeout: 60000, message: "Publish to enable" });
-  await click(sess, "[data-testid='studio-publish']");
+  await waitFor(async () => { const p = await publishState(sess); return p && !p.disabled; }, { timeout: 60000, message: "Save definition to enable" });
+  await click(sess, "[data-testid='studio-save-button']");
   return waitPublished(sess, name);
 }
 

@@ -47,44 +47,10 @@ export const CUSTOMER_FIELDS = [
   { path: "/Active", required: false, type: "boolean" },
 ];
 
-export const CUSTOMER_YAML = `title: Customer
-type: object
-additionalProperties: false
-properties:
-  Id:
-    type: string
-    minLength: 2
-    maxLength: 12
-    description: Customer identifier
-  Name:
-    type: string
-    maxLength: 30
-  Address:
-    type: object
-    additionalProperties: false
-    properties:
-      Country:
-        type: string
-        enum: [AU, GB]
-        maxLength: 2
-    required: [Country]
-  Orders:
-    type: array
-    minItems: 1
-    maxItems: 3
-    items:
-      type: integer
-      minimum: 1
-      maximum: 9
-  Active:
-    type: boolean
-required: [Id, Orders]
-`;
-
-export const CUSTOMER_XML_SAMPLE = `<Customer code="001"><Name>Alex</Name><Item>x</Item><Item>y</Item></Customer>`;
-export const CUSTOMER_JSON_SAMPLE = JSON.stringify({ id: "c1", name: "Alex", tags: ["a", "b"], active: true });
-
-// Mirrors the template the page offers, so a flat-file source is the shape a user downloads.
+// Mirrors the template Import Scheme and Create Schema offer -- Schema Converter itself no
+// longer accepts a flat-file definition (or a YAML/XML/JSON sample) as a source, KAN-1764;
+// this fixture now serves only Import Scheme's own cases (74d) and Converter's flat-TARGET
+// assertions, which build their own flat-shaped jsd source inline instead of reusing this one.
 export const FLAT_TEMPLATE = {
   kind: "sand-bench-flat-schema", version: 1, name: "Customer", mode: "fixed", delimiter: ",", fields: [
     { name: "CustomerId", type: "string", required: true, maxLength: 12, width: 12, description: "Customer identifier", example: "CUST0001" },
