@@ -140,6 +140,21 @@ export function rulesAnalysis(s: Snapshot, previous: PreviousReview | null): Ana
   if (s.cadence.automated_runs === 0 && s.totals.runs) {
     add({ severity: 'medium', area: 'cadence', title: 'Every run was started by hand', detail: `${s.cadence.manual_runs} runs in the window, none from a schedule, pipeline or deploy hook; ${s.cadence.schedules.enabled} of ${s.cadence.schedules.total} schedules are enabled.`, evidence: s.cadence.runs_by_trigger.slice(0, 4).map((t) => `${t.trigger}: ${t.runs} runs`), recommendation: 'Enable a nightly schedule on the reference environment and an after-deploy smoke run.' });
   }
+  // Failing cluster: one failure message behind many failures is one fix, not many.
+  const cluster = s.failures.signatures.find((x) => x.cases >= 3);
+  if (cluster) {
+    add({ severity: cluster.cases >= 10 ? 'high' : 'medium', area: 'reliability', title: `One failure message explains ${cluster.count} failures across ${plural(cluster.cases, 'case')}`, detail: `The message "${cluster.signature}" repeats on ${cluster.environments.join(', ') || 'the live environments'}; it is classified ${cluster.classification.replace(/_/g, ' ')}.`, evidence: [`${cluster.count} failed results`, `${cluster.cases} cases`, ...cluster.sample_cases.slice(0, 3)], recommendation: 'Find the single cause behind this message and fix it once, then rerun the affected cases together.', case_keys: cluster.sample_cases });
+  }
+  // Coverage gap per type: a whole kind of testing that has not run at all.
+  const untestedTypes = s.coverage_by_type.filter((t) => t.total >= 3 && t.never_run === t.total);
+  if (untestedTypes.length && s.totals.results) {
+    add({ severity: 'medium', area: 'coverage', title: `${plural(untestedTypes.length, 'test type')} with no results at all`, detail: `No ${untestedTypes.map((t) => t.type).join(', ')} case has a result on the reference environment inside the window, so that kind of quality is unknown.`, evidence: untestedTypes.slice(0, 5).map((t) => `${t.type}: ${t.total} cases, none run`), recommendation: `Schedule the ${untestedTypes[0]!.type} cases (and the other listed types) on the reference environment so every kind of testing has a current verdict.` });
+  }
+  // Slow cases: long cases stretch every run and hide behind the pass rate.
+  const slow = s.cases.slowest.filter((c) => c.avg_ms >= 60_000);
+  if (slow.length) {
+    add({ severity: 'low', area: 'performance', title: `${plural(slow.length, 'case')} take more than a minute on average`, detail: 'Long cases make every run slower and are often waiting on fixed timeouts rather than on the application.', evidence: slow.slice(0, 4).map((c) => `${c.key}: ${Math.round(c.avg_ms / 1000)} s average over ${c.runs} runs`), recommendation: 'Replace fixed waits with waits for the expected state, or split the case so each part checks one thing.', case_keys: slow.slice(0, 8).map((c) => c.key) });
+  }
   if (s.evidence.verdicts && s.evidence.pct < 90) {
     add({ severity: 'low', area: 'test_quality', title: 'Some verdicts have no evidence', detail: `${s.evidence.pct}% of pass/fail results carry at least one evidence item.`, evidence: [`${s.evidence.with_evidence} of ${s.evidence.verdicts} verdicts`], recommendation: 'Keep the evidence gate enforced so every verdict can be audited.' });
   }

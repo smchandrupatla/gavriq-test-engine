@@ -85,11 +85,14 @@ C.push(
   }),
   smoke({
     key: 'TE-SMOKE-CONSOLE-BOOT', name: 'Console boot payload loads for the engine application',
-    objective: 'Confirm the single call the console starts from returns the engine application, its cases and its environments.',
-    description: 'The console starts from one call, /api/v1/ui/summary. For the engine\'s own application it must return the application, its cases and its environments.',
+    objective: 'Confirm the two small calls the console starts from return the engine application, its environments and how many cases it has.',
+    description: 'The console starts from two light calls: /api/v1/ui/summary (the application, its environments and suites — no case rows, which are fetched a page at a time when a view needs them) and /api/v1/ui/catalog-counts (how many cases there are, for the side menu). For the engine\'s own application the first must name the application and offer at least one environment, and the second must count at least one case.',
     severity: 'high',
-    steps: [GET('/api/v1/ui/summary?application_key=gavriq-test-engine', { expect_json: [{ path: 'data.application.key', equals: 'gavriq-test-engine' }, { path: 'data.cases', min_length: 1 }, { path: 'data.environments', min_length: 1 }], description: 'ui summary' })],
-    tags: ['console'], expected: '200 with application, cases and environments.',
+    steps: [
+      GET('/api/v1/ui/summary?application_key=gavriq-test-engine', { expect_json: [{ path: 'data.application.key', equals: 'gavriq-test-engine' }, { path: 'data.environments', min_length: 1 }, { path: 'data.suites', min_length: 1 }], description: 'ui summary' }),
+      GET('/api/v1/ui/catalog-counts?application_key=gavriq-test-engine', { expect_json: [{ path: 'data.total', min: 1 }, { path: 'data.by_type', exists: true }], description: 'case counts for the side menu' }),
+    ],
+    tags: ['console'], expected: '200 with the application and its environments; at least one case counted.',
   }),
   smoke({
     key: 'TE-SMOKE-WORKER-REGISTRY', name: 'Worker registry answers',
@@ -142,12 +145,13 @@ C.push(
     ],
   }),
   api({
-    key: 'TE-API-CASE-LIMIT-CAP', name: 'Page size is capped at 1000',
-    objective: 'Confirm a request for an enormous page is capped at 1000 rows.',
-    description: 'A client asking for 100000 rows must get at most 1000 — the repository list cannot be used to pull the whole table in one response. The engine route caps `limit` at 1000 (see routes/test-cases.ts).',
+    key: 'TE-API-CASE-LIMIT-CAP', name: 'Page size is capped at 50,000',
+    objective: 'Confirm a request for an enormous page is cut down to the largest page the engine allows, 50,000 rows, and that the reply says so.',
+    description: 'A client asking for 100000 rows must not get an unbounded page. The engine caps `limit` at 50,000 (routes/test-cases.ts; raised from 1,000 in October 2026 because the Test cases screen loads a whole 9,000-plus case catalogue in one request) and the reply states the page size it actually served in `limit`. The case reads that echoed limit, because the catalogue is smaller than the cap and the row count alone cannot show it.',
     severity: 'medium',
-    steps: [GET('/api/v1/test-cases?limit=100000', { expect_json: [{ path: 'data', max_length: 1000 }], description: 'oversized limit' })],
+    steps: [GET('/api/v1/test-cases?limit=100000', { expect_json: [{ path: 'limit', equals: 50000 }, { path: 'data', max_length: 50000 }], description: 'oversized limit' })],
     dataProfile: { profile: 'boundary', data: 'limit=100000.', source: 'Hand-crafted.' },
+    expected: 'The reply serves at most 50,000 rows and reports limit 50000.',
   }),
   api({
     key: 'TE-API-CASE-FILTERS', name: 'Repository filters narrow the list',
@@ -242,9 +246,13 @@ C.push(
   }),
   api({
     key: 'TE-API-UI-SUMMARY', name: 'Console read model answers per application',
-    objective: 'Confirm the console\'s boot data for Sand Bench contains its cases, suites, environments and weekly statistics.',
-    description: 'GET /api/v1/ui/summary?application_key=sand-bench must return the console\'s boot payload scoped to that application: cases, suites, environments and the 7-day stats.',
-    steps: [GET('/api/v1/ui/summary?application_key=sand-bench', { expect_json: [{ path: 'data.application.key', equals: 'sand-bench' }, { path: 'data.cases', min_length: 1 }, { path: 'data.suites', exists: true }, { path: 'data.environments', min_length: 1 }, { path: 'data.stats.runs_7d', min: 0 }], description: 'ui summary' })],
+    objective: 'Confirm the console\'s read model for Sand Bench answers: the start-up data names the application with its suites and environments, a page of its cases can be fetched, and the Overview figures include the weekly statistics.',
+    description: 'The console reads Sand Bench through three calls. GET /api/v1/ui/summary?application_key=sand-bench returns the application, its suites and environments and, by design since October 2026, no case rows. GET /api/v1/ui/cases returns one page of its cases. GET /api/v1/ui/overview-stats returns the Overview figures, including the 7-day statistics.',
+    steps: [
+      GET('/api/v1/ui/summary?application_key=sand-bench', { expect_json: [{ path: 'data.application.key', equals: 'sand-bench' }, { path: 'data.suites', min_length: 1 }, { path: 'data.environments', min_length: 1 }, { path: 'data.cases', exists: false }], description: 'ui summary' }),
+      GET('/api/v1/ui/cases?application_key=sand-bench&limit=5', { expect_json: [{ path: 'data', min_length: 1 }, { path: 'data', max_length: 5 }, { path: 'total', min: 1 }], description: 'one page of cases' }),
+      GET('/api/v1/ui/overview-stats?application_key=sand-bench', { expect_json: [{ path: 'data.stats.runs_7d', min: 0 }, { path: 'data.stats.failed_7d', min: 0 }, { path: 'data.by_type', exists: true }], description: 'overview figures' }),
+    ],
   }),
   api({
     key: 'TE-API-UI-LIVE', name: 'Console live poll answers',
@@ -268,6 +276,43 @@ C.push(
     objective: 'Confirm the dashboard totals and breakdowns by lifecycle and type answer.',
     description: 'GET /api/v1/dashboard must return the repository aggregates: totals, automation count and the by-lifecycle / by-type breakdowns.',
     steps: [GET('/api/v1/dashboard', { expect_json: [{ path: 'data.total_tests', min: 1 }, { path: 'data.automated', min: 0 }, { path: 'data.by_lifecycle', min_length: 1 }, { path: 'data.by_type', min_length: 1 }, { path: 'data.total_environments', min: 1 }], description: 'dashboard' })],
+  }),
+  api({
+    key: 'TE-API-DASHBOARD-APPLICATION', name: 'Dashboard of one application answers with its figures',
+    objective: 'Open the dashboard figures for Sand Bench and confirm they give the number of test cases, how each kind of test stands, the recent runs, the suites and the daily quality review; an application that does not exist is refused.',
+    description: 'GET /api/v1/dashboard/applications/sand-bench must return the KPI tiles, the breakdown by test type, the latest-result distribution, the day-by-day trend, recent runs, suites and the daily insights job; an unknown application answers 404.',
+    steps: [
+      GET('/api/v1/dashboard/applications/sand-bench', {
+        expect_json: [
+          { path: 'data.application.key', equals: 'sand-bench' },
+          { path: 'data.kpis.total_cases', min: 1 },
+          { path: 'data.kpis.active_cases', min: 1 },
+          { path: 'data.kpis.never_run_cases', min: 0 },
+          { path: 'data.by_type', min_length: 1 },
+          { path: 'data.latest_status.not_run', min: 0 },
+          { path: 'data.trend', exists: true },
+          { path: 'data.recent_runs', exists: true },
+          { path: 'data.suites', min_length: 1 },
+          { path: 'data.daily_insights.time_of_day', matches: '^\\d{2}:\\d{2}$' },
+        ],
+        description: 'dashboard of Sand Bench',
+      }),
+      GET('/api/v1/dashboard/applications/no-such-application', { expected_status: 404, expect_json: [{ path: 'error', contains: 'not found' }], description: 'unknown application' }),
+    ],
+    dataProfile: { profile: 'lookup', data: 'The Sand Bench application key and one key that does not exist.', source: 'Hand-crafted.' },
+    expected: 'Sand Bench shows its case count, type breakdown, suites and daily review; the unknown application is refused.',
+  }),
+  api({
+    key: 'TE-API-INSIGHTS-DAILY', name: 'Daily quality review is scheduled for every application',
+    objective: 'Confirm every application has a daily quality review with a set time and a next run, and that a wrong time of day is refused without changing anything.',
+    description: 'GET /api/v1/insights/daily must list one daily job per application (seeded at boot) with its time of day, time zone and next run; PATCH with an invalid time_of_day answers 400.',
+    steps: [
+      GET('/api/v1/insights/daily', { expect_json: [{ path: 'data', min_length: 1 }, { path: 'data.0.time_of_day', matches: '^\\d{2}:\\d{2}$' }, { path: 'data.0.cron_expression', exists: true }], description: 'every daily job' }),
+      GET('/api/v1/insights/daily?application_key=sand-bench', { expect_json: [{ path: 'data.0.application_key', equals: 'sand-bench' }, { path: 'data.0.timezone', exists: true }, { path: 'data.0.next_run_at', exists: true }], description: 'the Sand Bench daily job' }),
+      PATCH('/api/v1/insights/daily/sand-bench', { body: { time_of_day: '25:99' }, expected_status: 400, expect_json: [{ path: 'error', contains: 'time_of_day' }], description: 'an impossible time is refused' }),
+    ],
+    dataProfile: { profile: 'lookup', data: 'The Sand Bench application key and the impossible time 25:99.', source: 'Hand-crafted.' },
+    expected: 'One daily job per application with a next run; the impossible time is refused.',
   }),
   api({
     key: 'TE-API-SEARCH', name: 'Global search spans the repository',
@@ -358,31 +403,41 @@ C.push(
   api({
     key: 'TE-API-SETTINGS', name: 'Engine settings are readable and validated',
     objective: 'Confirm the engine settings (run retention, per-type timeouts, failure limit) can be read and out-of-range values are refused.',
-    description: 'GET /api/v1/settings returns the run retention window, per-test-type case timeouts (24h default) and the consecutive-failure circuit breaker (default 20); PUT refuses an out-of-range value on any of the three without changing it.',
+    description: 'GET /api/v1/settings returns the run retention window (5 to 365 days), the case time limit of every test type in seconds (test_type_timeout_seconds; 30 seconds unless changed, 5 seconds to 7 days allowed) and the consecutive-failure circuit breaker (default 20). PUT refuses an out-of-range value on any of the three without changing it, and accepts a valid one. The smoke time limit and the circuit breaker are read first and put back to those values at the end, whatever the outcome.',
     severity: 'medium',
     steps: [
       GET('/api/v1/settings', {
         expect_json: [
-          { path: 'data.run_retention_days', min: 1 }, { path: 'data.run_retention_days', max: 365 },
-          { path: 'data.test_type_timeout_minutes.smoke', exists: true },
+          { path: 'data.run_retention_days', min: 5 }, { path: 'data.run_retention_days', max: 365 },
+          { path: 'data.test_type_timeout_seconds.smoke', min: 5 },
           { path: 'data.consecutive_failure_limit', min: 1 },
         ],
+        save: { orig_smoke: 'data.test_type_timeout_seconds.smoke', orig_limit: 'data.consecutive_failure_limit' },
         description: 'settings',
       }),
       PUT('/api/v1/settings', { body: { run_retention_days: 0 }, expected_status: 400, description: 'zero days' }),
       PUT('/api/v1/settings', { body: { run_retention_days: 366 }, expected_status: 400, description: 'over a year' }),
       PUT('/api/v1/settings', { body: { run_retention_days: 'soon' }, expected_status: 400, description: 'not a number' }),
-      PUT('/api/v1/settings', { body: { test_type_timeout_minutes: { smoke: 0 } }, expected_status: 400, description: 'zero-minute timeout' }),
-      PUT('/api/v1/settings', { body: { test_type_timeout_minutes: { 'not-a-real-type': 60 } }, expected_status: 400, description: 'unknown test_type' }),
+      PUT('/api/v1/settings', { body: { test_type_timeout_seconds: { smoke: 0 } }, expected_status: 400, description: 'zero-second time limit' }),
+      PUT('/api/v1/settings', { body: { test_type_timeout_seconds: { 'not-a-real-type': 60 } }, expected_status: 400, description: 'unknown test_type' }),
       PUT('/api/v1/settings', { body: { consecutive_failure_limit: 0 }, expected_status: 400, description: 'zero-case circuit breaker' }),
+      GET('/api/v1/settings', { expect_json: [{ path: 'data.test_type_timeout_seconds.smoke', equals: '{{orig_smoke}}' }, { path: 'data.consecutive_failure_limit', equals: '{{orig_limit}}' }], description: 'the refused values changed nothing' }),
       PUT('/api/v1/settings', {
-        body: { test_type_timeout_minutes: { smoke: 90 }, consecutive_failure_limit: 15 },
-        expect_json: [{ path: 'data.test_type_timeout_minutes.smoke', equals: 90 }, { path: 'data.consecutive_failure_limit', equals: 15 }],
-        description: 'valid timeout + circuit breaker saved',
+        body: { test_type_timeout_seconds: { smoke: 90 }, consecutive_failure_limit: 15 },
+        expect_json: [{ path: 'data.test_type_timeout_seconds.smoke', equals: 90 }, { path: 'data.consecutive_failure_limit', equals: 15 }],
+        description: 'valid time limit + circuit breaker saved',
       }),
-      PUT('/api/v1/settings', { body: { test_type_timeout_minutes: { smoke: 1440 }, consecutive_failure_limit: 20 }, description: 'restore defaults' }),
     ],
-    dataProfile: { profile: 'boundary', data: 'run_retention_days 0/366/"soon", a zero-minute timeout, an unknown test_type, a zero-case circuit breaker, then a valid save of both — defaults restored at the end.', source: 'Hand-crafted.' },
+    cleanupSteps: [
+      PUT('/api/v1/settings', {
+        body: { test_type_timeout_seconds: { smoke: '{{orig_smoke}}' }, consecutive_failure_limit: '{{orig_limit}}' },
+        expected_status: 200,
+        expect_json: [{ path: 'data.test_type_timeout_seconds.smoke', equals: '{{orig_smoke}}' }, { path: 'data.consecutive_failure_limit', equals: '{{orig_limit}}' }],
+        skip_if_missing: ['orig_smoke', 'orig_limit'],
+        description: 'put the smoke time limit and circuit breaker back as they were',
+      }),
+    ],
+    dataProfile: { profile: 'boundary', data: 'run_retention_days 0/366/"soon", a zero-second time limit, an unknown test_type, a zero-case circuit breaker, then a valid save of both (smoke 90 seconds, breaker 15) — the values read at the start are restored at the end.', source: 'Hand-crafted.' },
   }),
   api({
     key: 'TE-API-BUILD-STATUS', name: 'In-container build status answers',
@@ -460,6 +515,107 @@ C.push(
 /* ------------------------------------------------------------------------ */
 
 const TMP_CASE = `TE-TMP-${UNIQ}`;
+
+/* Test case view: linked runs, editing, suspension (apps/api/src/suspension.ts). */
+const TMP_CASE_BODY = (key: string, name: string): Step => POST('/api/v1/test-cases', {
+  body: {
+    key, name, application_id: '{{fix_app}}', status: 'active', test_type: 'smoke', execution_method: 'http', automation_status: 'automated',
+    objective: 'Self-test temporary case: confirm the engine answers its readiness probe.',
+    steps: [{ action: 'request', method: 'GET', url: '{{engine}}/ready', text: 'Ask the engine whether it is ready', expected: 'It answers that it is ready' }],
+    created_by: 'engine-self-test',
+  },
+  expected_status: 201, expect_json: [{ path: 'data.key', equals: key }, { path: 'data.lifecycle', equals: 'active' }],
+  save: { tmp_id: 'data.id' }, description: 'create a temporary case of its own',
+});
+const RESUME_CLEANUP: Step = POST('/api/v1/test-cases/{{tmp_id}}/resume', { body: {}, expected_status: [200, 404], skip_if_missing: ['tmp_id'], description: 'make sure the temporary case is not left suspended' });
+
+C.push(
+  integration({
+    key: 'TE-INT-CASE-LINKED-RUNS', name: 'A test case lists every run that included it',
+    objective: 'Confirm a test case shows the runs it was part of — including a run that is still waiting and one cancelled before reaching it — and says plainly "Not run yet" while it has no result.',
+    description: 'Create a temporary case: GET /test-cases/:id/runs answers never_run true, no rows and the summary "Not run yet — no run has included this case.". Queue one execution of it: the linked runs list that execution with outcome "queued" (no result yet, still never_run). Cancel it: the row stays, outcome "cancelled" / "Cancelled before this case ran". Acts as the only worker on an isolated target so nothing claims the execution in between.',
+    preconditions: PRE.isolated,
+    steps: [
+      ...ISOLATED,
+      TMP_CASE_BODY(`TE-TMP-LR-${UNIQ}`, `Self-test linked runs ${UNIQ}`),
+      GET('/api/v1/test-cases/{{tmp_id}}/runs', { expect_json: [{ path: 'never_run', equals: true }, { path: 'data', max_length: 0 }, { path: 'summary', equals: 'Not run yet — no run has included this case.' }], description: 'a new case says it has not run yet' }),
+      POST('/api/v1/executions', { body: { test_case_ids: ['{{tmp_id}}'], environment_id: '{{fix_env}}', trigger_source: 'selftest', requested_by: 'engine-self-test' }, expected_status: 202, save: { lr_exec: 'data.id' }, description: 'queue one run of it' }),
+      GET('/api/v1/test-cases/{{tmp_id}}/runs', { expect_json: [{ path: 'data.0.execution_id', equals: '{{lr_exec}}' }, { path: 'data.0.outcome', equals: 'queued' }, { path: 'data.0.triggered_by', equals: 'engine-self-test' }, { path: 'never_run', equals: true }], description: 'the waiting run is listed as queued' }),
+      POST('/api/v1/executions/{{lr_exec}}/cancel', { body: {}, expected_status: 200, description: 'cancel the run' }),
+      GET('/api/v1/test-cases/{{tmp_id}}/runs', { expect_json: [{ path: 'data.0.execution_id', equals: '{{lr_exec}}' }, { path: 'data.0.outcome', equals: 'cancelled' }, { path: 'data.0.outcome_label', equals: 'Cancelled before this case ran' }, { path: 'totals.linked', equals: 1 }], description: 'the cancelled run stays linked and says why there is no result' }),
+      ARCHIVE('{{tmp_id}}'),
+    ],
+    cleanupSteps: [ARCHIVE_CLEANUP('{{tmp_id}}')],
+    dataProfile: ISOLATED_DATA,
+    expected: 'Not run yet → one queued linked run → the same run, cancelled before this case ran.',
+  }),
+  integration({
+    key: 'TE-INT-CASE-EDIT', name: 'A test case is edited and deleted from the console',
+    objective: 'Edit a test case the way the console form does — objective, steps, priority and tags — confirm the change is kept and recorded as a person\'s edit, then delete it and confirm it is removed but its history stays.',
+    description: 'Create a temporary case; PUT a new objective, priority High, an added tag and a reworded step: version 2, the new values, changed = [objective, priority, steps, tags] and user_edited_fields lists them (the catalogue seed keeps these). DELETE it: a soft delete — lifecycle archived, removed true — and the case is still readable by its id. Delete again is a harmless repeat.',
+    steps: [
+      ...FIXTURES,
+      TMP_CASE_BODY(`TE-TMP-ED-${UNIQ}`, `Self-test edit ${UNIQ}`),
+      PUT('/api/v1/test-cases/{{tmp_id}}', {
+        body: {
+          objective: 'Self-test temporary case, reworded by a person.', priority: 'High', tags: ['smoke', 'edited-by-self-test'],
+          steps: [{ action: 'request', method: 'GET', url: '{{engine}}/ready', text: 'Ask the engine, in new words, whether it is ready', expected: 'It answers that it is ready' }],
+          change_summary: 'self-test edit', updated_by: 'engine-self-test',
+        },
+        expect_json: [
+          { path: 'data.version', equals: 2 }, { path: 'data.objective', equals: 'Self-test temporary case, reworded by a person.' },
+          { path: 'data.priority_label', equals: 'High' }, { path: 'data.tags', contains: 'edited-by-self-test' },
+          { path: 'data.steps.0.text', equals: 'Ask the engine, in new words, whether it is ready' },
+          { path: 'changed', contains: 'objective' }, { path: 'data.user_edited_fields', contains: 'steps' }, { path: 'data.editable', equals: true },
+        ],
+        description: 'edit objective, priority, tags and a step',
+      }),
+      DELETE('/api/v1/test-cases/{{tmp_id}}', { body: {}, expected_status: 200, expect_json: [{ path: 'deleted', equals: true }, { path: 'data.lifecycle', equals: 'archived' }, { path: 'data.removed', equals: true }], description: 'delete it (a soft delete)' }),
+      GET('/api/v1/test-cases/{{tmp_id}}', { expect_json: [{ path: 'data.removed', equals: true }, { path: 'data.versions', min_length: 3 }], description: 'still readable, with its history' }),
+      DELETE('/api/v1/test-cases/{{tmp_id}}', { body: {}, expected_status: 200, expect_json: [{ path: 'already', equals: true }], description: 'deleting again changes nothing' }),
+    ],
+    cleanupSteps: [ARCHIVE_CLEANUP('{{tmp_id}}')],
+    dataProfile: SANDBOX_DATA('One temporary case (key TE-TMP-ED-<run>), edited once and then deleted (archived).'),
+    expected: 'Version 2 with the edited values marked as a person\'s edit; then removed (archived) and still readable.',
+  }),
+  integration({
+    key: 'TE-INT-CASE-SUSPEND', name: 'A suspended test case is left out of every run',
+    objective: 'Suspend a test case with a reason and confirm the run planner leaves it out (saying it is suspended), and that running it directly is refused until it is resumed.',
+    description: 'Create a temporary automated smoke case in the sandbox. Dry-run plan scoped to it: total_cases 1. Suspend with no reason: 400. Suspend with a reason: suspended true. Dry-run again: total_cases 0 and the plan\'s excluded list says "Skipped – suspended: <reason>". POST /test-cases/:id/run: 409 case_suspended. Nothing is queued.',
+    steps: [
+      ...FIXTURES,
+      TMP_CASE_BODY(`TE-TMP-SU-${UNIQ}`, `Self-test suspend ${UNIQ}`),
+      POST('/api/v1/runs', { body: { application: FIXTURE_APP, environment: FIXTURE_ENV, dry_run: true, scope: { case_keys: [`TE-TMP-SU-${UNIQ}`] } }, expect_json: [{ path: 'data.total_cases', equals: 1 }], description: 'planned while active' }),
+      POST('/api/v1/test-cases/{{tmp_id}}/suspend', { body: {}, expected_status: 400, description: 'a suspension needs a reason' }),
+      POST('/api/v1/test-cases/{{tmp_id}}/suspend', { body: { reason: 'self-test suspension', by: 'engine-self-test' }, expect_json: [{ path: 'data.suspended', equals: true }, { path: 'data.suspended_reason', equals: 'self-test suspension' }], description: 'suspend it' }),
+      POST('/api/v1/runs', { body: { application: FIXTURE_APP, environment: FIXTURE_ENV, dry_run: true, scope: { case_keys: [`TE-TMP-SU-${UNIQ}`] } }, expect_json: [{ path: 'data.total_cases', equals: 0 }], expected_body_contains: 'suspended: self-test suspension', description: 'left out of the plan, with the reason' }),
+      POST('/api/v1/test-cases/{{tmp_id}}/run', { body: { environment: '{{fix_env}}' }, expected_status: 409, expect_json: [{ path: 'code', equals: 'case_suspended' }], description: 'running it directly is refused' }),
+      POST('/api/v1/test-cases/{{tmp_id}}/resume', { body: {}, description: 'resume it before removing it' }),
+      ARCHIVE('{{tmp_id}}'),
+    ],
+    cleanupSteps: [RESUME_CLEANUP, ARCHIVE_CLEANUP('{{tmp_id}}')],
+    dataProfile: SANDBOX_DATA('One temporary case (key TE-TMP-SU-<run>), suspended with the reason "self-test suspension". Dry runs only: nothing is queued.'),
+    expected: 'Planned 1 → suspended → planned 0 with the suspension reason; a direct run is refused.',
+  }),
+  integration({
+    key: 'TE-INT-CASE-RESUME', name: 'A resumed test case is planned again',
+    objective: 'Suspend a test case, resume it, and confirm it is back to normal: no longer marked suspended and included in the run plan again.',
+    description: 'Create a temporary automated smoke case; suspend it (dry-run plan: 0 cases); resume it: resumed true, suspended false, reason cleared; dry-run plan scoped to it: total_cases 1 again. Resuming a case that is not suspended answers resumed false. Nothing is queued.',
+    steps: [
+      ...FIXTURES,
+      TMP_CASE_BODY(`TE-TMP-RE-${UNIQ}`, `Self-test resume ${UNIQ}`),
+      POST('/api/v1/test-cases/{{tmp_id}}/suspend', { body: { reason: 'self-test: suspended before resuming', by: 'engine-self-test' }, expect_json: [{ path: 'data.suspended', equals: true }], description: 'suspend it' }),
+      POST('/api/v1/runs', { body: { application: FIXTURE_APP, environment: FIXTURE_ENV, dry_run: true, scope: { case_keys: [`TE-TMP-RE-${UNIQ}`] } }, expect_json: [{ path: 'data.total_cases', equals: 0 }], description: 'not planned while suspended' }),
+      POST('/api/v1/test-cases/{{tmp_id}}/resume', { body: {}, expect_json: [{ path: 'resumed', equals: true }, { path: 'data.suspended', equals: false }, { path: 'data.suspended_reason', equals: null }], description: 'resume it' }),
+      POST('/api/v1/runs', { body: { application: FIXTURE_APP, environment: FIXTURE_ENV, dry_run: true, scope: { case_keys: [`TE-TMP-RE-${UNIQ}`] } }, expect_json: [{ path: 'data.total_cases', equals: 1 }], description: 'planned again' }),
+      POST('/api/v1/test-cases/{{tmp_id}}/resume', { body: {}, expect_json: [{ path: 'resumed', equals: false }], description: 'resuming again is a harmless repeat' }),
+      ARCHIVE('{{tmp_id}}'),
+    ],
+    cleanupSteps: [RESUME_CLEANUP, ARCHIVE_CLEANUP('{{tmp_id}}')],
+    dataProfile: SANDBOX_DATA('One temporary case (key TE-TMP-RE-<run>), suspended and resumed. Dry runs only: nothing is queued.'),
+    expected: 'Planned 0 while suspended, 1 after resume; suspension fields cleared.',
+  })
+);
 
 C.push(
   integration({
@@ -760,7 +916,7 @@ C.push(
       PATCH('/api/v1/environments/no-such-environment', { body: { name: 'x' }, expected_status: 404, description: 'patching an unknown environment' }),
     ],
     cleanupSteps: [
-      PATCH(`/api/v1/environments/${FIXTURE_ENV}`, { body: { config: { vars: { selftest_first: null, selftest_second: null } }, safety_policy: { stress: 'approval_required' }, updated_by: 'engine-self-test-cleanup' }, expected_status: 200, expect_json: [{ path: 'data.config.vars.engine', equals: '{{orig_engine}}' }, { path: 'data.config.vars.selftest_first', exists: false }, { path: 'data.config.vars.selftest_second', exists: false }, { path: 'data.safety_policy.stress', equals: 'approval_required' }], description: 'restore fixture environment baseline' }),
+      PATCH(`/api/v1/environments/${FIXTURE_ENV}`, { body: { config: { vars: { selftest_first: null, selftest_second: null } }, safety_policy: { stress: 'approval_required' }, updated_by: 'engine-self-test-cleanup' }, expected_status: 200, expect_json: [{ path: 'data.config.vars.engine', equals: '{{orig_engine}}' }, { path: 'data.config.vars.selftest_first', exists: false }, { path: 'data.config.vars.selftest_second', exists: false }, { path: 'data.safety_policy.stress', equals: 'approval_required' }], skip_if_missing: ['orig_engine'], description: 'restore fixture environment baseline' }),
     ],
     tags: ['known-defect'],
     dataProfile: SANDBOX_DATA('Two marker variables on the fixture environment, overwritten each run.'),
@@ -898,13 +1054,15 @@ C.push(
   usecase({
     key: 'TE-UC-ENVIRONMENT-SCOPED-STATUS', name: 'Case status is reported per environment',
     objective: 'Confirm case statuses can be asked for per environment, since the same case can pass on one and fail on another.',
-    description: 'The same case can pass on staging and fail on development, so the console asks for statuses of one environment. With environment_id (a key is accepted) the summary echoes the resolved environment id; without it, none.',
+    description: 'The same case can pass on staging and fail on development, so the console asks for statuses of one environment. With environment_id (a key is accepted) the summary echoes the resolved environment id; without it, none. The case list the console pages through (/api/v1/ui/cases) takes the same environment_id and still lists the cases, each with its latest status on that environment; an unknown environment falls back to the unscoped list.',
     steps: [
       GET('/api/v1/environments/engine-local', { save: { env_id: 'data.id' }, description: 'resolve the environment' }),
-      GET('/api/v1/ui/summary?application_key=gavriq-test-engine&environment_id=engine-local', { expect_json: [{ path: 'data.environment_id', equals: '{{env_id}}' }, { path: 'data.cases', min_length: 1 }], description: 'scoped by environment key' }),
+      GET('/api/v1/ui/summary?application_key=gavriq-test-engine&environment_id=engine-local', { expect_json: [{ path: 'data.environment_id', equals: '{{env_id}}' }], description: 'scoped by environment key' }),
+      GET('/api/v1/ui/cases?application_key=gavriq-test-engine&environment_id=engine-local&limit=5', { expect_json: [{ path: 'data', min_length: 1 }, { path: 'data.0.key', exists: true }], expected_body_contains: '"last_status"', description: 'cases with their status on that environment' }),
       GET('/api/v1/ui/summary?application_key=gavriq-test-engine&environment_id={{env_id}}', { expect_json: [{ path: 'data.environment_id', equals: '{{env_id}}' }], description: 'scoped by environment id' }),
       GET('/api/v1/ui/summary?application_key=gavriq-test-engine', { expect_json: [{ path: 'data.environment_id', exists: false }], description: 'unscoped' }),
-      GET('/api/v1/ui/summary?application_key=gavriq-test-engine&environment_id=no-such-environment', { expect_json: [{ path: 'data.environment_id', exists: false }, { path: 'data.cases', min_length: 1 }], description: 'an unknown environment falls back to unscoped' }),
+      GET('/api/v1/ui/summary?application_key=gavriq-test-engine&environment_id=no-such-environment', { expect_json: [{ path: 'data.environment_id', exists: false }], description: 'an unknown environment falls back to unscoped' }),
+      GET('/api/v1/ui/cases?application_key=gavriq-test-engine&environment_id=no-such-environment&limit=5', { expect_json: [{ path: 'data', min_length: 1 }], description: 'and the case list still answers, unscoped' }),
     ],
     expected: 'environment_id echoed when it resolves, absent otherwise.',
   }),
@@ -996,9 +1154,12 @@ C.push(
   }),
   regression({
     key: 'TE-REG-SUMMARY-ROW-SHAPE', name: 'Console summary keeps its compact row',
-    objective: 'Guard that the console summary stays a compact row per case and does not grow back into full definitions.',
-    description: 'The summary sends a compact row per case — id, key, name, tags, type, method, suite ids — and must not grow back into full rows with steps and scripts.',
-    steps: [GET('/api/v1/ui/summary?application_key=gavriq-test-engine', { expect_json: [{ path: 'data.cases.0.id', matches: UUID }, { path: 'data.cases.0.key', exists: true }, { path: 'data.cases.0.name', exists: true }, { path: 'data.cases.0.tags', exists: true }, { path: 'data.cases.0.test_type', exists: true }, { path: 'data.cases.0.execution_method', exists: true }, { path: 'data.cases.0.suite_ids', exists: true }, { path: 'data.cases.0.steps', exists: false }, { path: 'data.cases.0.description', exists: false }, { path: 'data.application.types', min_length: 1 }, { path: 'data.now', matches: ISO }], description: 'summary row shape' })],
+    objective: 'Guard that the console stays light: its start-up summary carries no case rows at all, and the case list it pages through sends a compact row per case that does not grow back into full definitions.',
+    description: 'Since October 2026 the console start-up summary carries the application, environments and suites but no case rows; cases come a page at a time from /api/v1/ui/cases. Each row there is compact — id, key, name, tags, type, method, suite ids — and must not grow back into full rows with steps and descriptions.',
+    steps: [
+      GET('/api/v1/ui/summary?application_key=gavriq-test-engine', { expect_json: [{ path: 'data.cases', exists: false }, { path: 'data.application.types', min_length: 1 }, { path: 'data.now', matches: ISO }], description: 'summary carries no case rows' }),
+      GET('/api/v1/ui/cases?application_key=gavriq-test-engine&limit=1', { expect_json: [{ path: 'data.0.id', matches: UUID }, { path: 'data.0.key', exists: true }, { path: 'data.0.name', exists: true }, { path: 'data.0.tags', exists: true }, { path: 'data.0.test_type', exists: true }, { path: 'data.0.execution_method', exists: true }, { path: 'data.0.suite_ids', exists: true }, { path: 'data.0.steps', exists: false }, { path: 'data.0.description', exists: false }], description: 'compact case row' }),
+    ],
   }),
   regression({
     key: 'TE-REG-RUN-PLAN-SHAPE', name: 'Run plan keeps its fields',
@@ -1075,7 +1236,7 @@ C.push(
   dq({
     key: 'TE-DQ-CASE-TOTALS-AGREE', name: 'Case totals agree across three read paths',
     objective: 'Confirm three different ways of counting test cases (repository list, dashboard, ops counts) give the same number.',
-    description: 'The repository list, the dashboard and the ops catalogue counts each count test cases with their own query. All three must report the same number.',
+    description: 'The repository list, the dashboard and the ops catalogue counts each count test cases with their own query. All three count the live catalogue — every case except the archived and deprecated ones — and must report the same number.',
     steps: [
       GET('/api/v1/test-cases?limit=1', { save: { total: 'total' }, expect_json: [{ path: 'total', min: 1 }], description: 'repository total' }),
       GET('/api/v1/dashboard', { expect_json: [{ path: 'data.total_tests', equals: '{{total}}' }], description: 'dashboard total' }),

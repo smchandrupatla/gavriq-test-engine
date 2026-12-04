@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { query } from '../db/client.js';
+import { loadApplicationDashboard, resolveDashboardApplication } from '../dashboard/load.js';
 
 /** Prompt 8 — Search, Dashboard, Reporting */
 export async function analyticsRoutes(app: FastifyInstance) {
@@ -53,15 +54,26 @@ export async function analyticsRoutes(app: FastifyInstance) {
     const q = req.query as Record<string, string>;
     const appFilter = q.application_id ? 'AND application_id = $1' : '';
     const params = q.application_id ? [q.application_id] : [];
+    // "How many test cases" means the live catalogue: every case except the
+    // archived and deprecated ones — the same definition as GET /api/v1/test-cases
+    // (its default), /api/v1/ui/catalog-counts and /api/v1/ops/catalog-counts.
+    // by_lifecycle still lists every lifecycle, retired ones included, and
+    // retired_tests counts those, so the two add up.
+    const live = `AND lifecycle NOT IN ('archived','deprecated')`;
 
     const [totals, byLifecycle, byType, recentExec, failed] = await Promise.all([
-      query(`SELECT count(*)::int AS total FROM test_cases WHERE 1=1 ${appFilter}`, params),
+      query(
+        `SELECT count(*) FILTER (WHERE lifecycle NOT IN ('archived','deprecated'))::int AS total,
+                count(*) FILTER (WHERE lifecycle IN ('archived','deprecated'))::int AS retired
+         FROM test_cases WHERE 1=1 ${appFilter}`,
+        params
+      ),
       query(
         `SELECT lifecycle, count(*)::int AS count FROM test_cases WHERE 1=1 ${appFilter} GROUP BY lifecycle`,
         params
       ),
       query(
-        `SELECT test_type, count(*)::int AS count FROM test_cases WHERE 1=1 ${appFilter} GROUP BY test_type`,
+        `SELECT test_type, count(*)::int AS count FROM test_cases WHERE 1=1 ${live} ${appFilter} GROUP BY test_type`,
         params
       ),
       query(
@@ -76,7 +88,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
 
     const automated = await query(
       `SELECT count(*)::int AS c FROM test_cases
-       WHERE automation_status IN ('automated','partially_automated') ${appFilter}`,
+       WHERE automation_status IN ('automated','partially_automated') ${live} ${appFilter}`,
       params
     );
 
@@ -87,6 +99,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     return reply.send({
       data: {
         total_tests: totals.rows[0]?.total ?? 0,
+        retired_tests: totals.rows[0]?.retired ?? 0,
         automated: automated.rows[0]?.c ?? 0,
         by_lifecycle: byLifecycle.rows,
         by_type: byType.rows,
@@ -95,6 +108,17 @@ export async function analyticsRoutes(app: FastifyInstance) {
         total_environments: envTotals.rows[0]?.total ?? 0,
       },
     });
+  });
+
+  // Per-application dashboard: KPIs, breakdown by test type, latest status, pass-rate
+  // trend, recent runs, top failing and flaky cases, suites, and the latest Quality
+  // insights with the daily job's status (dashboard/load.ts). ?days= (1-90, default 14)
+  // sets the trend / failures window, ?runs= (1-50, default 12) the recent-runs rows.
+  app.get<{ Params: { key: string } }>('/api/v1/dashboard/applications/:key', async (req, reply) => {
+    const application = await resolveDashboardApplication(req.params.key);
+    if (!application) return reply.status(404).send({ error: 'Application not found' });
+    const q = req.query as Record<string, string>;
+    return reply.send({ data: await loadApplicationDashboard(application, { days: q.days, runs: q.runs }) });
   });
 
   // Test Summary Report for an execution

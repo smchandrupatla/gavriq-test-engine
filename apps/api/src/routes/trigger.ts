@@ -22,6 +22,7 @@ import { humanDateTime } from '../lib/naming.js';
 import { deployFirstIfDown, queueWorkerScale } from '../infra.js';
 import { observeHistoricalSlotRate, planRun, type PlannerCase, type RunPlan } from '../run-planner.js';
 import { clampAttempts, fixLoopDefaultMaxAttempts, startFixLoop } from '../run-fix-loop.js';
+import { suspendedRemark } from '../suspension.js';
 
 const ACTIVE = ['queued', 'preparing', 'running'];
 const VERDICT_STATUSES = new Set(['passed', 'failed']);
@@ -262,7 +263,7 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
 
   const { rows: candidates } = await query(
     `SELECT tc.id, tc.key, tc.execution_method, tc.test_type::text AS test_type, tc.tags,
-            tc.automation_status::text AS automation_status,
+            tc.automation_status::text AS automation_status, tc.suspended_at, tc.suspended_reason,
             (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%') IS TRUE AS is_sit,
             s.id AS suite_id, s.key AS suite_key, s.name AS suite_name
      FROM test_cases tc
@@ -289,6 +290,11 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
     if (seen.has(c.id)) continue;
     seen.add(c.id);
 
+    // Suspended cases are never queued (suspension.ts); the plan says so in words.
+    if (c.suspended_at) {
+      excluded.push({ case_key: c.key, reason: suspendedRemark(c.suspended_reason) });
+      continue;
+    }
     if (!['automated', 'partially_automated'].includes(c.automation_status)) {
       excluded.push({ case_key: c.key, reason: `not automated (${c.automation_status})` });
       continue;
@@ -379,6 +385,13 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
   // Display name, same shape as console-queued runs: "<what> — <timestamp>".
   const stamp = humanDateTime(new Date());
   const scheduleName = typeof (callerMeta as any).schedule_name === 'string' ? String((callerMeta as any).schedule_name) : null;
+  // Every execution of the run carries the SLA plan, but not its list of exempt
+  // cases: for a 9,000-case catalogue that list is ~40 KB, copied onto each of
+  // dozens of shards, and it made every read of the executions table (the run
+  // list, the execution list) detoast megabytes. The run screen only shows how
+  // many were exempt; the full list is in this request's response (planView).
+  const { cases_excluded: exemptCases, ...planWithoutExempt } = runPlan;
+  const storedPlan = { ...planWithoutExempt, cases_excluded_count: exemptCases.length };
 
   // A single execution can only ever be claimed by one worker, so a suite
   // large enough to outrun one worker's concurrency otherwise pins all of its
@@ -425,7 +438,7 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
             application_key: application.key,
             environment_key: environment.key,
             trigger: { reason: typeof r.reason === 'string' ? r.reason.slice(0, 300) : null, scope },
-            sla_plan: runPlan,
+            sla_plan: storedPlan,
             sla_run_started_at: new Date().toISOString(),
             ...(shards > 1 ? { shard: { index: i + 1, of: shards } } : {}),
           }),

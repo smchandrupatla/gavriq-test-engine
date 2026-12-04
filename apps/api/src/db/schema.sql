@@ -297,6 +297,28 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 CREATE INDEX IF NOT EXISTS idx_test_cases_triage ON test_cases(triage_status);
 CREATE INDEX IF NOT EXISTS idx_test_cases_component ON test_cases(component);
+-- The repository list's order (updated_at DESC, id) and the catalogue signature's
+-- max(updated_at), which the console's case-list cache checks on every read.
+CREATE INDEX IF NOT EXISTS idx_test_cases_updated ON test_cases(updated_at DESC, id);
+
+-- Suspension: an operator takes a case out of every execution for a while
+-- (flaky, blocked by a known defect, environment not ready) without changing
+-- what the case is. A flag next to the lifecycle, not a lifecycle value, so
+-- resuming puts the case back exactly as it was and a catalogue reseed (which
+-- writes the lifecycle) never lifts a suspension. Enforced in
+-- apps/api/src/suspension.ts: planners leave suspended cases out; a case
+-- suspended after it was queued is recorded as "Skipped – suspended" when the
+-- execution is claimed.
+ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ;
+ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS suspended_reason TEXT;
+ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS suspended_by TEXT;
+CREATE INDEX IF NOT EXISTS idx_test_cases_suspended ON test_cases(suspended_at) WHERE suspended_at IS NOT NULL;
+
+-- Fields a person changed in the console (column names). The catalogue seeds
+-- (seed-realistic-catalog.ts, import-sit-catalog.ts) keep these columns as the
+-- person left them instead of writing the catalogue's value over them; see
+-- apps/api/src/catalog/user-edits.ts.
+ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS user_edited_fields TEXT[] NOT NULL DEFAULT '{}';
 
 CREATE TABLE IF NOT EXISTS test_case_suites (
   test_case_id  UUID NOT NULL REFERENCES test_cases(id) ON DELETE CASCADE,
@@ -535,6 +557,18 @@ CREATE INDEX IF NOT EXISTS idx_execution_results_case ON execution_results(test_
 CREATE INDEX IF NOT EXISTS idx_execution_results_case_created ON execution_results(test_case_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_execution_results_created ON execution_results(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_executions_created ON executions(created_at DESC);
+-- "Every execution that included this case" (the case's linked runs), whether or
+-- not the case has reported a result in it yet.
+CREATE INDEX IF NOT EXISTS idx_executions_case_ids ON executions USING GIN (test_case_ids);
+-- Executions queued before 2026-11-29 carry the SLA plan's full list of exempt
+-- cases (~40 KB each for a 9,000-case run), which made every scan of this table
+-- slow (GET /api/v1/runs, GET /api/v1/executions). New runs store only the count
+-- (routes/trigger.ts); shrink the old rows the same way. Idempotent: a trimmed
+-- row no longer has the list, so it is never touched again.
+UPDATE executions
+   SET metadata = jsonb_set(metadata #- '{sla_plan,cases_excluded}', '{sla_plan,cases_excluded_count}',
+                            to_jsonb(jsonb_array_length(metadata->'sla_plan'->'cases_excluded')))
+ WHERE jsonb_typeof(metadata->'sla_plan'->'cases_excluded') = 'array';
 
 CREATE TABLE IF NOT EXISTS evidence (
   id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -858,7 +892,7 @@ CREATE TABLE IF NOT EXISTS quality_insights (
   status          TEXT NOT NULL DEFAULT 'generating',  -- generating|ready|failed
   analyst         TEXT,                                 -- Claude | Built-in rules | name of an external agent
   model           TEXT,
-  trigger_source  TEXT NOT NULL DEFAULT 'manual',       -- manual|agent
+  trigger_source  TEXT NOT NULL DEFAULT 'manual',       -- manual|agent|daily
   requested_by    TEXT,
   window_days     INT NOT NULL DEFAULT 30,
   snapshot        JSONB NOT NULL,
@@ -869,6 +903,28 @@ CREATE TABLE IF NOT EXISTS quality_insights (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   completed_at    TIMESTAMPTZ,
   UNIQUE (application_id, version)
+);
+
+-- Daily Quality Insights: one row per application. The API's insights ticker
+-- (insights/daily.ts) writes a new quality_insights version once per local day
+-- at time_of_day in timezone (trigger_source 'daily'). Seeded for every
+-- application at boot (ON CONFLICT DO NOTHING), so edits made on the Quality
+-- insights screen survive restarts. last_slot is the scheduled instant last
+-- claimed; claiming it with a compare-and-set keeps replicas from doubling up.
+CREATE TABLE IF NOT EXISTS insights_schedules (
+  application_id  UUID PRIMARY KEY REFERENCES applications(id) ON DELETE CASCADE,
+  enabled         BOOLEAN NOT NULL DEFAULT true,
+  time_of_day     TEXT NOT NULL DEFAULT '06:00',
+  timezone        TEXT NOT NULL DEFAULT 'UTC',
+  window_days     INT NOT NULL DEFAULT 30,
+  last_slot       TIMESTAMPTZ,
+  last_run_at     TIMESTAMPTZ,
+  last_outcome    TEXT,          -- ready|failed|skipped_busy|error
+  last_insight_id UUID REFERENCES quality_insights(id) ON DELETE SET NULL,
+  last_error      TEXT,
+  updated_by      TEXT,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- ---------------------------------------------------------------------------

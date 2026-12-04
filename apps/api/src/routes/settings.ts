@@ -198,15 +198,17 @@ export async function settingsRoutes(app: FastifyInstance) {
       diffCap = n;
     }
 
+    // The per-type maps are merged, not replaced: a PUT naming one test type
+    // changes that type and leaves every other type's setting as it was.
     const { rows } = await query(
       `UPDATE settings SET
          run_retention_days = COALESCE($1, run_retention_days),
-         test_type_timeout_minutes = COALESCE($2::jsonb, test_type_timeout_minutes),
+         test_type_timeout_minutes = COALESCE(test_type_timeout_minutes, '{}'::jsonb) || COALESCE($2::jsonb, '{}'::jsonb),
          consecutive_failure_limit = COALESCE($3, consecutive_failure_limit),
          rolling_fail_cancel_enabled = COALESCE($5, rolling_fail_cancel_enabled),
          rolling_fail_cancel_window = COALESCE($6, rolling_fail_cancel_window),
          rolling_fail_cancel_threshold_pct = COALESCE($7, rolling_fail_cancel_threshold_pct),
-         test_type_retention = COALESCE($8::jsonb, test_type_retention),
+         test_type_retention = COALESCE(test_type_retention, '{}'::jsonb) || COALESCE($8::jsonb, '{}'::jsonb),
          auto_fix_default_max_attempts = COALESCE($9, auto_fix_default_max_attempts),
          fixer_agent_mode = COALESCE($10, fixer_agent_mode),
          fixer_agent_diff_cap_lines = COALESCE($11, fixer_agent_diff_cap_lines),

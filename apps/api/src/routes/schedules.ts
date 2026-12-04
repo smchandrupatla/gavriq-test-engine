@@ -14,6 +14,7 @@ import { defaultTimeZone, isValidExpression, nextFire, parseOneTime } from '../c
 import { queueRun } from './trigger.js';
 import { createDeployment } from '../infra.js';
 import { startCycleRun } from '../cycle-run.js';
+import { leftOutMessage, partitionRunnable } from '../suspension.js';
 
 async function resolveId(table: 'applications' | 'environments', ref: unknown): Promise<string | null | undefined> {
   if (ref === null) return null;
@@ -167,6 +168,12 @@ async function fire(s: any, opts: { requested_by: string; trigger_source: string
   if (!caseIds.length && !s.test_plan_id) {
     return { status: 400, body: { error: `Schedule "${s.name}" has no application, test cases or plan` } };
   }
+  // Suspended and removed cases are never queued (suspension.ts).
+  const { runnable, leftOut } = await partitionRunnable(caseIds);
+  if (caseIds.length && !runnable.length && !s.test_plan_id) {
+    return { status: 400, body: { error: `Schedule "${s.name}" has nothing to run: ${leftOutMessage(leftOut)}`, left_out: leftOut } };
+  }
+  caseIds = runnable;
   const key = `${opts.event ? `evt-${opts.event}` : 'sched'}-${Date.now().toString(36)}`;
   const exec = await query(
     `INSERT INTO executions (

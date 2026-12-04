@@ -41,6 +41,7 @@ import { humanDateTime } from '../lib/naming.js';
 import { evidenceUrl } from '../evidence-store.js';
 import { LABEL_PRIORITY, PRIORITY_LABEL, TRIAGE_STATUSES } from '../catalog/types.js';
 import { clampAttempts, fixLoopDefaultMaxAttempts, startFixLoop } from '../run-fix-loop.js';
+import { leftOutMessage, partitionRunnable } from '../suspension.js';
 
 /** Normalize the auto_fix request body into { enabled, max_attempts? } or null. */
 function readAutoFix(raw: unknown): { enabled: boolean; max_attempts?: number } | null {
@@ -250,6 +251,72 @@ function runView(r: any) {
   };
 }
 
+/** What happened to one case in one execution, in a word (outcome) and in plain words (outcome_label). */
+export function linkedOutcome(resultStatus: string | null | undefined, executionStatus: string | null | undefined, metrics?: Record<string, unknown> | null): { outcome: string; outcome_label: string } {
+  switch (resultStatus) {
+    case 'passed': return { outcome: 'passed', outcome_label: 'Passed' };
+    case 'failed': return { outcome: 'failed', outcome_label: 'Failed' };
+    case 'error': return { outcome: 'failed', outcome_label: 'Failed – error' };
+    case 'timed_out': return { outcome: 'failed', outcome_label: 'Failed – timed out' };
+    case 'blocked': return { outcome: 'blocked', outcome_label: 'Blocked' };
+    case 'skipped': return { outcome: 'skipped', outcome_label: metrics && (metrics as any).suspended ? 'Skipped – suspended' : 'Skipped' };
+    case 'cancelled': return { outcome: 'cancelled', outcome_label: 'Cancelled' };
+  }
+  if (resultStatus) return { outcome: resultStatus, outcome_label: resultStatus };
+  switch (executionStatus) {
+    case 'queued':
+    case 'preparing': return { outcome: 'queued', outcome_label: 'Queued – waiting for a worker' };
+    case 'running': return { outcome: 'running', outcome_label: 'Running – this case has not reported yet' };
+    case 'cancelled': return { outcome: 'cancelled', outcome_label: 'Cancelled before this case ran' };
+    default: return { outcome: 'not_reached', outcome_label: 'Not reached – the run ended before this case' };
+  }
+}
+
+function linkedRunView(r: any) {
+  const o = linkedOutcome(r.result_status, r.execution_status, r.metrics);
+  const result = r.result_status === 'passed' ? 'pass' : ['failed', 'error', 'timed_out'].includes(r.result_status) ? 'fail' : ['blocked', 'skipped'].includes(r.result_status) ? 'blocked' : null;
+  return {
+    id: r.result_id ?? null,
+    result_id: r.result_id ?? null,
+    execution_id: r.execution_id,
+    run_id: r.execution_key,
+    execution_name: r.execution_name,
+    execution_status: r.execution_status,
+    suite_id: r.suite_id,
+    suite_name: r.suite_name,
+    case_count: r.case_count,
+    outcome: o.outcome,
+    outcome_label: o.outcome_label,
+    result,
+    raw_status: r.result_status ?? null,
+    classification: r.classification ?? null,
+    environment: r.environment_key ?? null,
+    environment_id: r.environment_id ?? null,
+    environment_name: r.environment_name ?? null,
+    duration_ms: r.duration_ms ?? null,
+    triggered_by: r.requested_by || r.trigger_source,
+    trigger_source: r.trigger_source,
+    worker_id: r.worker_id,
+    message: r.message ?? null,
+    remarks: r.result_id ? remarksOf(r) : [],
+    evidence_count: Number(r.evidence_count || 0),
+    queued_at: r.queued_at,
+    started_at: r.started_at ?? r.execution_started_at ?? null,
+    finished_at: r.finished_at ?? null,
+    created_at: r.result_at ?? r.execution_started_at ?? r.queued_at,
+  };
+}
+
+/** One plain sentence about a case's runs, for the top of its run history. */
+export function linkedRunsSummary(t: { linked: number; ran: number; pending: number; not_run: number }, latest: { outcome_label: string; environment: string | null } | null): string {
+  if (!t.linked) return 'Not run yet — no run has included this case.';
+  if (!t.ran) {
+    const bits = [t.pending ? `waiting in ${t.pending} run${t.pending === 1 ? '' : 's'}` : '', t.not_run ? `${t.not_run} run${t.not_run === 1 ? '' : 's'} ended or were cancelled before reaching it` : ''].filter(Boolean);
+    return `Not run yet — ${bits.join('; ') || 'no result recorded'}.`;
+  }
+  return `Ran ${t.ran} time${t.ran === 1 ? '' : 's'}; latest: ${latest?.outcome_label ?? '—'}${latest?.environment ? ` on ${latest.environment}` : ''}${t.pending ? `; ${t.pending} more run${t.pending === 1 ? '' : 's'} waiting` : ''}.`;
+}
+
 const RUN_SELECT = `
   SELECT er.id, er.execution_id, er.test_case_id, er.status, er.verdict, er.classification, er.duration_ms,
          er.message, er.metrics, er.remarks, er.started_at, er.finished_at, er.created_at,
@@ -364,27 +431,77 @@ export async function testBenchRoutes(app: FastifyInstance) {
   // ---------------------------------------------------------------------------
   // Test cases — run history, suites, notes, watchers, triage, run
   // ---------------------------------------------------------------------------
+  /**
+   * The case's linked runs: EVERY execution that included this case — the ones it
+   * reported a result in, and the ones it has not (still queued, running and not
+   * reached yet, cancelled before it ran, or ended before it). Across every
+   * environment unless environment_id is given. Each row says in plain words what
+   * happened to this case in that run and links to the run (execution_id).
+   */
   app.get<{ Params: { id: string } }>('/api/v1/test-cases/:id/runs', async (req, reply) => {
     const tc = await findCase(req.params.id);
     if (!tc) return reply.status(404).send({ error: 'Test case not found' });
     const q = req.query as Record<string, string>;
     const envId = await resolveEnvironmentId(q.environment_id);
     const limit = Math.max(1, Math.min(Number(q.limit) || 100, 500));
-    const { rows } = await query(
-      `${RUN_SELECT}
-       WHERE er.test_case_id = $1 AND ($2::uuid IS NULL OR e.environment_id = $2::uuid)
-       ORDER BY er.created_at DESC LIMIT $3`,
-      [tc.id, envId, limit]
-    );
-    const runs = rows.map(runView);
-    const passed = runs.filter((r) => r.result === 'pass').length;
-    const failed = runs.filter((r) => r.result === 'fail').length;
-    const blocked = runs.filter((r) => r.result === 'blocked').length;
-    const recent = runs.slice(0, 10);
-    const recentFailed = recent.filter((r) => r.result === 'fail').length;
+    const linked = `WITH linked AS (
+         SELECT id FROM executions WHERE test_case_ids @> ARRAY[$1::uuid]
+         UNION
+         SELECT execution_id FROM execution_results WHERE test_case_id = $1::uuid
+       )`;
+    const [{ rows }, count] = await Promise.all([
+      query(
+        `${linked}
+         SELECT e.id AS execution_id, e.key AS execution_key, e.name AS execution_name, e.status::text AS execution_status,
+                e.trigger_source, e.requested_by, e.worker_id, e.environment_id, e.test_suite_id AS suite_id,
+                e.created_at AS queued_at, e.started_at AS execution_started_at, e.finished_at AS execution_finished_at,
+                cardinality(e.test_case_ids)::int AS case_count,
+                env.key AS environment_key, env.name AS environment_name, s.name AS suite_name,
+                er.id AS result_id, er.status::text AS result_status, er.verdict, er.classification, er.duration_ms,
+                er.message, er.metrics, er.remarks, er.started_at, er.finished_at, er.created_at AS result_at,
+                (SELECT count(*)::int FROM evidence ev WHERE ev.execution_result_id = er.id) AS evidence_count
+         FROM linked l
+         JOIN executions e ON e.id = l.id
+         LEFT JOIN environments env ON env.id = e.environment_id
+         LEFT JOIN test_suites s ON s.id = e.test_suite_id
+         LEFT JOIN LATERAL (
+           SELECT r.* FROM execution_results r
+           WHERE r.execution_id = e.id AND r.test_case_id = $1::uuid
+           ORDER BY r.created_at DESC LIMIT 1
+         ) er ON true
+         WHERE ($2::uuid IS NULL OR e.environment_id = $2::uuid)
+         ORDER BY COALESCE(er.created_at, e.started_at, e.created_at) DESC, e.id
+         LIMIT $3`,
+        [tc.id, envId, limit]
+      ),
+      query(
+        `${linked}
+         SELECT count(*)::int AS n FROM linked l JOIN executions e ON e.id = l.id
+         WHERE ($2::uuid IS NULL OR e.environment_id = $2::uuid)`,
+        [tc.id, envId]
+      ),
+    ]);
+    const runs = rows.map(linkedRunView);
+    const ran = runs.filter((r) => r.result_id);
+    const recent = ran.slice(0, 10);
+    const totals = {
+      linked: Number(count.rows[0]?.n ?? runs.length),
+      ran: ran.length,
+      passed: runs.filter((r) => r.outcome === 'passed').length,
+      failed: runs.filter((r) => r.outcome === 'failed').length,
+      blocked: runs.filter((r) => r.outcome === 'blocked').length,
+      skipped: runs.filter((r) => r.outcome === 'skipped').length,
+      pending: runs.filter((r) => r.outcome === 'queued' || r.outcome === 'running').length,
+      not_run: runs.filter((r) => r.outcome === 'cancelled' || r.outcome === 'not_reached').length,
+      failureRate: recent.length ? recent.filter((r) => r.outcome === 'failed').length / recent.length : null,
+    };
+    const latest = ran[0] ?? null;
     return reply.send({
       data: runs,
-      totals: { ran: runs.length, passed, failed, blocked, failureRate: recent.length ? recentFailed / recent.length : null },
+      totals,
+      latest: latest ? { status: statusLabel(latest.raw_status), outcome_label: latest.outcome_label, at: latest.created_at, environment: latest.environment, execution_id: latest.execution_id } : null,
+      never_run: ran.length === 0,
+      summary: linkedRunsSummary(totals, latest),
     });
   });
 
@@ -524,6 +641,12 @@ export async function testBenchRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/v1/test-cases/:id/run', async (req, reply) => {
     const tc = await findCase(req.params.id);
     if (!tc) return reply.status(404).send({ error: 'Test case not found' });
+    if (tc.suspended_at) {
+      return reply.status(409).send({ error: `This test case is suspended, so it is not run (${tc.suspended_reason || 'no reason given'}). Resume it to run it again.`, code: 'case_suspended', suspended: true, suspended_reason: tc.suspended_reason ?? null });
+    }
+    if (tc.lifecycle === 'archived' || tc.lifecycle === 'deprecated') {
+      return reply.status(409).send({ error: 'This test case was removed, so it is not run. Restore it to run it again.', code: 'case_removed' });
+    }
     const b = req.body || {};
     const run = await queueCaseRun(req, {
       caseIds: [tc.id],
@@ -543,8 +666,10 @@ export async function testBenchRoutes(app: FastifyInstance) {
     const refs = Array.isArray(b.ids) ? b.ids.map(String) : [];
     if (!refs.length) return reply.status(400).send({ error: 'ids is required' });
     const { rows } = await query('SELECT id FROM test_cases WHERE id::text = ANY($1::text[]) OR key = ANY($1::text[])', [refs]);
-    const ids = rows.map((r) => r.id as string);
-    if (!ids.length) return reply.status(404).send({ error: 'No matching test cases' });
+    const found = rows.map((r) => r.id as string);
+    if (!found.length) return reply.status(404).send({ error: 'No matching test cases' });
+    const { runnable: ids, leftOut } = await partitionRunnable(found);
+    if (!ids.length) return reply.status(409).send({ error: `Nothing to run: ${leftOutMessage(leftOut)}`, code: 'nothing_runnable', left_out: leftOut });
     const run = await queueCaseRun(req, {
       caseIds: ids,
       environment: b.environment ?? b.environment_id,
@@ -552,7 +677,7 @@ export async function testBenchRoutes(app: FastifyInstance) {
       applicationVersion: typeof b.application_version === 'string' ? b.application_version : null,
       autoFix: readAutoFix(b.auto_fix),
     });
-    return reply.status(202).send({ accepted: true, selected: ids.length, runs: run ? [run] : [] });
+    return reply.status(202).send({ accepted: true, selected: ids.length, runs: run ? [run] : [], left_out: leftOut, message: leftOutMessage(leftOut) });
   });
 
   // ---------------------------------------------------------------------------
@@ -650,8 +775,10 @@ export async function testBenchRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/v1/test-suites/:id/run', async (req, reply) => {
     const s = await findSuite(req.params.id);
     if (!s) return reply.status(404).send({ error: 'Test suite not found' });
-    const ids: string[] = s.case_ids || [];
-    if (!ids.length) return reply.status(400).send({ error: 'This suite has no member cases to run' });
+    const members: string[] = s.case_ids || [];
+    if (!members.length) return reply.status(400).send({ error: 'This suite has no member cases to run' });
+    const { runnable: ids, leftOut } = await partitionRunnable(members);
+    if (!ids.length) return reply.status(409).send({ error: `Nothing to run in this suite: ${leftOutMessage(leftOut)}`, code: 'nothing_runnable', left_out: leftOut });
     const b = req.body || {};
     const run = await queueCaseRun(req, {
       caseIds: ids,
@@ -661,7 +788,7 @@ export async function testBenchRoutes(app: FastifyInstance) {
       applicationVersion: typeof b.application_version === 'string' ? b.application_version : null,
       autoFix: readAutoFix(b.auto_fix),
     });
-    return reply.status(202).send({ accepted: true, run, outcome: { suiteId: s.id, ranCases: ids.length, queued: ids.length } });
+    return reply.status(202).send({ accepted: true, run, outcome: { suiteId: s.id, ranCases: ids.length, queued: ids.length, leftOut: leftOut.length }, left_out: leftOut, message: leftOutMessage(leftOut) });
   });
 
   app.get<{ Params: { id: string } }>('/api/v1/test-suites/:id/runs', async (req, reply) => {
@@ -711,8 +838,10 @@ export async function testBenchRoutes(app: FastifyInstance) {
     for (const ref of ids) {
       const s = await findSuite(ref);
       if (!s || !(s.case_ids || []).length) continue;
+      const { runnable } = await partitionRunnable(s.case_ids);
+      if (!runnable.length) continue;
       const run = await queueCaseRun(req, {
-        caseIds: s.case_ids,
+        caseIds: runnable,
         suiteId: s.id,
         environment: b.environment ?? b.environment_id,
         triggerSource: 'manual',
@@ -769,7 +898,15 @@ export async function testBenchRoutes(app: FastifyInstance) {
   });
 
   app.post<{ Params: { id: string }; Body: { text?: string; author?: string } }>('/api/v1/executions/:id/remarks', async (req, reply) => {
-    const { rows: exec } = await query('SELECT id, key FROM executions WHERE id::text = $1 OR key = $1', [req.params.id]);
+    // A run opened from the run list is addressed by its run group: the remark goes on
+    // the group's first execution, whose remarks the run view shows.
+    const { rows: exec } = await query(
+      `SELECT id, key FROM executions WHERE id::text = $1 OR key = $1
+       UNION ALL
+       (SELECT id, key FROM executions WHERE metadata->>'run_group' = $1 ORDER BY created_at LIMIT 1)
+       LIMIT 1`,
+      [req.params.id]
+    );
     const target = exec[0];
     if (!target) return reply.status(404).send({ error: 'Execution not found' });
     const text = String(req.body?.text || '').trim();

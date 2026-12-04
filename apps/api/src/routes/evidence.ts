@@ -8,12 +8,18 @@ import path from 'node:path';
 import { query } from '../db/client.js';
 import { EVIDENCE_RETENTION_DAYS, evidenceUrl, pruneEvidence, readEvidence, saveEvidence } from '../evidence-store.js';
 import { audit } from '../middleware/rbac.js';
+import { buildStepView, stepLogOf } from '../run-steps.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A step log larger than this is not parsed for the run view (it is still downloadable). */
+const MAX_STEP_LOG_BYTES = 2 * 1024 * 1024;
 
 export async function evidenceRoutes(app: FastifyInstance) {
   // Evidence for one execution result
   app.get<{ Params: { resultId: string } }>(
     '/api/v1/execution-results/:resultId/evidence',
     async (req, reply) => {
+      if (!UUID.test(req.params.resultId)) return reply.status(404).send({ error: 'Result not found' });
       const { rows } = await query(
         `SELECT * FROM evidence WHERE execution_result_id = $1 ORDER BY created_at`,
         [req.params.resultId]
@@ -24,23 +30,92 @@ export async function evidenceRoutes(app: FastifyInstance) {
     }
   );
 
-  // All evidence for an execution
+  /**
+   * The run view of one result: each step with what is done, what should happen,
+   * what actually happened, the step's status and the evidence captured at it
+   * (built by run-steps.ts from the runner's stored step log, or its remarks).
+   */
+  app.get<{ Params: { resultId: string } }>(
+    '/api/v1/execution-results/:resultId/steps',
+    async (req, reply) => {
+      if (!UUID.test(req.params.resultId)) return reply.status(404).send({ error: 'Result not found' });
+      const { rows } = await query(
+        `SELECT er.id, er.execution_id, er.test_case_id, er.status, er.verdict, er.duration_ms, er.started_at, er.finished_at,
+                er.message, er.classification, er.remarks,
+                tc.key AS case_key, tc.name AS case_name, tc.execution_method, tc.steps AS case_steps, tc.validation_rules
+           FROM execution_results er
+           JOIN test_cases tc ON tc.id = er.test_case_id
+          WHERE er.id = $1::uuid`,
+        [req.params.resultId]
+      );
+      const r = rows[0];
+      if (!r) return reply.status(404).send({ error: 'Result not found' });
+      const ev = await query(
+        `SELECT id, evidence_type, content_type, size_bytes, storage_key, redacted, metadata, created_at
+           FROM evidence WHERE execution_result_id = $1 ORDER BY created_at`,
+        [r.id]
+      );
+      const evidence = ev.rows.map((e: any) => ({ ...e, url: evidenceUrl(e.storage_key) }));
+      const logItem = stepLogOf(evidence);
+      let log: unknown = null;
+      if (logItem && Number(logItem.size_bytes || 0) <= MAX_STEP_LOG_BYTES) {
+        const found = await readEvidence(logItem.storage_key);
+        if (found) {
+          try { log = JSON.parse(found.data.toString('utf8')); } catch { log = null; }
+        }
+      }
+      const view = buildStepView({
+        caseSteps: r.case_steps,
+        executionMethod: r.execution_method,
+        validationRules: r.validation_rules,
+        result: { status: r.status, message: r.message, remarks: r.remarks, duration_ms: r.duration_ms },
+        log,
+        evidence,
+      });
+      return reply.send({
+        data: {
+          result_id: r.id,
+          execution_id: r.execution_id,
+          case: { id: r.test_case_id, key: r.case_key, name: r.case_name, execution_method: r.execution_method },
+          status: r.status,
+          verdict: r.verdict,
+          duration_ms: r.duration_ms,
+          started_at: r.started_at,
+          finished_at: r.finished_at,
+          message: r.message,
+          classification: r.classification,
+          remarks: Array.isArray(r.remarks) ? r.remarks : [],
+          final_url: log && typeof log === 'object' ? (log as any).final_url ?? null : null,
+          ...view,
+          evidence_total: evidence.length,
+        },
+      });
+    }
+  );
+
+  // All evidence for an execution — or for a whole run: the console's run list
+  // links to a run by its run group (metadata.run_group, one row per run however
+  // many executions it was split into), and /ui/executions/:id answers for the
+  // group. This lookup used to know only execution ids, so every grouped run
+  // opened with "No evidence was recorded" although its evidence was stored.
   app.get<{ Params: { id: string } }>(
     '/api/v1/executions/:id/evidence',
     async (req, reply) => {
       const exec = await query(
-        `SELECT id FROM executions WHERE id::text = $1 OR key = $1`,
+        `SELECT id FROM executions WHERE metadata->>'run_group' = $1
+         UNION
+         SELECT id FROM executions WHERE id::text = $1 OR key = $1`,
         [req.params.id]
       );
-      if (!exec.rows[0]) return reply.status(404).send({ error: 'Execution not found' });
+      if (!exec.rows.length) return reply.status(404).send({ error: 'Execution not found' });
 
       const { rows } = await query(
         `SELECT e.*, er.test_case_id, er.status AS result_status, er.message
          FROM evidence e
          JOIN execution_results er ON er.id = e.execution_result_id
-         WHERE er.execution_id = $1
+         WHERE er.execution_id = ANY($1::uuid[])
          ORDER BY e.created_at`,
-        [exec.rows[0].id]
+        [exec.rows.map((r: any) => r.id)]
       );
       return reply.send({
         data: rows.map((r) => ({ ...r, url: evidenceUrl(r.storage_key) })),

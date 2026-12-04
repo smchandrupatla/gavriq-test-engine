@@ -38,6 +38,7 @@ import { infraTick } from './infra.js';
 import { settingsRoutes } from './routes/settings.js';
 import { reportRoutes } from './routes/reports.js';
 import { insightRoutes } from './routes/insights.js';
+import { dailyInsightRoutes, startDailyInsightsTicker } from './insights/daily.js';
 import { registerEvidenceGate } from './evidence-gate.js';
 import { EVIDENCE_RETENTION_DAYS, importLegacyEvidenceFiles, pruneEvidence } from './evidence-store.js';
 import { currentRunRetentionDays, pruneRuns } from './run-retention.js';
@@ -271,6 +272,7 @@ async function main() {
   await app.register(settingsRoutes);
   await app.register(reportRoutes);
   await app.register(insightRoutes);
+  await app.register(dailyInsightRoutes);
   await app.register(opsRoutes);
   await app.register(defectRoutes);
   await app.register(feedbackLoopRoutes);
@@ -286,6 +288,8 @@ async function main() {
 
   await app.listen({ port, host });
   startScheduleTicker();
+  // Daily Quality Insights per application (insights/daily.ts; INSIGHTS_DAILY=false turns it off).
+  startDailyInsightsTicker(app.log);
 
   // Carry artefacts an older engine left as files (LEGACY_EVIDENCE_DIR) into the database.
   importLegacyEvidenceFiles()

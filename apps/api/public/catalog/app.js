@@ -528,6 +528,12 @@ function loadBundle(src){
   _bundles.set(src,p);
   return p;
 }
+// Dashboard (#/dashboard[/<app key>]) lives in dashboard.js, loaded the first time it opens.
+async function loadDashboardBundle(){
+  try{await loadBundle('/catalog/dashboard.js');}
+  catch(e){el('content').innerHTML=`<div class="card empty">Could not load the dashboard (${esc(e.message)}).</div>`;return;}
+  if(state.view==='dashboard'&&typeof renderDashboardView==='function')renderDashboardView();
+}
 async function loadInsightsBundle(){
   try{await loadBundle('/catalog/insights.js');}
   catch(e){el('content').innerHTML=`<div class="card empty">Could not load Quality insights (${esc(e.message)}). <button class="btn" data-action="retry-insights">Retry</button></div>`;return;}
@@ -857,9 +863,10 @@ function renderSideNav(){
     ['fixes','defect-log','defect-dashboard'].includes(V));
   // Reports: reports, insights and the defect log (defects are the engine's "findings" report).
   h+=navSection('reports','Reports',
+    navItem('dashboard',null,'Dashboard')+
     navItem('reports',null,'Reports')+
     navItem('insights',null,'Quality insights'),
-    ['reports','insights'].includes(V));
+    ['dashboard','reports','insights'].includes(V));
   // Settings: retention, applications, environments, infrastructure. The run-
   // configuration items (retention / timeouts / per-type retention / circuit
   // breaker / auto-fix / remote triggers) are separate submenu entries so each
@@ -1628,12 +1635,155 @@ function perfCardsHtml(r,names){
       </div></div>`;
   }).join('');
 }
+// ---------------------------------------------------------------------------
+// Run view (#/run/<id>): what happened in this run — the header, then each case
+// result with its steps (what is done / expected / actual / status / evidence).
+// Test case definition details live on the case view, reached by the title link;
+// the execution order lives on its own page (#/run/<id>/order).
+// ---------------------------------------------------------------------------
+function rvState(){
+  if(state.rvFor!==state.runId){state.rvFor=state.runId;state.rvOpen=new Set();state.rvSteps=new Map();state.rvFilter='all';state.rvLimit=200;state.rvAutoOpened=false;}
+  return state;
+}
+function rvBytes(n){n=Number(n)||0;return n>=1048576?(n/1048576).toFixed(1)+' MB':n>=1024?Math.round(n/1024)+' KB':n+' B';}
+const RV_KIND={screenshot:'Screenshot',log:'Log',http_transcript:'Request and response',metric:'Measurements',video:'Video',har:'Network recording (HAR)',config:'Configuration',script:'Script',trace:'Trace'};
+function rvIsImage(v){return !!v.url&&(v.evidence_type==='screenshot'||String(v.content_type||'').startsWith('image/'));}
+function rvFileLabel(v){
+  const key=String(v.storage_key||'');const base=key.split('/').pop()||'';
+  const kind=/-steps-/.test(base)?'Step log':(RV_KIND[v.evidence_type]||String(v.evidence_type||'file').replace(/_/g,' '));
+  return kind+(/\.json$/i.test(base)?' (JSON)':/\.(log|txt|tap)$/i.test(base)?' (text)':'');
+}
+function rvEvidenceHtml(list,caption){
+  const shots=list.filter(rvIsImage),files=list.filter(v=>!rvIsImage(v));
+  const thumbs=shots.length?`<div class="rv-thumbs">${shots.map(v=>{const cap=(caption?caption+' · ':'')+(v.metadata&&v.metadata.url?v.metadata.url:'screenshot');return `<button type="button" class="rv-thumb" data-rv="zoom" data-src="${esc(v.url)}" data-cap="${esc(cap)}" title="Click to enlarge"><img src="${esc(v.url)}" alt="Screenshot${caption?' — '+esc(caption):''}" loading="lazy"></button>`;}).join('')}</div>`:'';
+  const links=files.length?`<div class="rv-files">${files.map(v=>`<a class="rv-file" href="${esc(v.url||'#')}" target="_blank" rel="noopener" download>⬇ ${esc(rvFileLabel(v))}<span class="muted">${esc(rvBytes(v.size_bytes))}</span></a>`).join('')}</div>`:'';
+  return thumbs+links;
+}
+const RV_STEP_STATUS={passed:'passed',failed:'failed',not_run:'skipped',not_recorded:'other'};
+const RV_STEP_LABEL={passed:'Passed',failed:'Failed',not_run:'Not run',not_recorded:'Not recorded'};
+function rvStepsHtml(d,caseName){
+  const steps=d.steps||[];
+  const note=d.source==='recorded'?'':d.source==='remarks'?'<div class="muted small" style="margin:0 0 6px">Actual results are taken from the remarks the runner recorded for each step.</div>':'<div class="muted small" style="margin:0 0 6px">The runner recorded the result of the case as a whole, not step by step.</div>';
+  const table=steps.length?`${note}<div class="table-wrap"><table class="rv-steps"><thead><tr><th>#</th><th>What is done</th><th>Expected result</th><th>Actual result</th><th>Status</th><th>Evidence</th></tr></thead><tbody>${steps.map(s=>`<tr class="${s.status==='failed'?'failed':''}"><td class="n">${esc(s.step)}</td><td data-l="What is done">${esc(s.text)}${s.test_data?`<div class="rv-data">Data: ${esc(s.test_data)}</div>`:''}</td><td data-l="Expected">${esc(s.expected)}</td><td data-l="Actual">${esc(s.actual)}${s.duration_ms!=null?`<div class="rv-data">${esc(secs(s.duration_ms))}</div>`:''}</td><td data-l="Status"><span class="badge ${esc(RV_STEP_STATUS[s.status]||'other')}">${esc(RV_STEP_LABEL[s.status]||s.status)}</span></td><td data-l="Evidence">${(s.evidence||[]).length?rvEvidenceHtml(s.evidence,caseName+' · step '+s.step):'<span class="muted small">—</span>'}</td></tr>`).join('')}</tbody></table></div>`:'<div class="muted small">This case has no steps written down.</div>';
+  const rest=(d.evidence||[]);
+  return table+(rest.length?`<div class="rv-ev-h">Evidence of the whole case</div>${rvEvidenceHtml(rest,caseName)}`:'')+(!steps.some(s=>(s.evidence||[]).length)&&!rest.length?'<div class="muted small" style="margin-top:8px">No evidence was stored for this result.</div>':'');
+}
+function rvLoadSteps(resultId){
+  const S=rvState();if(S.rvSteps.has(resultId))return;
+  S.rvSteps.set(resultId,{loading:true});
+  api('/api/v1/execution-results/'+encodeURIComponent(resultId)+'/steps')
+    .then(res=>{S.rvSteps.set(resultId,{data:res.data});})
+    .catch(e=>{S.rvSteps.set(resultId,{error:e.message});})
+    .then(()=>{if(state.view==='run'&&state.runTab!=='order')renderCurrentView();});
+}
+function rvCaseHtml(x,idx,c,evList){
+  const S=rvState();
+  const open=S.rvOpen.has(x.id);
+  const bad=x.status!=='passed'&&x.status!=='skipped';
+  const shots=evList.filter(rvIsImage).length;
+  const evTxt=evList.length?`${plural(evList.length,'evidence item')}${shots?' · '+plural(shots,'screenshot'):''}`:'no evidence';
+  const remark=x.message||((Array.isArray(x.remarks)&&x.remarks.length)?x.remarks[x.remarks.length-1]:'');
+  let body='';
+  if(open){
+    const st=S.rvSteps.get(x.id);
+    body=`<div class="rv-body">${!st||st.loading?'<div class="skel" style="height:90px"></div>':st.error?`<div class="empty">Could not load the steps (${esc(st.error)}).</div>`:rvStepsHtml(st.data,c.name||c.key||'')}</div>`;
+  }
+  return `<div class="rv-case${bad?' bad':''}" data-result="${esc(x.id)}">
+    <div class="rv-case-head" data-rv="toggle" data-id="${esc(x.id)}" role="button" tabindex="0" aria-expanded="${open}">
+      <span class="rv-caret">${open?'▼':'▶'}</span>
+      <div><div class="rv-case-title"><a href="#/case/${esc(x.test_case_id)}" title="Open the test case">${esc(c.name||x.test_case_id)}</a> <span class="key small">${esc(c.key||'')}</span></div>${remark?`<div class="rv-msg">${esc(remark)}</div>`:''}</div>
+      <div class="rv-case-meta">${badge(x.status)}<span class="muted small">${x.duration_ms!=null?esc(secs(x.duration_ms)):'—'}</span><span class="muted small">${esc(evTxt)}</span></div>
+    </div>${body}</div>`;
+}
 function renderRun(){
+  if(state.runTab==='order')return renderRunOrder();
   const r=state.run;
   el('viewTitle').textContent='Run';
   if(!r||(r.id!==state.runId&&r.key!==state.runId)){el('content').innerHTML='<div class="skel" style="height:140px;margin-bottom:16px"></div><div class="skel" style="height:320px"></div>';return;}
   if(r.error){el('content').innerHTML=`<div class="card empty">Run not found (${esc(r.error)}). <a href="#/history">Back to test runs</a></div>`;return;}
+  const S=rvState();
   el('viewTitle').textContent=r.name||('Run '+r.key);
+  const names=new Map((r.cases||[]).map(c=>[c.id,c]));
+  const ids=[...(r.test_case_ids||[])];for(const x of r.results)if(!ids.includes(x.test_case_id))ids.push(x.test_case_id);
+  const order=new Map(ids.map((id,i)=>[id,i]));
+  const results=r.results.slice().sort((a,b)=>(order.get(a.test_case_id)??0)-(order.get(b.test_case_id)??0)||ms(a.finished_at)-ms(b.finished_at));
+  const active=ACTIVE.has(String(r.status));
+  const passed=results.filter(x=>x.status==='passed').length,failed=results.filter(x=>FAILED.has(String(x.status))).length,skipped=results.filter(x=>x.status==='skipped').length;
+  const other=results.length-passed-failed-skipped,pending=Math.max(0,ids.length-new Set(results.map(x=>x.test_case_id)).size);
+  const lastResult=results.reduce((m,x)=>Math.max(m,ms(x.finished_at)),0);
+  const e={...r,total:ids.length,done:results.length,passed,failed,last_activity_at:lastResult?new Date(Math.max(lastResult,ms(r.started_at))).toISOString():r.started_at};
+  const stalled=isStalled(e);
+  const start=r.started_at||r.created_at;
+  const elapsed=active?`<span data-elapsed="${esc(start)}">${dur(serverNow()-ms(start))}</span>`:r.finished_at&&start?dur(ms(r.finished_at)-ms(start)):'—';
+  const meta=r.metadata||{};
+  const app=(state.applications||[]).find(a=>a.key===meta.application_key);
+  const evBy=new Map();for(const v of (r.evidence||[])){const k=v.execution_result_id;if(!evBy.has(k))evBy.set(k,[]);evBy.get(k).push(v);}
+  // Small runs open every case; larger ones open the first failure (or the first case)
+  // so a set of steps is in view straight away.
+  if(!S.rvAutoOpened&&results.length){
+    S.rvAutoOpened=true;
+    if(results.length<=3)results.forEach(x=>S.rvOpen.add(x.id));
+    else S.rvOpen.add((results.find(x=>FAILED.has(String(x.status)))||results[0]).id);
+  }
+  const shotsOf=x=>(evBy.get(x.id)||[]).some(rvIsImage);
+  const withShots=results.filter(shotsOf).length;
+  const shown=S.rvFilter==='failed'?results.filter(x=>x.status!=='passed'&&x.status!=='skipped'):S.rvFilter==='passed'?results.filter(x=>x.status==='passed'):S.rvFilter==='shots'?results.filter(shotsOf):results;
+  // A new filter opens its first case when none of its cases is open.
+  if(S.rvOpenFirst){S.rvOpenFirst=false;if(shown.length&&!shown.some(x=>S.rvOpen.has(x.id)))S.rvOpen.add(shown[0].id);}
+  for(const id of S.rvOpen)rvLoadSteps(id);
+  const counts=`<span class="chip">${passed} passed</span><span class="chip">${failed} failed</span>${skipped?`<span class="chip">${skipped} skipped</span>`:''}${other?`<span class="chip">${other} other</span>`:''}${pending?`<span class="chip">${pending} still to run</span>`:''}`;
+  const ops=(Array.isArray(r.remarks)?r.remarks:[]);
+  const remarksCard=`<div class="card"><div class="card-head"><h2>Remarks</h2><span class="muted small">notes from people reviewing this run</span></div><div class="hp-body">${ops.length?ops.map(x=>`<div class="tb-note"><div class="who">${esc(x.author||'console')} · ${esc(when(x.at))}</div>${esc(x.text||'')}</div>`).join(''):'<p class="muted small" style="margin:0">No remarks added yet.</p>'}<div class="tb-addrem" style="padding:10px 0 0"><input type="text" id="tb-remark-text" placeholder="Add a remark about this run… (what you observed, what to do next)"><button class="btn" data-tb="add-run-remark" data-id="${esc(r.id)}">Add remark</button></div></div></div>`;
+  const filterBtn=(k,label,n)=>`<button class="btn${S.rvFilter===k?' primary':''}" data-rv="filter" data-f="${k}">${esc(label)} (${n})</button>`;
+  const allOpen=shown.length&&shown.slice(0,Math.min(S.rvLimit||200,50)).every(x=>S.rvOpen.has(x.id));
+  // A run of thousands of cases is shown a page at a time.
+  const limit=S.rvLimit||200;
+  const more=shown.length>limit?`<div class="more"><button class="btn" data-rv="more">Show ${Math.min(200,shown.length-limit)} more</button><span class="muted small">${limit} of ${shown.length} shown</span></div>`:'';
+  S.rvShown=shown.slice(0,limit).map(x=>x.id);
+  const list=shown.length?shown.slice(0,limit).map((x,i)=>rvCaseHtml(x,i,names.get(x.test_case_id)||{},evBy.get(x.id)||[])).join('')+more:`<div class="empty">${results.length?'No case matches this filter.':active?'No case has reported yet — results appear here as each case finishes.':'No case reported a result in this run.'}</div>`;
+  el('content').innerHTML=`<div class="card run-head">
+      <div class="card-head"><div class="live-head">${active&&!stalled?`<span class="pulse ${esc(r.status)}"></span>`:''}<span class="run-key big">${esc(r.name||r.key)}</span>${badge(r.status)}${stalled?'<span class="stall">stalled — no new results</span>':''}</div>
+        <div class="hp-actions"><button class="btn" data-action="nav-back">← Back</button><a class="btn" href="#/run/${esc(r.id)}/order" title="The order the worker runs the cases in">Execution order</a><button class="btn" data-action="rerun"${ids.length?'':' disabled'}>Run again</button>${active?`<button class="btn" data-action="cancel-run" data-id="${esc(r.id)}">Cancel</button>`:''}</div></div>
+      <div class="run-body">
+        ${active?progressHtml(e,'big'):''}
+        <div class="live-meta">${counts}</div>
+        <dl class="kv run-kv"><dt>Run</dt><dd class="key">${esc(r.key)}</dd><dt>Application</dt><dd>${esc((app&&app.name)||meta.application_key||'—')}</dd><dt>Application version</dt><dd class="key">${esc(meta.application_version||'—')}</dd><dt>Environment</dt><dd>${esc(r.environment_name||'—')}</dd>${r.suite_name?`<dt>Suite</dt><dd>${esc(r.suite_name)}</dd>`:''}<dt>Triggered by</dt><dd>${esc(r.requested_by||'—')}${r.trigger_source?` <span class="muted small">(${esc(r.trigger_source)})</span>`:''}</dd><dt>Started</dt><dd>${r.started_at?esc(when(r.started_at)):'not started yet'}</dd><dt>Finished</dt><dd>${r.finished_at?esc(when(r.finished_at)):'—'}</dd><dt>${active?'Elapsed':'Duration'}</dt><dd>${elapsed}</dd></dl>
+      </div></div>
+    <div class="card"><div class="card-head"><h2>Results</h2><span class="muted small">${plural(results.length,'case')} reported · click a case for its steps, expected and actual results, and evidence</span></div>
+      <div class="rv-filter">${filterBtn('all','All',results.length)}${filterBtn('failed','Not passed',results.length-passed-skipped)}${filterBtn('passed','Passed',passed)}${filterBtn('shots','With screenshots',withShots)}<span style="flex:1"></span>${shown.length?`<button class="btn" data-rv="${allOpen?'collapse-all':'expand-all'}">${allOpen?'Collapse all':'Expand all'}</button>`:''}</div>
+      ${list}</div>
+    ${perfCardsHtml(r,names)}
+    ${remarksCard}`;
+}
+(function rvWire(){
+  const zoom=(src,cap)=>{const o=document.createElement('div');o.className='rv-lightbox';o.setAttribute('role','dialog');o.setAttribute('aria-label','Screenshot');o.innerHTML=`<img src="${esc(src)}" alt="Screenshot"><div class="rv-cap">${esc(cap||'')} · <a href="${esc(src)}" target="_blank" rel="noopener" style="color:#fff">open in a new tab</a> · click anywhere or press Esc to close</div>`;
+    const close=()=>{o.remove();document.removeEventListener('keydown',onKey);};const onKey=ev=>{if(ev.key==='Escape')close();};
+    o.addEventListener('click',ev=>{if(!ev.target.closest('a'))close();});document.addEventListener('keydown',onKey);document.body.appendChild(o);};
+  const act=(n,ev)=>{
+    const S=rvState(),k=n.dataset.rv;
+    if(k==='zoom'){ev.preventDefault();ev.stopPropagation();zoom(n.dataset.src,n.dataset.cap);return;}
+    if(k==='toggle'){if(ev.target.closest('a'))return;const id=n.dataset.id;if(S.rvOpen.has(id))S.rvOpen.delete(id);else{S.rvOpen.add(id);rvLoadSteps(id);}}
+    else if(k==='filter'){S.rvFilter=n.dataset.f||'all';S.rvLimit=200;S.rvOpenFirst=true;}
+    else if(k==='more')S.rvLimit=(S.rvLimit||200)+200;
+    else if(k==='expand-all'||k==='collapse-all'){
+      // Expanding loads each case's steps: only the first 50 cases on screen.
+      const ids=S.rvShown||[];
+      if(k==='expand-all')for(const id of ids.slice(0,50)){S.rvOpen.add(id);rvLoadSteps(id);}
+      else for(const id of ids)S.rvOpen.delete(id);
+    }
+    renderCurrentView();
+  };
+  document.addEventListener('click',ev=>{const n=ev.target.closest('[data-rv]');if(n&&state.view==='run')act(n,ev);},true);
+  document.addEventListener('keydown',ev=>{if((ev.key==='Enter'||ev.key===' ')&&ev.target.matches&&ev.target.matches('[data-rv="toggle"]')&&state.view==='run'){ev.preventDefault();act(ev.target,ev);}});
+})();
+// The run's execution order (#/run/<id>/order): the plan the worker follows. Kept
+// apart from the run view itself, which shows what happened in each case.
+function renderRunOrder(){
+  const r=state.run;
+  el('viewTitle').textContent='Execution order';
+  if(!r||(r.id!==state.runId&&r.key!==state.runId)){el('content').innerHTML='<div class="skel" style="height:140px;margin-bottom:16px"></div><div class="skel" style="height:320px"></div>';return;}
+  if(r.error){el('content').innerHTML=`<div class="card empty">Run not found (${esc(r.error)}). <a href="#/history">Back to test runs</a></div>`;return;}
+  el('viewTitle').textContent='Execution order · '+(r.name||('Run '+r.key));
   const byCase=new Map();for(const x of r.results)byCase.set(x.test_case_id,x);
   const names=new Map((r.cases||[]).map(c=>[c.id,c]));
   const ids=[...(r.test_case_ids||[])];for(const x of r.results)if(!ids.includes(x.test_case_id))ids.push(x.test_case_id);
@@ -1645,17 +1795,6 @@ function renderRun(){
   const stalled=isStalled(e);
   const start=r.started_at||r.created_at;
   const elapsed=active?`<span data-elapsed="${esc(start)}">${dur(serverNow()-ms(start))}</span>`:r.finished_at?dur(ms(r.finished_at)-ms(start)):'—';
-  const failMsgs=r.results.filter(x=>x.message&&x.status!=='passed').map(x=>{
-    const c=names.get(x.test_case_id)||{name:x.test_case_id,key:''};
-    return `<div class="rc-msg"><b>${esc(c.name)}:</b> ${esc(x.message)}</div>`;
-  }).join('');
-  const evidenceList=r.evidence||[];
-  const gallery=evidenceList.length?`<div class="evidence">${evidenceList.map(v=>{
-    const c=names.get(v.test_case_id)||{name:v.test_case_id};
-    const link=v.url&&String(v.content_type||'').startsWith('image')?`<a href="${esc(v.url)}" target="_blank" rel="noopener"><img src="${esc(v.url)}" alt="${esc(v.evidence_type)} evidence" loading="lazy"></a>`:`<a class="tag" href="${esc(v.url||'#')}" target="_blank" rel="noopener">${esc(v.evidence_type)}</a>`;
-    const copyBtn=v.url?`<button class="copy-btn" data-action="copy-evidence" data-url="${esc(v.url)}" title="Copy evidence link">Copy</button>`:'';
-    return `<div class="evidence-item">${link}<div class="muted small">${esc(c.name)} · ${esc(v.evidence_type)}</div>${copyBtn}</div>`;
-  }).join('')}</div>`:`<div class="empty">${active?'No evidence reported yet.':'No evidence was recorded for this run.'}</div>`;
   // Order of execution: the engine runs these cases strictly in the order the
   // test_case_ids list defines, on the single worker that claims the run.
   // Cases of the same execution_method are grouped visually so the user can see
@@ -1695,23 +1834,21 @@ function renderRun(){
     const label=s.breached?'SLA breached':(s.on_track?'On track':'At risk');
     const bottleneck=p.bottleneck?`<div class="muted small" style="margin-top:4px">⚠ ${esc(p.bottleneck)}</div>`:'';
     const breach=s.breached?`<div class="muted small" style="margin-top:4px"><b>Breach reason:</b> ${esc(s.breach_reason||'')}</div>`:'';
-    const excluded=(p.cases_excluded||[]).length?` · ${p.cases_excluded.length} exempt`:'';
+    // Stored plans carry only the count of exempt cases (trigger.ts); older ones the list.
+    const exemptN=Number(p.cases_excluded_count??(p.cases_excluded||[]).length)||0;
+    const excluded=exemptN?` · ${exemptN} exempt`:'';
     const projFin=s.projected_finish_at?when(s.projected_finish_at):'—';
     return `<div class="card" style="border-left:3px solid var(--dot-${tone},#888)"><div class="card-head"><h2>Run SLA plan — ${esc(label)}</h2><span class="muted small">rate ${Number(p.observed_rate_cases_per_slot_s||0).toFixed(2)} cases/slot/s · ${esc(p.learning_applied||'')}</span></div><div class="hp-body"><dl class="kv run-kv"><dt>Target</dt><dd>${mins(p.sla_target_s)} min for ${p.cases_in_sla} cases${excluded}</dd><dt>Workers</dt><dd>${p.available_workers}/${p.target_workers} needed · ${p.worker_max_concurrency}× concurrent</dd><dt>Started</dt><dd>${esc(when(s.started_at))}</dd><dt>Projected finish</dt><dd>${esc(projFin)}</dd><dt>Deadline</dt><dd>${esc(when(s.deadline_at))}</dd>${s.actual_finish_at?`<dt>Actual finish</dt><dd>${esc(when(s.actual_finish_at))}</dd>`:''}</dl>${bottleneck}${breach}</div></div>`;
   })();
   el('content').innerHTML=slaHtml+`<div class="card run-head">
       <div class="card-head"><div class="live-head">${active&&!stalled?`<span class="pulse ${esc(r.status)}"></span>`:''}<span class="run-key big">${esc(r.name||r.key)}</span>${badge(r.status)}${stalled?'<span class="stall">stalled — no new results</span>':''}</div>
-        <div class="hp-actions"><button class="btn" data-action="nav-back">← Back</button><button class="btn" data-action="rerun"${ids.length?'':' disabled'}>Run again</button>${active?`<button class="btn" data-action="cancel-run" data-id="${esc(r.id)}">Cancel</button>`:''}</div></div>
+        <div class="hp-actions"><a class="btn" href="#/run/${esc(r.id)}">← Back to the run</a></div></div>
       <div class="run-body">
         ${progressHtml(e,'big')}
         <div class="live-meta"><span><b>${byCase.size}</b> / ${ids.length} done</span>${countsHtml(e)}${current?`<span>Now running <b>${esc((names.get(current)||{}).name||current)}</b></span>`:''}</div>
-        <dl class="kv run-kv"><dt>Suite</dt><dd>${esc(r.suite_name||'—')}</dd><dt>Environment</dt><dd>${esc(r.environment_name||'—')}</dd><dt>Trigger</dt><dd>${esc(r.trigger_source||'—')}</dd><dt>Worker</dt><dd class="key">${esc(r.worker_id||(active?'waiting for a worker':'—'))}</dd><dt>Queued</dt><dd>${esc(when(r.created_at))}</dd><dt>Started</dt><dd>${esc(when(r.started_at))}</dd><dt>Finished</dt><dd>${r.finished_at?esc(when(r.finished_at)):'—'}</dd><dt>${active?'Elapsed':'Duration'}</dt><dd>${elapsed}</dd></dl>
-        ${failMsgs}
+        <dl class="kv run-kv"><dt>Worker</dt><dd class="key">${esc(r.worker_id||(active?'waiting for a worker':'—'))}</dd><dt>Queued</dt><dd>${esc(when(r.created_at))}</dd><dt>${active?'Elapsed':'Duration'}</dt><dd>${elapsed}</dd></dl>
       </div></div>
-    ${planCard}
-    ${TB.remarksHtml(r)}
-    ${perfCardsHtml(r,names)}
-    <div class="card"><div class="card-head"><h2>Evidence</h2><span class="muted small">${plural(evidenceList.length,'item')} · ${active&&!stalled?`updates every ${POLL_ACTIVE/1000}s`:active?`checking every ${POLL_IDLE/1000}s`:'final'}</span></div><div class="hp-body">${gallery}</div></div>`;
+    ${planCard}`;
 }
 function renderBuilds(){
   el('viewTitle').textContent='In-container build';
@@ -1739,28 +1876,26 @@ function renderCaseView(){
   const c=d.case,lite=state.idx&&state.idx.caseById.get(c.id);
   el('viewTitle').textContent=c.name||c.key;
   const suites=((lite&&lite.suite_ids)||[]).map(s=>state.idx.suiteById.get(s)).filter(Boolean);
-  const latestRun=d.runs[0];
   const head=`<div class="card-head"><button class="btn" data-action="nav-back">← Back</button><h2 style="margin:0">${esc(c.name||c.key)}</h2></div>`;
+  // Linked runs (every run that included the case, any environment) — testbench.js.
+  const extras=TB.loadCaseExtras(c.id);
+  const linked=extras&&extras.runs;
   const tabs=`<div class="tabs">
       <button class="tab-btn${state.caseTab==='details'?' active':''}" data-nav="#/case/${esc(c.id)}">Details</button>
-      <button class="tab-btn${state.caseTab==='runs'?' active':''}" data-nav="#/case/${esc(c.id)}/runs">Runs (${d.runs.length})</button>
+      <button class="tab-btn${state.caseTab==='runs'?' active':''}" data-nav="#/case/${esc(c.id)}/runs">Runs (${linked&&linked.totals?Number(linked.totals.linked||0):d.runs.length})</button>
     </div>`;
   let body;
   if(state.caseTab==='runs'){
-    body=d.runs.length
-      ?`<div class="run-tiles">${d.runs.map(r=>`<button type="button" class="run-tile" data-run="${esc(r.id)}"><span class="run-tile-name">${esc(r.name||r.key)}</span>${badge(r.failed?'failed':r.passed?'passed':'other')}<span class="muted small">${esc(when(r.created_at))}</span></button>`).join('')}</div>`
-      :'<div class="empty">This case has never run.</div>';
+    body=`<div class="hp-body">${TB.linkedRunsHtml(linked||null)}</div>`;
   }else{
-    // Details in the Test cases screen representation (testbench.js): summary, plain-language
-    // steps, triage, run history with remarks, notes, watchers, suites, activity.
-    const extras=TB.loadCaseExtras(c.id);
+    // Details in the Test cases screen representation (testbench.js): the case's own fields
+    // (ID, priority, status from the latest run, owner … objective, preconditions, steps)
+    // and its linked runs. A run's own results live on the run screen.
+    const runBlocked=c.suspended||c.removed;
     body=`<div class="hp-body"><dl class="kv">
-      <dt>Key</dt><dd class="key">${esc(c.key)}</dd>
-      <dt>Status</dt><dd>${latestRun?`<a href="#/run/${esc(latestRun.id)}">${badge(lite&&lite.last_status?{status:lite.last_status}:null)}</a>`:badge(null)}${lite&&lite.last_at?' <span class="muted small">'+esc(when(lite.last_at))+'</span>':''}</dd>
       <dt>Type</dt><dd>${caseTypeLinkHtml(c)}</dd>
       <dt>Method</dt><dd>${c.execution_method?`<a href="#/method/${encodeURIComponent(c.execution_method)}">${esc(c.execution_method)}</a>`:'—'}</dd>
-      <dt>Suites</dt><dd>${suites.map(s=>`<a class="tag" href="${esc(suiteHref(s))}">${esc(s.name)}</a>`).join(' ')||'—'}</dd>
-    </dl><div class="run-case-bar"><select id="runCaseEnv" aria-label="Environment to run in">${state.environments.map(e=>`<option value="${esc(e.id)}"${e.id===state.envId?' selected':''}>${esc(e.name||e.key)}</option>`).join('')||'<option value="">No environment available</option>'}</select><button class="btn primary" data-action="run-case" data-id="${esc(c.id)}" data-label="${esc(c.key)}"${c.execution_method==='manual'?' disabled title="A manual case is run by hand: record the outcome as a note"':''}>Run this case</button><button class="btn" data-action="schedule" data-what="case" data-key="${esc(c.key)}">Schedule…</button><button class="btn" data-action="report-case" data-key="${esc(c.key)}">Report…</button></div></div>
+    </dl><div class="run-case-bar"><select id="runCaseEnv" aria-label="Environment to run in">${state.environments.map(e=>`<option value="${esc(e.id)}"${e.id===state.envId?' selected':''}>${esc(e.name||e.key)}</option>`).join('')||'<option value="">No environment available</option>'}</select><button class="btn primary" data-action="run-case" data-id="${esc(c.id)}" data-label="${esc(c.key)}"${runBlocked?` disabled title="${c.suspended?'Suspended — resume it to run it':'Removed — restore it to run it'}"`:c.execution_method==='manual'?' disabled title="A manual case is run by hand: record the outcome as a note"':''}>Run this case</button><button class="btn" data-action="schedule" data-what="case" data-key="${esc(c.key)}">Schedule…</button><button class="btn" data-action="report-case" data-key="${esc(c.key)}">Report…</button></div></div>
     ${TB.caseBodyHtml({...c,suites:c.suites||suites},{runs:(extras&&extras.runs)||null,defects:extras?extras.defects:null})}`;
   }
   el('content').innerHTML=`<div class="card">${head}${tabs}${body}</div>`;
@@ -3063,13 +3198,25 @@ function reportPreviewHtml(){
   const shown=cases.slice(0,200);
   // A case of another application cannot be opened from here (the console is showing one application at a time).
   const nameCell=c=>multi&&c.application_key!==state.appKey?esc(c.name):`<button class="case-name" data-case="${esc(c.id)}">${esc(c.name)}</button>`;
-  const rows=shown.map((c,i)=>{const last=c.runs[0];return `<tr><td class="num">${i+1}</td>${multi?`<td class="muted small">${esc(c.application_name)}</td>`:''}<td>${nameCell(c)}<div class="key small">${esc(c.key)}</div></td><td>${esc(c.test_type)}</td><td>${esc(c.execution_method||'—')}</td><td class="num">${c.runs.length}</td><td>${last?badge(last.status):badge(null)}</td><td class="muted small">${last?esc(last.environment_name||'—'):'—'}</td><td class="muted small">${last?esc(when(last.finished_at)):'—'}</td></tr>`;}).join('');
+  const rows=shown.map((c,i)=>{const last=c.runs[0];return `<tr><td class="num">${i+1}</td>${multi?`<td class="muted small">${esc(c.application_name)}</td>`:''}<td>${nameCell(c)}<div class="key small">${esc(c.key)}</div></td><td>${esc(c.test_type)}</td><td>${esc(c.execution_method||'—')}</td><td class="num">${c.runs.length}</td><td>${last?`<a href="#/run/${esc(last.execution_id)}" title="Open this run: steps, actual results and evidence">${badge(last.status)}</a>`:badge(null)}</td><td class="muted small">${last?esc(last.environment_name||'—'):'—'}</td><td class="muted small">${last?esc(when(last.finished_at)):'—'}</td></tr>`;}).join('');
   const seg=(v,c)=>v?`<span class="seg ${c}" style="flex-grow:${v}"></span>`:'';
   const bd=(title,list)=>`<div class="card"><div class="card-head"><h2>${esc(title)}</h2><span class="muted small">${plural(list.length,'group')}</span></div><div class="table-wrap"><table><thead><tr><th>${esc(title.replace(/^By /,'').replace(/^./,x=>x.toUpperCase()))}</th><th class="num">Runs</th><th class="num">Passed</th><th class="num">Failed</th><th class="num">Pass rate</th><th style="width:30%">Result mix</th></tr></thead><tbody>${list.slice(0,15).map(g=>`<tr><td>${esc(g.name)}</td><td class="num">${g.runs}</td><td class="num">${g.passed}</td><td class="num">${g.failed}</td><td class="num">${g.pass_rate==null?'—':g.pass_rate+'%'}</td><td><span class="meter" style="margin-top:6px">${seg(g.passed,'pass')}${seg(g.failed,'fail')}${seg(g.other,'other')}</span></td></tr>`).join('')}${list.length>15?`<tr><td colspan="6" class="muted small">…and ${list.length-15} more in the download</td></tr>`:''}</tbody></table></div></div>`;
   const breakdowns=d.runs?((multi||(d.by_application||[]).length>1?bd('By application',d.by_application):'')+bd('By environment',d.by_environment||[])+((d.by_type||[]).length>1?bd('By test type',d.by_type):'')):'';
+  // Every run the report draws on, each opening the run view (steps, actual results, evidence).
+  const runMap=new Map();
+  for(const c of cases)for(const x of (c.runs||[])){
+    if(!x.execution_id)continue;
+    const g=runMap.get(x.execution_id)||{id:x.execution_id,name:x.execution_name,key:x.execution_key,env:x.environment_name,passed:0,failed:0,other:0,evidence:0,finished:0};
+    if(x.status==='passed')g.passed++;else if(FAILED.has(String(x.status)))g.failed++;else g.other++;
+    g.evidence+=Array.isArray(x.evidence)?x.evidence.length:0;g.finished=Math.max(g.finished,ms(x.finished_at));
+    runMap.set(x.execution_id,g);
+  }
+  const runList=[...runMap.values()].sort((a,b)=>b.finished-a.finished);
+  const runsCard=runList.length?`<div class="card"><div class="card-head"><h2>Runs in this report</h2><span class="muted small">${plural(runList.length,'run')} · open one for its steps, expected and actual results, and evidence</span></div><div class="table-wrap"><table><thead><tr><th>Run</th><th>Environment</th><th class="num">Passed</th><th class="num">Failed</th><th class="num">Other</th>${m.filters.include_evidence?'<th class="num">Evidence</th>':''}<th>Finished</th></tr></thead><tbody>${runList.slice(0,100).map(g=>`<tr><td><a href="#/run/${esc(g.id)}">${esc(g.name||g.key)}</a><div class="key small">${esc(g.key||'')}</div></td><td class="muted small">${esc(g.env||'—')}</td><td class="num">${g.passed}</td><td class="num">${g.failed}</td><td class="num">${g.other}</td>${m.filters.include_evidence?`<td class="num">${g.evidence}</td>`:''}<td class="muted small">${g.finished?esc(when(g.finished)):'—'}</td></tr>`).join('')}${runList.length>100?`<tr><td colspan="7" class="muted small">…and ${runList.length-100} more in the download</td></tr>`:''}</tbody></table></div></div>`:'';
   return `<div class="group-head"><h2>${esc(m.title)}</h2><span class="muted small">${esc(m.ref)} · generated ${esc(when(m.generated_at))}</span></div>
     <div class="kpi-grid">${kpi('Test cases',d.cases,`${d.cases_with_runs} with runs · ${d.cases_never_run} never run`)}${kpi('Runs',d.runs,m.filters.run_selection==='last_run'?'latest per case':'in range')}${kpi('Passed',d.passed,'',d.passed?'green':'')}${kpi('Failed',d.failed,d.other?d.other+' other':'',d.failed?'red':'')}${kpi('Pass rate',d.pass_rate==null?'—':d.pass_rate+'%','of passed + failed')}${kpi('Evidence',d.evidence_items,m.filters.include_evidence?'items in report':'not included')}</div>
     <div class="card report-scope"><div class="hp-body"><b>This report covers</b><ul>${m.filters_lines.map(l=>`<li>${esc(l)}</li>`).join('')}</ul></div></div>
+    ${runsCard}
     ${breakdowns}
     <div class="card"><div class="card-head"><h2>Test cases in this report</h2><span class="muted small">${shown.length<cases.length?`first ${shown.length} of ${cases.length} shown — the download has all of them`:plural(cases.length,'case')}</span></div><div class="table-wrap"><table><thead><tr><th>#</th>${multi?'<th>Application</th>':''}<th>Test case</th><th>Type</th><th>Method</th><th class="num">Runs</th><th>Latest result</th><th>Environment</th><th>Finished</th></tr></thead><tbody>${rows||`<tr><td colspan="${multi?9:8}" class="empty">Nothing matches these filters.</td></tr>`}</tbody></table></div></div>`;
 }
@@ -3122,6 +3269,7 @@ function renderCurrentView(){
   else if(v==='defect-dashboard')renderDefectDashboardView();
   else if(v==='reports')renderReportsView();
   else if(v==='insights'){if(typeof renderInsightsView==='function')renderInsightsView();else{el('content').innerHTML=skeletonHtml();loadInsightsBundle();}}
+  else if(v==='dashboard'){if(typeof renderDashboardView==='function')renderDashboardView();else{el('content').innerHTML=skeletonHtml();loadDashboardBundle();}}
 
   else if(v==='type')renderTypeView(state.typeId);
   else if(v==='baseline')renderTypeView('selenium-baseline');
@@ -4147,7 +4295,8 @@ function parseHash(){
   else if(v==='test-case-form'){state.view=v;state.tbMode=arg||'new';state.tbArg=parts[2]||null;}
   else if(v==='test-suite-form')state.view=v;
   else if(v==='sit'){state.view=arg?'sit':'sit-all';state.sitGroupId=arg;if(parts[2]==='suite'&&parts[3])state.suiteId=parts[3];}
-  else if(v==='run'&&arg){state.view='run';state.runId=arg;}
+  else if(v==='run'&&arg){state.view='run';state.runId=arg;state.runTab=parts[2]==='order'?'order':'results';}
+  else if(v==='dashboard'){state.view='dashboard';state.dashApp=arg;}
   else if(v==='case'&&arg){state.view='case';state.caseId=arg;state.caseTab=parts[2]==='runs'?'runs':'details';}
   else if(v==='method'&&arg){state.view='method';state.methodName=arg;}
   else if(v==='tag'&&arg){state.view='tag';state.tagName=arg;}

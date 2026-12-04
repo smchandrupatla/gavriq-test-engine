@@ -5,6 +5,7 @@ import { audit } from '../middleware/rbac.js';
 import { humanDateTime } from '../lib/naming.js';
 import { deployFirstIfDown } from '../infra.js';
 import { ingestExecution } from '../defects/service.js';
+import { RUNNABLE_SQL, leftOutMessage, partitionRunnable, skipSuspendedAtClaim, suspendedRemark } from '../suspension.js';
 
 /** "<case name> — <timestamp>" for a single case, "<suite name> — <timestamp>" for many, else "Run — <timestamp>". */
 function runName(caseNames: string[], suiteName: string | null, at: Date): string {
@@ -223,12 +224,21 @@ export async function runAllCases(b: Record<string, unknown>, actorId?: string |
             COALESCE(array_agg(m.test_case_id ORDER BY m.sort_order) FILTER (WHERE m.test_case_id IS NOT NULL), '{}') AS case_ids
      FROM test_suites s
      LEFT JOIN test_case_suites m ON m.test_suite_id = s.id
-     LEFT JOIN test_cases tc ON tc.id = m.test_case_id AND tc.lifecycle NOT IN ('deprecated','archived')
+     LEFT JOIN test_cases tc ON tc.id = m.test_case_id AND ${RUNNABLE_SQL}
      WHERE s.application_id = $1 AND tc.id IS NOT NULL
      GROUP BY s.id
      ORDER BY s.key`,
     [application.id]
   );
+  // Suspended cases are left out of "everything" (suspension.ts); say which, so nobody wonders.
+  const suspended = await query(
+    `SELECT DISTINCT tc.key, tc.suspended_reason FROM test_cases tc
+     JOIN test_case_suites m ON m.test_case_id = tc.id JOIN test_suites s ON s.id = m.test_suite_id
+     WHERE s.application_id = $1 AND tc.suspended_at IS NOT NULL AND tc.lifecycle NOT IN ('deprecated','archived')
+     ORDER BY tc.key`,
+    [application.id]
+  );
+  const leftOutSuspended = suspended.rows.map((r: any) => ({ case_key: r.key, reason: suspendedRemark(r.suspended_reason) }));
 
   const seen = new Set<string>();
   const plan: Array<{ suite_id: string; suite_key: string; suite_name: string; case_ids: string[] }> = [];
@@ -251,6 +261,7 @@ export async function runAllCases(b: Record<string, unknown>, actorId?: string |
           environment_id: environmentId,
           total_cases: totalCases,
           suites: plan.map((p) => ({ key: p.suite_key, name: p.suite_name, cases: p.case_ids.length })),
+          left_out_suspended: leftOutSuspended,
         },
       },
     };
@@ -295,8 +306,9 @@ export async function runAllCases(b: Record<string, unknown>, actorId?: string |
         environment_id: environmentId,
         total_cases: totalCases,
         executions: created,
+        left_out_suspended: leftOutSuspended,
       },
-      message: `Queued ${created.length} suite executions (${totalCases} cases)`,
+      message: `Queued ${created.length} suite executions (${totalCases} cases)${leftOutSuspended.length ? `; ${leftOutSuspended.length} suspended case${leftOutSuspended.length === 1 ? '' : 's'} left out` : ''}`,
     },
     audit: {
       application_id: application.id,
@@ -374,6 +386,14 @@ export async function executionRoutes(app: FastifyInstance) {
         [b.test_suite_id]
       );
       resolvedIds = suiteCases.rows.map((r: any) => r.test_case_id);
+    }
+
+    // Suspended and removed cases are never queued (suspension.ts).
+    const requested = resolvedIds.length;
+    const { runnable, leftOut } = await partitionRunnable(resolvedIds);
+    resolvedIds = runnable;
+    if (requested && !resolvedIds.length && !b.test_plan_id) {
+      return reply.status(409).send({ error: `Nothing to run: ${leftOutMessage(leftOut)}`, code: 'nothing_runnable', left_out: leftOut });
     }
 
     if (b.environment_id && b.safety_category) {
@@ -458,7 +478,7 @@ export async function executionRoutes(app: FastifyInstance) {
       trigger_source: b.trigger_source || 'manual',
     });
 
-    return reply.status(202).send({ data: rows[0], message: 'Execution queued' });
+    return reply.status(202).send({ data: rows[0], message: leftOut.length ? `Execution queued; ${leftOutMessage(leftOut)}` : 'Execution queued', ...(leftOut.length ? { left_out: leftOut } : {}) });
   });
 
   /**
@@ -560,10 +580,25 @@ export async function executionRoutes(app: FastifyInstance) {
         let picked: any = null;
         let lane: number | null = null;
         let serialGroup: string | null = null;
+        let runnable: string[] = [];
         for (const candidate of candidates) {
           const admitted = await admitExecution(client, candidate);
           if (!admitted) continue;
+          // A case suspended after this execution was queued is not run: it is
+          // recorded as "Skipped – suspended" and the worker gets the rest
+          // (suspension.ts). Nothing left to run: the execution closes as skipped.
+          const remaining = await skipSuspendedAtClaim(client, candidate);
+          if (!remaining.length && (candidate.test_case_ids || []).length) {
+            await client.query(
+              `UPDATE executions SET status = 'skipped', started_at = COALESCE(started_at, now()), finished_at = now(),
+                      metadata = metadata || '{"all_cases_suspended": true}'::jsonb
+               WHERE id = $1`,
+              [candidate.id]
+            );
+            continue;
+          }
           picked = candidate;
+          runnable = remaining;
           lane = admitted.lane;
           serialGroup = admitted.serialGroup;
           break;
@@ -589,7 +624,11 @@ export async function executionRoutes(app: FastifyInstance) {
            WHERE id = $1`,
           [workerId]
         );
-        return updated[0];
+        // The stored test_case_ids keep every case the run was asked for (the run
+        // screen shows the skipped ones); the worker is handed only the runnable ones.
+        const all: string[] = (updated[0].test_case_ids || []).map(String);
+        if (runnable.length === all.length) return updated[0];
+        return { ...updated[0], test_case_ids: runnable, skipped_suspended_case_ids: all.filter((id) => !runnable.includes(id)) };
       });
 
       if (!row) return reply.status(204).send();

@@ -5,7 +5,7 @@
  * (see evidence-store.ts's pruneEvidence).
  */
 import { query } from './db/client.js';
-import { pruneEvidence } from './evidence-store.js';
+import { pruneEvidence, pruneOrphanBlobs } from './evidence-store.js';
 
 export interface RunPruneResult {
   older_than_days: number;
@@ -119,7 +119,11 @@ export async function pruneRuns(days: number): Promise<RunPruneResult> {
   //    per-type cap always applies.
   result.per_type_deleted = await prunePerTypeRetention();
 
-  if (!(days > 0)) return result;
+  if (!(days > 0)) {
+    // Deleted runs leave their stored bytes behind (keyed by name, not by row).
+    await pruneOrphanBlobs();
+    return result;
+  }
 
   await pruneEvidence(days);
 
@@ -131,5 +135,6 @@ export async function pruneRuns(days: number): Promise<RunPruneResult> {
     [Math.floor(days)]
   );
   result.deleted_executions = rows.length;
+  await pruneOrphanBlobs();
   return result;
 }

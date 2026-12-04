@@ -56,7 +56,8 @@ export interface PlaywrightRunInput {
 }
 
 export interface PlaywrightRunResult {
-  status: 'passed' | 'failed' | 'error';
+  /** 'skipped' only when a precondition step does not hold (same contract as the HTTP runner). */
+  status: 'passed' | 'failed' | 'error' | 'skipped';
   message: string;
   duration_ms: number;
   classification?: string;
@@ -74,9 +75,22 @@ interface StepRecord {
   selector?: string;
   value?: string;
   expected?: string;
-  outcome: 'passed' | 'failed';
+  /** What the page actually showed or did at this step, in plain words (the run view's "actual result"). */
+  actual?: string;
+  outcome: 'passed' | 'failed' | 'skipped';
   duration_ms: number;
   error?: string;
+}
+
+/** Tag a screenshot with the step it was taken at, so the run view shows it against that step. */
+function atStep(item: EvidenceItem | null, step: number): EvidenceItem | null {
+  if (item && step > 0) item.metadata = { ...(item.metadata || {}), step };
+  return item;
+}
+
+function quote(text: string, max = 160): string {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  return `"${t.length > max ? `${t.slice(0, max)}…` : t}"`;
 }
 
 interface RunLog {
@@ -253,7 +267,8 @@ async function execute(input: PlaywrightRunInput, log: RunLog): Promise<Playwrig
     if (!page) return;
     log.url = page.url();
     log.title = await page.title().catch(() => undefined);
-    const shot = await captureScreenshot(page, outcome);
+    // The page as the test ended: shown against the last step that ran (the failing one on a fail).
+    const shot = atStep(await captureScreenshot(page, outcome), log.steps.length);
     if (shot) evidence.push(shot);
   };
 
@@ -311,6 +326,8 @@ async function execute(input: PlaywrightRunInput, log: RunLog): Promise<Playwrig
           value: step.action === 'type' ? `(${(step.value || '').length} chars)` : step.value,
           expected: step.expected,
         };
+        // What was observed at this step; the run view shows it as the actual result.
+        let actual: string | undefined;
         try {
           switch (step.action) {
             case 'sandbench_upload': {
@@ -322,16 +339,19 @@ async function execute(input: PlaywrightRunInput, log: RunLog): Promise<Playwrig
                 vars,
                 timeoutMs: step.timeout_ms ?? 120000,
                 onVisible: async (visiblePage) => {
-                  const shot = await captureScreenshot(visiblePage, 'sandbench-upload');
+                  const shot = atStep(await captureScreenshot(visiblePage, 'sandbench-upload'), idx + 1);
                   if (shot) evidence.push(shot);
                 },
               });
               notes.push(summary);
+              actual = summary;
               break;
             }
-            case 'navigate':
-              await page.goto(step.value || base, { waitUntil: 'domcontentloaded' });
+            case 'navigate': {
+              const res = await page.goto(step.value || base, { waitUntil: 'domcontentloaded' });
+              actual = `The page opened${res ? ` (answer ${res.status()})` : ''}: ${quote(await page.title().catch(() => ''))} at ${page.url()}`;
               break;
+            }
             case 'click':
               if (!step.selector) throw new Error('click requires selector');
               await page.locator(step.selector).first().click();
@@ -358,6 +378,7 @@ async function execute(input: PlaywrightRunInput, log: RunLog): Promise<Playwrig
                 state: (step.state === 'attached' || step.state === 'hidden' || step.state === 'detached') ? step.state : 'visible',
                 timeout: step.timeout_ms ?? 15000,
               });
+              actual = `It appeared after ${Date.now() - t0} ms.`;
               break;
             case 'wait_for_hidden':
               if (!step.selector) throw new Error('wait_for_hidden requires selector');
@@ -382,6 +403,7 @@ async function execute(input: PlaywrightRunInput, log: RunLog): Promise<Playwrig
               if (want && !haystack.includes(want.toLowerCase())) {
                 throw new Error(`assert_text failed: expected "${want}"`);
               }
+              if (want) actual = `The page shows ${quote(want)}.`;
               break;
             }
             case 'assert_selector_text': {
@@ -396,6 +418,13 @@ async function execute(input: PlaywrightRunInput, log: RunLog): Promise<Playwrig
                 if (!want || text.includes(want) || Date.now() > deadline) break;
                 await page.waitForTimeout(250);
               }
+              // innerText applies CSS text-transform (a column header styled uppercase reads
+              // "EXPECTED RESULT"); the words on the page are still "Expected result". Accept
+              // the element's own text too, as long as it is actually rendered.
+              if (want && !text.includes(want) && text) {
+                const own = await page.locator(step.selector).first().evaluate((el: Element) => (el.textContent || '').replace(/\s+/g, ' ').trim()).catch(() => '');
+                if (own.includes(want)) text = own;
+              }
               if (want && !text.includes(want)) {
                 // Say what the browser really holds, so an empty rendered text can be told
                 // apart from a wrong one (raw text and markup of the element).
@@ -405,6 +434,7 @@ async function execute(input: PlaywrightRunInput, log: RunLog): Promise<Playwrig
                 }).catch(() => ({ tc: '?', html: '?', css: '?' }));
                 throw new Error(`assert_selector_text failed: "${step.selector}" is "${text.slice(0, 120)}", expected to include "${want}" (textContent "${raw.tc}"; markup ${raw.html}; style ${raw.css})`);
               }
+              actual = `It reads ${quote(text)}.`;
               break;
             }
             case 'assert_selector_count_min': {
@@ -412,6 +442,7 @@ async function execute(input: PlaywrightRunInput, log: RunLog): Promise<Playwrig
               const count = await page.locator(step.selector).count();
               const min = Number(step.value) || 1;
               if (count < min) throw new Error(`only ${count} elements match "${step.selector}", expected >= ${min}`);
+              actual = `${count} found.`;
               break;
             }
             case 'assert_title': {
@@ -420,6 +451,7 @@ async function execute(input: PlaywrightRunInput, log: RunLog): Promise<Playwrig
               if (want && !title.includes(want)) {
                 throw new Error(`assert_title failed: got "${title}"`);
               }
+              actual = `The tab title is ${quote(title)}.`;
               break;
             }
             case 'assert_no_horizontal_overflow': {
@@ -436,11 +468,13 @@ async function execute(input: PlaywrightRunInput, log: RunLog): Promise<Playwrig
               if (overflow > limit) {
                 throw new Error(`page overflows horizontally by ${overflow}px at ${input.viewport?.width ?? 1280}px viewport (tolerated up to ${limit}px)`);
               }
+              actual = overflow > 0 ? `It sticks out by ${overflow} px, within the ${limit} px allowed.` : 'Nothing sticks out sideways.';
               break;
             }
             case 'screenshot': {
-              const shot = await captureScreenshot(page, step.value || 'step');
+              const shot = atStep(await captureScreenshot(page, step.value || 'step'), idx + 1);
               if (shot) evidence.push(shot);
+              actual = shot ? 'A screenshot was taken.' : 'The screenshot could not be taken.';
               break;
             }
             case 'wait':
@@ -563,16 +597,22 @@ async function execute(input: PlaywrightRunInput, log: RunLog): Promise<Playwrig
             }
             case 'assert_attribute': {
               // Assert a specific attribute on the first element matching the
-              // selector equals (or contains) a value. step.value is the attr
-              // name; step.expected is the required attribute value.
+              // selector contains step.must_contain or, without it, equals
+              // step.expected. step.value is the attribute name. must_contain
+              // wins because the Test cases screen rewrites `expected` into a
+              // plain-language sentence (see the text assertions above).
               if (!step.selector || !step.value) throw new Error('assert_attribute needs selector and value (attribute name)');
               const attr = String(step.value);
               const expected = step.expected !== undefined ? String(step.expected) : undefined;
-              const actual = await page.locator(step.selector).first().getAttribute(attr, { timeout: step.timeout_ms || 5000 });
-              if (actual === null) throw new Error(`attribute ${attr} is not set on ${step.selector}`);
-              if (expected !== undefined && actual !== expected) {
-                throw new Error(`attribute ${attr} on ${step.selector}: "${actual}" !== "${expected}"`);
+              const fragment = step.must_contain !== undefined ? substitute(String(step.must_contain), vars) : undefined;
+              const attrValue = await page.locator(step.selector).first().getAttribute(attr, { timeout: step.timeout_ms || 5000 });
+              if (attrValue === null) throw new Error(`attribute ${attr} is not set on ${step.selector}`);
+              if (fragment !== undefined) {
+                if (!attrValue.includes(fragment)) throw new Error(`attribute ${attr} on ${step.selector}: "${attrValue}" does not contain "${fragment}"`);
+              } else if (expected !== undefined && attrValue !== expected) {
+                throw new Error(`attribute ${attr} on ${step.selector}: "${attrValue}" !== "${expected}"`);
               }
+              actual = `${attr} is ${quote(attrValue)}`;
               break;
             }
             case 'assert_attribute_exists': {
@@ -639,9 +679,22 @@ async function execute(input: PlaywrightRunInput, log: RunLog): Promise<Playwrig
               throw new Error(`Unknown step: ${step.action}`);
           }
           notes.push(`${stepLabel}:OK`);
-          log.steps.push({ ...record, outcome: 'passed', duration_ms: Date.now() - t0 });
+          log.steps.push({ ...record, ...(actual ? { actual } : {}), outcome: 'passed', duration_ms: Date.now() - t0 });
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
+          if ((step as any).precondition) {
+            // Same contract as the HTTP runner: a precondition step that does not hold
+            // means the target is not in the state this test needs — skipped, not failed.
+            log.steps.push({ ...record, outcome: 'skipped', duration_ms: Date.now() - t0, error: msg.slice(0, 500) });
+            await settle('pass');
+            return {
+              status: 'skipped',
+              message: `Precondition not met — ${stepLabel}: ${msg}`.slice(0, 500),
+              duration_ms: Date.now() - start,
+              metrics: { skipped_at_step: log.steps.length },
+              evidence,
+            };
+          }
           log.steps.push({ ...record, outcome: 'failed', duration_ms: Date.now() - t0, error: msg.slice(0, 500) });
           throw new Error(`${stepLabel}: ${msg}`);
         }

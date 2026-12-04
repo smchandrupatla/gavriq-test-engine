@@ -55,7 +55,7 @@ services:
       AUTO_SCALE_WORKERS: ${AUTO_SCALE_WORKERS:-1}
       # Quality Insights: with a key "Refresh insights" is written by Claude, without one by the built-in rules.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      INSIGHTS_MODEL: ${INSIGHTS_MODEL:-claude-opus-5}
+      INSIGHTS_MODEL: ${INSIGHTS_MODEL:-claude-opus-5-5}
       LOG_DIR: /var/log/sandbench
       LOG_SERVICE: sit-console
       SIT_CONSOLE_STORE: /data/history.json

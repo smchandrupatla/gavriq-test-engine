@@ -33,6 +33,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool, query, migrate, withTransaction } from './db/client.js';
 import { listEngineOwnedSitTests, listSitTests, sharesSuite, sitScreenFields, sitScriptFor, sitTimeoutFor, uniqueSitKeyFor } from './sit-inventory.js';
+import { keepEdited } from './catalog/user-edits.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const argv = process.argv.slice(2);
@@ -163,21 +164,33 @@ async function main() {
       if (canonical) {
         id = canonical.id;
         kept++;
-        await client.query(
+        // Every column keeps a person's console edit (test_cases.user_edited_fields,
+        // catalog/user-edits.ts); a case a person removed stays removed. The script and
+        // automation link are the case's identity in the source suite: always the source's.
+        const k = keepEdited;
+        const { rows: updated } = await client.query(
           `UPDATE test_cases SET
-             name = $2, description = $3, test_type = $4::test_type, execution_method = $5, script = $6,
-             automation_status = 'automated', lifecycle = 'active', tags = $7,
-             objective = $8, owner_id = COALESCE(owner_id, $9), component = $10, environment = $11,
-             estimated_duration = $12, visibility = COALESCE(NULLIF(visibility, ''), $13), automation_link = $14,
-             test_data = $15, attachments = $16::jsonb, flakiness_notes = $17, known_workarounds = $18,
-             common_failure_causes = $19, preconditions = $20, steps = $21::jsonb, timeout_seconds = $22,
-             priority = CASE WHEN priority = 'p2' THEN $23::priority ELSE priority END,
-             severity = CASE WHEN priority = 'p2' AND severity = 'medium' THEN $24::severity ELSE severity END,
-             expected_results = $25, test_level = $26::test_level,
+             ${k('name', '$2')}, ${k('description', '$3')}, ${k('test_type', '$4::test_type')}, ${k('execution_method', '$5')}, script = $6,
+             ${k('automation_status', `'automated'`)}, ${k('lifecycle', `'active'`)}, ${k('tags', '$7')},
+             ${k('objective', '$8')}, ${k('owner_id', 'COALESCE(test_cases.owner_id, $9)')}, ${k('component', '$10')}, ${k('environment', '$11')},
+             ${k('estimated_duration', '$12')}, ${k('visibility', `COALESCE(NULLIF(test_cases.visibility, ''), $13)`)}, automation_link = $14,
+             ${k('test_data', '$15')}, ${k('attachments', '$16::jsonb')}, ${k('flakiness_notes', '$17')}, ${k('known_workarounds', '$18')},
+             ${k('common_failure_causes', '$19')}, ${k('preconditions', '$20')}, ${k('steps', '$21::jsonb')}, ${k('timeout_seconds', '$22')},
+             ${k('priority', `CASE WHEN test_cases.priority = 'p2' THEN $23::priority ELSE test_cases.priority END`)},
+             ${k('severity', `CASE WHEN test_cases.priority = 'p2' AND test_cases.severity = 'medium' THEN $24::severity ELSE test_cases.severity END`)},
+             ${k('expected_results', '$25')}, test_level = $26::test_level,
              updated_at = now(), updated_by = 'sit-import'
-           WHERE id = $1`,
+           WHERE id = $1
+           RETURNING lifecycle::text AS lifecycle`,
           [id, ...fields]
         );
+        if (updated[0] && (updated[0].lifecycle === 'archived' || updated[0].lifecycle === 'deprecated')) {
+          // Removed in the console: kept as the registration of this test (so no new one is
+          // created), but out of the suite.
+          keep.add(id);
+          await client.query(`DELETE FROM test_case_suites WHERE test_case_id = $1`, [id]);
+          continue;
+        }
       } else {
         const key = uniqueSitKeyFor(test.fileKey, test.name, identity, takenKeys);
         takenKeys.add(key);

@@ -262,6 +262,33 @@ a.toast{display:block}a.toast:hover{text-decoration:none;border-color:var(--gold
 .run-plan-name{flex:1 1 auto;overflow-wrap:anywhere;color:inherit;text-decoration:none}
 .run-plan-name:hover{text-decoration:underline}
 .run-plan-row .key{opacity:.7}
+/* Run view: per-case results with steps (expected / actual / evidence) */
+.rv-filter{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:0 16px 10px}
+.rv-case{border-top:1px solid var(--line)}
+.rv-case-head{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:start;padding:10px 16px;cursor:pointer}
+.rv-case-head:hover{background:var(--panel2)}
+.rv-case-head .rv-caret{color:var(--muted);font-size:11px;padding-top:3px}
+.rv-case-title{overflow-wrap:anywhere}
+.rv-case-meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.rv-msg{color:var(--muted);font-size:12px;margin-top:2px;overflow-wrap:anywhere}
+.rv-case.bad .rv-msg{color:var(--red)}
+.rv-body{padding:0 16px 14px 54px}
+.rv-steps{width:100%;border-collapse:collapse;font-size:13px}
+.rv-steps th{text-align:left;font-weight:600;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.05em;padding:6px 8px;border-bottom:1px solid var(--line)}
+.rv-steps td{vertical-align:top;padding:8px;border-bottom:1px solid var(--line-soft);overflow-wrap:anywhere}
+.rv-steps td.n{width:32px;color:var(--muted);font-variant-numeric:tabular-nums}
+.rv-steps tr.failed td{background:var(--red-soft)}
+.rv-steps .rv-data{color:var(--muted);font-size:12px;margin-top:2px}
+.rv-thumbs{display:flex;gap:6px;flex-wrap:wrap}
+.rv-thumb{display:block;padding:0;border:1px solid var(--line);border-radius:6px;background:var(--panel2);cursor:zoom-in;overflow:hidden}
+.rv-thumb img{display:block;max-height:90px;max-width:160px}
+.rv-files{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.rv-file{display:inline-flex;gap:6px;align-items:center;padding:2px 8px;border:1px solid var(--line);border-radius:12px;font-size:12px}
+.rv-ev-h{margin:12px 0 6px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.rv-lightbox{position:fixed;inset:0;background:rgba(0,0,0,.82);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:1000;padding:16px;cursor:zoom-out}
+.rv-lightbox img{max-width:100%;max-height:calc(100vh - 80px);border-radius:6px;background:#fff}
+.rv-lightbox .rv-cap{color:#fff;font-size:13px;margin-top:8px;text-align:center}
+@media (max-width:700px){.rv-body{padding:0 8px 12px}.rv-steps thead{display:none}.rv-steps tr{display:block;border-bottom:1px solid var(--line)}.rv-steps td{display:block;border:none;padding:4px 8px}.rv-steps td.n{width:auto}.rv-steps td[data-l]::before{content:attr(data-l) ': ';color:var(--muted);font-size:11px;text-transform:uppercase}}
 .rc-icon.skipped{background:var(--panel2);color:var(--muted)}.rc-icon.queued{color:var(--muted)}
 /* Overview: staged deploy → run → teardown progress bar */
 .pbar-wrap{margin:-2px 0 14px}

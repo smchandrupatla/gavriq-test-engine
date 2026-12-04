@@ -20,20 +20,12 @@
  * cleanupSteps so the engine's live policy is unchanged after a run.
  */
 import type { CaseDef } from './types.js';
-import { GET, PUT, PRE, suiteFactory, type Step } from './engine-case-kit.js';
+import { GET, PUT, PRE, suiteFactory } from './engine-case-kit.js';
 
 const BROWSE: CaseDef['dataProfile'] = { profile: 'none (read-only)', data: 'No input data; the console is browsed as an anonymous visitor.', source: 'n/a' };
 
 const unit = suiteFactory({ suiteKey: 'te-unit', testType: 'unit' }, 'unit');
 const screen = suiteFactory({ suiteKey: 'te-screen', testType: 'ui', method: 'playwright', preconditions: PRE.browser, timeoutSeconds: 60, dataProfile: BROWSE }, 'screen');
-
-// {{engine}}/ lands on the Home view (application board); the Overview page
-// with tabs lives behind #/overview, which is also where picking an app on
-// Home redirects. Go there directly so the overview-tab buttons render.
-const OPEN_OVERVIEW: Step[] = [
-  { action: 'navigate', value: '{{engine}}/#/overview', description: 'open the Overview page' },
-  { action: 'wait_for', selector: '[data-action="overview-tab"]', timeout_ms: 30000, description: 'overview tabs rendered' },
-];
 
 export const ENGINE_SELF_CASES: CaseDef[] = [
   /* --------------------------------------------------------------------- */
@@ -262,75 +254,31 @@ export const ENGINE_SELF_CASES: CaseDef[] = [
   /* --------------------------------------------------------------------- */
   /* te-screen — Playwright GUI tests for the new Overview behaviour        */
   /* --------------------------------------------------------------------- */
-  screen({
-    key: 'TE-SCR-OVERVIEW-TABS-RENDER',
-    name: 'Overview page shows the three tabs',
-    objective: 'Confirm the Overview page gives the user the three tabs the console promises: Summary, Running now and Run by test type.',
-    description: 'Open {{engine}}/ and assert that three overview-tab buttons are rendered with the expected data-tab ids (summary, running, types).',
-    severity: 'high', priority: 'p1',
-    steps: [
-      ...OPEN_OVERVIEW,
-      { action: 'wait_for', selector: '[data-action="overview-tab"]', timeout_ms: 15000, description: 'tab buttons rendered' },
-      { action: 'assert_selector_count_min', selector: '[data-action="overview-tab"]', value: '3', description: 'three overview tabs' },
-      { action: 'assert_selector_count_min', selector: '[data-action="overview-tab"][data-tab="summary"]', value: '1', description: 'Summary tab button present' },
-      { action: 'assert_selector_count_min', selector: '[data-action="overview-tab"][data-tab="running"]', value: '1', description: 'Running now tab button present' },
-      { action: 'assert_selector_count_min', selector: '[data-action="overview-tab"][data-tab="types"]', value: '1', description: 'Run by test type tab button present' },
-    ],
-    tags: ['playwright', 'console', 'overview-tabs'],
-    expected: 'All three overview tab buttons are rendered with their data-tab ids.',
-  }),
-  screen({
-    key: 'TE-SCR-OVERVIEW-RUNNING-TAB-SHOWS-ACTIONS',
-    name: 'Running now tab carries the shared Deploy / Run / Schedule actions',
-    objective: 'Confirm the Running now tab no longer loses the deploy and run actions — the user can start or schedule work from this tab too.',
-    description: 'Open the Overview, click the Running now tab and assert the Run everything button, Schedule button and the deploy mode selector are rendered.',
-    severity: 'high', priority: 'p1',
-    steps: [
-      ...OPEN_OVERVIEW,
-      { action: 'wait_for', selector: '[data-action="overview-tab"][data-tab="running"]', timeout_ms: 15000, description: 'running tab button appeared' },
-      { action: 'click', selector: '[data-action="overview-tab"][data-tab="running"]', description: 'open Running now tab' },
-      { action: 'wait_for', selector: '[data-action="run-all"]', timeout_ms: 10000, description: 'Run everything button present' },
-      { action: 'assert_selector_count_min', selector: '[data-action="schedule"]', value: '1', description: 'Schedule button present' },
-      { action: 'assert_selector_count_min', selector: '#deployMode', value: '1', description: 'deploy mode selector present' },
-    ],
-    tags: ['playwright', 'console', 'overview-tabs'],
-    expected: 'Run everything + Schedule + deploy mode selector all present on the Running now tab.',
-  }),
-  screen({
-    key: 'TE-SCR-OVERVIEW-TYPES-TAB-SHOWS-ACTIONS',
-    name: 'Run by test type tab carries the shared Deploy / Run / Schedule actions',
-    objective: 'Confirm the Run by test type tab exposes the same actions as Summary — a direct response to "give me the summary options on the types page too". The primary button is "Run selected types" on this tab (data-action="run-types") instead of "Run everything".',
-    description: 'Open the Overview, click the Run by test type tab and assert a primary Run selected types button, a Schedule button, the deploy mode selector and the type-check grid are rendered. The context-aware primary button changes label from Run everything to Run selected types on this tab.',
-    severity: 'high', priority: 'p1',
-    steps: [
-      ...OPEN_OVERVIEW,
-      { action: 'wait_for', selector: '[data-action="overview-tab"][data-tab="types"]', timeout_ms: 15000, description: 'types tab button appeared' },
-      { action: 'click', selector: '[data-action="overview-tab"][data-tab="types"]', description: 'open Run by test type tab' },
-      { action: 'wait_for', selector: '[data-action="run-types"]', timeout_ms: 10000, description: 'Run selected types button present' },
-      { action: 'assert_selector_count_min', selector: '[data-action="schedule"]', value: '1', description: 'Schedule button present' },
-      { action: 'assert_selector_count_min', selector: '#deployMode', value: '1', description: 'deploy mode selector present' },
-      { action: 'assert_selector_count_min', selector: '.type-check-grid', value: '1', description: 'type-selection grid is also rendered' },
-    ],
-    tags: ['playwright', 'console', 'overview-tabs'],
-    expected: 'Run selected types + Schedule + deploy mode selector + type-check grid all present on the types tab.',
-  }),
+  // The Overview tabs (Summary / Running now / Run by test type) and the deploy
+  // bar's mode selector were removed in October 2026 (commit e99dd76): Running
+  // now is its own page, starting a run moved to "+ Create run" and the deploy
+  // modes became that form's Run type. The three tab cases were retired with
+  // them (TE-SCR-OVERVIEW-NO-TABS, TE-SCR-NAV-CREATE-RUN and
+  // TE-CG-CREATE-RUN-TYPES-SCOPE cover what replaced them); the deploy-mode case
+  // now reads the Run type list.
   screen({
     key: 'TE-SCR-DEPLOY-MODE-SELECTOR-OPTIONS',
-    name: 'Deploy mode selector offers all five modes',
-    objective: 'Confirm the dropdown users pick what to do after deploy from carries every mode the engine supports: deploy_run_teardown, loop, clean cycle, deploy_and_run, deploy_only.',
-    description: 'Open the Overview and confirm the deployMode select has exactly five options, with the five documented values.',
+    name: 'Create run offers every run type, the five deploy modes included',
+    objective: 'Confirm the Run type list on the Create run page offers "Just run" and every deploy mode the engine supports: deploy, run and tear down; the loop; the clean cycle; deploy and run; deploy only.',
+    description: 'Open {{engine}}/#/create-run and confirm the Run type list (#schedRunType) has six options with the documented values: run_only plus the five deploy modes deploy_run_teardown, deploy_run_teardown_loop, clean_cycle, deploy_and_run and deploy_only. The list used to sit on the Overview as the deploy mode selector.',
     severity: 'medium', priority: 'p2',
     steps: [
-      ...OPEN_OVERVIEW,
-      { action: 'wait_for', selector: '#deployMode', timeout_ms: 10000, description: 'deploy mode selector visible' },
-      { action: 'assert_selector_count_min', selector: '#deployMode option', value: '5', description: 'at least five options' },
-      { action: 'assert_selector_count_min', selector: '#deployMode option[value="deploy_run_teardown"]', value: '1', description: 'deploy, run, tear down' },
-      { action: 'assert_selector_count_min', selector: '#deployMode option[value="deploy_run_teardown_loop"]', value: '1', description: 'loop' },
-      { action: 'assert_selector_count_min', selector: '#deployMode option[value="clean_cycle"]', value: '1', description: 'clean cycle' },
-      { action: 'assert_selector_count_min', selector: '#deployMode option[value="deploy_and_run"]', value: '1', description: 'deploy and run' },
-      { action: 'assert_selector_count_min', selector: '#deployMode option[value="deploy_only"]', value: '1', description: 'deploy only' },
+      { action: 'navigate', value: '{{engine}}/#/create-run', description: 'open Create run' },
+      { action: 'wait_for', selector: '#schedRunType', timeout_ms: 20000, description: 'run type list shown' },
+      { action: 'assert_selector_count_min', selector: '#schedRunType option', value: '6', description: 'at least six options' },
+      { action: 'assert_selector_count_min', selector: '#schedRunType option[value="run_only"]', value: '1', description: 'just run' },
+      { action: 'assert_selector_count_min', selector: '#schedRunType option[value="deploy_run_teardown"]', value: '1', description: 'deploy, run, tear down' },
+      { action: 'assert_selector_count_min', selector: '#schedRunType option[value="deploy_run_teardown_loop"]', value: '1', description: 'loop' },
+      { action: 'assert_selector_count_min', selector: '#schedRunType option[value="clean_cycle"]', value: '1', description: 'clean cycle' },
+      { action: 'assert_selector_count_min', selector: '#schedRunType option[value="deploy_and_run"]', value: '1', description: 'deploy and run' },
+      { action: 'assert_selector_count_min', selector: '#schedRunType option[value="deploy_only"]', value: '1', description: 'deploy only' },
     ],
-    tags: ['playwright', 'console', 'deploy-modes'],
-    expected: 'All five mode values present as option values.',
+    tags: ['playwright', 'console', 'deploy-modes', 'create-run'],
+    expected: 'All six run type values present as options.',
   }),
 ];

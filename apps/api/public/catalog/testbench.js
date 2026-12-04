@@ -164,6 +164,13 @@ const CSS=`
 .tb-rc{border-bottom:1px solid var(--line-soft);padding:10px 16px}.tb-rc:last-child{border-bottom:none}.tb-rc .head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .tb-addrem{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px;border-top:1px solid var(--line)}.tb-addrem input{flex:1;min-width:220px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:7px 10px;color:var(--text)}
 .tb-empty{padding:18px;text-align:center;color:var(--muted)}
+.tb-susp{font-size:10px;font-weight:700;color:var(--amber);background:var(--amber-soft);border:1px solid var(--amber);border-radius:8px;padding:1px 6px;margin-left:6px;text-transform:uppercase;letter-spacing:.04em}
+.tb-susp.removed{color:var(--muted);background:var(--panel2);border-color:var(--line)}
+.tb-banner{margin:10px 14px 0;padding:10px 12px;border-radius:8px;border:1px solid var(--amber);background:var(--amber-soft);font-size:12.5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.tb-banner.removed{border-color:var(--line);background:var(--panel2)}
+.tb-banner .grow{flex:1;min-width:200px}
+.tb-runs-sum{font-size:12.5px;margin:0 0 8px}
+.tb-danger{border-color:var(--red)!important;color:var(--red)!important}
 `;
 function ensureCss(){if(document.getElementById('tb-css'))return;const s=document.createElement('style');s.id='tb-css';s.textContent=CSS;document.head.appendChild(s);}
 
@@ -173,8 +180,13 @@ function ensureCss(){if(document.getElementById('tb-css'))return;const s=documen
 const q=(sel)=>document.querySelector(sel);
 const fmtDur=(v)=>{if(v==null||v==='')return '—';v=Number(v);if(!v)return '0s';if(v<1000)return v+'ms';if(v<60000)return (v/1000).toFixed(1)+'s';return Math.floor(v/60000)+'m '+Math.round((v%60000)/1000)+'s';};
 const rel=(t)=>t?`<span data-ago="${esc(t)}" title="${esc(when(t))}">${ago(t)}</span>`:'Never';
-function statusOf(c){const s=c.run_status||'Not run';return {label:s,tone:s==='Passed'?'passed':s==='Failed'?'failed':s==='Blocked'?'blocked':'never'};}
-function statusPill(c){const s=statusOf(c);const flaky=c.flaky?`<span class="tb-flaky" title="${Math.round((c.failure_rate||0)*100)}% of the last ${c.recent_run_count} runs failed">FLAKY ${Math.round((c.failure_rate||0)*100)}%</span>`:'';return `<span class="badge ${s.tone}">${esc(s.label)}</span>${flaky}`;}
+function statusOf(c){const s=c.run_status==='Not run'||!c.run_status?'Not run yet':c.run_status;return {label:s,tone:s==='Passed'?'passed':s==='Failed'?'failed':s==='Blocked'?'blocked':'never'};}
+/** "Suspended" / "Removed" badges: shown next to the run status wherever a case is listed. */
+function stateBadges(c){
+  return (c.suspended?`<span class="tb-susp" title="${esc('Suspended'+(c.suspended_reason?': '+c.suspended_reason:'')+' — left out of every run until resumed')}">Suspended</span>`:'')
+    +(c.removed?'<span class="tb-susp removed" title="Removed — no longer run; restore it from the case">Removed</span>':'');
+}
+function statusPill(c){const s=statusOf(c);const flaky=c.flaky?`<span class="tb-flaky" title="${Math.round((c.failure_rate||0)*100)}% of the last ${c.recent_run_count} runs failed">FLAKY ${Math.round((c.failure_rate||0)*100)}%</span>`:'';return `<span class="badge ${s.tone}">${esc(s.label)}</span>${stateBadges(c)}${flaky}`;}
 function priPill(p){p=p||'Medium';return `<span class="tb-pri ${esc(p)}"><i></i>${esc(p)}</span>`;}
 function resultBadge(r){const t=r==='pass'?'passed':r==='fail'?'failed':r==='blocked'?'blocked':'never';return `<span class="badge ${t}">${esc(r||'—')}</span>`;}
 function appQ(){return 'application_key='+encodeURIComponent(state.appKey||'sand-bench')+(state.envId?'&environment_id='+encodeURIComponent(state.envId):'');}
@@ -228,13 +240,14 @@ function loadDetail(id){
   }
   const paintDetail=()=>{if(state.view!=='test-cases'&&state.view!=='test-suites')return;if(!q('#tb-detail'))render(state.view);else renderDetailOnly();};
   // Full case detail — the summary/steps need it; paint when it lands.
-  api('/api/v1/test-cases/'+encodeURIComponent(id)+'?'+(state.envId?'environment_id='+encodeURIComponent(state.envId):''))
+  api('/api/v1/test-cases/'+encodeURIComponent(id))
     .then(full=>{if(S.currentId!==id)return;S.detail=full.data;paintDetail();})
     .catch(e=>{if(S.currentId!==id)return;S.detail={id,key:id,name:id,error:e.message};paintDetail();});
-  // Run history — the Run history section already shows a skeleton while this is in flight.
-  api('/api/v1/test-cases/'+encodeURIComponent(id)+'/runs?limit=50'+(state.envId?'&environment_id='+encodeURIComponent(state.envId):''))
+  // Linked runs — every run that included the case, in every environment (not only the
+  // one selected at the top): a case that ran on staging is not "never run" on this screen.
+  api('/api/v1/test-cases/'+encodeURIComponent(id)+'/runs?limit=50')
     .then(runs=>{if(S.currentId!==id)return;S.detailRuns=runs;paintDetail();})
-    .catch(()=>{if(S.currentId!==id)return;S.detailRuns={data:[],totals:{}};paintDetail();});
+    .catch(()=>{if(S.currentId!==id)return;S.detailRuns={data:[],totals:{},summary:'Could not load the runs of this case.'};paintDetail();});
   // Activity — same pattern, lowest priority (goes through the broader audit log).
   api('/api/v1/audit')
     .then(a=>{if(S.currentId!==id)return;S.detailAudit=(a.data||[]).filter(r=>String(r.resource_id)===String((S.detail&&S.detail.id)||id)||String(r.resource_id)===String((S.detail&&S.detail.key)||id)).slice(0,20);paintDetail();})
@@ -261,7 +274,7 @@ async function loadSuites(force){
 function matchesFilters(c){
   const f=S.filters;
   if(S.typeSel&&S.typeSel!=='__all'&&(c.test_type||'other')!==S.typeSel)return false;
-  if(f.status.size&&!f.status.has(statusOf(c).label))return false;
+  if(f.status.size&&!(f.status.has(statusOf(c).label)||(c.suspended&&f.status.has('Suspended'))))return false;
   if(f.priority.size&&!f.priority.has(c.priority_label||'Medium'))return false;
   if(f.owner.size&&!f.owner.has(c.owner))return false;
   if(f.environment.size&&!f.environment.has(c.environment))return false;
@@ -292,7 +305,8 @@ function stripHtml(){
     <div class="tb-stat"><div class="l">Passing</div><div class="v">${s.passing||0} <small>(${pct}%)</small></div></div>
     <div class="tb-stat"><div class="l">Failing</div><div class="v">${s.failing||0}</div></div>
     <div class="tb-stat"><div class="l">Blocked</div><div class="v">${s.blocked||0}</div></div>
-    <div class="tb-stat"><div class="l">Not run</div><div class="v">${s.notRun!=null?s.notRun:'—'}</div></div>
+    <div class="tb-stat"><div class="l">Not run yet</div><div class="v">${s.notRun!=null?s.notRun:'—'}</div></div>
+    <div class="tb-stat" title="Left out of every run until resumed"><div class="l">Suspended</div><div class="v">${S.cases.filter(c=>c.suspended).length}</div></div>
     <div class="tb-stat"><div class="l">Last run</div><div class="v" style="font-size:14px">${s.lastRunAt?rel(s.lastRunAt):'Never'}</div></div>
   </div>`;
 }
@@ -316,7 +330,7 @@ function toolbarHtml(){
 function filtersHtml(){
   const group=(id,values,set)=>`<div class="tb-fg"><span class="fl">${id}</span><div class="opts">${values.map(v=>`<span class="tb-chip${set.has(v)?' on':''}" data-tb="filter" data-group="${esc(id)}" data-val="${esc(v)}">${esc(v)}</span>`).join('')||'<span class="muted small">None yet</span>'}</div></div>`;
   return `<div class="tb-filters${S.filtersOpen?' open':''}" id="tb-filter-panel">
-    ${group('status',['Passed','Failed','Blocked','Not run'],S.filters.status)}
+    ${group('status',['Passed','Failed','Blocked','Not run yet','Suspended'],S.filters.status)}
     ${group('priority',PRIORITIES,S.filters.priority)}
     ${group('owner',distinct('owner'),S.filters.owner)}
     ${group('environment',distinct('environment'),S.filters.environment)}
@@ -340,7 +354,7 @@ function insightsHtml(){
     <div class="tb-ibox"><h4>Mean time to green</h4><div class="tb-mttr">${mttr}</div><p class="muted small" style="margin:4px 0 0">Average time between a failed run and the next passed run of the same case.</p></div>
   </div>`;
 }
-function rowActions(c){return `<div class="tb-actions"><button class="btn" data-tb="run-one" data-id="${esc(c.id)}" title="Queue a run of this test case"${c.execution_method==='manual'?' disabled':''}>Run</button><button class="btn" data-tb="open-runs" data-id="${esc(c.id)}" title="Open the run history of this test case">Debug</button><a class="btn" href="#/test-case-form/edit/${esc(c.id)}" title="Edit this test case">Edit</a></div>`;}
+function rowActions(c){return `<div class="tb-actions"><button class="btn" data-tb="run-one" data-id="${esc(c.id)}" title="${c.suspended?'Suspended — resume it to run it':'Queue a run of this test case'}"${c.execution_method==='manual'||c.suspended?' disabled':''}>Run</button><button class="btn" data-tb="open-runs" data-id="${esc(c.id)}" title="Open the runs that included this test case">Runs</button><a class="btn" href="#/test-case-form/edit/${esc(c.id)}" title="Edit this test case">Edit</a></div>`;}
 function tableHtml(rows){
   const all=rows.length>0&&rows.every(c=>S.selected.has(c.id));
   const body=rows.map(c=>`<tr class="tb-row${S.currentId===c.id||S.currentId===c.key?' active':''}" data-tb="open-case" data-id="${esc(c.id)}" tabindex="0">
@@ -395,27 +409,61 @@ function stepsListHtml(steps,tech){
     const tline=tech&&s.action?`<div class="tech">${esc(s.action==='request'?`${s.method||'GET'} ${s.url||s.path||''}`:`${s.action}${s.selector?' '+s.selector:''}${s.value?' '+s.value:''}`)}</div>`:'';
     return `<li>${esc(s.text||s.description||s.action||'')}${s.expected?`<div class="exp">→ ${esc(s.expected)}</div>`:''}${s.testData?`<div class="td">Test data: ${esc(s.testData)}</div>`:''}${(s.attachments||[]).map(a=>`<a class="tag" href="${esc(safeUrl(a.url))}" target="_blank" rel="noopener">${esc(a.name)}</a>`).join(' ')}${tline}</li>`;}).join('')}</ol>`;
 }
-function metaGridHtml(c){
+/**
+ * The case's own fields, in the order of Sand Bench's Test cases screen
+ * (CLAUDE.md): Test ID, Priority, Status (latest run), Owner, Component,
+ * Environment, Estimated duration, Tags, Visibility. Objective, Preconditions,
+ * Steps and the rest follow as their own sections in detailBodyHtml.
+ * `runs` (the linked runs answer) gives Status: the latest run anywhere.
+ */
+function metaGridHtml(c,runs){
+  const latest=runs&&runs.latest;
+  const status=latest?`${statusPill({...c,run_status:latest.status})} <span class="muted small">${esc(latest.outcome_label||'')}${latest.environment?' · '+esc(latest.environment):''} · ${rel(latest.at)}</span>`
+    :runs?`${statusPill({...c,run_status:'Not run'})} <span class="muted small">${esc(runs.summary||'')}</span>`:statusPill(c);
   const pairs=[
-    ['Objective',esc(c.objective||'—')],['Preconditions',esc(c.preconditions||'—')],['Test data',esc(c.test_data||c.test_data_ref||'—')],
-    ['Automation link',linkify(c.automation_link||c.script)],['Dependencies',(c.dependency_ids||[]).length?c.dependency_ids.map(d=>`<a href="#/test-cases/${encodeURIComponent(d)}">${esc(d)}</a>`).join(', '):'—'],
-    ['Method / type',esc((c.execution_method||'—')+' · '+(c.test_type||'—'))],['Component',esc(c.component||'—')],['Environment',esc(c.environment||'—')],
-    ['Estimated duration',esc(c.estimated_duration||'—')],['Visibility',esc(c.visibility||'Team')],['Owner',esc(c.owner||'—')],['Severity',esc(c.severity||'—')],
+    ['Test ID',`<span class="key">${esc(c.key)}</span>`],['Priority',priPill(c.priority_label)],['Status',status],
+    ['Owner',esc(c.owner||'—')],['Component',esc(c.component||'—')],['Environment',esc(c.environment||'—')],
+    ['Estimated duration',esc(c.estimated_duration||'—')],
     ['Tags',tagsOf(c).map(t=>`<a class="tag" href="#/tag/${encodeURIComponent(t)}">${esc(t)}</a>`).join(' ')||'—'],
+    ['Visibility',esc(c.visibility||'Team')],['Severity',esc(c.severity||'—')],
+    ['Method / type',esc((c.execution_method||'—')+' · '+(c.test_type||'—'))],
+  ];
+  return `<div class="tb-grid">${pairs.map(([l,v])=>`<div class="meta"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('')}</div>`;
+}
+/** Dependencies, Automation link, Overall test data, Attachments, Expected result. */
+function caseLinksHtml(c){
+  const pairs=[
+    ['Dependencies',(c.dependency_ids||[]).length?c.dependency_ids.map(d=>`<a href="#/test-cases/${encodeURIComponent(d)}">${esc(d)}</a>`).join(', '):'None — this case runs on its own'],
+    ['Automation link',linkify(c.automation_link||c.script)],
+    ['Overall test data',esc(c.test_data||c.test_data_ref||'—')],
     ['Attachments',(c.attachments||[]).map(a=>`<a class="tag" href="${esc(safeUrl(a.url))}" target="_blank" rel="noopener">${esc(a.name)}</a>`).join(' ')||'—'],
     ['Expected result',esc(c.expected_results||'—')],
   ];
   return `<div class="tb-grid">${pairs.map(([l,v])=>`<div class="meta"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('')}</div>`;
 }
+const OUTCOME_TONE={passed:'passed',failed:'failed',blocked:'blocked',skipped:'skipped',queued:'queued',running:'running',cancelled:'cancelled',not_reached:'never'};
 function triageHtml(c){
   return `<div class="tb-triage"><select id="tb-triage-status">${TRIAGE.map(t=>`<option${(c.triage_status||'None')===t?' selected':''}>${t}</option>`).join('')}</select><input type="text" id="tb-assignee" placeholder="Assignee" value="${esc(c.assignee||'')}"><input type="url" id="tb-issue" placeholder="Linked issue URL" value="${esc(c.linked_issue_url||'')}" style="min-width:180px"><button class="btn" data-tb="save-triage" data-id="${esc(c.id)}">Save</button><button class="btn" data-tb="draft-issue" data-id="${esc(c.id)}" title="Copy a pre-filled issue description to the clipboard">Copy issue draft</button></div>`;
 }
+/**
+ * Linked runs: every run that included this case (GET /test-cases/:id/runs),
+ * in every environment — including the ones it has not reported in yet (queued,
+ * still running, cancelled before it, ended before it). One row per run: what
+ * happened to this case, when, where, how long, who started it, and a link to
+ * the run. What the case actually did step by step belongs to the run screen.
+ */
 function runHistoryHtml(runs){
-  if(!runs)return '<div class="skel" style="height:60px"></div>';
+  if(!runs)return '<h3>Linked runs</h3><div class="skel" style="height:60px"></div>';
   const rows=runs.data||[];const t=runs.totals||{};
-  const summary=`Ran ${t.ran||0} · passed ${t.passed||0} · failed ${t.failed||0} · blocked ${t.blocked||0}${t.failureRate!=null?' · '+Math.round(t.failureRate*100)+'% of the last 10 failed':''}`;
-  const body=rows.length?rows.map(r=>{const open=S.detailOpenRemarks.has(r.id);return `<tr class="clickable" data-tb="toggle-remarks" data-id="${esc(r.id)}"><td><a href="#/run/${esc(r.execution_id)}" title="Open the run">${esc(r.run_id||r.execution_name||'')}</a></td><td>${resultBadge(r.result)}</td><td>${esc(r.environment||'—')}</td><td>${fmtDur(r.duration_ms)}</td><td class="muted">${rel(r.created_at)}</td></tr>${open?`<tr><td colspan="5"><div class="muted small">Triggered by ${esc(r.triggered_by||'—')} · ${esc(r.channel||'—')} runner · ${plural(r.evidence_count||0,'evidence item')}</div><ul class="tb-remarks">${(r.remarks||[]).map(x=>`<li>${esc(x)}</li>`).join('')||'<li>No remarks recorded.</li>'}</ul></td></tr>`:''}`;}).join(''):'<tr><td colspan="5" class="muted">No runs yet. Run this case to produce evidence.</td></tr>';
-  return `<h3>Run history <span class="hint">${esc(summary)}</span></h3><table class="tb-mini"><thead><tr><th>Run</th><th>Result</th><th>Env</th><th>Duration</th><th>When</th></tr></thead><tbody>${body}</tbody></table><p class="muted small" style="margin:6px 0 0">Select a run to see its remarks.</p>`;
+  const counts=t.ran?`passed ${t.passed||0} · failed ${t.failed||0} · blocked ${t.blocked||0}${t.skipped?' · skipped '+t.skipped:''}${t.failureRate!=null?' · '+Math.round(t.failureRate*100)+'% of the last 10 failed':''}`:'';
+  const summary=`<p class="tb-runs-sum"><b>${esc(runs.summary||(rows.length?'':'Not run yet — no run has included this case.'))}</b>${counts?` <span class="muted small">${esc(counts)}</span>`:''}</p>`;
+  const body=rows.map(r=>`<tr class="clickable" data-tb="open-run" data-id="${esc(r.execution_id)}" title="Open this run">
+      <td><a href="#/run/${esc(r.execution_id)}">${esc(r.execution_name||r.run_id||'')}</a><div class="key small">${esc(r.run_id||'')}${r.suite_name?' · '+esc(r.suite_name):''}</div></td>
+      <td><span class="badge ${OUTCOME_TONE[r.outcome]||'never'}">${esc(r.outcome_label||r.outcome||'—')}</span></td>
+      <td class="muted small">${esc(r.environment_name||r.environment||'—')}</td><td class="small">${r.result_id?fmtDur(r.duration_ms):'—'}</td>
+      <td class="muted small">${esc(r.triggered_by||'—')}</td><td class="muted small">${rel(r.created_at)}</td></tr>`).join('');
+  const more=t.linked>rows.length?`<p class="muted small" style="margin:6px 0 0">Showing the latest ${rows.length} of ${t.linked} runs.</p>`:'';
+  return `<h3>Linked runs <span class="hint">${t.linked?plural(t.linked,'run'):''}</span></h3>${summary}${rows.length?`<table class="tb-mini"><thead><tr><th>Run</th><th>Result for this case</th><th>Environment</th><th>Duration</th><th>Triggered by</th><th>When</th></tr></thead><tbody>${body}</tbody></table>${more}`:'<p class="muted small">This case has not been part of any run. Use <b>Run now</b> to run it, or add it to a suite.</p>'}`;
 }
 /** Defects raised against this test case: open the defect by key, jump to the run that raised it, see the fix ref. */
 function defectsHtml(defects){
@@ -444,18 +492,38 @@ function detailBodyHtml(c,opts){
   const watchers=Array.isArray(c.watchers)?c.watchers:[];
   const hasTech=Array.isArray(c.steps)&&c.steps.some(s=>s&&typeof s==='object'&&s.action&&s.action!=='performance');
   const activity=S.detailAudit===null?'<span class="muted small">Loading…</span>':S.detailAudit.length?S.detailAudit.map(r=>`<div class="tb-note"><div class="who">${esc(r.action)} · ${rel(r.created_at)}${r.actor_id?' · '+esc(r.actor_id):''}</div></div>`).join(''):'<span class="muted small">No activity recorded yet.</span>';
+  // The test case's own details only (Sand Bench representation, CLAUDE.md), then the
+  // runs it was part of. A run's step-by-step results belong to the run screen.
   return `
-    <div class="tb-section"><h3>Summary</h3>${metaGridHtml(c)}</div>
-    ${Array.isArray(c.steps)&&c.steps.length?`<div class="tb-section"><h3>Steps <span class="hint">what is done → what should happen</span></h3>${stepsListHtml(c.steps,hasTech)}</div>`:c.script?`<div class="tb-section"><h3>Steps</h3><p class="muted small">Automated script: <code>${esc(c.script)}</code> — the steps are inside the script.</p></div>`:''}
+    ${caseStateBannerHtml(c)}
+    <div class="tb-section"><h3>Summary</h3>${metaGridHtml(c,opts.runs)}</div>
+    <div class="tb-section"><h3>Objective</h3><div>${esc(c.objective||'No objective written yet — say in one plain sentence what this test checks and why it matters (Edit).')}</div></div>
+    <div class="tb-section"><h3>Preconditions</h3><div class="small">${esc(c.preconditions||'None stated.')}</div></div>
+    ${Array.isArray(c.steps)&&c.steps.length?`<div class="tb-section"><h3>Steps <span class="hint">what is done → what should happen · data used</span></h3>${stepsListHtml(c.steps,hasTech)}</div>`:c.script?`<div class="tb-section"><h3>Steps</h3><p class="muted small">Automated script: <code>${esc(c.script)}</code> — the steps are inside the script.</p></div>`:'<div class="tb-section"><h3>Steps</h3><p class="muted small">No steps yet (Edit to add them).</p></div>'}
+    <div class="tb-section"><h3>Dependencies, links and data</h3>${caseLinksHtml(c)}</div>
+    <div class="tb-section" id="tb-linked-runs">${runHistoryHtml(opts.runs)}</div>
     <div class="tb-section"><h3>Triage <span class="hint">${esc(c.triage_status&&c.triage_status!=='None'?c.triage_status:'')}</span></h3>${triageHtml(c)}</div>
-    <div class="tb-section">${runHistoryHtml(opts.runs)}</div>
-    <div class="tb-section">${defectsHtml(opts.defects===undefined?null:opts.defects)}</div>
+    ${(c.flakiness_notes||c.known_workarounds||c.common_failure_causes)?`<div class="tb-section"><h3>Triage notes</h3><div class="tb-grid">${[['Flakiness notes',c.flakiness_notes],['Known workarounds',c.known_workarounds],['Common failure causes',c.common_failure_causes]].filter(p=>p[1]).map(([l,v])=>`<div class="meta"><div class="l">${l}</div><div class="v">${esc(v)}</div></div>`).join('')}</div></div>`:''}
     <div class="tb-section"><h3>Notes</h3>${notesHtml(c)}</div>
     <div class="tb-section"><h3>Watchers <span class="hint">${watchers.length?'('+watchers.length+' watching)':'(none yet)'}</span></h3><button class="btn" data-tb="toggle-watch" data-id="${esc(c.id)}" data-on="${watchers.includes('console')?'1':''}">${watchers.includes('console')?'Watching ✓':'Watch'}</button></div>
     <div class="tb-section"><h3>Suites containing this case</h3>${suites.length?suites.map(s=>`<a class="tb-chip" href="#/test-suites/${esc(s.id)}">${esc(s.name)}</a> `).join(''):'<span class="muted small">Not in any suite yet.</span>'}</div>
+    <div class="tb-section">${defectsHtml(opts.defects===undefined?null:opts.defects)}</div>
     <div class="tb-section"><h3>Activity</h3>${activity}</div>
-    ${(c.flakiness_notes||c.known_workarounds||c.common_failure_causes)?`<div class="tb-section"><h3>Triage notes</h3><div class="tb-grid">${[['Flakiness notes',c.flakiness_notes],['Known workarounds',c.known_workarounds],['Common failure causes',c.common_failure_causes]].filter(p=>p[1]).map(([l,v])=>`<div class="meta"><div class="l">${l}</div><div class="v">${esc(v)}</div></div>`).join('')}</div></div>`:''}
-    <div class="tb-section"><h3>Technical description</h3><div class="muted small">${esc(c.description||'—')}</div></div>`;
+    <div class="tb-section"><h3>Technical description</h3><div class="muted small">${esc(c.description||'—')}</div>${(c.user_edited_fields||[]).length&&c.from_catalog?`<p class="muted small" style="margin:6px 0 0">Changed in the console (kept when the catalogue is reseeded): ${esc(c.user_edited_fields.join(', '))}.</p>`:''}</div>`;
+}
+/** Suspended / removed: what it means, why, and the one button that undoes it. */
+function caseStateBannerHtml(c){
+  if(c.removed)return `<div class="tb-banner removed"><span class="tb-susp removed">Removed</span><span class="grow">This test case was removed: it is no longer listed or run. Its past runs stay readable below.</span><button class="btn" data-tb="case-restore" data-id="${esc(c.id)}">Restore</button></div>`;
+  if(c.suspended)return `<div class="tb-banner"><span class="tb-susp">Suspended</span><span class="grow"><b>Left out of every run</b> until resumed${c.suspended_reason?` — reason: ${esc(c.suspended_reason)}`:''}.<span class="muted small"> ${esc(c.suspended_by||'')}${c.suspended_at?' · '+when(c.suspended_at):''}</span></span><button class="btn primary" data-tb="case-resume" data-id="${esc(c.id)}">Resume</button></div>`;
+  return '';
+}
+/** Edit / suspend / delete controls for one case (detail panel and #/case/:id). */
+function caseManageHtml(c){
+  const susp=c.suspended?`<button class="btn" data-tb="case-resume" data-id="${esc(c.id)}" title="Put this case back into every run">Resume</button>`
+    :`<button class="btn" data-tb="case-suspend" data-id="${esc(c.id)}" title="Leave this case out of every run until it is resumed"${c.removed?' disabled':''}>Suspend…</button>`;
+  const del=c.removed?`<button class="btn" data-tb="case-restore" data-id="${esc(c.id)}">Restore</button>`
+    :`<button class="btn tb-danger" data-tb="case-delete" data-id="${esc(c.id)}" title="Remove this case: it is no longer listed or run; its past runs stay readable">Delete</button>`;
+  return `<a class="btn" href="#/test-case-form/edit/${esc(c.id)}">Edit</a>${susp}${del}`;
 }
 function detailHtml(){
   const c=S.detail;
@@ -464,7 +532,7 @@ function detailHtml(){
   return `<aside class="tb-detail" id="tb-detail" aria-label="Test case details">
     <div class="tb-dhead">
       <div class="row"><div class="title"><div class="n">${esc(c.name||c.key)}</div><div class="m">${esc(c.key)}</div></div><div style="display:flex;gap:4px"><a class="btn" href="#/case/${esc(c.id)}" title="Open as a full page">Open ↗</a><button class="btn" data-tb="close-detail" aria-label="Close details" title="Close (Esc)">✕</button></div></div>
-      <div class="row" style="flex-wrap:wrap"><select id="tb-detail-env" aria-label="Environment for run" style="min-width:140px">${envOptions()}</select><button class="btn primary" data-tb="run-one" data-id="${esc(c.id)}"${c.execution_method==='manual'?' disabled title="A manual case is run by hand: record the outcome as a note"':''}>Run now</button>${autoFixControls('detail')}<a class="btn" href="#/test-case-form/clone/${esc(c.id)}" title="Create a new test case pre-filled from this one">New from this case</a><a class="btn" href="#/test-case-form/edit/${esc(c.id)}">Edit</a></div>
+      <div class="row" style="flex-wrap:wrap"><select id="tb-detail-env" aria-label="Environment for run" style="min-width:140px">${envOptions()}</select><button class="btn primary" data-tb="run-one" data-id="${esc(c.id)}"${c.suspended||c.removed?` disabled title="${c.suspended?'Suspended — resume it to run it':'Removed — restore it to run it'}"`:c.execution_method==='manual'?' disabled title="A manual case is run by hand: record the outcome as a note"':''}>Run now</button>${autoFixControls('detail')}<a class="btn" href="#/test-case-form/clone/${esc(c.id)}" title="Create a new test case pre-filled from this one">New from this case</a>${caseManageHtml(c)}</div>
       <div class="row">${statusPill(c)}${priPill(c.priority_label)}<span class="muted small">v${esc(c.version||1)} · ${esc(c.status||c.lifecycle||'')}</span></div>
     </div>
     ${c.partial?'<div class="skel" style="height:120px;margin:12px"></div>':detailBodyHtml(c,{runs:S.detailRuns})}
@@ -580,7 +648,8 @@ function renderTestCaseForm(){
       <div class="tb-field wide"><label for="tf-title">Title</label><input type="text" id="tf-title" value="${esc(f.name)}" placeholder="e.g. Login flow test"><span class="help">Short, specific name. Drives the auto-suggested Test ID below.</span></div>
       <div class="tb-field"><label for="tf-id">Test ID</label><div class="tb-id"><input type="text" id="tf-id" value="${esc(f.key)}"${f.mode==='edit'?' disabled':''}><span class="st ${f.keyStatus==='ok'?'ok':f.keyStatus==='bad'?'bad':''}">${esc(f.keyStatusText||'')}</span></div><span class="help">${f.mode==='edit'?'Test IDs cannot be changed after creation.':'Auto-suggested from the title; editable until saved.'}</span></div>
       <div class="tb-field"><label>Priority</label><div style="display:flex;flex-wrap:wrap;gap:5px">${chips('tf-priority',PRIORITIES,f.priority)}</div></div>
-      <div class="tb-field"><label>Status</label><div>${status}</div><span class="help">Read-only — set by run results, not edited here.</span></div>
+      <div class="tb-field"><label>Status</label><div>${status}${f.source?stateBadges(f.source):''}</div><span class="help">Read-only — set by run results, not edited here.${f.source&&f.source.suspended?' Suspended cases are resumed from the case itself.':''}</span></div>
+      ${f.mode==='edit'&&f.source&&f.source.from_catalog?`<div class="tb-field wide"><span class="help">This case comes from the built-in catalogue. What you change here is kept when the catalogue is reseeded; fields you do not touch keep following the catalogue.</span></div>`:''}
       <div class="tb-field"><label for="tf-owner">Owner</label><input type="text" id="tf-owner" value="${esc(f.owner)}" list="tf-owner-list"><datalist id="tf-owner-list">${owners.map(o=>`<option value="${esc(o)}">`).join('')}</datalist></div>
       <div class="tb-field"><label for="tf-component">Component</label><input type="text" id="tf-component" value="${esc(f.component)}" list="tf-component-list" placeholder="e.g. API, Web console"><datalist id="tf-component-list">${components.map(o=>`<option value="${esc(o)}">`).join('')}</datalist></div>
       <div class="tb-field"><label for="tf-environment">Environment</label><input type="text" id="tf-environment" value="${esc(f.environment)}" list="tf-env-list" placeholder="environment key"><datalist id="tf-env-list">${state.environments.map(e=>`<option value="${esc(e.key)}">${esc(e.name||'')}</option>`).join('')}</datalist></div>
@@ -608,7 +677,7 @@ function renderTestCaseForm(){
     ${f.preview?`<section class="tb-panel"><h2>Preview — how this appears in Test cases</h2><div class="tb-card" style="max-width:360px;cursor:default"><div style="display:flex;justify-content:space-between;gap:8px"><div><div style="font-weight:600">${esc(f.name||'Untitled')}</div><div class="key small">${esc(f.key||'(auto)')}</div></div><span class="badge never">Not run</span></div><div class="obj">${esc(f.objective||f.preconditions||'No objective set.')}</div><div class="tb-meta">${priPill(f.priority)}<span>${esc(f.owner||'Unassigned')}</span><span>${esc(f.environment||'—')}</span></div><div class="tb-meta">${f.tags.map(t=>`<span>#${esc(t)}</span>`).join('')}</div></div></section>`:''}
     <div class="tb-validation${v?' show '+(v.errors.length?'err':'warn'):''}" id="tf-validation">${v?`<strong>${v.errors.length?'Fix these before saving:':v.warnings.length?'Non-blocking warnings:':'Looks good — no issues found.'}</strong><ul>${v.errors.map(e=>`<li class="e">${esc(e)}</li>`).join('')}${v.warnings.map(w=>`<li class="w">${esc(w)}</li>`).join('')}</ul>`:''}</div>
     <p class="tb-status" id="tb-status" role="status" aria-live="polite"></p>
-    <div class="tb-sticky"><button class="btn" data-tb="preview">Preview</button><button class="btn" data-tb="validate">Validate</button><span style="flex:1"></span><button class="btn" data-tb="save" data-status="draft"${f.saving?' disabled':''}>Save as draft</button><button class="btn" data-tb="save" data-status="active" data-close="1"${f.saving?' disabled':''}>Save and close</button><button class="btn primary" data-tb="save" data-status="active" data-run="1"${f.saving?' disabled':''}>Save and Run</button></div>
+    <div class="tb-sticky"><button class="btn" data-tb="preview">Preview</button><button class="btn" data-tb="validate">Validate</button>${f.mode==='edit'&&f.id&&f.source&&!f.source.removed?`<button class="btn tb-danger" data-tb="case-delete" data-id="${esc(f.id)}" title="Remove this case: it is no longer listed or run; its past runs stay readable">Delete</button>`:''}<span style="flex:1"></span><button class="btn" data-tb="save" data-status="draft"${f.saving?' disabled':''}>Save as draft</button><button class="btn" data-tb="save" data-status="active" data-close="1"${f.saving?' disabled':''}>Save and close</button><button class="btn primary" data-tb="save" data-status="active" data-run="1"${f.saving?' disabled':''}>Save and Run</button></div>
   </div>`;
 }
 const checkKey=debounce(async()=>{
@@ -723,20 +792,57 @@ async function runOne(id,envId){
   try{const v=(typeof currentAppVersion==='function')?currentAppVersion():null;const r=await postJson('/api/v1/test-cases/'+encodeURIComponent(id)+'/run',{environment:envId||state.envId,headless:state.headed?false:undefined,...(v?{application_version:v}:{}),...(af?{auto_fix:af}:{})});toast('Run queued — '+(r.run.name||r.run.key)+(af?' · auto-fix on (up to '+af.max_attempts+')':''),'#/run/'+r.run.id);pollLive();}
   catch(e){toast('Could not queue run: '+e.message);}
 }
+/**
+ * Suspend / resume / delete (soft: archived) / restore one case, then refresh what is
+ * on screen — the Test cases list and panel, the Test suites panel, or #/case/:id.
+ */
+async function caseAction(id,kind){
+  const base='/api/v1/test-cases/'+encodeURIComponent(id);
+  let res;
+  try{
+    if(kind==='suspend'){
+      const reason=(prompt('Why is this test case suspended?\n\nIt is left out of every run (run everything, suites, schedules) until someone resumes it. Your reason is shown to everyone.')||'').trim();
+      if(!reason)return;
+      res=await postJson(base+'/suspend',{reason,by:'console'});toast('Suspended — left out of every run until resumed');
+    }else if(kind==='resume'){res=await postJson(base+'/resume',{});toast('Resumed — this case is included in runs again');}
+    else if(kind==='delete'){
+      if(!confirm('Delete this test case?\n\nIt is removed from the list, from its suites and from every run. Its past runs stay readable, and it can be restored later.'))return;
+      res=await api(base,{method:'DELETE'});toast('Test case removed');
+    }else if(kind==='restore'){res=await postJson(base+'/restore',{});toast('Test case restored');}
+  }catch(e){toast('Could not '+kind+' the test case: '+e.message);return;}
+  const updated=res&&res.data;if(!updated)return;
+  const i=S.cases.findIndex(c=>c.id===updated.id);
+  if(kind==='delete'){if(i>=0)S.cases.splice(i,1);}
+  else if(i>=0)S.cases[i]={...S.cases[i],...updated};
+  else S.loaded=false;
+  if(S.detail&&S.detail.id===updated.id)S.detail={...S.detail,...updated,suites:kind==='delete'?[]:S.detail.suites};
+  S.suitesLoaded=false;S.caseExtras=null;
+  if(state.view==='case'&&state.caseDetail&&state.caseDetail.case&&state.caseDetail.case.id===updated.id){state.caseDetail.case={...state.caseDetail.case,...updated};renderCurrentView();return;}
+  if(state.view==='test-case-form'){location.hash='#/test-cases/'+encodeURIComponent(updated.id);return;}
+  if(state.view==='test-cases'||state.view==='test-suites')render(state.view);
+}
+/** The case open on screen: the Test cases/suites panel, or the #/case/:id page. */
+function shownCase(){return S.detail||(state.view==='case'&&state.caseDetail&&state.caseDetail.case)||null;}
+/** Merge a server answer into the case on screen and repaint only that screen. */
+function repaintCase(patch){
+  if(state.view==='case'&&state.caseDetail&&state.caseDetail.case){Object.assign(state.caseDetail.case,patch);renderCurrentView();return;}
+  if(S.detail)Object.assign(S.detail,patch);
+  if(state.view==='test-cases'||state.view==='test-suites')render(state.view);
+}
 async function saveTriage(id){
-  const c=S.detail;if(!c)return;
+  const c=shownCase();if(!c)return;
   try{const res=await api('/api/v1/test-cases/'+encodeURIComponent(id)+'/triage',{method:'PATCH',headers:{'content-type':'application/json','if-match':c.etag||''},body:JSON.stringify({triageStatus:formVal('tb-triage-status'),assignee:formVal('tb-assignee'),linkedIssueUrl:formVal('tb-issue')})});
-    Object.assign(S.detail,res.data);setStatus('Triage updated');S.loaded=false;await loadCases(true);render('test-cases');}
+    S.loaded=false;if(state.view==='test-cases')await loadCases(true);repaintCase(res.data);setStatus('Triage updated');}
   catch(e){setStatus('Could not save triage: '+e.message,true);}
 }
 function issueDraft(c){return 'Title: '+(c.name||c.key)+' is failing\n\nTest case: '+c.key+'\nPriority: '+(c.priority_label||'Medium')+'\nEnvironment: '+(c.environment||'—')+'\nObjective: '+(c.objective||'—')+'\n\nSteps to reproduce:\n'+((c.steps||[]).map((s,i)=>(i+1)+'. '+(typeof s==='string'?s:(s.text||s.description||''))).join('\n')||'See automation link.')+'\n\nAutomation link: '+(c.automation_link||'—');}
 async function addNote(id){
   const text=formVal('tb-new-note').trim();if(!text)return;
-  try{const res=await postJson('/api/v1/test-cases/'+encodeURIComponent(id)+'/notes',{text,author:'console'});S.detail={...S.detail,...res.data,suites:S.detail.suites};setStatus('Note added');render('test-cases');}
+  try{const res=await postJson('/api/v1/test-cases/'+encodeURIComponent(id)+'/notes',{text,author:'console'});repaintCase({notes:res.data.notes,etag:res.data.etag,updated_at:res.data.updated_at});setStatus('Note added');}
   catch(e){setStatus('Could not add note: '+e.message,true);}
 }
 async function toggleWatch(id,on){
-  try{const res=await postJson('/api/v1/test-cases/'+encodeURIComponent(id)+'/watch',{watch:!on,user:'console'});S.detail.watchers=res.watchers;render('test-cases');}catch(e){setStatus('Could not update watchers: '+e.message,true);}
+  try{const res=await postJson('/api/v1/test-cases/'+encodeURIComponent(id)+'/watch',{watch:!on,user:'console'});repaintCase({watchers:res.watchers});}catch(e){setStatus('Could not update watchers: '+e.message,true);}
 }
 function exportCsv(){
   const cols=['key','name','priority_label','run_status','owner','component','environment','estimated_duration','last_run_at','last_run_duration_ms','objective'];
@@ -793,8 +899,13 @@ async function handle(action,node){
       break;
     }
     case 'toggle-remarks':if(S.detailOpenRemarks.has(id))S.detailOpenRemarks.delete(id);else S.detailOpenRemarks.add(id);renderDetailOnly();break;
+    case 'open-run':location.hash='#/run/'+encodeURIComponent(id);break;
+    case 'case-suspend':caseAction(id,'suspend');break;
+    case 'case-resume':caseAction(id,'resume');break;
+    case 'case-delete':caseAction(id,'delete');break;
+    case 'case-restore':caseAction(id,'restore');break;
     case 'save-triage':saveTriage(id);break;
-    case 'draft-issue':{const c=S.detail||S.cases.find(x=>x.id===id);if(!c)return;const ok=await copyText(issueDraft(c));setStatus(ok?'Issue draft copied to clipboard':'Copy failed');break;}
+    case 'draft-issue':{const c=shownCase()||S.cases.find(x=>x.id===id);if(!c)return;const ok=await copyText(issueDraft(c));setStatus(ok?'Issue draft copied to clipboard':'Copy failed');break;}
     case 'add-note':addNote(id);break;
     case 'toggle-watch':toggleWatch(id,node.dataset.on==='1');break;
     // form
@@ -929,11 +1040,12 @@ async function route(view,mode,arg){
 }
 /** The Details tab body of #/case/:id, in the Test cases screen representation. */
 function caseBodyHtml(c,extras){
-  ensureCss();
+  // wire() too: #/case/:id can be the first screen opened, and its buttons are data-tb actions.
+  ensureCss();wire();
   // Snapshot the case key on the extras cache so defect queries can scope by case_key (indexed).
   if(S.caseExtras&&S.caseExtras.id===c.id&&!S.caseExtras.caseKey)S.caseExtras.caseKey=c.key;
   const appChip=c.application?`<a class="tb-chip" href="#/overview" title="Application">📦 ${esc(c.application.name||c.application.key)}</a>`:'';
-  return `<div class="tb-dhead" style="border-bottom:none"><div class="row">${statusPill(c)}${priPill(c.priority_label)}<span class="muted small">v${esc(c.version||1)} · ${esc(c.status||c.lifecycle||'')} · ${esc(c.execution_method||'')}</span>${appChip}<span style="flex:1"></span><a class="btn" href="#/test-case-form/edit/${esc(c.id)}">Edit</a><a class="btn" href="#/test-case-form/clone/${esc(c.id)}">New from this case</a></div></div>${detailBodyHtml(c,extras||{})}`;
+  return `<div class="tb-dhead" style="border-bottom:none"><div class="row">${statusPill(c)}${priPill(c.priority_label)}<span class="muted small">v${esc(c.version||1)} · ${esc(c.status||c.lifecycle||'')} · ${esc(c.execution_method||'')}</span>${appChip}<span style="flex:1"></span>${caseManageHtml(c)}<a class="btn" href="#/test-case-form/clone/${esc(c.id)}">New from this case</a></div></div>${detailBodyHtml(c,extras||{})}`;
 }
 /** Run history + defects + audit for #/case/:id: returns what is cached now and re-renders the page when the rest arrives. */
 function loadCaseExtras(id){
@@ -941,7 +1053,7 @@ function loadCaseExtras(id){
   const extras={id,runs:null,defects:null};
   S.caseExtras=extras;S.currentId=id;S.detailAudit=null;
   (async()=>{
-    try{extras.runs=await api('/api/v1/test-cases/'+encodeURIComponent(id)+'/runs?limit=50'+(state.envId?'&environment_id='+encodeURIComponent(state.envId):''));}catch{extras.runs={data:[],totals:{}};}
+    try{extras.runs=await api('/api/v1/test-cases/'+encodeURIComponent(id)+'/runs?limit=100');}catch{extras.runs={data:[],totals:{},summary:'Could not load the runs of this case.'};}
     if(state.view==='case'&&state.caseId===id)renderCurrentView();
     // Defects raised by this case's runs. Scope by case_key when available so the API can hit the index.
     try{
@@ -956,5 +1068,5 @@ function loadCaseExtras(id){
   return extras;
 }
 function invalidate(){S.loaded=false;S.suitesLoaded=false;S.analytics=null;S.caseExtras=null;}
-return {render,route,remarksHtml,caseBodyHtml,loadCaseExtras,invalidate,handle,state:S};
+return {render,route,remarksHtml,caseBodyHtml,loadCaseExtras,linkedRunsHtml:runHistoryHtml,invalidate,handle,state:S};
 })();

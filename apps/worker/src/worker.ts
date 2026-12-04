@@ -169,7 +169,18 @@ async function fetchSettings(): Promise<EngineSettings> {
   }
 }
 
-/** The configured per-test-type timeout, in ms — 24h for any type without an override. */
+/**
+ * A time limit as a person reads it: "30 seconds", "1 minute", "1 minute 30 seconds".
+ * Rounding a 30-second limit to minutes used to report it as "1 minute(s)".
+ */
+export function spanText(ms: number): string {
+  const total = Math.max(1, Math.round(ms / 1000));
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+  const part = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+  return [h ? part(h, 'hour') : '', m ? part(m, 'minute') : '', s ? part(s, 'second') : ''].filter(Boolean).join(' ');
+}
+
+/** The configured per-test-type timeout, in ms — 30 s (DEFAULT_CASE_TIMEOUT_MS) for any type without an override. */
 function caseTimeoutMs(settings: EngineSettings, testType: string | undefined): number {
   const key = String(testType || 'other');
   const seconds = settings.test_type_timeout_seconds?.[key];
@@ -366,7 +377,8 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
         remarks: r.remarks,
         classification: r.classification || null,
         metrics: r.metrics || {},
-        evidence: [],
+        // Screenshots and notes the SIT file saved (sit/lib saveShot); the TAP log is added to them.
+        evidence: r.evidence || [],
         output: r.output,
       };
     });
@@ -510,6 +522,8 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
       verdict: r.status === 'passed' ? 'pass' : 'fail',
       duration_ms: r.duration_ms,
       message: r.message,
+      // One plain line per step: the run view and the Remarks read these.
+      remarks: r.remarks,
       classification: r.classification || null,
       evidence: r.evidence || [],
     };
@@ -641,6 +655,24 @@ async function runJob(execution: any) {
     if (cancel.signal.aborted) return stopped();
     const tc = await caseOf(caseId);
 
+    // Suspended while this execution was already running (the engine leaves suspended
+    // cases out when the run is claimed; this catches a suspension since): not run,
+    // recorded as "Skipped – suspended" (apps/api/src/suspension.ts).
+    if (tc?.suspended_at) {
+      done.add(caseId);
+      const remark = tc.suspended_reason ? `Skipped – suspended: ${tc.suspended_reason}` : 'Skipped – suspended (no reason given)';
+      try {
+        await apiDurable(`/api/v1/executions/${execution.id}/results`, {
+          method: 'POST',
+          body: JSON.stringify({ test_case_id: caseId, status: 'skipped', duration_ms: 0, message: remark, remarks: [remark], metrics: { suspended: true } }),
+        });
+      } catch (err) {
+        if (String((err as Error).message).includes('execution_cancelled')) return stopped();
+        throw err;
+      }
+      continue;
+    }
+
     // A SIT file is run ONCE for every case of this execution that is one of its
     // tests: the file's tests share a signed-in session and a browser, and the
     // application caps sessions per user, so a sign-in per case would end the
@@ -651,6 +683,7 @@ async function runJob(execution: any) {
       for (const otherId of caseIds) {
         if (done.has(otherId)) continue;
         const other = otherId === caseId ? tc : await caseOf(otherId);
+        if (other?.suspended_at) continue; // skipped on its own turn of the loop
         const o = sitTestOf(other?.script);
         if (o && o.file === sit.file) group.push({ id: otherId, tc: other, name: o.name });
       }
@@ -679,7 +712,7 @@ async function runJob(execution: any) {
             status: timedOut ? 'timed_out' : r.status === 'skipped' ? 'skipped' : r.status,
             verdict: r.status === 'passed' ? 'pass' : 'fail',
             duration_ms: r.duration_ms,
-            message: timedOut ? `Timed out: the SIT file ${sit.file} was stopped after ${Math.round(limitMs / 60_000)} minute(s) before this test finished` : r.message,
+            message: timedOut ? `Timed out: the SIT file ${sit.file} was stopped after ${spanText(limitMs)} before this test finished` : r.message,
             remarks: [
               `Ran ${sit.file} once for the ${group.length} cases of this run that are tests of it.`,
               ...(r.remarks || []),
@@ -687,7 +720,7 @@ async function runJob(execution: any) {
             ],
             classification: timedOut ? 'timeout' : r.classification || null,
             metrics: r.metrics || {},
-            evidence: [],
+            evidence: r.evidence || [],
             output: r.output,
           });
           if (next === 'cancelled') return stopped();
@@ -716,8 +749,8 @@ async function runJob(execution: any) {
         status: 'timed_out',
         verdict: 'fail',
         classification: 'timeout',
-        message: `Timed out after ${Math.round(limitMs / 60_000)} minute(s) — limit for test type "${testType}"`,
-        remarks: [...(result.remarks || []), `Stopped: timed out after ${Math.round(limitMs / 60_000)} minute(s), the limit for ${testType} tests.`],
+        message: `Timed out after ${spanText(limitMs)} — limit for test type "${testType}"`,
+        remarks: [...(result.remarks || []), `Stopped: timed out after ${spanText(limitMs)}, the limit for ${testType} tests.`],
       };
     }
     const next = await report(caseId, tc, started, result);

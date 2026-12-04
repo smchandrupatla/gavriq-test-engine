@@ -133,6 +133,25 @@ export async function pruneEvidence(days: number): Promise<PruneResult> {
 }
 
 /**
+ * Bytes of runs that no longer exist. Deleting an execution (retention, the
+ * console's Delete) cascades its evidence rows, but the bytes under
+ * evidence/<execution-id>/ are keyed by name, not by row, and stayed behind.
+ * A short grace keeps an upload racing the delete of its run out of the sweep.
+ */
+export async function pruneOrphanBlobs(graceMinutes = 10): Promise<{ files: number; bytes: number }> {
+  const { rows, rowCount } = await query(
+    `DELETE FROM evidence_blobs b
+      WHERE b.storage_key ~ '^evidence/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/'
+        AND b.created_at < now() - make_interval(mins => $1)
+        AND NOT EXISTS (SELECT 1 FROM executions e WHERE e.id::text = split_part(b.storage_key, '/', 2))
+        AND NOT EXISTS (SELECT 1 FROM evidence v WHERE v.storage_key = b.storage_key)
+      RETURNING size_bytes`,
+    [Math.max(0, Math.floor(graceMinutes))]
+  );
+  return { files: rowCount ?? 0, bytes: rows.reduce((n, r) => n + Number(r.size_bytes || 0), 0) };
+}
+
+/**
  * One-time carry-over: artefacts an older engine left as files in a data volume
  * (LEGACY_EVIDENCE_DIR) are copied into the database. Idempotent; the files are
  * left where they are for the operator to delete.

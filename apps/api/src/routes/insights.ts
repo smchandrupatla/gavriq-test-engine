@@ -13,6 +13,8 @@
  * /insights/snapshot can instead post its own review in `analysis` (with
  * `analyst`); that version is stored ready at once. Versions are never
  * rewritten — each refresh adds one — and they outlive run retention.
+ * The daily job (insights/daily.ts) adds one version per application per day
+ * through startInsightVersion, with trigger_source 'daily'.
  */
 import type { FastifyInstance } from 'fastify';
 import { query } from '../db/client.js';
@@ -94,6 +96,32 @@ async function generate(id: string, applicationId: string, version: number, snap
   }
 }
 
+type Log = Pick<FastifyInstance['log'], 'warn' | 'error'>;
+
+/**
+ * Store a new version for an application and write its review in the background
+ * (Claude when configured, else the built-in rules). Shared by "Refresh insights"
+ * and the daily job. Returns null when a version is already being written;
+ * `done` settles once the review is stored (never rejects).
+ */
+export async function startInsightVersion(
+  application: { id: string; key: string; name: string },
+  opts: { trigger: string; requestedBy: string | null; windowDays?: number; log: Log }
+): Promise<{ row: any; done: Promise<void> } | { busy: any }> {
+  const busy = await query(
+    `SELECT ${SUMMARY} FROM quality_insights
+     WHERE application_id = $1 AND status = 'generating' AND created_at > now() - interval '20 minutes'
+     ORDER BY version DESC LIMIT 1`,
+    [application.id]
+  );
+  if (busy.rows[0]) return { busy: busy.rows[0] };
+  const window = windowDays(opts.windowDays);
+  const snapshot = await loadSnapshot(application, window);
+  const row = await insertVersion(application.id, { status: 'generating', analyst: null, trigger: opts.trigger, requestedBy: opts.requestedBy, window, snapshot, analysis: null });
+  const done = generate(row.id, application.id, row.version, snapshot, opts.log as FastifyInstance['log']);
+  return { row, done };
+}
+
 export async function insightRoutes(app: FastifyInstance) {
   app.get('/api/v1/insights', async (req, reply) => {
     const q = req.query as Record<string, string>;
@@ -143,29 +171,24 @@ export async function insightRoutes(app: FastifyInstance) {
       supplied = parsed.data;
     }
 
-    const busy = await query(
-      `SELECT ${SUMMARY} FROM quality_insights
-       WHERE application_id = $1 AND status = 'generating' AND created_at > now() - interval '20 minutes'
-       ORDER BY version DESC LIMIT 1`,
-      [application.id]
-    );
-    if (busy.rows[0] && !supplied) {
-      return reply.status(409).send({ error: 'Insights are already being refreshed for this application', data: busy.rows[0] });
+    const requestedBy = req.actor?.id ?? null;
+    if (supplied) {
+      const window = windowDays(b.window_days);
+      const snapshot = await loadSnapshot(application, window);
+      const row = await insertVersion(application.id, {
+        status: 'ready', analyst: String(b.analyst || 'External analyst').slice(0, 120), trigger: 'agent',
+        requestedBy, window, snapshot, analysis: supplied,
+      });
+      await audit(req, 'insights.refresh', 'application', application.id, { version: row.version, analyst: row.analyst });
+      return reply.status(201).send({ data: row, ai: aiInfo() });
     }
 
-    const window = windowDays(b.window_days);
-    const snapshot = await loadSnapshot(application, window);
-    const requestedBy = req.actor?.id ?? null;
-    const row = await insertVersion(application.id, {
-      status: supplied ? 'ready' : 'generating',
-      analyst: supplied ? String(b.analyst || 'External analyst').slice(0, 120) : null,
-      trigger: supplied ? 'agent' : 'manual',
-      requestedBy, window, snapshot, analysis: supplied,
-    });
+    const started = await startInsightVersion(application, { trigger: 'manual', requestedBy, windowDays: b.window_days as number | undefined, log: app.log });
+    if ('busy' in started) {
+      return reply.status(409).send({ error: 'Insights are already being refreshed for this application', data: started.busy });
+    }
+    const row = started.row;
     await audit(req, 'insights.refresh', 'application', application.id, { version: row.version, analyst: row.analyst });
-
-    if (supplied) return reply.status(201).send({ data: row, ai: aiInfo() });
-    void generate(row.id, application.id, row.version, snapshot, app.log);
     return reply.status(202).send({ data: row, ai: aiInfo(), message: `Writing version ${row.version}` });
   });
 }

@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { query } from '../db/client.js';
 import { currentDeployLoop } from '../deploy-loop.js';
 import { currentCycle } from '../cycle-run.js';
+import { pruneOrphanBlobs } from '../evidence-store.js';
 
 /**
  * Lean read models for the unified console (apps/api/public/catalog).
@@ -66,7 +67,7 @@ async function resolveEnvironmentId(v: unknown): Promise<string | null> {
 // classified-type for every case id, so /ui/cases and /ui/catalog-counts can
 // skip the typeOfCase recomputation on every call. Invalidated by a 60 s TTL
 // and whenever a seeded catalog_sig changes.
-type ClassifyCache = {
+export type ClassifyCache = {
   signature: string;
   computedAt: number;
   typeByCaseId: Map<string, string>;
@@ -78,6 +79,18 @@ type ClassifyCache = {
 };
 const classifyCache = new Map<string, ClassifyCache>();
 const CLASSIFY_TTL_MS = 60_000;
+
+/**
+ * Changes whenever a case is added, removed or edited (row count + latest
+ * updated_at). Cheap: count(*) reads the primary key and max(updated_at) the
+ * idx_test_cases_updated index, so it is checked on every cache read.
+ */
+function catalogSignature() {
+  return query(
+    `SELECT (SELECT count(*) FROM test_cases)::text || ':' ||
+            COALESCE((SELECT max(updated_at) FROM test_cases)::text, '') AS sig`
+  );
+}
 
 async function buildClassifyCache(appKey: string): Promise<ClassifyCache> {
   const [appRows, caseRows, suiteRows, sigRow] = await Promise.all([
@@ -101,10 +114,7 @@ async function buildClassifyCache(appKey: string): Promise<ClassifyCache> {
        WHERE application_id = (SELECT id FROM applications WHERE key = $1)`,
       [appKey]
     ),
-    query(
-      `SELECT (SELECT count(*) FROM test_cases)::text || ':' ||
-              COALESCE((SELECT max(updated_at) FROM test_cases)::text, '') AS sig`
-    ),
+    catalogSignature(),
   ]);
 
   const appTypes: Array<{ key?: string }> = (appRows.rows[0]?.types ?? []) as any;
@@ -164,9 +174,16 @@ async function buildClassifyCache(appKey: string): Promise<ClassifyCache> {
   };
 }
 
-async function getClassifyCache(appKey: string): Promise<ClassifyCache> {
+/** Console type of every live case (cached 60 s); the dashboard groups by it too. */
+export async function getClassifyCache(appKey: string): Promise<ClassifyCache> {
   const cached = classifyCache.get(appKey);
-  if (cached && Date.now() - cached.computedAt < CLASSIFY_TTL_MS) return cached;
+  // A case written a moment ago must show up in the console list at once (the
+  // TE-DR-WRITE-VISIBLE-EVERYWHERE self-test), so a fresh entry is reused only
+  // while the catalogue signature it was built from still holds.
+  if (cached && Date.now() - cached.computedAt < CLASSIFY_TTL_MS) {
+    const { rows } = await catalogSignature();
+    if ((rows[0]?.sig ?? '') === cached.signature) return cached;
+  }
   const fresh = await buildClassifyCache(appKey);
   classifyCache.set(appKey, fresh);
   return fresh;
@@ -897,6 +914,8 @@ export async function uiRoutes(app: FastifyInstance) {
     const ids = raw.filter((x): x is string => typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x));
     if (!ids.length) return reply.code(400).send({ error: 'ids array required (uuids)' });
     const { rowCount } = await query(`DELETE FROM executions WHERE id = ANY($1::uuid[])`, [ids]);
+    // The deleted runs' stored evidence bytes go with them (grace 0: these runs are gone now).
+    if (rowCount) await pruneOrphanBlobs(0).catch(() => undefined);
     return reply.send({ data: { deleted: rowCount || 0 } });
   });
 

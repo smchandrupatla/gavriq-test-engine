@@ -320,10 +320,10 @@ C.push(
   robust({
     key: 'TE-NF-WRONG-METHOD', name: 'Methods a resource does not support are 404, and change nothing',
     objective: 'Try actions a resource does not support and confirm each is refused and nothing is changed.',
-    description: 'There is no DELETE for a test case, no PUT for an environment and no POST on /health. Each must answer 404 — and the case a DELETE was aimed at must still be there.',
+    description: 'A case\'s run history cannot be deleted, an environment has no PUT and /health has no POST. Each must answer 404 — and the case whose run history a DELETE was aimed at must still be there. (Deleting a whole case is a supported action, so it is not used here: this case must never remove a real case.)',
     severity: 'high',
     steps: [
-      DELETE('/api/v1/test-cases/TE-SMOKE-HEALTH', { body: {}, expected_status: 404, description: 'DELETE a case' }),
+      DELETE('/api/v1/test-cases/TE-SMOKE-HEALTH/runs', { body: {}, expected_status: 404, description: 'DELETE a case\'s run history' }),
       PUT('/api/v1/environments/engine-local', { body: { status: 'retired' }, expected_status: 404, description: 'PUT an environment' }),
       POST('/health', { body: {}, expected_status: 404, description: 'POST /health' }),
       DELETE('/api/v1/applications/gavriq-test-engine', { body: {}, expected_status: 404, description: 'DELETE an application' }),
@@ -611,7 +611,8 @@ C.push(
       GET(`/api/v1/test-cases/${encodeURIComponent("TE-SMOKE-HEALTH' OR '1'='1")}`, { expected_status: 404, description: 'case path parameter' }),
       GET(`/api/v1/environments/${encodeURIComponent("engine-local' OR '1'='1")}`, { expected_status: 404, description: 'environment path parameter' }),
       GET(`/api/v1/runs/${encodeURIComponent("x' OR ''='")}`, { expected_status: 404, description: 'run path parameter' }),
-      GET(`/api/v1/ui/summary?application_key=${encodeURIComponent("sand-bench' OR '1'='1")}`, { expect_json: [{ path: 'data.cases', max_length: 0 }, { path: 'data.application', exists: false }], description: 'application key' }),
+      GET(`/api/v1/ui/summary?application_key=${encodeURIComponent("sand-bench' OR '1'='1")}`, { expect_json: [{ path: 'data.suites', max_length: 0 }, { path: 'data.application', exists: false }], description: 'application key: console summary' }),
+      GET(`/api/v1/ui/cases?application_key=${encodeURIComponent("sand-bench' OR '1'='1")}&limit=5`, { expect_json: [{ path: 'data', max_length: 0 }, { path: 'total', equals: 0 }], description: 'application key: console case list' }),
       GET('/api/v1/test-cases?limit=1', { expect_json: [{ path: 'total', equals: '{{total}}' }], description: 'repository total after' }),
     ],
     dataProfile: HOSTILE('Seven SQL-injection payloads across query and path parameters.'),
@@ -1028,11 +1029,14 @@ const compliance = suiteFactory({ suiteKey: 'te-compliance', testType: 'other' }
 C.push(
   compliance({
     key: 'TE-COMP-GATE-ENFORCED', name: 'The evidence gate is enforced on this deployment',
-    objective: 'Confirm the evidence gate is in enforce mode on this deployment, so a result without evidence is never counted.',
-    description: 'A deployment used for release decisions must run with the evidence gate in "enforce" mode: a result without evidence is never counted. The run plan discloses the mode.',
-    severity: 'critical', priority: 'p0',
-    steps: [POST('/api/v1/runs', { body: { application: 'gavriq-test-engine', environment: 'engine-local', dry_run: true }, expect_json: [{ path: 'data.evidence_gate', equals: 'enforce' }], description: 'gate mode in the run plan' })],
-    dataProfile: { profile: 'none (dry run)', data: 'One dry-run plan.', source: 'Hand-crafted.' },
+    objective: 'Confirm the evidence gate is in enforce mode on a deployment prepared for release decisions, so a result without evidence is never counted there.',
+    description: 'A deployment used for release decisions must run with the evidence gate in "enforce" mode: a result without evidence is never counted. The run plan discloses the mode. The case asks for a dry-run plan of the self-test fixture application on its fixture environment, which exist only on a target prepared with `deploy/engine-staging/deploy.mjs seed` — the staging engine, whose compose override sets EVIDENCE_GATE=enforce. The development engine runs the gate in "report" mode by default (compose.yaml; see deploy/engine-staging/README.md) and is not prepared with the fixtures, so there the case is skipped rather than failed.',
+    severity: 'critical', priority: 'p0', preconditions: PRE.sandbox,
+    steps: [
+      ...FIXTURES,
+      POST('/api/v1/runs', { body: { application: FIXTURE_APP, environment: FIXTURE_ENV, dry_run: true }, expect_json: [{ path: 'data.evidence_gate', equals: 'enforce' }], description: 'gate mode in the run plan' }),
+    ],
+    dataProfile: { profile: 'none (dry run)', data: 'One dry-run plan of the self-test fixture application.', source: 'Hand-crafted.' },
     expected: 'evidence_gate "enforce".',
   }),
   compliance({
@@ -1253,21 +1257,21 @@ C.push(
   dr({
     key: 'TE-DR-MULTI-PATH-READ', name: 'One case reads the same on every path',
     objective: 'Confirm five different ways of reading one case all return the same key and name.',
-    description: 'The repository detail, the filtered list, the global search, the console summary and the combined status each read the same case with their own query. All must return the same key and name.',
+    description: 'The repository detail, the filtered list, the global search, the console case list and the combined status each read the same case with their own query. All must return the same key and name.',
     atomicityNote: { reason: 'reads-baseline', detail: 'Read-only consistency check across five routes that all serve the seeded TE-API-META case definition — part of the engine\'s installation baseline, no mutation.' },
     steps: [
       GET('/api/v1/test-cases/TE-API-META', { expect_json: [{ path: 'data.name', equals: 'Capability map is published' }], save: { case_id: 'data.id' }, description: 'detail' }),
       GET('/api/v1/test-cases?q=TE-API-META&limit=5', { expect_json: [{ path: 'data', contains: '"id":"{{case_id}}"' }], description: 'filtered list' }),
       GET('/api/v1/search?q=TE-API-META', { expect_json: [{ path: 'data.test_cases.0.id', equals: '{{case_id}}' }, { path: 'data.test_cases.0.key', equals: 'TE-API-META' }], description: 'search' }),
-      GET('/api/v1/ui/summary?application_key=gavriq-test-engine', { expect_json: [{ path: 'data.cases', contains: '"id":"{{case_id}}"' }, { path: 'data.cases', contains: '"name":"Capability map is published"' }], description: 'console summary' }),
+      GET('/api/v1/ui/cases?application_key=gavriq-test-engine&q=TE-API-META', { expect_json: [{ path: 'data', contains: '"id":"{{case_id}}"' }, { path: 'data', contains: '"name":"Capability map is published"' }], description: 'console case list' }),
       GET('/api/v1/test-status?application_key=gavriq-test-engine', { expect_json: [{ path: 'data.engine_executed', contains: '"id":"{{case_id}}"' }], description: 'combined status' }),
     ],
     expected: 'Same id and name on five paths.',
   }),
   dr({
     key: 'TE-DR-WRITE-VISIBLE-EVERYWHERE', name: 'A new case is readable on every path at once',
-    objective: 'Create a case and confirm it is immediately visible through the detail, list, search, console summary and combined status.',
-    description: 'Create a case and read it straight back through the detail, the list, the search, the console summary and the combined status. A write that one path cannot see yet would make the console disagree with itself.',
+    objective: 'Create a case and confirm it is immediately visible through the detail, list, search, console case list and combined status.',
+    description: 'Create a case and read it straight back through the detail, the list, the search, the console case list and the combined status. A write that one path cannot see yet would make the console disagree with itself.',
     preconditions: PRE.sandbox,
     steps: [
       ...FIXTURES,
@@ -1275,7 +1279,7 @@ C.push(
       GET(`/api/v1/test-cases/TE-TMP-D-${UNIQ}`, { expect_json: [{ path: 'data.id', equals: '{{tmp_id}}' }], description: 'detail by key' }),
       GET(`/api/v1/test-cases?q=TE-TMP-D-${UNIQ}`, { expect_json: [{ path: 'total', equals: 1 }, { path: 'data.0.id', equals: '{{tmp_id}}' }], description: 'list' }),
       GET(`/api/v1/search?q=TE-TMP-D-${UNIQ}`, { expect_json: [{ path: 'data.test_cases.0.id', equals: '{{tmp_id}}' }], description: 'search' }),
-      GET(`/api/v1/ui/summary?application_key=${FIXTURE_APP}`, { expect_json: [{ path: 'data.cases', contains: '"id":"{{tmp_id}}"' }], description: 'console summary' }),
+      GET(`/api/v1/ui/cases?application_key=${FIXTURE_APP}&q=TE-TMP-D-${UNIQ}`, { expect_json: [{ path: 'data', contains: '"id":"{{tmp_id}}"' }], description: 'console case list' }),
       GET(`/api/v1/test-status?application_key=${FIXTURE_APP}`, { expect_json: [{ path: 'data.engine_executed', contains: '"id":"{{tmp_id}}"' }], description: 'combined status' }),
       ARCHIVE('{{tmp_id}}'),
       GET(`/api/v1/test-cases/TE-TMP-D-${UNIQ}`, { expect_json: [{ path: 'data.lifecycle', equals: 'archived' }], description: 'the archive is visible too' }),

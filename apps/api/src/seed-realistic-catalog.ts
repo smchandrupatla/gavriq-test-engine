@@ -36,6 +36,18 @@ import type { CaseDef, SuiteDef, TypeMeta } from './catalog/types.js';
 import { screenFields, type AppContext } from './catalog/plain-language.js';
 import { annotateAppendOnlyCases, autoAttachCleanups, poolDefaults, poolSecretEnvDefaults } from './catalog/user-pool.js';
 import { applySandbenchIdentityRules } from './catalog/sandbench-identity.js';
+import { keepEdited, type EditableColumn } from './catalog/user-edits.js';
+
+/** ON CONFLICT … DO UPDATE assignments for the catalogue's columns, each guarded by keepEdited. */
+const SEED_KEEP_EDITED = ([
+  'name', 'description', 'test_type', 'preconditions', 'test_data_ref', 'execution_method', 'steps',
+  'expected_results', 'validation_rules', 'timeout_seconds', 'severity', 'priority', 'tags',
+  'objective', 'owner_id', 'component', 'environment', 'estimated_duration', 'visibility',
+  'automation_link', 'test_data', 'attachments', 'dependencies',
+  'flakiness_notes', 'known_workarounds', 'common_failure_causes',
+] as EditableColumn[]).map((c) => keepEdited(c))
+  .concat([keepEdited('lifecycle', `'active'`), keepEdited('automation_status', `'automated'`)])
+  .join(',\n         ');
 
 // Per application: the environment its cases are written for, where cases
 // that need prepared fixtures run, and the team that owns its defects.
@@ -67,9 +79,18 @@ const HOST_VARS = {
   testhub: 'http://127.0.0.1:8091',
   dbviewer: 'http://127.0.0.1:8090',
   engine: 'http://127.0.0.1:8797',
+  // The standalone portals (deploy/portals/deploy.mjs), not Sand Bench's built-in
+  // mocks on 8092/8093/8095/8102: the portal suites assert the real desks'
+  // answers ({{apiPortal}} etc. in sandbench-portal-cases.ts).
+  apiPortal: 'http://127.0.0.1:18093',
+  kafkaPortal: 'http://127.0.0.1:8105',
+  mqPortal: 'http://127.0.0.1:18092',
+  ftpPortal: 'http://127.0.0.1:18102',
   tenant: 'default',
   username: 'analyst',
-  password: 'SandBenchDemo1234',
+  // Never stored: the worker resolves it from SB_DEMO_PASSWORD via SECRET_ENV below
+  // (TE-COMP-SECRETS-BY-REFERENCE checks this stays empty).
+  password: '',
   admin_username: 'admin',
   // Until the Sand Bench side ships the extra pool identities, every pool slot
   // falls back to the single existing demo user — parallel runs still collide,
@@ -224,41 +245,28 @@ async function writeSuitesAndCases(client: PoolClient, appId: string, appKey: st
          flakiness_notes, known_workarounds, common_failure_causes, triage_status, assignee
        ) VALUES ${batch.map((item, index) => valueRow.replace(/\$(\d+)/g, (_, n) => `$${index * item.params.length + Number(n)}`)).join(",")}
        ON CONFLICT (key) DO UPDATE SET
-         name = EXCLUDED.name, description = EXCLUDED.description,
          application_id = EXCLUDED.application_id,
-         test_type = EXCLUDED.test_type,
-         preconditions = EXCLUDED.preconditions,
-         test_data_ref = EXCLUDED.test_data_ref,
-         execution_method = EXCLUDED.execution_method,
-         steps = EXCLUDED.steps,
-         expected_results = EXCLUDED.expected_results,
-         validation_rules = EXCLUDED.validation_rules,
-         timeout_seconds = EXCLUDED.timeout_seconds,
-         severity = EXCLUDED.severity, priority = EXCLUDED.priority,
-         tags = EXCLUDED.tags, lifecycle = 'active',
-         automation_status = 'automated',
-         objective = EXCLUDED.objective, owner_id = EXCLUDED.owner_id,
-         component = EXCLUDED.component, environment = EXCLUDED.environment,
-         estimated_duration = EXCLUDED.estimated_duration, visibility = EXCLUDED.visibility,
-         automation_link = EXCLUDED.automation_link, test_data = EXCLUDED.test_data,
-         attachments = EXCLUDED.attachments, dependencies = EXCLUDED.dependencies,
-         flakiness_notes = EXCLUDED.flakiness_notes, known_workarounds = EXCLUDED.known_workarounds,
-         common_failure_causes = EXCLUDED.common_failure_causes,
+         -- Every screen/executable field keeps a person's console edit
+         -- (test_cases.user_edited_fields, catalog/user-edits.ts); the rest
+         -- follows the catalogue. A case a person removed stays removed.
+         ${SEED_KEEP_EDITED},
          -- triage is operator state: the catalog only sets it while nobody has touched it
          triage_status = CASE WHEN test_cases.triage_status = 'None' THEN EXCLUDED.triage_status ELSE test_cases.triage_status END,
          assignee = COALESCE(test_cases.assignee, EXCLUDED.assignee),
          updated_at = now(), updated_by = 'realistic-catalog'
-       RETURNING id, key`,
+       RETURNING id, key, lifecycle::text AS lifecycle`,
       batch.flatMap(item => item.params)
     );
     if (WITH_SUITES) {
       const byKey = new Map(batch.map(item => [item.key, item]));
       const ids = rows.map(row => row.id);
+      // A case a person removed in the console keeps no suite membership.
+      const members = rows.filter(row => row.lifecycle !== 'archived' && row.lifecycle !== 'deprecated');
       await query(`DELETE FROM test_case_suites WHERE test_case_id = ANY($1::uuid[])`, [ids]);
       await query(
         `INSERT INTO test_case_suites (test_case_id, test_suite_id, sort_order)
          SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::int[]) ON CONFLICT DO NOTHING`,
-        [ids, rows.map(row => byKey.get(row.key)!.suiteId), rows.map(row => byKey.get(row.key)!.sortOrder)]
+        [members.map(row => row.id), members.map(row => byKey.get(row.key)!.suiteId), members.map(row => byKey.get(row.key)!.sortOrder)]
       );
     }
     batch.length = 0;

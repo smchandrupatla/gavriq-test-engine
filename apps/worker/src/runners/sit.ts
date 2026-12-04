@@ -10,10 +10,12 @@
  * instance (one per page) and the case passes only when all of them pass.
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { EVIDENCE_DIR, type EvidenceItem } from '../evidence.js';
 
 export interface SitRunInput {
   script: string;
@@ -55,9 +57,116 @@ export interface SitRunResult {
   /** Raw TAP output of the run (truncated), kept as the case's evidence. */
   output?: string;
   remarks?: string[];
+  /** Screenshots and notes the SIT test saved (sit/lib saveShot / recordSkip), moved into EVIDENCE_DIR. */
+  evidence?: EvidenceItem[];
 }
 
 const MAX_OUTPUT = 200_000;
+
+// ---------------------------------------------------------------------------
+// Artefacts a SIT file saves. sit/lib/selenium/webdriver.mjs writes screenshots
+// (saveShot) and skip notes into SIT_EVIDENCE_DIR. They used to land in the
+// worker's scratch folder and stay there: nothing uploaded them, so no SIT GUI
+// result ever showed its screenshots. Each run now gets its own folder; what the
+// file saved there becomes the evidence of the case it was saved during.
+// ---------------------------------------------------------------------------
+
+const ARTEFACT_TYPES: Record<string, { type: string; contentType: string }> = {
+  '.png': { type: 'screenshot', contentType: 'image/png' },
+  '.jpg': { type: 'screenshot', contentType: 'image/jpeg' },
+  '.jpeg': { type: 'screenshot', contentType: 'image/jpeg' },
+  '.webp': { type: 'screenshot', contentType: 'image/webp' },
+  '.json': { type: 'log', contentType: 'application/json' },
+  '.txt': { type: 'log', contentType: 'text/plain' },
+  '.log': { type: 'log', contentType: 'text/plain' },
+};
+const MAX_ARTEFACTS_PER_RUN = 200;
+
+export interface SitArtefact {
+  name: string;
+  file: string;
+  mtimeMs: number;
+}
+
+/** A fresh folder for one SIT process's artefacts, or null when the scratch dir is not writable. */
+export function sitRunDir(base = EVIDENCE_DIR): string | null {
+  try {
+    const dir = path.join(base, `sit-run-${Date.now()}-${randomUUID().slice(0, 8)}`);
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  } catch {
+    return null;
+  }
+}
+
+/** The artefacts a SIT run saved, oldest first (only kinds the evidence store serves). */
+export function listSitArtefacts(dir: string | null): SitArtefact[] {
+  if (!dir || !existsSync(dir)) return [];
+  const out: SitArtefact[] = [];
+  for (const name of readdirSync(dir)) {
+    const file = path.join(dir, name);
+    try {
+      const st = statSync(file);
+      if (!st.isFile() || !st.size || !ARTEFACT_TYPES[path.extname(name).toLowerCase()]) continue;
+      out.push({ name, file, mtimeMs: st.mtimeMs });
+    } catch { /* vanished */ }
+  }
+  return out.sort((a, b) => a.mtimeMs - b.mtimeMs).slice(0, MAX_ARTEFACTS_PER_RUN);
+}
+
+/** Move one artefact into EVIDENCE_DIR under a unique, store-safe name and describe it as evidence. */
+export function adoptSitArtefact(a: SitArtefact, testName?: string, base = EVIDENCE_DIR): EvidenceItem | null {
+  const ext = path.extname(a.name).toLowerCase();
+  const kind = ARTEFACT_TYPES[ext];
+  if (!kind) return null;
+  const stem = a.name.slice(0, a.name.length - ext.length).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 90) || 'artefact';
+  const name = `sit-${Date.now()}-${randomUUID().slice(0, 6)}-${stem}${ext}`;
+  try {
+    const size = statSync(a.file).size;
+    renameSync(a.file, path.join(base, name));
+    const failed = /fail|error/i.test(a.name);
+    return {
+      type: kind.type,
+      storage_key: `evidence/${name}`,
+      content_type: kind.contentType,
+      size_bytes: size,
+      metadata: {
+        source: 'sit',
+        saved_as: a.name,
+        ...(testName ? { test: testName } : {}),
+        ...(kind.type === 'screenshot' ? { outcome: failed ? 'fail' : 'pass' } : {}),
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The name on one TAP result line (`ok 3 - name`), or null when the line is not one. */
+export function tapHeadName(line: string): string | null {
+  const m = /^\s*(?:ok|not ok) \d+ - (.*)$/.exec(line);
+  if (!m) return null;
+  return m[1]!.replace(/\s+# (SKIP|TODO)\b.*$/i, '').trim().replace(/\\([#\\])/g, '$1');
+}
+
+/**
+ * Which case an artefact belongs to: the case of the first test to report after
+ * the file was written (a test saves its screenshot, then reports). `marks` are
+ * the TAP result lines with the time the worker read them. Null when no later
+ * test belongs to one of the cases.
+ */
+export function ownerOfArtefact(
+  mtimeMs: number,
+  marks: Array<{ name: string; at: number }>,
+  caseOf: (testName: string) => string | null
+): { id: string; test: string } | null {
+  for (const m of marks) {
+    if (m.at + 5 < mtimeMs) continue;
+    const id = caseOf(m.name);
+    if (id) return { id, test: m.name };
+  }
+  return null;
+}
 
 // apps/worker/src/runners → repo root is FOUR levels up.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -340,7 +449,10 @@ export async function runSit(input: SitRunInput): Promise<SitRunResult> {
     const url = await seleniumUrl();
     if (url) env.SIT_SELENIUM_URL = url;
   }
-  if (!env.SIT_EVIDENCE_DIR && process.env.EVIDENCE_DIR) env.SIT_EVIDENCE_DIR = process.env.EVIDENCE_DIR;
+  // This run's own folder: whatever the file saves there is this case's evidence.
+  const runDir = sitRunDir();
+  if (runDir) env.SIT_EVIDENCE_DIR = runDir;
+  else if (!env.SIT_EVIDENCE_DIR && process.env.EVIDENCE_DIR) env.SIT_EVIDENCE_DIR = process.env.EVIDENCE_DIR;
 
   return new Promise((resolve) => {
     const child = spawn(process.execPath, args, {
@@ -360,7 +472,11 @@ export async function runSit(input: SitRunInput): Promise<SitRunResult> {
       settled = true;
       clearTimeout(timer);
       input.signal?.removeEventListener('abort', onAbort);
-      resolve({ ...result, output: (stdout || stderr).slice(0, MAX_OUTPUT) });
+      const evidence = listSitArtefacts(runDir)
+        .map((a) => adoptSitArtefact(a, parsed.testName))
+        .filter((e): e is EvidenceItem => !!e);
+      if (runDir) rmSync(runDir, { recursive: true, force: true });
+      resolve({ ...result, output: (stdout || stderr).slice(0, MAX_OUTPUT), ...(evidence.length ? { evidence } : {}) });
     };
     const metrics = { file: parsed.fileRel, test_name: parsed.testName || null };
     /** Stop the case now: its own process tree, and the browsers it left on the shared driver. */
@@ -567,7 +683,13 @@ export async function runSitGroup(input: SitGroupInput): Promise<Map<string, Sit
     const url = await seleniumUrl();
     if (url) env.SIT_SELENIUM_URL = url;
   }
-  if (!env.SIT_EVIDENCE_DIR && process.env.EVIDENCE_DIR) env.SIT_EVIDENCE_DIR = process.env.EVIDENCE_DIR;
+  const runDir = sitRunDir();
+  if (runDir) env.SIT_EVIDENCE_DIR = runDir;
+  else if (!env.SIT_EVIDENCE_DIR && process.env.EVIDENCE_DIR) env.SIT_EVIDENCE_DIR = process.env.EVIDENCE_DIR;
+  // When each test reported (the time its TAP line was read): an artefact belongs
+  // to the first test that reports after it was saved.
+  const marks: Array<{ name: string; at: number }> = [];
+  let partial = '';
 
   const run = await new Promise<{ code: number | null; stdout: string; stderr: string; ended: 'exit' | 'timeout' | 'cancelled' | 'error'; error?: string }>((resolve) => {
     const child = spawn(process.execPath, args, { cwd: base, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
@@ -589,7 +711,16 @@ export async function runSitGroup(input: SitGroupInput): Promise<Map<string, Sit
     const timer = setTimeout(() => { stop(); finish('timeout', null); }, timeoutSeconds * 1000);
     if (input.signal?.aborted) onAbort();
     else input.signal?.addEventListener('abort', onAbort, { once: true });
-    child.stdout.on('data', (c) => { stdout += c; });
+    child.stdout.on('data', (c) => {
+      stdout += c;
+      const lines = (partial + String(c)).split(/\r?\n/);
+      partial = lines.pop() || '';
+      const at = Date.now();
+      for (const line of lines) {
+        const name = tapHeadName(line);
+        if (name !== null) marks.push({ name, at });
+      }
+    });
     child.stderr.on('data', (c) => { stderr += c; });
     child.on('error', (err) => finish('error', null, err.message));
     child.on('close', (code) => {
@@ -663,7 +794,35 @@ export async function runSitGroup(input: SitGroupInput): Promise<Map<string, Sit
       });
     }
   }
+  attachGroupArtefacts(results, input.tests, runDir, marks);
   return results;
+}
+
+/** Give each artefact a SIT file run saved to the case it was saved during (see ownerOfArtefact). */
+function attachGroupArtefacts(
+  results: Map<string, SitRunResult>,
+  tests: Array<{ id: string; name?: string }>,
+  runDir: string | null,
+  marks: Array<{ name: string; at: number }>
+): void {
+  if (!runDir) return;
+  try {
+    const patterns = tests.map((t) => ({ id: t.id, re: t.name ? new RegExp(namePattern(t.name)) : null }));
+    const whole = patterns.find((p) => !p.re);
+    const caseOf = (testName: string) => patterns.find((p) => p.re && p.re.test(testName))?.id || whole?.id || null;
+    // Saved after the last report (or never reported): the case that failed, else the first one.
+    const fallback = tests.find((t) => { const s = results.get(t.id)?.status; return s && s !== 'passed' && s !== 'skipped'; })?.id || tests[0]?.id;
+    for (const a of listSitArtefacts(runDir)) {
+      const owner = ownerOfArtefact(a.mtimeMs, marks, caseOf);
+      const id = owner?.id || fallback;
+      const result = id ? results.get(id) : undefined;
+      if (!result) continue;
+      const item = adoptSitArtefact(a, owner?.test);
+      if (item) result.evidence = [...(result.evidence || []), item];
+    }
+  } finally {
+    rmSync(runDir, { recursive: true, force: true });
+  }
 }
 
 /** The SIT file and test a catalogue script names (`sit/cases/x.sit.ts::test name`), or null when it is not a SIT script. */

@@ -12,7 +12,7 @@ import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { AnalysisSchema, type Analysis, type PreviousReview } from './analysis.js';
 import type { Snapshot } from './snapshot.js';
 
-export const INSIGHTS_MODEL = process.env.INSIGHTS_MODEL || 'claude-opus-5';
+export const INSIGHTS_MODEL = process.env.INSIGHTS_MODEL || 'claude-opus-5-5';
 type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 const EFFORT: Effort = EFFORTS.find((e) => e === process.env.INSIGHTS_EFFORT) ?? 'high';

@@ -23,26 +23,33 @@ const OPEN: Step[] = [
   { action: 'wait_for', selector: '#content .kpi', timeout_ms: 30000, description: 'overview rendered from the summary' },
 ];
 const ENGINE_NAV = '#sideNav .nav-item[data-view="type"][data-id="api"]';
-/** Playwright waits for the option itself; Selenium needs it located first (see SELENIUM_SWITCH).
- *
- * The engine's current sidebar renders type nav items inside a collapsible group that
- * stays collapsed in Firefox after an app-selector change (Chromium auto-expands the
- * active group). The attached-state wait is the honest, cross-browser signal that the
- * nav rebuilt for the chosen application; the subsequent assert_text check confirms the
- * item's label is actually in the DOM.
+/** A test type only Sand Bench has (the engine application has Unit tests too, so that one cannot tell them apart). */
+const SAND_BENCH_ONLY_NAV = '#sideNav .nav-item[data-view="type"][data-id="kafkaPortalIntegration"]';
+/** The application tiles on the Home board — since October 2026 the only way to change application (the top-bar selector is hidden). */
+const homeTile = (app: string) => `[data-action="home-pick"][data-app="${app}"]`;
+/**
+ * Choose the Test Engine the way a person does: open the Home board and pick
+ * its tile. The type nav items sit inside a collapsible group that can stay
+ * collapsed in Firefox, so the attached-state wait is the honest,
+ * cross-browser signal that the navigation was rebuilt for the chosen
+ * application.
  */
 const SWITCH_TO_ENGINE: Step[] = [
-  { action: 'select', selector: '#appSelect', value: 'gavriq-test-engine', description: 'switch application to the Test Engine' },
+  { action: 'navigate', value: '{{engine}}/#/home', description: 'open the Home board, where the application is chosen' },
+  { action: 'wait_for', selector: homeTile('gavriq-test-engine'), timeout_ms: 20000, description: 'the Test Engine tile is shown' },
+  { action: 'click', selector: homeTile('gavriq-test-engine'), description: 'choose the Test Engine' },
   { action: 'wait_for', selector: ENGINE_NAV, state: 'attached', timeout_ms: 20000, description: 'navigation rebuilt for the engine application' },
 ];
+/** A case row of a test type's case table: its name links to the case screen. */
+const CASE_LINK = '#content tbody tr a[href^="#/case/"]';
 // After switching to the engine, the API-type nav item is attached but sits
 // inside a collapsed accordion until the Quality Control section is opened.
 // Navigate via the hash route the sidebar click emits — same user-visible
 // outcome, no accordion dependency.
 const OPEN_API_TYPE: Step[] = [
-  ...OPEN, ...SWITCH_TO_ENGINE,
+  ...SWITCH_TO_ENGINE,
   { action: 'navigate', value: '{{engine}}/#/type/api', description: 'open "API tests" via its hash route' },
-  { action: 'wait_for', selector: '#content tbody tr .case-name', timeout_ms: 20000, description: 'case table rendered' },
+  { action: 'wait_for', selector: CASE_LINK, timeout_ms: 20000, description: 'case table rendered' },
 ];
 const go = (hash: string, settle: Step): Step[] => [
   { action: 'navigate', value: `{{engine}}/${hash}`, description: `open ${hash}` },
@@ -89,18 +96,20 @@ C.push(
   }),
   screen({
     key: 'TE-SCR-APPLICATION-SWITCH', name: 'Switching application rebuilds the console for it',
-    objective: 'Switch the application selector to the Test Engine and confirm the menu and environment list are rebuilt for it, then switch back.',
-    description: 'Choose the Test Engine in the application selector: the navigation is rebuilt from that application\'s own test types (API tests appears, Sand Bench\'s Unit tests disappears) and the environment selector is refilled. Switching back restores Sand Bench\'s.',
+    objective: 'Choose the Test Engine on the Home board and confirm the menu and environment list are rebuilt for it, then choose Sand Bench again.',
+    description: 'The application is chosen on the Home board (the top-bar selector has been hidden since October 2026). Picking the Test Engine tile opens its Overview with the navigation rebuilt from that application\'s own test types (API tests appears, Sand Bench\'s Kafka portal integration disappears) and the environment selector refilled. Picking Sand Bench again restores its menu.',
     severity: 'critical', priority: 'p0',
     steps: [
       ...OPEN,
-      { action: 'wait_for', selector: '#sideNav .nav-item[data-view="type"][data-id="unit"]', state: 'attached', description: 'Sand Bench types shown first' },
+      { action: 'wait_for', selector: SAND_BENCH_ONLY_NAV, state: 'attached', description: 'Sand Bench types shown first' },
       ...SWITCH_TO_ENGINE,
-      { action: 'wait_for_hidden', selector: '#sideNav .nav-item[data-view="type"][data-id="unit"]', description: 'Sand Bench-only type is gone' },
+      { action: 'wait_for_hidden', selector: SAND_BENCH_ONLY_NAV, description: 'Sand Bench-only type is gone' },
       { action: 'assert_selector_count_min', selector: '#envSelect option', value: '1', description: 'environments offered for the engine' },
-      { action: 'assert_selector_text', selector: '#viewTitle', expected: 'Overview', description: 'back on the overview' },
-      { action: 'select', selector: '#appSelect', value: 'sand-bench', description: 'switch back to Sand Bench' },
-      { action: 'wait_for', selector: '#sideNav .nav-item[data-view="type"][data-id="unit"]', state: 'attached', timeout_ms: 20000, description: 'Sand Bench types are back' },
+      { action: 'assert_selector_text', selector: '#viewTitle', expected: 'Overview', description: 'on the engine\'s overview' },
+      { action: 'navigate', value: '{{engine}}/#/home', description: 'back to the Home board' },
+      { action: 'wait_for', selector: homeTile('sand-bench'), timeout_ms: 20000, description: 'the Sand Bench tile is shown' },
+      { action: 'click', selector: homeTile('sand-bench'), description: 'choose Sand Bench again' },
+      { action: 'wait_for', selector: SAND_BENCH_ONLY_NAV, state: 'attached', timeout_ms: 20000, description: 'Sand Bench types are back' },
     ],
     tags: ['playwright', 'console', 'multi-application'], expected: 'Navigation and environments follow the selected application, both ways.',
   }),
@@ -109,7 +118,7 @@ C.push(
     objective: 'Confirm the Overview shows its six summary cards and a status tile for the API test type with its case count.',
     description: 'For the engine application the overview must render its six KPI cards and a status tile for the API test type with its case count.',
     steps: [
-      ...OPEN, ...SWITCH_TO_ENGINE,
+      ...SWITCH_TO_ENGINE,
       { action: 'wait_for', selector: '.stile[data-tile="type:api"]', timeout_ms: 20000, description: 'API tile rendered' },
       { action: 'assert_selector_count_min', selector: '#content .kpi', value: '6', description: 'KPI cards' },
       { action: 'assert_selector_text', selector: '.stile[data-tile="type:api"] .stile-title', expected: 'API tests', description: 'tile title' },
@@ -123,7 +132,7 @@ C.push(
     objective: 'Click a status tile and confirm its run history opens in place with a run button and a details link.',
     description: 'Clicking a tile expands its history panel under the tiles, with a run button and a link to the type\'s details, without leaving the overview.',
     steps: [
-      ...OPEN, ...SWITCH_TO_ENGINE,
+      ...SWITCH_TO_ENGINE,
       { action: 'wait_for', selector: '.stile[data-tile="type:api"]', timeout_ms: 20000, description: 'API tile rendered' },
       { action: 'click', selector: '.stile[data-tile="type:api"]', description: 'open the tile' },
       { action: 'wait_for', selector: '.hp', timeout_ms: 15000, description: 'history panel' },
@@ -135,8 +144,8 @@ C.push(
   }),
   screen({
     key: 'TE-SCR-TYPE-VIEW', name: 'A test type lists its cases with status and method',
-    objective: 'Open API tests from the menu and confirm the case table lists the engine\'s API cases with their columns.',
-    description: 'Open "API tests" from the navigation: the view title changes, the case table renders its columns and lists the engine\'s API cases, including "Capability map is published".',
+    objective: 'Open API tests from the menu and confirm the case table lists the engine\'s API cases with their columns and a box to search within them.',
+    description: 'Open "API tests" from the navigation: the view title changes, the case table (fetched a page at a time) renders its columns — case, method, latest result, duration, last run — and lists the engine\'s API cases, including "Capability map is published", with a box to search within these cases. Starting a run moved to "+ Create run" and the type\'s status tiles in October 2026, so the table itself carries no run button.',
     severity: 'critical', priority: 'p0',
     steps: [
       ...OPEN_API_TYPE,
@@ -145,67 +154,71 @@ C.push(
       { action: 'assert_text', expected: 'Capability map is published', description: 'a known case is listed' },
       { action: 'assert_text', expected: 'TE-API-META', description: 'with its key' },
       { action: 'assert_text', expected: 'Last run', description: 'table columns' },
-      { action: 'assert_selector_count_min', selector: '[data-action="run-selected"]', value: '1', description: 'run action' },
+      { action: 'assert_selector_count_min', selector: '[data-action="type-search"]', value: '1', description: 'search within these cases' },
     ],
-    tags: ['playwright', 'console'], expected: 'Title "API tests"; at least ten rows; known case present.',
+    tags: ['playwright', 'console'], expected: 'Title "API tests"; at least ten rows; known case present; a search box above the table.',
   }),
   screen({
-    key: 'TE-SCR-SEARCH', name: 'The search box filters the case table as you type',
-    objective: 'Type part of a case name in the search box and confirm the table narrows to that case.',
-    description: 'Type part of a case name into the top-bar search: the table narrows to the matching case, which becomes its first row.',
+    key: 'TE-SCR-SEARCH', name: 'The search box finds cases as you type',
+    objective: 'Type part of a case name in the top-bar search box and confirm the matching case is listed first, and that a search for nothing says there are no cases.',
+    description: 'With the Test Engine chosen, type part of a case name into the top-bar search on the Overview: a "Matching cases" list appears with the matching case as its first row. Searching for text no case has shows the "No cases." empty state.',
     steps: [
-      ...OPEN_API_TYPE,
+      ...SWITCH_TO_ENGINE,
+      { action: 'wait_for', selector: '#content .kpi', timeout_ms: 20000, description: 'overview rendered' },
       { action: 'type', selector: '#globalSearch', value: 'Capability map', description: 'search' },
-      { action: 'wait', value: '800', description: 'debounced re-render' },
+      { action: 'wait_for', selector: '#content tbody tr .case-name', timeout_ms: 15000, description: 'matching cases listed' },
+      { action: 'assert_text', expected: 'Matching cases', description: 'search results shown' },
       { action: 'assert_selector_text', selector: '#content tbody tr', expected: 'Capability map is published', description: 'first row is the match' },
       { action: 'type', selector: '#globalSearch', value: 'zz-no-such-case-zz', description: 'search for nothing' },
-      { action: 'wait', value: '800', description: 'debounced re-render' },
+      { action: 'wait_for', selector: '#content tbody td.empty', timeout_ms: 15000, description: 'search finished' },
       { action: 'assert_selector_text', selector: '#content tbody tr', expected: 'No cases.', description: 'empty state' },
     ],
     tags: ['playwright', 'console'],
     dataProfile: { profile: 'lookup', data: 'Search terms "Capability map" and "zz-no-such-case-zz".', source: 'Hand-crafted.' },
-    expected: 'One matching row, then the "No cases." empty state.',
+    expected: 'One matching row first, then the "No cases." empty state.',
   }),
   screen({
     key: 'TE-SCR-CASE-DETAIL', name: 'A case opens its definition and its runs',
-    objective: 'Click a case and confirm its screen shows its key, type, method, tags and description, offers Run this case, and its Runs tab opens.',
-    description: 'Click a case in the table: the case screen shows its key, type, method, tags and description, offers "Run this case", and its Runs tab opens.',
+    objective: 'Click a case and confirm its screen shows its key, type, method and description, offers Run this case, and its Runs tab opens.',
+    description: 'Find "Capability map is published" with the search box of the API tests list and click it: the case screen shows its key (Test ID), type, method and description, offers "Run this case", and its Runs tab opens.',
     severity: 'critical', priority: 'p0',
     steps: [
       ...OPEN_API_TYPE,
-      { action: 'type', selector: '#globalSearch', value: 'Capability map', description: 'find the case' },
-      { action: 'wait', value: '800', description: 'debounced re-render' },
-      { action: 'click', selector: '#content tbody tr .case-name', description: 'open the case' },
+      { action: 'type', selector: '[data-action="type-search"]', value: 'Capability map', description: 'find the case' },
+      // Only the match is left once the filtered page arrives.
+      { action: 'wait_for', selector: '#content tbody tr:only-child a[href^="#/case/"]', timeout_ms: 15000, description: 'list narrowed to the case' },
+      { action: 'click', selector: CASE_LINK, description: 'open the case' },
       { action: 'wait_for', selector: '#content dl.kv', timeout_ms: 20000, description: 'case details rendered' },
       { action: 'assert_selector_text', selector: '#viewTitle', expected: 'Capability map is published', description: 'view title is the case name' },
-      { action: 'assert_selector_text', selector: '#content dl.kv', expected: 'TE-API-META', description: 'key' },
       { action: 'assert_selector_text', selector: '#content dl.kv', expected: 'http', description: 'method' },
-      // The baseline Case screen shows the description on the Details tab outside
-      // the key/value list (`dl.kv` is only key, status, type, method, suites), so
-      // assert the description text at page scope rather than in the kv.
+      // Since November 2026 the key, status and suites sit in the Test cases screen
+      // fields below the type/method list, so the key is asserted at page scope.
+      { action: 'assert_text', expected: 'TE-API-META', description: 'key' },
       { action: 'assert_text', expected: '/api/v1/meta', description: 'description text present on the page' },
       { action: 'assert_text', expected: 'Run this case', description: 'run action' },
       { action: 'click_text', value: 'Runs (', description: 'open the Runs tab' },
-      { action: 'wait_for', selector: '#content .tab-btn.active', description: 'tab switched' },
+      { action: 'wait_for', selector: '#content .tab-btn.active[data-nav$="/runs"]', timeout_ms: 15000, description: 'tab switched' },
       { action: 'assert_selector_text', selector: '#content .tab-btn.active', expected: 'Runs (', description: 'Runs tab active' },
     ],
     tags: ['playwright', 'console'],
-    dataProfile: { profile: 'lookup', data: 'Case TE-API-META, found through the search box.', source: 'Seeded catalogue of the target.' },
+    dataProfile: { profile: 'lookup', data: 'Case TE-API-META, found through the search box of the API tests list.', source: 'Seeded catalogue of the target.' },
     expected: 'Case screen with key, method, description, run action and a working Runs tab.',
   }),
   screen({
-    key: 'TE-SCR-TEST-RUNS', name: 'Test runs view shows what is running and the history',
-    objective: 'Open Test runs and confirm the Running now, History and All runs tabs render.',
-    description: 'Open #/history: the view must render its tab strip (Running now / History / All runs). Which tab is active depends on live state at the moment the page loads — the default is "Running now" when something is in flight and "All runs" otherwise — so the probe pins on the tab strip itself, which is always rendered.',
+    key: 'TE-SCR-TEST-RUNS', name: 'Run pages show what is running and every run',
+    objective: 'Open Running now and All runs from the Runs menu and confirm each page renders: what is in progress (or that nothing is), and the list of runs with its filters.',
+    description: 'The old Test runs page with its Running now / History / All runs tabs was split in October 2026 into separate pages under the Runs menu. Open #/runs-running: titled "Running now", it shows the runs in progress or says none is. Open #/runs-all: titled "All runs", it shows the filters and the table of runs.',
     steps: [
       ...OPEN,
-      ...go('#/history', { action: 'wait_for', selector: '#content .tabs .tab-btn', timeout_ms: 20000, description: 'tab strip rendered' }),
-      { action: 'assert_selector_text', selector: '#viewTitle', expected: 'Test runs', description: 'view title' },
-      { action: 'assert_text', expected: 'Running now', description: 'live tab' },
-      { action: 'assert_text', expected: 'History', description: 'history tab' },
-      { action: 'assert_text', expected: 'All runs', description: 'all-runs tab' },
+      ...go('#/runs-running', { action: 'wait_for', selector: '#content .group-head', timeout_ms: 20000, description: 'Running now rendered' }),
+      { action: 'assert_selector_text', selector: '#viewTitle', expected: 'Running now', description: 'view title' },
+      { action: 'assert_selector_count_min', selector: '#content .live-board, #content .card.empty', value: '1', description: 'runs in progress, or a note that nothing is' },
+      ...go('#/runs-all', { action: 'wait_for', selector: '#content table', timeout_ms: 20000, description: 'run table rendered' }),
+      { action: 'assert_selector_text', selector: '#viewTitle', expected: 'All runs', description: 'view title' },
+      { action: 'assert_text', expected: 'Filters', description: 'filters shown' },
+      { action: 'assert_text', expected: 'Progress', description: 'run table columns' },
     ],
-    tags: ['playwright', 'console'], expected: '"Test runs" with the three tabs.',
+    tags: ['playwright', 'console'], expected: '"Running now" and "All runs" both render with their content.',
   }),
   screen({
     key: 'TE-SCR-BUILDS', name: 'In-container build view renders',
@@ -221,13 +234,13 @@ C.push(
     tags: ['playwright', 'console'], expected: '"In-container build" with its results card.',
   }),
   screen({
-    key: 'TE-SCR-CONFIGURATION', name: 'Configuration shows the run retention setting',
-    objective: 'Open Configuration · Run retention and confirm the retention field is filled from the settings with a Save action.',
-    description: 'Open #/config-retention: the run retention field is filled from /api/v1/settings with a number of days and a Save action. The Configuration group splits into retention / applications / environments / infrastructure in the current console; the retention page is the one that owns the retention field, so this probe pins to its hash directly.',
+    key: 'TE-SCR-CONFIGURATION', name: 'Settings shows the run retention setting',
+    objective: 'Open Settings · Run retention and confirm the retention field is filled from the settings with a Save action.',
+    description: 'Open #/config-retention: the run retention field is filled from /api/v1/settings with a number of days and a Save action. The menu group once called Configuration is now called Settings and splits into retention / timeouts / applications / environments / infrastructure pages; the retention page owns the retention field and is titled "Settings · Run retention", so this probe pins to its hash directly.',
     steps: [
       ...OPEN,
       ...go('#/config-retention', { action: 'wait_for', selector: '#retentionDays', timeout_ms: 20000, description: 'retention field rendered' }),
-      { action: 'assert_selector_text', selector: '#viewTitle', expected: 'Configuration', description: 'view title' },
+      { action: 'assert_selector_text', selector: '#viewTitle', expected: 'Settings · Run retention', description: 'view title' },
       { action: 'assert_text', expected: 'Run retention', description: 'setting heading' },
       { action: 'assert_text', expected: 'Test cases themselves are never deleted', description: 'what retention does not touch' },
       { action: 'assert_selector_count_min', selector: '[data-action="save-retention"]', value: '1', description: 'save action' },
@@ -258,7 +271,7 @@ C.push(
     description: 'Open {{engine}}/#/type/smoke directly: the console must boot straight into the Sand Bench smoke cases and list them.',
     steps: [
       { action: 'navigate', value: '{{engine}}/#/type/smoke', description: 'open the link' },
-      { action: 'wait_for', selector: '#content tbody tr .case-name', timeout_ms: 30000, description: 'case table rendered' },
+      { action: 'wait_for', selector: CASE_LINK, timeout_ms: 20000, description: 'case table rendered' },
       { action: 'assert_selector_text', selector: '#viewTitle', expected: 'Smoke tests', description: 'view title' },
       { action: 'assert_selector_count_min', selector: '#content tbody tr', value: '5', description: 'case rows' },
       { action: 'assert_text', expected: 'API health endpoint answers with its role', description: 'a known Sand Bench smoke case' },
@@ -273,9 +286,9 @@ C.push(
       ...OPEN,
       { action: 'click', selector: '#menuToggle', description: 'open the menu' },
       { action: 'wait_for', selector: '#sidebar.open', description: 'sidebar slid in' },
-      { action: 'click', selector: '#sideNav .nav-item[data-view="history"]', description: 'choose "Test runs"' },
+      { action: 'click', selector: '#sideNav .nav-item[data-view="runs-all"]', description: 'choose "All runs"' },
       { action: 'wait_for_hidden', selector: '#sidebar.open', description: 'sidebar closed again' },
-      { action: 'assert_selector_text', selector: '#viewTitle', expected: 'Test runs', description: 'navigated' },
+      { action: 'assert_selector_text', selector: '#viewTitle', expected: 'All runs', description: 'navigated' },
     ],
     validationRules: { browser: 'chromium', viewport: { width: 390, height: 844 } },
     tags: ['playwright', 'console', 'mobile'],
@@ -440,6 +453,40 @@ C.push(
     expected: 'Holistic summary with KPIs and a Refresh now action.',
   }),
   screen({
+    key: 'TE-SCR-DASHBOARD', name: 'Dashboard shows one application at a glance',
+    objective: 'Open the Dashboard for Sand Bench and confirm it shows the number of test cases, where every case stands on its latest run, what kinds of test cases there are, the recent runs and the suites, with a picker to look at another application.',
+    description: 'The Dashboard screen (#/dashboard/<application>) draws GET /api/v1/dashboard/applications/:key: KPI tiles, latest-result distribution, Quality insights summary, breakdown by test type, daily trend, recent runs, failing and flaky cases, and suites.',
+    severity: 'high',
+    steps: [
+      { action: 'navigate', value: '{{engine}}/#/dashboard/sand-bench', description: 'open the Sand Bench dashboard' },
+      { action: 'wait_for', selector: '#content .kpi', timeout_ms: 30000, description: 'dashboard figures rendered' },
+      { action: 'assert_selector_text', selector: '#viewTitle', expected: 'Dashboard', description: 'view title' },
+      { action: 'assert_text', expected: 'Test cases', description: 'case count tile' },
+      { action: 'assert_text', expected: 'Where every active case stands', description: 'latest-result section' },
+      { action: 'assert_text', expected: 'What the test cases are', description: 'breakdown by test type' },
+      { action: 'assert_text', expected: 'Recent runs', description: 'recent runs table' },
+      { action: 'assert_text', expected: 'Suites', description: 'suites table' },
+      { action: 'assert_selector_count_min', selector: '#dbApp option', value: '2', description: 'application picker lists the applications' },
+    ],
+    tags: ['playwright', 'console', 'dashboard'],
+    expected: 'The Sand Bench dashboard with its tiles, type breakdown, recent runs, suites and an application picker.',
+  }),
+  screen({
+    key: 'TE-SCR-INSIGHTS-DAILY', name: 'Quality insights shows when the daily review runs next',
+    objective: 'Open Quality insights and confirm a Daily review panel says at what time each day a new review is written, when the next one is due, and lets the time be changed.',
+    description: 'The Quality insights screen carries the daily job from GET /api/v1/insights/daily: time of day, time zone, next run, last outcome, an on/off switch and a time field with Save.',
+    severity: 'medium', priority: 'p2',
+    steps: [
+      { action: 'navigate', value: '{{engine}}/#/insights', description: 'open Quality insights' },
+      { action: 'wait_for', selector: '.qi-daily', timeout_ms: 30000, description: 'daily review panel rendered' },
+      { action: 'assert_text', expected: 'Daily review', description: 'panel heading' },
+      { action: 'assert_selector_count_min', selector: '#qiDailyAt', value: '1', description: 'time of day field' },
+      { action: 'assert_selector_count_min', selector: '[data-qi-act="daily-save"]', value: '1', description: 'Save button' },
+    ],
+    tags: ['playwright', 'console', 'insights'],
+    expected: 'A Daily review panel with the time, the next run and a Save button.',
+  }),
+  screen({
     key: 'TE-SCR-INSIGHTS-APPLY-REC', name: 'Each actionable recommendation shows an Apply button',
     objective: 'Open Quality insights and confirm the actionable recommendations in the Holistic summary each carry an Apply button that the operator can press.',
     description: 'Every recommendation stamped with an apply payload (never-run, flaky, always-fail, slow-cases, add-worker, fail-rate) renders an Apply → button next to its title. The button carries a base64-encoded apply payload on data-apply that the handler reads back on click.',
@@ -585,32 +632,32 @@ C.push(
   selenium({
     key: 'TE-SEL-WORKSPACE-NAV', name: 'Baseline: workspace navigation is present',
     objective: 'Using Selenium, confirm the side menu lists the workspace entries and the two test-type sections.',
-    description: 'The sidebar must list the workspace entries — Overview, Test runs, In-container build, Run retention (under Settings) — and the two test-type sections. The baseline renames the Settings group header from "Configuration" to "Settings"; the Run-retention nav-item still carries the "Configuration" page name, so this probe asserts on both the user-visible section header and the retention entry so it reads correctly on either naming.',
+    description: 'The sidebar must list the workspace entries — Overview, All runs (the Runs menu replaced the single Test runs entry in October 2026), In-container build, Run retention (under Settings) — and the two test-type sections.',
     steps: [
       ...SELENIUM_OPEN,
       { action: 'assert_selector_count_min', selector: '#sideNav .nav-item', value: '6', description: 'navigation entries' },
-      { action: 'assert_text', expected: 'Test runs', description: 'Test runs' },
+      { action: 'assert_text', expected: 'All runs', description: 'All runs' },
       { action: 'assert_text', expected: 'In-container build', description: 'In-container build' },
-      { action: 'assert_text', expected: 'Run retention', description: 'Run retention (settings page in the Configuration group)' },
+      { action: 'assert_text', expected: 'Run retention', description: 'Run retention (settings page in the Settings group)' },
       { action: 'assert_text', expected: 'Quality Assurance', description: 'QA section' },
       { action: 'assert_text', expected: 'Quality Control', description: 'QC section' },
     ],
     tags: ['selenium', 'console'], expected: 'All four workspace entries and both sections.',
   }),
   selenium({
-    key: 'TE-SEL-APPLICATION-SWITCH', name: 'Baseline: application selector switches to the Test Engine',
-    objective: 'Using Selenium, pick the Test Engine in the application selector and confirm the menu is rebuilt with its API test type.',
-    description: 'Selenium picks the Test Engine in the application selector and waits for the navigation to be rebuilt with its API test type. The Selenium twin of TE-SCR-APPLICATION-SWITCH.',
+    key: 'TE-SEL-APPLICATION-SWITCH', name: 'Baseline: the Home board switches to the Test Engine',
+    objective: 'Using Selenium, pick the Test Engine on the Home board and confirm the menu is rebuilt with its API test type.',
+    description: 'Selenium opens the Home board (the only place the application is chosen since October 2026, when the top-bar selector was hidden), checks it offers at least two applications, picks the Test Engine tile and waits for the navigation to be rebuilt with its API test type. The Selenium twin of TE-SCR-APPLICATION-SWITCH.',
     severity: 'critical', priority: 'p0',
     steps: [
-      ...SELENIUM_OPEN,
-      { action: 'wait_for', selector: '#appSelect option[value="gavriq-test-engine"]', timeout_ms: 15000, description: 'application list loaded' },
-      { action: 'assert_selector_count_min', selector: '#appSelect option', value: '2', description: 'at least two applications' },
-      { action: 'select', selector: '#appSelect', value: 'gavriq-test-engine', description: 'switch application' },
+      { action: 'navigate', value: '{{engine}}/#/home', description: 'open the Home board' },
+      { action: 'wait_for', selector: homeTile('gavriq-test-engine'), timeout_ms: 20000, description: 'application tiles loaded' },
+      { action: 'assert_selector_count_min', selector: '[data-action="home-pick"]', value: '2', description: 'at least two applications' },
+      { action: 'click', selector: homeTile('gavriq-test-engine'), description: 'choose the Test Engine' },
       { action: 'wait_for', selector: ENGINE_NAV, timeout_ms: 20000, description: 'navigation rebuilt' },
       { action: 'assert_text', expected: 'API tests', description: 'engine test type listed' },
     ],
-    tags: ['selenium', 'console', 'multi-application'], expected: 'Two or more applications; navigation follows the selection.',
+    tags: ['selenium', 'console', 'multi-application'], expected: 'Two or more applications; navigation follows the choice.',
   }),
   selenium({
     key: 'TE-SEL-TYPE-VIEW', name: 'Baseline: smoke cases are listed',
@@ -618,7 +665,7 @@ C.push(
     description: 'Selenium opens the Sand Bench smoke type and reads the case table from the DOM. The sidebar renders test-type nav items inside collapsible section accordions, so clicking them before the section is expanded raises "element not interactable"; the baseline-matching navigation is the console\'s own hash route (#/type/smoke), which is what the sidebar click emits.',
     steps: [
       { action: 'navigate', value: '{{engine}}/#/type/smoke', description: 'open "Smoke tests" via its hash route' },
-      { action: 'wait_for', selector: '#content tbody tr .case-name', timeout_ms: 20000, description: 'case table rendered' },
+      { action: 'wait_for', selector: CASE_LINK, timeout_ms: 20000, description: 'case table rendered' },
       { action: 'assert_selector_text', selector: '#viewTitle', expected: 'Smoke tests', description: 'view title' },
       { action: 'assert_selector_count_min', selector: '#content tbody tr', value: '5', description: 'case rows' },
     ],
@@ -626,7 +673,7 @@ C.push(
   }),
   seleniumView('TE-SEL-TEST-RUNS', '#/history', 'Test runs', 'Running now', 'Baseline: test runs view renders'),
   seleniumView('TE-SEL-BUILDS', '#/builds', 'In-container build', 'Latest build results', 'Baseline: in-container build view renders'),
-  seleniumView('TE-SEL-CONFIGURATION', '#/config-retention', 'Configuration', 'Run retention', 'Baseline: configuration view renders'),
+  seleniumView('TE-SEL-CONFIGURATION', '#/config-retention', 'Settings · Run retention', 'Test cases themselves are never deleted', 'Baseline: settings view renders'),
   selenium({
     key: 'TE-SEL-CATALOG-ALIAS', name: 'Baseline: console loads from /catalog/',
     objective: 'Using Selenium, open the older console address and confirm the same console loads.',
@@ -663,10 +710,13 @@ C.push(
   selenium({
     key: 'TE-SEL-API-SUMMARY', name: 'API: console boot payload (baseline)',
     objective: 'Baseline check that the console boot data the Selenium cases render from answers.',
-    description: 'GET {{engine}}/api/v1/ui/summary returns the payload every Selenium case above renders from — a second HTTP baseline from this suite\'s own vantage point.',
+    description: 'GET {{engine}}/api/v1/ui/summary and /api/v1/ui/catalog-counts are the two calls every Selenium case above starts from — the application with its test types and environments, and how many cases it has. A second HTTP baseline from this suite\'s own vantage point.',
     method: 'http', preconditions: PRE.readOnly, dataProfile: NO_DATA,
-    steps: [GET('/api/v1/ui/summary?application_key=sand-bench', { expect_json: [{ path: 'data.cases', min_length: 1 }, { path: 'data.application.types', min_length: 1 }], description: 'ui summary' })],
-    tags: ['http'], expected: '200 with cases and types.',
+    steps: [
+      GET('/api/v1/ui/summary?application_key=sand-bench', { expect_json: [{ path: 'data.application.types', min_length: 1 }, { path: 'data.environments', min_length: 1 }], description: 'ui summary' }),
+      GET('/api/v1/ui/catalog-counts?application_key=sand-bench', { expect_json: [{ path: 'data.total', min: 1 }], description: 'case counts' }),
+    ],
+    tags: ['http'], expected: '200 with types and environments; at least one case counted.',
   })
 );
 
@@ -682,8 +732,9 @@ const VIEWPORTS: Record<string, { width: number; height: number; label: string }
 };
 const VIEWS: Record<string, { hash: string; label: string; settle: string; title: string }> = {
   overview: { hash: '#/overview', label: 'overview', settle: '#content .kpi', title: 'Overview' },
-  cases: { hash: '#/type/smoke', label: 'case table', settle: '#content tbody tr .case-name', title: 'Smoke tests' },
-  runs: { hash: '#/history', label: 'test runs', settle: '#content table', title: 'Test runs' },
+  cases: { hash: '#/type/smoke', label: 'case table', settle: CASE_LINK, title: 'Smoke tests' },
+  // The runs list: All runs replaced the single Test runs page in October 2026.
+  runs: { hash: '#/runs-all', label: 'run list', settle: '#content table', title: 'All runs' },
 };
 
 /**
@@ -751,12 +802,12 @@ C.push(
   browserCase('webkit', 'laptop', 'runs'),
   {
     key: 'TE-CB-FIREFOX-APPLICATION-SWITCH',
-    name: 'firefox @ laptop: application selector works',
-    objective: 'In Firefox at laptop size, confirm the application selector rebuilds the console for the Test Engine as it does in Chromium.',
-    description: 'The application selector is a native <select>; its change event drives the whole console. It must work in Firefox as it does in Chromium: choosing the Test Engine rebuilds the navigation.',
+    name: 'firefox @ laptop: choosing an application works',
+    objective: 'In Firefox at laptop size, confirm choosing the Test Engine on the Home board rebuilds the console for it as it does in Chromium.',
+    description: 'The application is chosen on the Home board; clicking its tile drives the whole console. It must work in Firefox as it does in Chromium: choosing the Test Engine rebuilds the navigation.',
     suiteKey: 'te-compat-browsers', testType: 'ui', method: 'playwright', severity: 'high', priority: 'p1',
     preconditions: 'Target engine reachable; worker has the Playwright firefox engine installed.',
-    steps: [...OPEN, ...SWITCH_TO_ENGINE, { action: 'assert_text', expected: 'API tests', description: 'engine test type listed' }, { action: 'assert_no_horizontal_overflow', description: 'no sideways scroll at 1366px' }],
+    steps: [...SWITCH_TO_ENGINE, { action: 'assert_text', expected: 'API tests', description: 'engine test type listed' }, { action: 'assert_no_horizontal_overflow', description: 'no sideways scroll at 1366px' }],
     validationRules: { browser: 'firefox', viewport: { width: 1366, height: 768 } },
     timeoutSeconds: 120,
     tags: ['compatibility', 'test-engine', 'firefox', 'laptop', 'multi-application'],
@@ -772,8 +823,8 @@ C.push(
     preconditions: 'Target engine reachable; worker has the Playwright webkit engine installed.',
     steps: [
       { action: 'navigate', value: '{{engine}}/#/type/smoke', description: 'open the smoke cases' },
-      { action: 'wait_for', selector: '#content tbody tr .case-name', timeout_ms: 45000, description: 'case table rendered' },
-      { action: 'click', selector: '#content tbody tr .case-name', description: 'open the first case' },
+      { action: 'wait_for', selector: CASE_LINK, timeout_ms: 45000, description: 'case table rendered' },
+      { action: 'click', selector: CASE_LINK, description: 'open the first case' },
       { action: 'wait_for', selector: '#content dl.kv', timeout_ms: 30000, description: 'case details rendered' },
       { action: 'assert_text', expected: 'Run this case', description: 'run action' },
       { action: 'assert_no_horizontal_overflow', description: 'no sideways scroll at 768px' },
@@ -882,27 +933,90 @@ C.push(
   },
   {
     key: 'TE-RG-DEFECT-LOG-REVIEWER-BULK',
-    name: 'Release gate · Defect log reviewer bulk apply flips many rows',
-    objective: 'Open the Defect log, tick Select all, click Fix test case, and confirm the chip on at least one row changes to "Fix test case".',
-    description: 'The reviewer baseline-decision workflow lets a reviewer flip many defects to the same resolution in one click. This case drives the UI end-to-end: tick all, apply "Fix test case", confirm chip change.',
+    name: 'Release gate · Defect log bulk decision waits for the reviewer to confirm',
+    objective: 'Open the Defect log, tick Select all, click Fix test case, decline the confirmation question, and confirm nothing was changed: the rows stay ticked and no decision is reported as applied.',
+    description: 'A reviewer can give many defects the same decision in one click, so the console asks "Apply reviewer decision … to N defects?" before it changes anything. This case ticks every row, chooses "Fix test case" and answers No (the browser runner declines every confirmation question), then checks that the rows are still ticked and no "Decision applied" message appeared. It deliberately never answers Yes: that would change the decision on every real defect in the log, which the case could not put back.',
     suiteKey: 'te-release-gate-out-container', testType: 'acceptance', method: 'playwright', severity: 'high', priority: 'p1',
-    preconditions: 'Engine reachable; at least one open defect exists on sand-bench for the Defect log table to render.',
+    preconditions: 'Engine reachable; at least one defect is listed in the Defect log so there is a row to tick.',
+    atomicityNote: { reason: 'reads-baseline', detail: 'Read-only: it only ticks rows on the screen and declines the confirmation, so no defect is changed. It reads whatever defects the log holds; the decision-applying half of the workflow is not exercised because the browser runner cannot create and remove a defect of its own.' },
     steps: [
       { action: 'navigate', value: '{{engine}}/#/defect-log', description: 'open Defect log' },
       { action: 'wait_for', selector: '#defectPickAll', timeout_ms: 20000, description: 'bulk toolbar + row ticks rendered' },
       { action: 'click', selector: '#defectPickAll', description: 'Select all' },
       { action: 'wait_for', selector: '[data-action="defect-bulk-fix-test"]:not([disabled])', timeout_ms: 10000, description: 'bulk Fix test case enabled' },
-      // Dialog confirmation: handled by the runner's confirmdialog accept hook.
-      // On this engine the browser dialog is bypassed by setting window.confirm.
-      { action: 'evaluate_js', value: 'window.confirm = () => true;', description: 'auto-accept confirm' },
-      { action: 'click', selector: '[data-action="defect-bulk-fix-test"]', description: 'apply bulk Fix test case' },
-      { action: 'wait_for', selector: '.toast-wrap .toast', timeout_ms: 15000, description: 'bulk apply toast' },
-      { action: 'assert_text', expected: 'Decision applied', description: 'bulk apply reported success' },
+      { action: 'click', selector: '[data-action="defect-bulk-fix-test"]', description: 'choose Fix test case for every ticked row, then answer No' },
+      { action: 'wait', value: '1500', description: 'give a wrongly applied decision time to show' },
+      { action: 'assert_selector_count_min', selector: '[data-defect-pick]:checked', value: '1', description: 'rows are still ticked' },
+      { action: 'wait_for_hidden', selector: '.toast-wrap .toast', description: 'no decision reported as applied' },
     ],
     tags: ['release-gate', 'test-engine', 'usecase', 'defect-log', 'reviewer', 'bulk'],
-    dataProfile: { profile: 'bulk-review', data: 'Tick every row + bulk-apply Fix test case.', source: 'Hand-crafted.' },
-    expected: 'A toast reading "Decision applied to N defect(s)" lands.',
+    dataProfile: { profile: 'bulk-review', data: 'Tick every row, choose Fix test case, decline the confirmation.', source: 'Hand-crafted.' },
+    expected: 'The rows stay ticked and no "Decision applied" message appears.',
   }
+);
+
+/* ------------------------------------------------------------------------ */
+/* run view — what happened in a run: steps, actual results, evidence        */
+/* ------------------------------------------------------------------------ */
+
+// Open the most recent run in the list (the console's default application and environment).
+const OPEN_LATEST_RUN: Step[] = [
+  { action: 'navigate', value: '{{engine}}/#/runs-all', description: 'open All runs' },
+  { action: 'wait_for', selector: '#content tr[data-run]', timeout_ms: 30000, description: 'run list rendered' },
+  { action: 'click', selector: '#content tr[data-run] td:nth-child(2)', description: 'open the most recent run' },
+  { action: 'wait_for', selector: '#content .rv-case-head', timeout_ms: 30000, description: 'case results rendered' },
+];
+
+C.push(
+  screen({
+    key: 'TE-SCR-RUN-VIEW-STEPS', name: 'Run view shows each step with its expected and actual result',
+    objective: 'Open a finished run and confirm each case lists its steps with what is done, what should happen, what actually happened and whether the step passed.',
+    description: 'Open the most recent run from All runs. The run view lists every case result; the first one opens by itself and shows a table of its steps with the columns What is done, Expected result, Actual result, Status and Evidence. The case title links to the test case view, which is where the case definition is shown.',
+    severity: 'critical', priority: 'p0',
+    steps: [
+      ...OPEN_LATEST_RUN,
+      { action: 'wait_for', selector: '#content .rv-steps', timeout_ms: 30000, description: 'steps table of the opened case' },
+      { action: 'assert_selector_text', selector: '#content .rv-steps thead', expected: 'Expected result', description: 'expected result column' },
+      { action: 'assert_selector_text', selector: '#content .rv-steps thead', expected: 'Actual result', description: 'actual result column' },
+      { action: 'assert_selector_count_min', selector: '#content .rv-steps tbody tr', value: '1', description: 'at least one step listed' },
+      { action: 'assert_selector_count_min', selector: '#content .rv-case-title a[href^="#/case/"]', value: '1', description: 'case title links to the case view' },
+    ],
+    tags: ['playwright', 'console', 'run-view', 'evidence'],
+    expected: 'A steps table with expected and actual results for the opened case, and a link to the case.',
+  }),
+  screen({
+    key: 'TE-SCR-RUN-VIEW-SCREENSHOT', name: 'Run view shows the screenshots of a browser test',
+    objective: 'Open a run that includes browser tests, show only the cases with screenshots, and confirm a screenshot appears next to its step and opens larger when clicked.',
+    description: 'Open the most recent run from All runs and pick "With screenshots". The first such case opens and its steps table shows the screenshot taken at that step as a small picture; clicking it opens the full-size screenshot over the page.',
+    severity: 'high', priority: 'p1',
+    preconditions: 'The engine is reachable in a real browser, and its most recent run includes at least one browser test (Playwright or Selenium) that stored a screenshot — a full Sand Bench run always does.',
+    steps: [
+      ...OPEN_LATEST_RUN,
+      { action: 'click', selector: '#content [data-rv="filter"][data-f="shots"]', description: 'show only the cases with screenshots' },
+      // The latest run may hold no browser screenshot (e.g. an API-only run): then the
+      // target is not in the state this test needs, and the case skips instead of failing.
+      { action: 'wait_for', selector: '#content .rv-body .rv-thumb img', timeout_ms: 8000, precondition: true, description: 'screenshot thumbnail shown (the latest run has a browser test with a screenshot)' },
+      { action: 'click', selector: '#content .rv-body .rv-thumb', description: 'click the screenshot' },
+      { action: 'wait_for', selector: '.rv-lightbox img', timeout_ms: 10000, description: 'full-size screenshot opens' },
+    ],
+    tags: ['playwright', 'console', 'run-view', 'evidence', 'screenshot'],
+    expected: 'A screenshot thumbnail in the case\'s steps, opening full size on click.',
+  }),
+  screen({
+    key: 'TE-SCR-RUN-VIEW-NO-ORDER', name: 'Run view has no execution order; it has its own page',
+    objective: 'Open a run and confirm it shows what happened in each case without the execution order, which opens on its own page from a link.',
+    description: 'The run view is about results: the order the worker runs the cases in is not shown on it. An "Execution order" button opens that list on a separate page, which has a way back to the run.',
+    steps: [
+      ...OPEN_LATEST_RUN,
+      { action: 'wait_for_hidden', selector: '#content .run-plan', description: 'no execution order on the run view' },
+      { action: 'assert_text', expected: 'Results', description: 'results section shown' },
+      { action: 'click', selector: '#content a.btn[href$="/order"]', description: 'open Execution order' },
+      { action: 'wait_for', selector: '#content a.btn[href^="#/run/"]:not([href$="/order"])', timeout_ms: 20000, description: 'execution order page rendered with its way back to the run' },
+      { action: 'assert_text', expected: 'Order of execution', description: 'execution order listed on its own page' },
+    ],
+    tags: ['playwright', 'console', 'run-view'],
+    expected: 'No execution order on the run view; it opens on its own page.',
+  })
 );
 
 export const ENGINE_UI_CASES: CaseDef[] = C;

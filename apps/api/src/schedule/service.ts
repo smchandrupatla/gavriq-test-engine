@@ -11,6 +11,7 @@ import { defectOverview } from '../defects/service.js';
 import { CronError, describeCron, isValidTimezone, nextRun, parseCron, upcoming } from './cron.js';
 import { describeTarget, legacyTarget, normalizeTarget, TargetError, type RunTarget } from './target.js';
 import { DEFAULT_APPLICATION_KEY } from '../app-config.js';
+import { RUNNABLE_SQL } from '../suspension.js';
 
 export { CronError, TargetError };
 
@@ -24,7 +25,8 @@ export class SchedulerError extends Error {
 
 export const DEFAULT_TZ = process.env.SCHEDULER_TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
-const RETIRED = `tc.lifecycle NOT IN ('deprecated','archived')`;
+// Removed (deprecated/archived) and suspended cases are never queued by a schedule (suspension.ts).
+const RETIRED = RUNNABLE_SQL;
 const SIT = `(tc.key LIKE 'SIT-%' OR tc.key LIKE 'sit-%' OR 'sit' = ANY(tc.tags))`;
 
 /** Test case ids for a target, in a stable order. Mirrors the UI's type rules. */
@@ -36,7 +38,7 @@ export async function resolveTarget(db: Db, target: RunTarget): Promise<string[]
       sql = `SELECT tc.id FROM test_cases tc WHERE ${RETIRED} ORDER BY tc.key`;
       break;
     case 'cases':
-      sql = `SELECT tc.id FROM test_cases tc WHERE tc.id = ANY($1::uuid[]) ORDER BY tc.key`;
+      sql = `SELECT tc.id FROM test_cases tc WHERE tc.id = ANY($1::uuid[]) AND ${RETIRED} ORDER BY tc.key`;
       params = [target.case_ids];
       break;
     case 'suites':

@@ -121,7 +121,7 @@ export async function sitRunRoutes(app: FastifyInstance) {
       if (names.length) {
         const { rows: found } = await query<{ id: string; key: string; name: string }>(
           `SELECT id, key, name FROM test_cases
-           WHERE (key LIKE 'SIT-%' OR 'sit' = ANY(tags))
+           WHERE (key LIKE 'SIT-%' OR 'sit' = ANY(tags)) AND suspended_at IS NULL
              AND name = ANY($1::text[])`,
           [names]
         );
@@ -130,7 +130,7 @@ export async function sitRunRoutes(app: FastifyInstance) {
         const like = files.map((f) => `%${f.replace(/^sit\/cases\//, '')}%`);
         const { rows: found } = await query<{ id: string; key: string; name: string }>(
           `SELECT id, key, name FROM test_cases
-           WHERE (key LIKE 'SIT-%' OR 'sit' = ANY(tags))
+           WHERE (key LIKE 'SIT-%' OR 'sit' = ANY(tags)) AND suspended_at IS NULL
              AND script LIKE ANY($1::text[])`,
           [like]
         );

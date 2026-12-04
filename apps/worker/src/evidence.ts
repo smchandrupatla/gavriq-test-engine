@@ -121,15 +121,18 @@ export function writeJsonEvidence(
 /**
  * Evidence for runners that report through metrics/output rather than files
  * (performance → metric report, SIT → TAP log). Returns the runner's own
- * evidence untouched when it already produced some.
+ * evidence untouched when it already produced some — except that a runner
+ * reporting through output (SIT) keeps its log next to the screenshots its
+ * test saved.
  */
 export function ensureEvidence(
   result: { status: string; message: string; duration_ms: number; classification?: string | null; metrics?: Record<string, unknown>; evidence?: EvidenceItem[]; output?: string },
   ctx: { method: string; caseKey?: string; caseName?: string; target?: string; rules?: Record<string, unknown>; secrets?: string[] }
 ): EvidenceItem[] {
   const existing = (result.evidence || []).filter(Boolean);
-  if (existing.length) return existing;
-  if (result.status === 'skipped' || result.status === 'blocked') return [];
+  const hasOutput = typeof result.output === 'string' && result.output.trim() !== '';
+  if (existing.length && !hasOutput) return existing;
+  if (result.status === 'skipped' || result.status === 'blocked') return existing;
 
   const header = {
     case: ctx.caseKey,
@@ -165,7 +168,7 @@ export function ensureEvidence(
     );
     if (report) out.push(report);
   }
-  return out;
+  return [...existing, ...out];
 }
 
 export interface PublishContext {

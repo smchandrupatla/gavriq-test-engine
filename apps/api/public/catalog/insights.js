@@ -37,9 +37,13 @@ async function qiLoad(keepId){
   if(q.loading)return;
   q.loading=true;clearTimeout(q.timer);
   try{
-    const res=await api('/api/v1/insights?application_key='+encodeURIComponent(app));
+    const [res,daily]=await Promise.all([
+      api('/api/v1/insights?application_key='+encodeURIComponent(app)),
+      api('/api/v1/insights/daily?application_key='+encodeURIComponent(app)).catch(()=>null),
+    ]);
     if(app!==state.appKey)return;
     q.list=res.data||[];q.ai=res.ai||null;q.error=null;
+    q.daily=daily&&daily.data?daily.data[0]||null:null;
     const wanted=keepId&&q.list.find(r=>r.id===q.id);
     const pick=wanted||q.list.find(r=>r.status==='generating')||q.list.find(r=>r.status==='ready')||q.list[0]||null;
     q.id=pick?pick.id:null;
@@ -259,18 +263,47 @@ function qiBodyHtml(q){
   return h;
 }
 
+// Daily review job (GET/PATCH /api/v1/insights/daily): when the next version is written and how the last one went.
+const QI_OUTCOME={ready:'written',failed:'could not be written',skipped_busy:'skipped — another version was being written',error:'failed to start',running:'being written now'};
+function qiDailyHtml(q){
+  const j=q.daily;
+  if(!j)return '';
+  const status=j.enabled
+    ?`A new version with recommendations is written every day at <b>${esc(j.time_of_day)}</b> (${esc(j.timezone)}). Next: <b>${j.next_run_at?esc(when(j.next_run_at)):'—'}</b>${j.next_run_at?' · '+esc(qiUntil(j.next_run_at)):''}.`
+    :'The daily review is <b>paused</b>: versions are only written when someone presses Refresh insights.';
+  const last=j.last_run_at?`Last daily run ${esc(when(j.last_run_at))}: ${esc(QI_OUTCOME[j.last_outcome]||j.last_outcome||'—')}${j.last_version?` (version ${j.last_version})`:''}${j.last_error&&j.last_outcome!=='ready'?` — ${esc(j.last_error)}`:''}.`:'The daily job has not run yet.';
+  const warn=j.ticker_running===false?'<div class="qi-warn small">The daily job is switched off on this engine (INSIGHTS_DAILY=false or SCHEDULER_IN_PROCESS=false), so no version will be written automatically.</div>':'';
+  return `<div class="card qi-daily"><div class="card-head"><h2>Daily review</h2><span class="muted small">${esc(j.window_days)}-day window · ${esc(j.cron_expression)}</span></div>
+    <div class="hp-body"><p>${status}</p><p class="muted small">${last}</p>${warn}
+      <div class="toolbar" style="padding:8px 0 0;border:0"><label class="type-check"><input type="checkbox" id="qiDailyOn"${j.enabled?' checked':''}> Write a review every day</label>
+        <label class="muted small">at <input type="time" id="qiDailyAt" value="${esc(j.time_of_day)}" style="width:110px"></label>
+        <button class="btn" data-qi-act="daily-save">Save</button><span id="qiDailyMsg" class="muted small"></span></div></div></div>`;
+}
+function qiUntil(t){const s=(new Date(t).getTime()-Date.now())/1000;if(s<=60)return 'due now';if(s<3600)return 'in '+Math.round(s/60)+' min';if(s<86400)return 'in '+Math.round(s/3600)+' h';return 'in '+Math.round(s/86400)+' days';}
+async function qiDailySave(){
+  const q=qiState(),msg=document.getElementById('qiDailyMsg');
+  const body={enabled:document.getElementById('qiDailyOn').checked,time_of_day:document.getElementById('qiDailyAt').value};
+  if(msg)msg.textContent='Saving…';
+  try{
+    const res=await fetch('/api/v1/insights/daily/'+encodeURIComponent(state.appKey),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    const out=await res.json().catch(()=>({}));
+    if(!res.ok)throw new Error(out.error||('HTTP '+res.status));
+    q.daily=out.data;toast('Daily review saved');renderInsightsView(true);
+  }catch(e){if(msg)msg.textContent='Could not save: '+e.message;}
+}
 function qiHtml(q){
   const appName=(state.applications.find(x=>x.key===state.appKey)||{}).name||state.appKey||'application';
   if(q.list===null)return skeletonHtml();
   const d=q.doc,pending=q.busy||q.list.some(r=>r.status==='generating');
   const analystNote=q.ai?(q.ai.available?`Refresh asks Claude (${esc(q.ai.model)}) to review the latest runs.`:'No AI key is configured on the engine — a refresh is written by the built-in rules. Set ANTHROPIC_API_KEY to have Claude write it.'):'';
   const refresh=`<button class="btn primary" data-qi-act="refresh"${pending?' disabled':''}>${pending?'Refreshing…':q.list.length?'↻ Refresh insights':'Generate insights'}</button>`;
-  if(!q.list.length)return `${q.error?`<div class="card empty">Could not load insights: ${esc(q.error)} <button class="btn" data-qi-act="reload">Retry</button></div>`:''}<div class="card empty"><p><b>No insights yet for ${esc(appName)}.</b></p><p>A review covers pass rates, coverage, failure causes, test depth and every environment the application runs on, and is stored as a version you can come back to.</p><p>${refresh}</p><p class="muted small">${analystNote}</p></div>`;
+  if(!q.list.length)return `${q.error?`<div class="card empty">Could not load insights: ${esc(q.error)} <button class="btn" data-qi-act="reload">Retry</button></div>`:''}<div class="card empty"><p><b>No insights yet for ${esc(appName)}.</b></p><p>A review covers pass rates, coverage, failure causes, test depth and every environment the application runs on, and is stored as a version you can come back to.</p><p>${refresh}</p><p class="muted small">${analystNote}</p></div>${qiDailyHtml(q)}`;
   const versions=q.list.map(r=>`<option value="${esc(r.id)}"${r.id===q.id?' selected':''}>v${r.version} · ${esc(when(r.created_at))}${r.status!=='ready'?' · '+(r.status==='generating'?'writing…':'failed'):''}</option>`).join('');
   const meta=d?`Version ${d.version} · ${d.status==='ready'?'written':'started'} ${esc(when(d.completed_at||d.created_at))}${d.analyst?' by '+esc(d.analyst):''}${d.model?' ('+esc(d.model)+')':''}${d.requested_by&&d.requested_by!=='anonymous'?' · requested by '+esc(d.requested_by):''}${d.snapshot&&d.snapshot.reference_environment?' · reference environment: '+esc(d.snapshot.reference_environment.name):''}`:'';
   return `<div class="group-head first"><div><h2>${esc(appName)} · quality review</h2><div class="muted small">${meta}</div></div>
       <div class="hp-actions"><label class="sr-only" for="qiVersion">Version</label><select id="qiVersion" aria-label="Insight version">${versions}</select>${refresh}</div></div>
     ${q.error?`<div class="card qi-notice"><div class="hp-body">Could not load: ${esc(q.error)} <button class="btn" data-qi-act="reload">Retry</button></div></div>`:''}
+    ${qiDailyHtml(q)}
     ${d&&d.snapshot?qiBodyHtml(q):'<div class="hp-loading"><div class="skel" style="height:160px"></div><div class="skel" style="height:220px"></div></div>'}
     ${qiHistoryHtml(q)}
     <p class="muted small">${analystNote} Insights describe the whole application; the Env selector above does not filter them.</p>`;
@@ -287,13 +320,13 @@ function renderInsightsView(){
   el('viewTitle').textContent='Quality insights';
   if(!state.appKey){el('content').innerHTML=skeletonHtml();return;}   // first paint, before the application list arrives
   const q=qiState();
-  if(q.app!==state.appKey){clearTimeout(q.timer);Object.assign(q,{app:state.appKey,list:null,ai:null,id:null,doc:null,error:null,busy:false,loading:false});}
+  if(q.app!==state.appKey){clearTimeout(q.timer);Object.assign(q,{app:state.appKey,list:null,ai:null,daily:null,id:null,doc:null,error:null,busy:false,loading:false});}
   if(q.list===null&&!q.loading)qiLoad();
   // Holistic summary rides at the top of the view — pre-existing versioned
   // review stays below it. The summary's own signature is folded into the
   // sig cache so a refresh of it re-renders this view.
   const s=state.insightsSummary||{};
-  const sig=JSON.stringify([q.app,q.id,q.doc&&[q.doc.id,q.doc.status],q.list&&q.list.map(r=>[r.id,r.status]),q.busy,q.error,q.tab,q.ai,state.applications.length,(state.cases||[]).length,s.loadedAt||null,s.loading||false,s.error||null]);
+  const sig=JSON.stringify([q.app,q.id,q.doc&&[q.doc.id,q.doc.status],q.list&&q.list.map(r=>[r.id,r.status]),q.busy,q.error,q.tab,q.ai,q.daily,state.applications.length,(state.cases||[]).length,s.loadedAt||null,s.loading||false,s.error||null]);
   const host=el('content'),cur=host.firstElementChild;
   if(cur&&cur.dataset.qi===sig)return;
   const wrap=document.createElement('div');
@@ -310,6 +343,7 @@ function renderInsightsView(){
     const n=e.target.closest('[data-qi-act]');if(!n||n.disabled)return;
     const act=n.dataset.qiAct,q=qiState();
     if(act==='refresh')qiRefresh();
+    else if(act==='daily-save')qiDailySave();
     else if(act==='reload'){q.list=null;q.error=null;renderInsightsView();}
     else if(act==='tab'){q.tab=n.dataset.tab;renderInsightsView();}
     else if(act==='open'&&!e.target.closest('button'))qiOpen(n.dataset.id);

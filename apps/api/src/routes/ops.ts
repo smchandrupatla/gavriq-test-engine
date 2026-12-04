@@ -49,9 +49,16 @@ export async function opsRoutes(app: FastifyInstance) {
     return reply.send({ data: rows, window_days: 14 });
   });
 
-  /** Catalog counts for post-seed verification (Render / ops). */
+  /**
+   * Catalog counts for post-seed verification (Render / ops).
+   * test_cases_total is the live catalogue (archived and deprecated cases left
+   * out), the same number GET /api/v1/test-cases and GET /api/v1/dashboard give;
+   * test_cases_all counts every stored row, retired ones included.
+   */
   app.get('/api/v1/ops/catalog-counts', async (_req, reply) => {
-    const cases = await query(`SELECT count(*)::int AS c FROM test_cases`);
+    const cases = await query(
+      `SELECT count(*) FILTER (WHERE lifecycle NOT IN ('archived','deprecated'))::int AS c, count(*)::int AS all_rows FROM test_cases`
+    );
     const sandbench = await query(
       `SELECT count(*)::int AS c FROM test_cases WHERE 'sandbench' = ANY(tags)`
     );
@@ -77,6 +84,7 @@ export async function opsRoutes(app: FastifyInstance) {
     return reply.send({
       data: {
         test_cases_total: cases.rows[0]?.c ?? 0,
+        test_cases_all: cases.rows[0]?.all_rows ?? 0,
         test_cases_sandbench: sandbench.rows[0]?.c ?? 0,
         test_suites_total: suites.rows[0]?.c ?? 0,
         test_suites_sandbench: sbSuites.rows[0]?.c ?? 0,

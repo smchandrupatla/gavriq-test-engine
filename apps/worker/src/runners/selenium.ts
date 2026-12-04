@@ -39,9 +39,22 @@ interface StepRecord {
   selector?: string;
   value?: string;
   expected?: string;
+  /** What the browser actually showed or did at this step, in plain words (the run view's "actual result"). */
+  actual?: string;
   outcome: 'passed' | 'failed';
   duration_ms: number;
   error?: string;
+}
+
+/** Tag a screenshot with the step it was taken at, so the run view shows it against that step. */
+function atStep(item: EvidenceItem | null, step: number): EvidenceItem | null {
+  if (item && step > 0) item.metadata = { ...(item.metadata || {}), step };
+  return item;
+}
+
+function quote(text: string, max = 160): string {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  return `"${t.length > max ? `${t.slice(0, max)}…` : t}"`;
 }
 
 interface RunLog {
@@ -232,7 +245,8 @@ async function execute(input: SeleniumRunInput, log: RunLog): Promise<SeleniumRu
     if (!driver) return;
     log.url = await driver.getCurrentUrl().catch(() => undefined);
     log.title = await driver.getTitle().catch(() => undefined);
-    const shot = await captureScreenshot(driver, outcome);
+    // The page as the test ended: shown against the last step that ran (the failing one on a fail).
+    const shot = atStep(await captureScreenshot(driver, outcome), log.steps.length);
     if (shot) evidence.push(shot);
   };
   const sub = (v: string) => v.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, name) => vars[name] ?? `{{${name}}}`);
@@ -276,6 +290,8 @@ async function execute(input: SeleniumRunInput, log: RunLog): Promise<SeleniumRu
           value: step.action === 'type' ? `(${(step.value || '').length} chars)` : step.value,
           expected: step.expected,
         };
+        // What was observed at this step; the run view shows it as the actual result.
+        let actual: string | undefined;
         try {
           switch (step.action) {
             case 'sandbench_upload': {
@@ -287,16 +303,18 @@ async function execute(input: SeleniumRunInput, log: RunLog): Promise<SeleniumRu
                 vars: input.vars,
                 timeoutMs: step.timeout_ms ?? 120000,
                 onVisible: async (visibleDriver) => {
-                  const shot = await captureScreenshot(visibleDriver, 'sandbench-upload');
+                  const shot = atStep(await captureScreenshot(visibleDriver, 'sandbench-upload'), idx + 1);
                   if (shot) evidence.push(shot);
                 },
               });
               notes.push(summary);
+              actual = summary;
               break;
             }
             case 'navigate':
               if (!step.value && !vars.base) throw new Error('navigate requires a URL');
               await driver.get(step.value || vars.base!);
+              actual = `The page opened: ${quote(await driver.getTitle().catch(() => ''))} at ${await driver.getCurrentUrl().catch(() => step.value || '')}`;
               break;
             case 'click':
               if (!step.selector) throw new Error('click requires selector');
@@ -350,6 +368,7 @@ async function execute(input: SeleniumRunInput, log: RunLog): Promise<SeleniumRu
             case 'wait_for':
               if (!step.selector) throw new Error('wait_for requires selector');
               await driver.wait(until.elementLocated(By.css(step.selector)), step.timeout_ms ?? 15000);
+              actual = `It appeared after ${Date.now() - t0} ms.`;
               break;
             case 'wait_for_hidden':
               // Passes when the element is gone, not displayed, or carries a
@@ -381,6 +400,7 @@ async function execute(input: SeleniumRunInput, log: RunLog): Promise<SeleniumRu
                 if (want && !haystack.includes(want.toLowerCase())) {
                   throw new Error(`assert_text failed: expected "${want}"`);
                 }
+                if (want) actual = `The page shows ${quote(want)}.`;
               }
               break;
             case 'assert_selector_text':
@@ -392,6 +412,7 @@ async function execute(input: SeleniumRunInput, log: RunLog): Promise<SeleniumRu
                 if (want && !text.includes(want)) {
                   throw new Error(`assert_selector_text failed: "${step.selector}" is "${text.slice(0, 120)}", expected "${want}"`);
                 }
+                actual = `It reads ${quote(text)}.`;
               }
               break;
             case 'assert_selector_count_min':
@@ -400,6 +421,7 @@ async function execute(input: SeleniumRunInput, log: RunLog): Promise<SeleniumRu
                 const els = await driver.findElements(By.css(step.selector));
                 const min = Number(step.value) || 1;
                 if (els.length < min) throw new Error(`only ${els.length} elements match "${step.selector}", expected >= ${min}`);
+                actual = `${els.length} found.`;
               }
               break;
             case 'assert_title':
@@ -409,6 +431,7 @@ async function execute(input: SeleniumRunInput, log: RunLog): Promise<SeleniumRu
                 if (want && !title.includes(want)) {
                   throw new Error(`assert_title failed: got "${title}"`);
                 }
+                actual = `The tab title is ${quote(title)}.`;
               }
               break;
             case 'wait':
@@ -417,7 +440,7 @@ async function execute(input: SeleniumRunInput, log: RunLog): Promise<SeleniumRu
             default:
               throw new Error(`Unknown step action: ${step.action}`);
           }
-          log.steps.push({ ...record, outcome: 'passed', duration_ms: Date.now() - t0 });
+          log.steps.push({ ...record, ...(actual ? { actual } : {}), outcome: 'passed', duration_ms: Date.now() - t0 });
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           log.steps.push({ ...record, outcome: 'failed', duration_ms: Date.now() - t0, error: msg.slice(0, 500) });

@@ -146,9 +146,11 @@ export async function applicationRoutes(app: FastifyInstance) {
         });
       }
 
-      // Only run cases that belong to this application.
+      // Only run cases that belong to this application — and never a suspended or
+      // removed one (suspension.ts).
       const owned = await query<{ id: string }>(
-        'SELECT id FROM test_cases WHERE application_id = $1 AND id = ANY($2::uuid[])',
+        `SELECT id FROM test_cases WHERE application_id = $1 AND id = ANY($2::uuid[])
+           AND suspended_at IS NULL AND lifecycle NOT IN ('deprecated','archived')`,
         [application.id, [...new Set(testCaseIds)]]
       );
       testCaseIds = owned.rows.map((r) => r.id);

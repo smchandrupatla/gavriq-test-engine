@@ -13,11 +13,16 @@ Sand Bench catalogue against Sand Bench staging.
 | Worker | yes — it runs the tests | none — it is the target, not a runner |
 | Scheduler (in the API) | ticks every 30 s | ticks every 15 s |
 | Database | its own, not published | its own, not published |
-| Evidence gate | `enforce` | `enforce` |
+| Evidence gate | `report` by default (`EVIDENCE_GATE` in `.env`; compose.yaml) | `enforce` (compose.override.yml) |
 | Engine environment key | `engine-local` | `engine-staging` |
 
 Development is both the engine that runs the tests and a target of them;
-staging is only a target.
+staging is only a target. Release decisions are taken on staging, which
+enforces the evidence gate: a result without the evidence its runner must
+produce is never counted. Development keeps the gate in `report` mode unless
+`.env` sets `EVIDENCE_GATE=enforce` — it records what the gate would decide
+without changing a status — so TE-COMP-GATE-ENFORCED is a staging check: it
+needs the self-test fixtures (`seed`) and is skipped on a target without them.
 
 ## Commands
 

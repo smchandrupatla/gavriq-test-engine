@@ -4,6 +4,8 @@ import { uniqueName } from '../lib/naming.js';
 import { ESTIMATED_DURATIONS, LABEL_PRIORITY, PRIORITY_LABEL, VISIBILITIES } from '../catalog/types.js';
 import { narrateStep } from '../catalog/plain-language.js';
 import { PRIORITY_LABEL_SQL, etagOf, statusLabel } from './test-bench.js';
+import { audit } from '../middleware/rbac.js';
+import { changedColumns } from '../catalog/user-edits.js';
 
 /**
  * Test case repository API, answering in the representation the Test cases
@@ -56,8 +58,22 @@ export function caseView(row: any) {
     etag: etagOf(row),
     flaky: Number(row.recent_run_count || 0) >= 3 && Number(row.recent_failed_count || 0) > 0 && Number(row.recent_failed_count || 0) < Number(row.recent_run_count || 0),
     failure_rate: Number(row.recent_run_count || 0) > 0 ? Number(row.recent_failed_count || 0) / Number(row.recent_run_count) : null,
+    // Suspended: left out of every execution until resumed (see suspension.ts).
+    suspended: !!row.suspended_at,
+    suspended_at: row.suspended_at ?? null,
+    suspended_reason: row.suspended_reason ?? null,
+    suspended_by: row.suspended_by ?? null,
+    removed: lifecycle === 'archived' || lifecycle === 'deprecated',
+    // Every case can be edited from the console; a seeded case keeps the edited
+    // fields across a catalogue reseed (catalog/user-edits.ts).
+    editable: true,
+    from_catalog: row.created_by === 'realistic-catalog' || row.created_by === 'sit-import',
+    user_edited_fields: Array.isArray(row.user_edited_fields) ? row.user_edited_fields : [],
   };
 }
+
+/** Adds `columns` to the case's list of person-edited fields (deduplicated). */
+const MARK_EDITED_SQL = `user_edited_fields = (SELECT COALESCE(array_agg(DISTINCT f ORDER BY f), '{}') FROM unnest(user_edited_fields || $2::text[]) AS f)`;
 
 /** Sand Bench form payload (camelCase) and repository columns (snake_case) → one patch. */
 function readPayload(b: Record<string, any>) {
@@ -131,6 +147,8 @@ export async function testCaseRoutes(app: FastifyInstance) {
     // caller that wants everything passes include_archived=1 or an explicit
     // status/lifecycle filter.
     if (!hasLifecycleFilter) clauses.push(`tc.lifecycle NOT IN ('archived','deprecated')`);
+    if (q.suspended === '1' || q.suspended === 'true') clauses.push(`tc.suspended_at IS NOT NULL`);
+    else if (q.suspended === '0' || q.suspended === 'false') clauses.push(`tc.suspended_at IS NULL`);
     if (q.test_type) { clauses.push(`tc.test_type = $${i++}`); params.push(q.test_type); }
     if (q.tag) { clauses.push(`$${i++} = ANY(tc.tags)`); params.push(q.tag); }
     if (q.component) { clauses.push(`tc.component = $${i++}`); params.push(q.component); }
@@ -158,7 +176,8 @@ export async function testCaseRoutes(app: FastifyInstance) {
     // The screen lists ~800 cases: it gets the card columns; full=1 adds steps, scripts and rules.
     const columns = q.full === '1' ? 'tc.*' : `tc.id, tc.key, tc.name, tc.objective, tc.application_id, tc.test_type, tc.execution_method, tc.automation_status,
               tc.priority, tc.severity, tc.lifecycle, tc.tags, tc.owner_id, tc.component, tc.environment, tc.estimated_duration, tc.visibility,
-              tc.triage_status, tc.assignee, tc.linked_issue_url, tc.automation_link, tc.dependencies, tc.watchers, tc.version, tc.created_at, tc.updated_at, tc.created_by`;
+              tc.triage_status, tc.assignee, tc.linked_issue_url, tc.automation_link, tc.dependencies, tc.watchers, tc.version, tc.created_at, tc.updated_at, tc.created_by,
+              tc.suspended_at, tc.suspended_reason, tc.suspended_by, tc.user_edited_fields`;
 
     const { rows } = await query(
       `SELECT ${columns}, ${PRIORITY_LABEL_SQL} AS priority_label,
@@ -190,7 +209,9 @@ export async function testCaseRoutes(app: FastifyInstance) {
       params
     );
     const countRes = await query(`SELECT count(*)::int AS total FROM test_cases tc ${where}`, params.slice(0, -1));
-    return reply.send({ data: rows.map(caseView), total: countRes.rows[0]?.total ?? rows.length });
+    // limit/offset echo the page actually served, so a caller (and the
+    // TE-API-CASE-LIMIT-CAP self-test) can see an oversized limit was capped.
+    return reply.send({ data: rows.map(caseView), total: countRes.rows[0]?.total ?? rows.length, limit, offset });
   });
 
   // Get one — the full definition plus versions, suites and the latest run.
@@ -387,16 +408,29 @@ export async function testCaseRoutes(app: FastifyInstance) {
           ]
         );
 
+        // Record what the person changed, so a catalogue reseed keeps it (catalog/user-edits.ts).
+        // reset_to_catalog: true clears the list and hands every field back to the catalogue.
+        let saved = rows[0];
+        const changed = changedColumns(tc, saved);
+        if (b.reset_to_catalog === true) {
+          const r = await client.query(`UPDATE test_cases SET user_edited_fields = '{}' WHERE id = $1 RETURNING *`, [tc.id]);
+          saved = r.rows[0];
+        } else if (changed.length) {
+          const r = await client.query(`UPDATE test_cases SET ${MARK_EDITED_SQL} WHERE id = $1 RETURNING *`, [tc.id, changed]);
+          saved = r.rows[0];
+        }
+
         await client.query(
           `INSERT INTO test_case_versions (test_case_id, version, snapshot, change_summary, created_by)
            VALUES ($1,$2,$3::jsonb,$4,$5)`,
-          [tc.id, newVersion, JSON.stringify(rows[0]), p.changeSummary ?? `Version ${newVersion}`, p.actor ?? req.actor?.id ?? null]
+          [tc.id, newVersion, JSON.stringify(saved), p.changeSummary ?? `Version ${newVersion}`, p.actor ?? req.actor?.id ?? null]
         );
 
-        return rows[0];
+        return { row: saved, changed };
       });
 
-      return reply.send({ data: caseView(row) });
+      await audit(req, 'test_case.update', 'test_case', tc.id, { key: tc.key, version: newVersion, changed: row.changed });
+      return reply.send({ data: caseView(row.row), changed: row.changed });
     }
   );
 
@@ -436,4 +470,102 @@ export async function testCaseRoutes(app: FastifyInstance) {
       return reply.status(201).send({ data: caseView(created[0]) });
     }
   );
+
+  // Delete — a soft delete: the case is archived (removed from the list, from its suites
+  // and from every execution), its runs and versions stay readable, and restore brings it
+  // back. Recorded as a person's edit, so a catalogue reseed does not bring it back.
+  app.delete<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/v1/test-cases/:id', async (req, reply) => {
+    const { rows: found } = await query('SELECT * FROM test_cases WHERE id::text = $1 OR key = $1', [req.params.id]);
+    const tc = found[0];
+    if (!tc) return reply.status(404).send({ error: 'Test case not found' });
+    const ifMatch = req.headers['if-match'];
+    if (typeof ifMatch === 'string' && ifMatch && ifMatch !== etagOf(tc)) return reply.status(412).send({ error: 'Stale If-Match — the case changed since it was loaded' });
+    if (tc.lifecycle === 'archived' || tc.lifecycle === 'deprecated') {
+      return reply.send({ deleted: true, already: true, data: caseView(tc) });
+    }
+    const actor = (req.body as any)?.updated_by ?? req.actor?.id ?? null;
+    const row = await withTransaction(async (client) => {
+      const { rows: suites } = await client.query('SELECT test_suite_id::text AS id, sort_order FROM test_case_suites WHERE test_case_id = $1', [tc.id]);
+      await client.query('DELETE FROM test_case_suites WHERE test_case_id = $1', [tc.id]);
+      const { rows } = await client.query(
+        `UPDATE test_cases SET lifecycle = 'archived', version = version + 1, updated_at = now(), updated_by = $3, ${MARK_EDITED_SQL}
+         WHERE id = $1 RETURNING *`,
+        [tc.id, ['lifecycle'], actor]
+      );
+      await client.query(
+        `INSERT INTO test_case_versions (test_case_id, version, snapshot, change_summary, created_by) VALUES ($1,$2,$3::jsonb,$4,$5)`,
+        [tc.id, rows[0].version, JSON.stringify({ ...rows[0], removed_from_suites: suites }), 'Removed in the console', actor]
+      );
+      return { ...rows[0], removed_from_suites: suites };
+    });
+    await audit(req, 'test_case.delete', 'test_case', tc.id, { key: tc.key, suites: row.removed_from_suites.map((s: any) => s.id) });
+    return reply.send({ deleted: true, data: caseView(row), removed_from_suites: row.removed_from_suites.map((s: any) => s.id) });
+  });
+
+  // Restore a removed case: active again, back in the suites it was removed from.
+  app.post<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/v1/test-cases/:id/restore', async (req, reply) => {
+    const { rows: found } = await query('SELECT * FROM test_cases WHERE id::text = $1 OR key = $1', [req.params.id]);
+    const tc = found[0];
+    if (!tc) return reply.status(404).send({ error: 'Test case not found' });
+    if (tc.lifecycle !== 'archived' && tc.lifecycle !== 'deprecated') return reply.send({ restored: false, data: caseView(tc), message: 'The case is not removed.' });
+    const actor = (req.body as any)?.updated_by ?? req.actor?.id ?? null;
+    const row = await withTransaction(async (client) => {
+      const { rows: snap } = await client.query(
+        `SELECT snapshot->'removed_from_suites' AS suites FROM test_case_versions
+         WHERE test_case_id = $1 AND snapshot ? 'removed_from_suites' ORDER BY version DESC LIMIT 1`,
+        [tc.id]
+      );
+      const suites = Array.isArray(snap[0]?.suites) ? snap[0].suites as Array<{ id: string; sort_order?: number }> : [];
+      for (const s of suites) {
+        await client.query(
+          `INSERT INTO test_case_suites (test_case_id, test_suite_id, sort_order)
+           SELECT $1, id, $3 FROM test_suites WHERE id::text = $2 ON CONFLICT DO NOTHING`,
+          [tc.id, s.id, Number(s.sort_order) || 0]
+        );
+      }
+      // Active again is what the catalogue says too: hand the lifecycle back to it.
+      const { rows } = await client.query(
+        `UPDATE test_cases SET lifecycle = 'active', version = version + 1, updated_at = now(), updated_by = $2,
+                user_edited_fields = array_remove(user_edited_fields, 'lifecycle')
+         WHERE id = $1 RETURNING *`,
+        [tc.id, actor]
+      );
+      await client.query(
+        `INSERT INTO test_case_versions (test_case_id, version, snapshot, change_summary, created_by) VALUES ($1,$2,$3::jsonb,$4,$5)`,
+        [tc.id, rows[0].version, JSON.stringify(rows[0]), 'Restored in the console', actor]
+      );
+      return { row: rows[0], suites: suites.map((s) => s.id) };
+    });
+    await audit(req, 'test_case.restore', 'test_case', tc.id, { key: tc.key, suites: row.suites });
+    return reply.send({ restored: true, data: caseView(row.row), restored_to_suites: row.suites });
+  });
+
+  // Suspend — leave the case out of every execution until it is resumed (suspension.ts).
+  app.post<{ Params: { id: string }; Body: { reason?: string; by?: string } }>('/api/v1/test-cases/:id/suspend', async (req, reply) => {
+    const reason = String(req.body?.reason ?? '').trim();
+    if (!reason) return reply.status(400).send({ error: 'Say why the case is suspended (reason), so others know when it can be resumed.' });
+    const by = String(req.body?.by || req.actor?.id || 'console').slice(0, 200);
+    const { rows } = await query(
+      `UPDATE test_cases SET suspended_at = COALESCE(suspended_at, now()), suspended_reason = $2, suspended_by = $3, updated_at = now()
+       WHERE id::text = $1 OR key = $1 RETURNING *`,
+      [req.params.id, reason.slice(0, 1000), by]
+    );
+    if (!rows[0]) return reply.status(404).send({ error: 'Test case not found' });
+    await audit(req, 'test_case.suspend', 'test_case', rows[0].id, { key: rows[0].key, reason: rows[0].suspended_reason });
+    return reply.send({ data: caseView(rows[0]), message: 'Suspended: this case is left out of every run until it is resumed.' });
+  });
+
+  // Resume — the case is planned again by every run that includes it.
+  app.post<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/v1/test-cases/:id/resume', async (req, reply) => {
+    const { rows: before } = await query('SELECT id, key, suspended_at, suspended_reason FROM test_cases WHERE id::text = $1 OR key = $1', [req.params.id]);
+    if (!before[0]) return reply.status(404).send({ error: 'Test case not found' });
+    const { rows } = await query(
+      `UPDATE test_cases SET suspended_at = NULL, suspended_reason = NULL, suspended_by = NULL,
+              updated_at = CASE WHEN suspended_at IS NULL THEN updated_at ELSE now() END
+       WHERE id = $1 RETURNING *`,
+      [before[0].id]
+    );
+    if (before[0].suspended_at) await audit(req, 'test_case.resume', 'test_case', before[0].id, { key: before[0].key, was: before[0].suspended_reason });
+    return reply.send({ data: caseView(rows[0]), resumed: !!before[0].suspended_at });
+  });
 }
