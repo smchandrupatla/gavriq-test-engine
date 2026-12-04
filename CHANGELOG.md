@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Fixed — the worker survives Render's edge rate limit (KAN-2390)**
+- A full run against the Render deployment sent hundreds of requests a minute from one address and Render's Cloudflare edge answered with `429 "Just a moment..."` challenge pages, failing unrelated cases. The HTTP runner can now space requests (`WORKER_HTTP_MIN_INTERVAL_MS`) and retry a challenge page with backoff (`WORKER_HTTP_CHALLENGE_RETRIES`); both are off by default and `render.yaml` sets 300 ms and 6 retries. Only a challenge page is retried, never the product's own 429.
+
 **Fixed — the API-coverage sweep follows the current Sand Bench routes (KAN-2390)**
 - `sandbench-route-baseline.json` was stale: routes that moved behind the administrator were called as an operator (403), and about 20 newer routes had no case. It is regenerated against the current source and the Render API (482 routes). `GET /api/v1/access/users` and `GET /api/v1/test-coverage/metrics/series` are held to their documented validation refusal, and the two improvement-library routes accept the documented 503 of a deployment with no local checkout. The `sand-bench-render` environment now carries its `config.vars` (API, web, test hub, db viewer and the demo sign-ins), without which every case failed on an unresolved `{{api}}`.
 

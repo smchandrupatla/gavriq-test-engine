@@ -208,6 +208,34 @@ export function clearSharedSessions(): void {
   sharedSessions.clear();
 }
 
+/**
+ * Pacing for targets behind an edge that rate-limits bursts (Render's Cloudflare answers a flood from one address with a 429
+ * "Just a moment..." challenge page, KAN-2390). WORKER_HTTP_MIN_INTERVAL_MS spaces requests apart; a Cloudflare challenge is
+ * retried after a pause, up to WORKER_HTTP_CHALLENGE_RETRIES times. Both are off by default, so Compose runs are unchanged.
+ */
+let lastRequestAt = 0;
+export function httpPacing(env: NodeJS.ProcessEnv = process.env): { minIntervalMs: number; challengeRetries: number } {
+  const num = (v: string | undefined, max: number) => Math.min(Math.max(Number(v) || 0, 0), max);
+  return { minIntervalMs: num(env.WORKER_HTTP_MIN_INTERVAL_MS, 5000), challengeRetries: num(env.WORKER_HTTP_CHALLENGE_RETRIES, 6) };
+}
+export function isEdgeChallenge(status: number, text: string): boolean {
+  return status === 429 && /Just a moment|cf-chl|challenge-platform/i.test(text);
+}
+async function pacedFetch(url: string, init: RequestInit): Promise<{ res: Response; text: string }> {
+  const { minIntervalMs, challengeRetries } = httpPacing();
+  for (let attempt = 0; ; attempt++) {
+    if (minIntervalMs > 0) {
+      const wait = lastRequestAt + minIntervalMs - Date.now();
+      lastRequestAt = Math.max(Date.now(), lastRequestAt + minIntervalMs);
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    }
+    const res = await fetch(url, init);
+    const text = await res.text();
+    if (attempt >= challengeRetries || !isEdgeChallenge(res.status, text)) return { res, text };
+    await new Promise((r) => setTimeout(r, Math.min(2000 * 2 ** attempt, 20_000)));
+  }
+}
+
 async function sessionStillValid(text: string, checkUrl: string, tokenPath: string): Promise<boolean> {
   let token: unknown;
   try { token = getPath(JSON.parse(text), tokenPath); } catch { return false; }
@@ -232,8 +260,8 @@ async function sendStep(
   signal: AbortSignal
 ): Promise<{ res: Response; text: string; reused: boolean }> {
   const direct = async () => {
-    const res = await fetch(request.url, { method: request.method, headers: request.headers, body: request.body, signal });
-    return { res, text: await res.text(), reused: false };
+    const { res, text } = await pacedFetch(request.url, { method: request.method, headers: request.headers, body: request.body, signal });
+    return { res, text, reused: false };
   };
   const reuse = step.reuse_session;
   if (!reuse || request.method !== 'POST' || !reuse.check_url) return direct();

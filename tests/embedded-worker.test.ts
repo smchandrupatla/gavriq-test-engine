@@ -53,3 +53,19 @@ test("the container entrypoint starts the worker as a child only when asked, tal
   assert.match(entry, /startChild\('worker'[\s\S]*TEST_ENGINE_API: `http:\/\/127\.0\.0\.1:\$\{API_INTERNAL_PORT\}`/);
   assert.match(entry, /WORKER_BROWSERS: process\.env\.WORKER_BROWSERS \|\| 'off'/);
 });
+
+test("HTTP pacing is off by default and clamped; only a Cloudflare challenge page counts as an edge challenge (KAN-2390)", async () => {
+  const { httpPacing, isEdgeChallenge } = await import("../apps/worker/src/runners/http.ts");
+  assert.deepEqual(httpPacing({}), { minIntervalMs: 0, challengeRetries: 0 });
+  assert.deepEqual(httpPacing({ WORKER_HTTP_MIN_INTERVAL_MS: "300", WORKER_HTTP_CHALLENGE_RETRIES: "6" }), { minIntervalMs: 300, challengeRetries: 6 });
+  assert.deepEqual(httpPacing({ WORKER_HTTP_MIN_INTERVAL_MS: "999999", WORKER_HTTP_CHALLENGE_RETRIES: "99" }), { minIntervalMs: 5000, challengeRetries: 6 });
+  assert.equal(isEdgeChallenge(429, "<title>Just a moment...</title>"), true);
+  assert.equal(isEdgeChallenge(429, '{"error":{"code":"rate_limited"}}'), false, "the product's own 429 is a real answer");
+  assert.equal(isEdgeChallenge(200, "Just a moment"), false);
+});
+
+test("the Render blueprint paces the worker's HTTP steps", () => {
+  const blueprint = readFileSync("render.yaml", "utf8");
+  assert.match(blueprint, /key: WORKER_HTTP_MIN_INTERVAL_MS\s+value: "300"/);
+  assert.match(blueprint, /key: WORKER_HTTP_CHALLENGE_RETRIES\s+value: "6"/);
+});

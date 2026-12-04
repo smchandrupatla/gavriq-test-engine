@@ -68,6 +68,8 @@ if (process.env.ENGINE_EMBEDDED_WORKER === '1') {
     WORKER_ID: process.env.WORKER_ID || 'render-embedded',
     WORKER_MAX_CONCURRENCY: process.env.WORKER_MAX_CONCURRENCY || '1',
     WORKER_BROWSERS: process.env.WORKER_BROWSERS || 'off',
+    WORKER_HTTP_MIN_INTERVAL_MS: process.env.WORKER_HTTP_MIN_INTERVAL_MS || '',
+    WORKER_HTTP_CHALLENGE_RETRIES: process.env.WORKER_HTTP_CHALLENGE_RETRIES || '',
     WORKER_IN_CONTAINER: 'false',
   });
 }
