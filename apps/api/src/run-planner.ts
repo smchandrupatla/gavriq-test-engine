@@ -206,3 +206,21 @@ export function auditBreach(plan: RunPlan, actualSeconds: number, reported: numb
     likely_reason: reason,
   } as any;
 }
+
+/** Cases per part when a suite is split across workers (below this a split costs more in repeated sign-ins than it saves). */
+export const MIN_SHARD_SIZE = 25;
+
+/** How many executions can run at once: the online workers times the slots each one offers (at least one). */
+export function parallelSlots(workersOnline: number, workerMaxConcurrency: number): number {
+  return Math.max(1, Math.floor(workersOnline) * Math.max(1, Math.floor(workerMaxConcurrency)));
+}
+
+/**
+ * Parts to split a suite into (KAN-2399). A suite is split across the free slots, or into as many parts as the SLA plan asks
+ * for when that is more, but never into parts smaller than MIN_SHARD_SIZE cases.
+ */
+export function shardCountFor(caseCount: number, slots: number, targetWorkers: number, minShardSize = MIN_SHARD_SIZE): number {
+  if (caseCount <= minShardSize) return 1;
+  const bySize = Math.ceil(caseCount / minShardSize);
+  return Math.max(1, Math.min(bySize, Math.max(slots, targetWorkers)));
+}

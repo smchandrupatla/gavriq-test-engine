@@ -70,6 +70,9 @@ services:
       - key: WORKER_BROWSERS
         value: "off"
       # KAN-2390: Render's edge answers a burst from one address with a 429 challenge page; pace the worker's HTTP steps and retry a challenge.
+      # KAN-2399: run 3 executions of a run at once. They share one request budget (WORKER_HTTP_MIN_INTERVAL_MS), so the edge sees no more requests than with one.
+      - key: WORKER_MAX_CONCURRENCY
+        value: "3"
       - key: WORKER_HTTP_MIN_INTERVAL_MS
         value: "300"
       - key: WORKER_HTTP_CHALLENGE_RETRIES
