@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+**Fixed — executions stranded by a restart or hibernation are reclaimed (KAN-2458)**
+- On Render's free plan the service sleeps after about 15 minutes without a request and the embedded worker dies with it. An execution it was running stayed `running` for ever and stalled the whole run (seen twice on 2026-12-04). The old reaper never saw the loss because the worker returns under the same id (`render-embedded`) and its fresh heartbeat looked healthy.
+- `apps/api/src/execution-reaper.ts`: an execution in `running` or `preparing` with no sign of life (start or latest result) for longer than `EXECUTION_LEASE_SECONDS` (default 600) goes back to `queued` with `metadata.attempts` incremented, keeping its queue position; the third loss marks it `failed` with "worker lost: service restarted or hibernated, 3 attempts". Queued, finished and cancelled executions are never touched.
+- Runs once at API boot, on every claim, and when a worker registers (a fresh worker holds no jobs, so its previous executions are reclaimed at once). Each reclaim is logged and audited (`execution.requeued` / `execution.failed`). Tests: `tests/execution-reaper.test.ts`; documented in `docs/RUN-TRIGGER-AND-EVIDENCE.md`.
+
 **Changed — three MQ send cases are tagged needs-broker (KAN-2391)**
 - `SB-MQ-PORTAL-SBE-TESTHUB-REACHABLE`, `SB-MQ-PORTAL-SEND-ACCEPTED` and `SB-MQ-PORTAL-MULTI-SEND-INDEPENDENT` need a real MQ broker the free environment does not have, so they carry the `needs-broker` tag and can be filtered out of continuous runs until the RabbitMQ stand-in is wired in. Operator decision 2026-12-04.
 

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { query } from '../db/client.js';
+import { reclaimQuietly } from '../execution-reaper.js';
 
 export async function workerRoutes(app: FastifyInstance) {
   app.get('/api/v1/workers', async (_req, reply) => {
@@ -35,6 +36,10 @@ export async function workerRoutes(app: FastifyInstance) {
         JSON.stringify(b.metadata ?? {}),
       ]
     );
+    // A worker registers once, as it starts, and holds no jobs yet: whatever is still assigned to its id was lost with
+    // the previous process (KAN-2458), so it goes back to the queue now instead of waiting for the lease.
+    await reclaimQuietly({ query }, { restartedWorkerId: String(b.id) });
+    await query('UPDATE workers SET current_load = 0 WHERE id = $1', [b.id]);
     return reply.status(201).send({ data: rows[0] });
   });
 
