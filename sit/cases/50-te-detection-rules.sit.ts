@@ -118,7 +118,7 @@ test("use case: a control owner stages a rule and cannot publish their own rule"
   const staged = await apiJson<Rule>(`/api/v1/rules/${encodeURIComponent(rule.id)}/transitions`, {
     method: "POST",
     headers: { "if-match": rule.etag },
-    body: JSON.stringify({ transition: "stage", reason: "SIT-TE staging" }),
+    body: JSON.stringify({ transition: "stage", environment: "uat", reason: "SIT-TE staging" }),
   });
   assert.ok(staged.status < 300, `stage failed: ${staged.status} ${JSON.stringify(staged.body)}`);
   const afterStage = await apiJson<{ data: Rule }>(`/api/v1/rules/${encodeURIComponent(rule.id)}`);
