@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+**Fixed — an edge challenge is inconclusive, and queueing no longer times a case out (KAN-2401)**
+- A 429 "Just a moment..." page from the platform edge is reported as `error` with classification `infrastructure_failure` (inconclusive), not as a product failure. An application 429 still fails.
+- Time spent queueing behind the shared request limiter is credited back to the case timeout (`case-deadline.ts`, capped at 10 minutes), so a long queue no longer shows as "Timed out after 1 minute".
+
 **Fixed — a network failure now says why (KAN-2400)**
 - The HTTP runner reported every network failure as a bare `fetch failed`. It now names the underlying cause and address, for example `fetch failed (ECONNREFUSED 127.0.0.1:8080)` or `(ENOTFOUND host)`, so a private Render address that does not resolve can be told apart from one that refuses the connection.
 

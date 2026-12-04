@@ -695,6 +695,18 @@ async function execute(input: HttpRunInput, trace: Trace): Promise<HttpRunResult
               remarks,
             };
           }
+          // The answer is the edge's challenge page, not the product's: an environment result, so the case is inconclusive (KAN-2401).
+          if (isEdgeChallenge(outcome.res.status, outcome.text)) {
+            remarks.push(`${stepLabel(step, idx, method)}: the edge answered with its challenge page (${outcome.res.status}) — an environment result, not a product failure.`);
+            return {
+              status: 'error',
+              message: `step ${idx + 1}${step.description ? ` (${step.description})` : ''}: edge challenge — the platform's edge answered ${outcome.res.status} "Just a moment..." instead of the product; inconclusive, not a product failure`,
+              duration_ms: Date.now() - start,
+              classification: 'infrastructure_failure',
+              metrics: { latency_ms: lastLatency, status_code: lastStatus, failed_step: idx + 1 },
+              remarks,
+            };
+          }
           remarks.push(`${stepLabel(step, idx, method)}: FAILED — ${failure}.`, `Result: failed at step ${idx + 1} of ${input.steps.length}.`);
           return {
             status: 'failed',
