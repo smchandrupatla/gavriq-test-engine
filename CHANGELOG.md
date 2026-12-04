@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Fixed — a network failure now says why (KAN-2400)**
+- The HTTP runner reported every network failure as a bare `fetch failed`. It now names the underlying cause and address, for example `fetch failed (ECONNREFUSED 127.0.0.1:8080)` or `(ENOTFOUND host)`, so a private Render address that does not resolve can be told apart from one that refuses the connection.
+
 **Added — parallel execution on the Render worker, one shared request budget (KAN-2399)**
 - The embedded worker runs 3 executions at once (`WORKER_MAX_CONCURRENCY=3`) instead of 1. All of them take turns from one limiter (`runners/rate-limit.ts`): onrender.com hosts share one bucket, so the edge sees no more requests per second than with a single job and parallelism only overlaps waiting.
 - A large suite is now split across the free slots (`shardCountFor`), not only across the SLA plan's `target_workers`, so one 232-case suite no longer runs as a single execution. SIT suites are still never split and still do not overlap on an environment.

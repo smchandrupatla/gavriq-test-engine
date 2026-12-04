@@ -223,6 +223,28 @@ const requestBudget = createRateLimiter({ minIntervalMs: () => httpPacing().minI
 export function isEdgeChallenge(status: number, text: string): boolean {
   return status === 429 && /Just a moment|cf-chl|challenge-platform/i.test(text);
 }
+/**
+ * Node reports every network failure as a bare "fetch failed". Name what failed underneath (refused, no such host, timed
+ * out) and where, so a private-network address that does not answer can be told apart from one that does not resolve (KAN-2400).
+ */
+export function describeFetchError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const cause = error instanceof Error ? (error as { cause?: unknown }).cause : undefined;
+  const parts: string[] = [];
+  const seen = new Set<unknown>();
+  const visit = (c: unknown) => {
+    if (!c || typeof c !== 'object' || seen.has(c)) return;
+    seen.add(c);
+    const e = c as { code?: unknown; hostname?: unknown; address?: unknown; port?: unknown; errors?: unknown[] };
+    if (typeof e.code === 'string') {
+      const where = typeof e.hostname === 'string' ? e.hostname : typeof e.address === 'string' ? `${e.address}${e.port ? ':' + e.port : ''}` : '';
+      parts.push(where ? `${e.code} ${where}` : e.code);
+    }
+    if (Array.isArray(e.errors)) e.errors.forEach(visit);
+  };
+  visit(cause);
+  return parts.length ? `${message} (${[...new Set(parts)].join('; ')})` : message;
+}
 async function pacedFetch(url: string, init: RequestInit): Promise<{ res: Response; text: string }> {
   const { minIntervalMs, challengeRetries } = httpPacing();
   for (let attempt = 0; ; attempt++) {
@@ -526,7 +548,7 @@ async function executeCleanup(input: HttpRunInput, trace: Trace): Promise<string
         }
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = describeFetchError(error);
       trace.exchanges.push({ ...trace.current, outcome: 'failed', error: message });
       errors.push(`step ${idx + 1} (${description}): ${message}`);
     } finally {
@@ -716,7 +738,7 @@ async function execute(input: HttpRunInput, trace: Trace): Promise<HttpRunResult
       metrics: { status_code: res.status },
     };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = describeFetchError(err);
     let classification = 'unknown';
     if (/timeout|aborted/i.test(msg)) classification = 'timeout';
     else if (/ECONNREFUSED|fetch failed|network/i.test(msg)) classification = 'network_failure';
