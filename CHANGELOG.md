@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Fixed — the desk portal cases follow the desks as deployed (KAN-2392)**
+- The MQ and API desk cases were written for the old compose portals. They now hold the GAVRIQ desks to what they really answer: the MQ desk names itself `mqdesk`, reports no `decoupled` flag, has no `/app/headers` route (clean "not found"), refuses an empty send with 422, is titled "GARVIQ MQ Desk", and answers `/ready` 200 or 503 depending on whether a queue manager REST endpoint is configured (each answer held to its own contract). The API desk may run in `postgres` or `memory` mode. Evidence: probes of the Render desks and re-run of the failing cases (KAN-2391).
+
 **Fixed — the worker survives Render's edge rate limit (KAN-2390)**
 - A full run against the Render deployment sent hundreds of requests a minute from one address and Render's Cloudflare edge answered with `429 "Just a moment..."` challenge pages, failing unrelated cases. The HTTP runner can now space requests (`WORKER_HTTP_MIN_INTERVAL_MS`) and retry a challenge page with backoff (`WORKER_HTTP_CHALLENGE_RETRIES`); both are off by default and `render.yaml` sets 300 ms and 6 retries. Only a challenge page is retried, never the product's own 429.
 
