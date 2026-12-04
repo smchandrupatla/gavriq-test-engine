@@ -135,7 +135,7 @@ test("BUC101-5 a Test Case and Test Suite assemble the settlement-fraud regressi
     });
     const suite = await step("group it into the settlement-period Test Suite", async () => {
       const res = await apiJson("/api/v1/test-suites", { method: "POST", body: JSON.stringify({ name: `${root} Settlement suite`, caseIds: [testCase.id] }) });
-      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.status, 201, JSON.stringify(res.body));
       return { id: res.body.id, name: `${root} Settlement suite` };
     });
     await step("Test Suites lists it", async () => {

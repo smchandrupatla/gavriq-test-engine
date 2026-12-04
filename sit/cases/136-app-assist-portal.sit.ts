@@ -305,3 +305,43 @@ test("APPASSIST13 autonomy policy is visibility-only and preserves operator boun
     .every((action) => action.capability !== "available"));
   assert.doesNotMatch(JSON.stringify(body), /password|token/i);
 });
+
+// KAN-2319: the Improvements Log used to refuse to call the API without a browser token, which
+// cannot exist on this login-free origin, so the screen rendered (HTTP 200, as APPASSIST3 checks)
+// but never loaded any data. These two cases prove the data path, not just the page.
+test("APPASSIST5 the Improvements Log data is reachable through the proxy with no caller credential", async () => {
+  const queue = await fetch(`${ENV.appAssistBase}/api/v1/improvements`, { signal: AbortSignal.timeout(30000) });
+  // 200 with the queue, or 503 with the API's own message when the GitHub store is not configured.
+  // Never 401/403 (service login broken) or 502 (proxy cannot reach the API).
+  assert.ok([200, 503].includes(queue.status), `queue answered ${queue.status}`);
+  const body = (await queue.json()) as { data?: unknown; error?: { message?: string } };
+  if (queue.status === 200) assert.ok(Array.isArray(body.data), "the queue is a list");
+  else assert.ok(body.error?.message, "an unconfigured store explains itself");
+  const library = await fetch(`${ENV.appAssistBase}/api/v1/improvement-library`, { signal: AbortSignal.timeout(30000) });
+  assert.equal(library.status, 200);
+  assert.ok(Array.isArray(((await library.json()) as { items?: unknown }).items), "the library lists specifications");
+});
+
+test("APPASSIST6 the served Improvements Log script does not wait for a browser token", async () => {
+  const js = await get(`${ENV.appAssistBase}/js/improvements.js`);
+  assert.equal(js.status, 200);
+  assert.doesNotMatch(js.text, /Sign in on the console/, "App Assist has no sign-in; the proxy supplies the credential");
+});
+
+// KAN-2320: App Assist pages send no credential of their own (the proxy supplies it), so none of
+// the artifacts the deployed portal serves may read a console token or build an Authorization header.
+test("APPASSIST7 no served App Assist page or script reads a browser token or builds a bearer header", async () => {
+  const assets = [
+    "/ai-authoring-drafts.html", "/ai-authoring-from-use-case.html", "/ai-authoring-generate.html", "/ai-authoring-review.html",
+    "/attacks.html", "/use-case-review.html",
+    "/js/agent-control-desk.js", "/js/improvements.js", "/js/use-case-diagram.js", "/js/use-case-history.js",
+    "/js/use-case-issues.js", "/js/use-case-markdown.js", "/js/use-case-section.js", "/js/use-case-tables.js",
+  ];
+  for (const asset of assets) {
+    const res = await get(`${ENV.appAssistBase}${asset}`);
+    assert.equal(res.status, 200, `${asset} is served`);
+    const code = res.text.replace(/<!--[\s\S]*?-->/g, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/[^\n]*/g, "$1");
+    assert.doesNotMatch(code, /sbe_token|sbe\.token|sbe_admin_token/, `${asset} must not read a console token`);
+    assert.doesNotMatch(code, /Bearer|['"`]?authorization['"`]?\s*[:=]/i, `${asset} must not build an Authorization header`);
+  }
+});

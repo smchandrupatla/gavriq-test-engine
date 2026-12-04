@@ -20,6 +20,19 @@ import { clickButtonByLabel, openConsole, openNav, selectFieldOption, setFieldTe
 
 type DbRows<T> = { total: number; columns: string[]; data: T[] };
 
+// The viewer caps a page at 100 rows and (KAN-2379) now orders every page by primary key, so a table is read
+// completely by walking its pages. A single page misses the newest row once a table outgrows 100 rows.
+async function readAllRows<T>(table: string): Promise<{ body: { data: T[] } }> {
+  let data: T[] = [];
+  for (let page = 1; page <= 50; page += 1) {
+    const res = await dbviewerJson<DbRows<T>>(`/api/rows?table=${table}&page_size=100&page=${page}`);
+    assert.equal(res.status, 200, `db viewer could not read ${table} page ${page}`);
+    data = data.concat(res.body.data || []);
+    if (!res.body.data?.length || data.length >= res.body.total) break;
+  }
+  return { body: { data } };
+}
+
 test("Rule Bench: creating a rule from the console UI persists it, and the database row reflects what the console actually submitted", async () => {
   const ruleName = correlationId("sit-ui-rule");
 
@@ -35,10 +48,7 @@ test("Rule Bench: creating a rule from the console UI persists it, and the datab
   assert.equal(toast, "Rule saved to library", "the console did not report the rule as saved");
 
   const rows = await pollUntil(
-    () =>
-      dbviewerJson<DbRows<{ id: string; name: string; category: string; severity: string }>>(
-        "/api/rows?table=detection_rules&page_size=100"
-      ),
+    () => readAllRows<{ id: string; name: string; category: string; severity: string }>("detection_rules"),
     (result) => Boolean(result.body.data?.some((row) => row.name === ruleName)),
     { timeoutMs: 8000 }
   );
@@ -54,7 +64,7 @@ test("Rule Bench: creating a rule from the console UI persists it, and the datab
 });
 
 test("Test Runs: starting a run from the console UI persists it with the fields the console actually submitted", async () => {
-  const before = await dbviewerJson<DbRows<{ id: string }>>("/api/rows?table=test_runs&page_size=100");
+  const before = await readAllRows<{ id: string }>("test_runs");
   const beforeIds = new Set((before.body.data || []).map((row) => row.id));
 
   const runName = correlationId("sit-ui-run");
@@ -68,10 +78,7 @@ test("Test Runs: starting a run from the console UI persists it with the fields 
   assert.equal(toast, "Test run started", "the console did not report the run as started");
 
   const after = await pollUntil(
-    () =>
-      dbviewerJson<DbRows<{ id: string; message_type_code: string; channel: string }>>(
-        "/api/rows?table=test_runs&page_size=100"
-      ),
+    () => readAllRows<{ id: string; message_type_code: string; channel: string }>("test_runs"),
     (result) => (result.body.data || []).some((row) => !beforeIds.has(row.id)),
     { timeoutMs: 8000 }
   );
@@ -99,7 +106,7 @@ test("Schedules: creating a schedule from the console UI persists it, and the da
   assert.equal(toast, "Schedule created", "the console did not report the schedule as created");
 
   const rows = await pollUntil(
-    () => dbviewerJson<DbRows<{ id: string; name: string; cadence: string }>>("/api/rows?table=run_schedules&page_size=100"),
+    () => readAllRows<{ id: string; name: string; cadence: string }>("run_schedules"),
     (result) => Boolean(result.body.data?.some((row) => row.name === scheduleName)),
     { timeoutMs: 8000 }
   );

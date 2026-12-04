@@ -104,7 +104,7 @@ test(
       method: "POST",
       body: JSON.stringify({ name: correlationId(`sit-aurora-run-suite-${tag}`), caseIds: [testCase.id] }),
     });
-    assert.equal(suite.status, 200, `suite create failed: ${JSON.stringify(suite.body)}`);
+    assert.equal(suite.status, 201, `suite create failed: ${JSON.stringify(suite.body)}`);
     const environment = correlationId("sit-aurora-run-env");
     const siblingEnvironment = correlationId("sit-aurora-run-env-sibling");
 

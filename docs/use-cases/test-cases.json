@@ -1,6 +1,6 @@
 {
   "executionStatus": "No product step definitions are supplied. These are specification examples, not passing test results.",
-  "total": 871,
+  "total": 881,
   "cases": [
     {
       "id": "UC-overview-EX-001",
@@ -8062,6 +8062,26 @@
       "source": "docs/use-cases/features/UC-dataAccess.feature"
     },
     {
+      "id": "UC-dataAccess-EX-007",
+      "useCaseId": "UC-dataAccess",
+      "useCaseName": "Data access",
+      "page": "dataAccess",
+      "name": "Narrow key on an administrator",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-dataAccess",
+        "@AC-07",
+        "@specification"
+      ],
+      "steps": [
+        "an administrator's API key lists only results:read",
+        "the key calls GET /api/v1/access/assets and /api/v1/access/me",
+        "it sees only the administrator's own and shared assets and admin is false; a key naming * sees everything"
+      ],
+      "source": "docs/use-cases/features/UC-dataAccess.feature"
+    },
+    {
       "id": "UC-configurationUserRoles-EX-001",
       "useCaseId": "UC-configurationUserRoles",
       "useCaseName": "User roles",
@@ -11906,7 +11926,7 @@
       "useCaseId": "UC-attackHistory",
       "useCaseName": "Attack history",
       "page": "attackHistory",
-      "name": "No token",
+      "name": "No browser token",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
@@ -11915,9 +11935,9 @@
         "@specification"
       ],
       "steps": [
-        "sessionStorage.sbe_token is missing",
+        "sessionStorage holds no console token (always true on the App Assist origin)",
         "the page script runs",
-        "status is Sign in on the console first, then reopen this page. and no /api/v1/attacks request is required"
+        "GET /api/v1/attacks is requested with no Authorization header and the rows or the API's own error are shown (KAN-2320)"
       ],
       "source": "docs/use-cases/features/UC-attackHistory.feature"
     },
@@ -12675,7 +12695,7 @@
         "@specification"
       ],
       "steps": [
-        "the operator has a console session",
+        "App Assist is running with a working service login",
         "they open /improvements.html",
         "GET /api/v1/improvements runs and the queue or an explicit error is shown"
       ],
@@ -12746,7 +12766,7 @@
       "useCaseId": "UC-improvements",
       "useCaseName": "Improvements Log",
       "page": "improvements",
-      "name": "Token required",
+      "name": "No browser token",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
@@ -12755,9 +12775,9 @@
         "@specification"
       ],
       "steps": [
-        "sessionStorage has no sbe_token or sbe.token",
+        "sessionStorage has no sbe_token or sbe.token (always true on the App Assist origin)",
         "the page loads",
-        "the operator is told to sign in on the console then Refresh"
+        "GET /api/v1/improvements and GET /api/v1/improvement-library are still requested, with no empty Authorization header, and the queue or the API's own error is shown (KAN-2319)"
       ],
       "source": "docs/use-cases/features/UC-improvements.feature"
     },
@@ -13135,7 +13155,7 @@
         "@specification"
       ],
       "steps": [
-        "a console token exists and ?page=overview is present",
+        "the page is opened through App Assist with ?page=overview",
         "the page loads",
         "GET /api/v1/use-cases/overview runs"
       ],
@@ -13186,7 +13206,7 @@
       "useCaseId": "UC-useCaseIdentity",
       "useCaseName": "Use case — Identity",
       "page": "useCaseIdentity",
-      "name": "Token fallback",
+      "name": "No browser token",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
@@ -13195,9 +13215,9 @@
         "@specification"
       ],
       "steps": [
-        "sessionStorage has sbe.token or sbe_admin_token but not sbe_token",
+        "sessionStorage holds no console token (always true on the App Assist origin)",
         "the page loads",
-        "the Authorization header is still sent"
+        "GET /api/v1/use-cases/{page} is requested with no Authorization header and the App Assist server supplies the service token (KAN-2320)"
       ],
       "source": "docs/use-cases/features/UC-useCaseIdentity.feature"
     },
@@ -13575,7 +13595,7 @@
         "@specification"
       ],
       "steps": [
-        "a console token exists and ?page=overview is present",
+        "the page is opened through App Assist with ?page=overview",
         "the page loads",
         "GET /api/v1/use-cases/overview runs"
       ],
@@ -13626,7 +13646,7 @@
       "useCaseId": "UC-useCaseFlow",
       "useCaseName": "Use case — Cockburn flow",
       "page": "useCaseFlow",
-      "name": "Token fallback",
+      "name": "No browser token",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
@@ -13635,9 +13655,9 @@
         "@specification"
       ],
       "steps": [
-        "sessionStorage has sbe.token or sbe_admin_token but not sbe_token",
+        "sessionStorage holds no console token (always true on the App Assist origin)",
         "the page loads",
-        "the Authorization header is still sent"
+        "GET /api/v1/use-cases/{page} is requested with no Authorization header and the App Assist server supplies the service token (KAN-2320)"
       ],
       "source": "docs/use-cases/features/UC-useCaseFlow.feature"
     },
@@ -13995,7 +14015,7 @@
         "@specification"
       ],
       "steps": [
-        "a console token exists and ?page=overview is present",
+        "the page is opened through App Assist with ?page=overview",
         "the page loads",
         "GET /api/v1/use-cases/overview runs"
       ],
@@ -14075,7 +14095,7 @@
         "@specification"
       ],
       "steps": [
-        "a console token exists and ?page=overview is present",
+        "the page is opened through App Assist with ?page=overview",
         "the page loads",
         "GET /api/v1/use-cases/overview runs"
       ],
@@ -14206,7 +14226,7 @@
       "useCaseId": "UC-aiAuthoringGenerate",
       "useCaseName": "AI draft generate",
       "page": "aiAuthoringGenerate",
-      "name": "Generate uses session token",
+      "name": "Generate needs no browser token",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
@@ -14215,9 +14235,9 @@
         "@specification"
       ],
       "steps": [
-        "sbe_token is in sessionStorage",
+        "sessionStorage holds no console token (always true on the App Assist origin)",
         "Generate draft is selected",
-        "Authorization Bearer is sent from the console session token"
+        "the POST is sent with no Authorization header and the App Assist server supplies the service token (KAN-2320)"
       ],
       "source": "docs/use-cases/features/UC-aiAuthoringGenerate.feature"
     },
@@ -14366,7 +14386,7 @@
       "useCaseId": "UC-aiAuthoringReview",
       "useCaseName": "AI draft review",
       "page": "aiAuthoringReview",
-      "name": "Review uses session token",
+      "name": "Review needs no browser token",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
@@ -14375,9 +14395,9 @@
         "@specification"
       ],
       "steps": [
-        "sbe_token is in sessionStorage",
+        "sessionStorage holds no console token (always true on the App Assist origin)",
         "the page loads",
-        "GET /api/v1/ai-authoring/drafts sends Authorization Bearer from the console session token"
+        "GET /api/v1/ai-authoring/drafts is sent with no Authorization header and the App Assist server supplies the service token (KAN-2320)"
       ],
       "source": "docs/use-cases/features/UC-aiAuthoringReview.feature"
     },
@@ -15782,6 +15802,66 @@
       "source": "docs/use-cases/features/UC-api-keys.feature"
     },
     {
+      "id": "UC-api-keys-EX-006",
+      "useCaseId": "UC-api-keys",
+      "useCaseName": "API key management (admin / automation)",
+      "page": "api-keys",
+      "name": "Scoped key cannot mint",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-api-keys",
+        "@AC-06",
+        "@specification"
+      ],
+      "steps": [
+        "a caller authenticates with an API key that has a scope list (for example results:read)",
+        "POST /api/v1/api-keys or POST /api/v1/api-keys/:id/rotate runs",
+        "the response is 403 and no key is created or rotated"
+      ],
+      "source": "docs/use-cases/features/UC-api-keys.feature"
+    },
+    {
+      "id": "UC-api-keys-EX-007",
+      "useCaseId": "UC-api-keys",
+      "useCaseName": "API key management (admin / automation)",
+      "page": "api-keys",
+      "name": "Scoped key needs admin:clients",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-api-keys",
+        "@AC-07",
+        "@specification"
+      ],
+      "steps": [
+        "a caller authenticates with an API key whose scopes do not include admin:clients (for example results:read)",
+        "GET /api/v1/api-keys, PATCH or DELETE /api/v1/api-keys/:id runs",
+        "the response is 403 forbidden with the message \"Missing permission: admin:clients (Manage API clients)\" and nothing changes; the refusal is audited as biz.apikey.management.denied"
+      ],
+      "source": "docs/use-cases/features/UC-api-keys.feature"
+    },
+    {
+      "id": "UC-api-keys-EX-008",
+      "useCaseId": "UC-api-keys",
+      "useCaseName": "API key management (admin / automation)",
+      "page": "api-keys",
+      "name": "Scoped key sees only its own membership",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-api-keys",
+        "@AC-08",
+        "@specification"
+      ],
+      "steps": [
+        "a caller authenticates with a scoped API key that holds admin:clients, on an administrator membership, and other members own keys",
+        "GET /api/v1/api-keys, or PATCH or DELETE of another member's key, runs",
+        "only the keys of its own membership are listed, and another member's key answers 404 as if it does not exist; only a session or an unscoped key of an administrator sees the whole tenant"
+      ],
+      "source": "docs/use-cases/features/UC-api-keys.feature"
+    },
+    {
       "id": "UC-applicationShell-EX-001",
       "useCaseId": "UC-applicationShell",
       "useCaseName": "Application shell (cross-cutting)",
@@ -16038,6 +16118,106 @@
         "Suite is set to a suite id and Apply filters is selected",
         "the dashboard reloads",
         "the KPI GET carries suiteId and meta.matched counts only that suite's samples"
+      ],
+      "source": "docs/use-cases/features/UC-ANL-dashboard-kpi-cards.feature"
+    },
+    {
+      "id": "UC-ANL-dashboard-kpi-cards-EX-007",
+      "useCaseId": "UC-ANL-dashboard-kpi-cards",
+      "useCaseName": "Analytics dashboard",
+      "page": "ANL-dashboard-kpi-cards",
+      "name": "Trend",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-ANL-dashboard-kpi-cards",
+        "@AC-07",
+        "@specification"
+      ],
+      "steps": [
+        "From and To are set and the previous window has runs",
+        "the dashboard loads",
+        "each card shows its change and Pass rate shows a status and a 14-day sparkline"
+      ],
+      "source": "docs/use-cases/features/UC-ANL-dashboard-kpi-cards.feature"
+    },
+    {
+      "id": "UC-ANL-dashboard-kpi-cards-EX-008",
+      "useCaseId": "UC-ANL-dashboard-kpi-cards",
+      "useCaseName": "Analytics dashboard",
+      "page": "ANL-dashboard-kpi-cards",
+      "name": "Section failure",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-ANL-dashboard-kpi-cards",
+        "@AC-08",
+        "@specification"
+      ],
+      "steps": [
+        "the error clusters GET fails",
+        "the dashboard loads",
+        "only that section shows its error with Retry and the other sections render"
+      ],
+      "source": "docs/use-cases/features/UC-ANL-dashboard-kpi-cards.feature"
+    },
+    {
+      "id": "UC-ANL-dashboard-kpi-cards-EX-009",
+      "useCaseId": "UC-ANL-dashboard-kpi-cards",
+      "useCaseName": "Analytics dashboard",
+      "page": "ANL-dashboard-kpi-cards",
+      "name": "Export matches screen",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-ANL-dashboard-kpi-cards",
+        "@AC-09",
+        "@specification"
+      ],
+      "steps": [
+        "Suite is set to a suite id",
+        "the operator selects Export CSV",
+        "the export request carries suiteId and the file lists only that suite"
+      ],
+      "source": "docs/use-cases/features/UC-ANL-dashboard-kpi-cards.feature"
+    },
+    {
+      "id": "UC-ANL-dashboard-kpi-cards-EX-010",
+      "useCaseId": "UC-ANL-dashboard-kpi-cards",
+      "useCaseName": "Analytics dashboard",
+      "page": "ANL-dashboard-kpi-cards",
+      "name": "Entity tiles",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-ANL-dashboard-kpi-cards",
+        "@AC-10",
+        "@specification"
+      ],
+      "steps": [
+        "the caller may read test suites",
+        "the dashboard loads",
+        "a Test suites tile with a total, breakdown and Run suite is shown; a tile the caller may not read is absent"
+      ],
+      "source": "docs/use-cases/features/UC-ANL-dashboard-kpi-cards.feature"
+    },
+    {
+      "id": "UC-ANL-dashboard-kpi-cards-EX-011",
+      "useCaseId": "UC-ANL-dashboard-kpi-cards",
+      "useCaseName": "Analytics dashboard",
+      "page": "ANL-dashboard-kpi-cards",
+      "name": "Run suite",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-ANL-dashboard-kpi-cards",
+        "@AC-11",
+        "@specification"
+      ],
+      "steps": [
+        "a suite is chosen on the Test suites tile",
+        "the operator selects Run suite and confirms",
+        "POST /api/v1/test-suites/:id/run is sent and the ran/passed/failed/blocked result is shown; declining sends nothing"
       ],
       "source": "docs/use-cases/features/UC-ANL-dashboard-kpi-cards.feature"
     },
@@ -16806,12 +16986,32 @@
       "useCaseId": "UC-ANL-export-analytics-csv",
       "useCaseName": "Export analytics CSV",
       "page": "ANL-export-analytics-csv",
-      "name": "Timestamped name",
+      "name": "Filtered export",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-ANL-export-analytics-csv",
         "@AC-05",
+        "@specification"
+      ],
+      "steps": [
+        "Suite is set to a suite id on the dashboard",
+        "CSV is requested",
+        "only that suite's rows are counted in the file"
+      ],
+      "source": "docs/use-cases/features/UC-ANL-export-analytics-csv.feature"
+    },
+    {
+      "id": "UC-ANL-export-analytics-csv-EX-006",
+      "useCaseId": "UC-ANL-export-analytics-csv",
+      "useCaseName": "Export analytics CSV",
+      "page": "ANL-export-analytics-csv",
+      "name": "Timestamped name",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-ANL-export-analytics-csv",
+        "@AC-06",
         "@specification"
       ],
       "steps": [

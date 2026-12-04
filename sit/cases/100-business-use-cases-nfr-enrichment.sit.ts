@@ -1,11 +1,14 @@
 /**
  * Sand Bench — Business Use Cases: NFR/quality-capability enrichment (Test Engine)
  *
+ * The screen moved from the console to App Assist (IMP-ASSIST001, 8a5ed984): App Assist is the
+ * login-free dev-tooling portal, and the console no longer has a Business Use Cases menu entry
+ * (sit/cases/136 APPASSIST4 holds that in place). This case follows the screen there.
+ *
  * Proves two things against the deployed stack, not just the generator's own content:
- * 1. The Business Use Cases screen stays reachable through the real console sidebar, keeps
- *    the app's own left-hand nav visible, and still lists the full case dataset -- the same
- *    base contract tests/gui/business-use-cases-live.spec.ts already covers for the screen
- *    as a whole.
+ * 1. The Business Use Cases screen is reachable from App Assist's own dashboard with no sign-in,
+ *    keeps the portal's left-hand nav visible, and still lists the full case dataset -- the same
+ *    base contract tests/gui/business-use-cases-live.spec.ts covers for the screen as a whole.
  * 2. The 2026-11-08 content enrichment specifically: a research pass found several shipped
  *    capabilities (suite-health/flakiness analytics, Data Feeder peak/soak load rehearsal,
  *    tenant isolation, PII/PHI masking, the platform's own pentest sweep, accessibility) that
@@ -65,23 +68,19 @@ const THEMES: Theme[] = [
 
 test("Business Use Cases: reachable with full left-hand nav and full dataset", { timeout: 60000 }, async () => {
   await withConsolePage(async (page) => {
-    await page.goto(`${ENV.webBase}/`, { waitUntil: "domcontentloaded", timeout: 30000 });
-    await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await page.locator("#username").fill(ENV.username);
-    await page.locator("#password").fill(ENV.password);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await page.waitForSelector(".opsc-sidebar", { timeout: 30000 });
-
-    // Business Use Cases is its own top-level workspace entry (IMP-BUC003), not nested
-    // under Configuration -- no group needs expanding first.
-    const sidebar = page.getByRole("complementary");
-    const navItem = sidebar.getByText("Business Use Cases", { exact: true });
-    await navItem.waitFor({ state: "visible", timeout: 10000 });
-    await navItem.click();
+    // App Assist's dashboard: one tile per screen, no sign-in in front of it.
+    await page.goto(`${ENV.appAssistBase}/index.html`, { waitUntil: "domcontentloaded", timeout: 30000 });
+    assert.equal(await page.locator("#username, #gate").count(), 0, "App Assist never asks for a sign-in");
+    const tile = page.locator('a.aa-tile[href="/business-use-cases.html"]');
+    await tile.waitFor({ state: "visible", timeout: 10000 });
+    assert.match((await tile.textContent()) || "", /Business Use Cases/);
+    await tile.click();
     await page.waitForURL(/business-use-cases\.html$/, { timeout: 15000 });
 
-    assert.ok(await page.locator(".opsc-sidebar").isVisible(), "app's own left-hand nav must stay visible");
+    // The portal's own left-hand nav stays on the screen and lists the screen itself.
+    const sidebar = page.locator(".opsc-sidebar");
+    await sidebar.waitFor({ state: "visible", timeout: 15000 });
+    assert.equal(await sidebar.getByText("Business Use Cases", { exact: true }).count(), 1, "the portal's left-hand nav lists Business Use Cases");
     await page.waitForSelector("#buc-list .buc-item", { timeout: 15000 });
     const count = await page.locator("#buc-list .buc-item").count();
     assert.ok(count >= 100, `expected at least 100 use cases, found ${count}`);
@@ -91,15 +90,7 @@ test("Business Use Cases: reachable with full left-hand nav and full dataset", {
 for (const theme of THEMES) {
   test(`Business Use Cases: ${theme.case} shows its enriched capability/workflow/outcomes content`, { timeout: 60000 }, async () => {
     await withConsolePage(async (page) => {
-      await page.goto(`${ENV.webBase}/`, { waitUntil: "domcontentloaded", timeout: 30000 });
-      await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
-      await page.reload({ waitUntil: "domcontentloaded" });
-      await page.locator("#username").fill(ENV.username);
-      await page.locator("#password").fill(ENV.password);
-      await page.getByRole("button", { name: "Sign in", exact: true }).click();
-      await page.waitForSelector(".opsc-sidebar", { timeout: 30000 });
-
-      await page.goto(`${ENV.webBase}/business-use-cases.html`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${ENV.appAssistBase}/business-use-cases.html`, { waitUntil: "domcontentloaded", timeout: 30000 });
       await page.waitForSelector("#buc-list .buc-item", { timeout: 15000 });
 
       await page.locator("#buc-search").fill(theme.search);
