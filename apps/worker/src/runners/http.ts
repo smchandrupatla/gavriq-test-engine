@@ -24,6 +24,7 @@
  * Every run leaves an `http_transcript` evidence file: each request as sent and
  * the response as received (secrets masked, bodies capped), pass or fail.
  */
+import { createRateLimiter } from './rate-limit.js';
 import { redact, redactBody, redactText, secretValues, writeJsonEvidence, type EvidenceItem } from '../evidence.js';
 
 export interface HttpStep {
@@ -213,22 +214,19 @@ export function clearSharedSessions(): void {
  * "Just a moment..." challenge page, KAN-2390). WORKER_HTTP_MIN_INTERVAL_MS spaces requests apart; a Cloudflare challenge is
  * retried after a pause, up to WORKER_HTTP_CHALLENGE_RETRIES times. Both are off by default, so Compose runs are unchanged.
  */
-let lastRequestAt = 0;
 export function httpPacing(env: NodeJS.ProcessEnv = process.env): { minIntervalMs: number; challengeRetries: number } {
   const num = (v: string | undefined, max: number) => Math.min(Math.max(Number(v) || 0, 0), max);
   return { minIntervalMs: num(env.WORKER_HTTP_MIN_INTERVAL_MS, 5000), challengeRetries: num(env.WORKER_HTTP_CHALLENGE_RETRIES, 6) };
 }
+/** One request budget for every job in this worker process (KAN-2399): parallel jobs share it instead of each pacing alone. */
+const requestBudget = createRateLimiter({ minIntervalMs: () => httpPacing().minIntervalMs });
 export function isEdgeChallenge(status: number, text: string): boolean {
   return status === 429 && /Just a moment|cf-chl|challenge-platform/i.test(text);
 }
 async function pacedFetch(url: string, init: RequestInit): Promise<{ res: Response; text: string }> {
   const { minIntervalMs, challengeRetries } = httpPacing();
   for (let attempt = 0; ; attempt++) {
-    if (minIntervalMs > 0) {
-      const wait = lastRequestAt + minIntervalMs - Date.now();
-      lastRequestAt = Math.max(Date.now(), lastRequestAt + minIntervalMs);
-      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    }
+    if (minIntervalMs > 0) await requestBudget.take(url);
     const res = await fetch(url, init);
     const text = await res.text();
     if (attempt >= challengeRetries || !isEdgeChallenge(res.status, text)) return { res, text };

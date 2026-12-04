@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+**Added — parallel execution on the Render worker, one shared request budget (KAN-2399)**
+- The embedded worker runs 3 executions at once (`WORKER_MAX_CONCURRENCY=3`) instead of 1. All of them take turns from one limiter (`runners/rate-limit.ts`): onrender.com hosts share one bucket, so the edge sees no more requests per second than with a single job and parallelism only overlaps waiting.
+- A large suite is now split across the free slots (`shardCountFor`), not only across the SLA plan's `target_workers`, so one 232-case suite no longer runs as a single execution. SIT suites are still never split and still do not overlap on an environment.
+- Known: `tests/upload-catalog.test.ts` ("supplied upload fixtures") fails on `main` without this change.
+
 **Fixed — the Kafka desk cases follow the desk's wire contract (KAN-2392)**
 - The Kafka desk's default wire is Redpanda and the testhub is used only when a send selects it. `SB-KAFKA-PORTAL-SBE-TESTHUB-REACHABLE` now expects `defaultWire: redpanda`; the empty-send case names `target: testhub`; the round-trip case no longer reads back from the Redpanda wire (no broker on Render), which is proved only where a broker runs. The desk's `SBE_STUB_BASE` was set on Render so the testhub is reachable.
 

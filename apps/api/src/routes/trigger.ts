@@ -20,7 +20,7 @@ import { gateMode } from '../evidence-gate.js';
 import { evidenceUrl } from '../evidence-store.js';
 import { humanDateTime } from '../lib/naming.js';
 import { deployFirstIfDown, queueWorkerScale } from '../infra.js';
-import { observeHistoricalSlotRate, planRun, type PlannerCase, type RunPlan } from '../run-planner.js';
+import { observeHistoricalSlotRate, parallelSlots, planRun, shardCountFor, type PlannerCase, type RunPlan } from '../run-planner.js';
 import { clampAttempts, fixLoopDefaultMaxAttempts, startFixLoop } from '../run-fix-loop.js';
 
 const ACTIVE = ['queued', 'preparing', 'running'];
@@ -388,19 +388,14 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
   // the same way multi-suite runs already are (summarize() sums across every
   // execution in the run_group; nothing keys by suite_key) — so the workers
   // the planner asked for actually run the suite in parallel.
-  const MIN_SHARD_SIZE = 25;
-  const shardCountFor = (caseCount: number): number => {
-    if (caseCount <= MIN_SHARD_SIZE) return 1;
-    const bySize = Math.ceil(caseCount / MIN_SHARD_SIZE);
-    return Math.max(1, Math.min(bySize, runPlan.target_workers));
-  };
+  const slots = parallelSlots(workers, workerMaxConcurrency);
 
   for (const g of groups) {
     // A SIT suite is never split: the worker runs each SIT file once for all of its
     // cases in the execution, and SIT executions do not overlap on an environment
     // anyway (executions.ts serialGroupOf), so parts would only repeat each file's
     // sign-in and browser start once per part.
-    const shards = g.sit ? 1 : shardCountFor(g.case_ids.length);
+    const shards = g.sit ? 1 : shardCountFor(g.case_ids.length, slots, runPlan.target_workers);
     const chunkSize = Math.ceil(g.case_ids.length / shards);
     for (let i = 0; i < shards; i++) {
       const chunkIds = g.case_ids.slice(i * chunkSize, (i + 1) * chunkSize);
