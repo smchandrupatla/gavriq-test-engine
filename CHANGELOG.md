@@ -2,8 +2,14 @@
 
 ## [Unreleased]
 
-**Changed — SIT cases re-synced from Sand Bench (KAN-2383)**
-- `sit/cases`, `sit/lib` and the other synced paths are re-copied from Sand Bench `main` (`scripts/sync-sandbench-sit.mjs`). The configurable request timeout (`SIT_REQUEST_TIMEOUT_MS`) now lives in the Sand Bench source, so the hand edits made here first no longer drift from it; new Sand Bench cases (170 to 174, 52) arrive with it.
+**Fixed — the worker survives Render's edge rate limit (KAN-2390)**
+- A full run against the Render deployment sent hundreds of requests a minute from one address and Render's Cloudflare edge answered with `429 "Just a moment..."` challenge pages, failing unrelated cases. The HTTP runner can now space requests (`WORKER_HTTP_MIN_INTERVAL_MS`) and retry a challenge page with backoff (`WORKER_HTTP_CHALLENGE_RETRIES`); both are off by default and `render.yaml` sets 300 ms and 6 retries. Only a challenge page is retried, never the product's own 429.
+
+**Fixed — the API-coverage sweep follows the current Sand Bench routes (KAN-2390)**
+- `sandbench-route-baseline.json` was stale: routes that moved behind the administrator were called as an operator (403), and about 20 newer routes had no case. It is regenerated against the current source and the Render API (482 routes). `GET /api/v1/access/users` and `GET /api/v1/test-coverage/metrics/series` are held to their documented validation refusal, and the two improvement-library routes accept the documented 503 of a deployment with no local checkout. The `sand-bench-render` environment now carries its `config.vars` (API, web, test hub, db viewer and the demo sign-ins), without which every case failed on an unresolved `{{api}}`.
+
+**Fixed — an embedded worker on Render, so runs start (KAN-2388)**
+- The Render service ran only the API and the SIT console, so the portal said "No live worker (no heartbeat in the last 90s)" and every run waited in the queue. `scripts/consolidated-entrypoint.mjs` now starts the multi-runner worker as a third child when `ENGINE_EMBEDDED_WORKER=1` (`render.yaml`), talking to the API over loopback. `WORKER_BROWSERS=off` registers it without the browser capabilities and skips browser cases (Playwright, Selenium, e2e and SIT files that drive a browser) with a reason, instead of taking the 512 MB container down. Compose and paid plans keep the separate worker image with browsers. `tests/embedded-worker.test.ts` pins it.
 
 **Changed — SIT request timeout is configurable, 30 s on Render (KAN-2383)**
 - The SIT client and 21 case files used a fixed 5 s timeout, so the first request to a sleeping free-tier instance failed (the `health` suite dropped to 9/11 for the db viewer and web console). `SIT_REQUEST_TIMEOUT_MS` (default 5000, 1 s to 120 s) now sets it; `render.yaml` sets 30000. `tests/render-blueprint.test.ts` pins it.
