@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Fixed — the Kafka desk cases follow the desk's wire contract (KAN-2392)**
+- The Kafka desk's default wire is Redpanda and the testhub is used only when a send selects it. `SB-KAFKA-PORTAL-SBE-TESTHUB-REACHABLE` now expects `defaultWire: redpanda`; the empty-send case names `target: testhub`; the round-trip case no longer reads back from the Redpanda wire (no broker on Render), which is proved only where a broker runs. The desk's `SBE_STUB_BASE` was set on Render so the testhub is reachable.
+
 **Fixed — the desk portal cases follow the desks as deployed (KAN-2392)**
 - The MQ and API desk cases were written for the old compose portals. They now hold the GAVRIQ desks to what they really answer: the MQ desk names itself `mqdesk`, reports no `decoupled` flag, has no `/app/headers` route (clean "not found"), refuses an empty send with 422, is titled "GARVIQ MQ Desk", and answers `/ready` 200 or 503 depending on whether a queue manager REST endpoint is configured (each answer held to its own contract). The API desk may run in `postgres` or `memory` mode. Evidence: probes of the Render desks and re-run of the failing cases (KAN-2391).
 
