@@ -5,17 +5,28 @@
 #   - Test Engine     → schema `test_engine`
 #
 # Set DATABASE_URL to the existing free Postgres External/Internal URL.
+# Region: singapore, the same region as the Sand Bench database, so the *internal* DATABASE_URL
+# works (internal URLs only resolve in-region).
+#
 # After deploy: https://gavriq-test-engine.onrender.com
 #   /          dashboard (+ SIT Console menu → /sit/)
 #   /catalog/  Sand Bench taxonomy UI
 #   /sit/      SIT Console (run file-based sit/cases)
+#
+# Run the Sand Bench cases on demand against the Render deployment (KAN-2370):
+#   curl -X POST https://gavriq-test-engine.onrender.com/sit/api/run \
+#        -H 'content-type: application/json' -d '{"suites":["health"]}'      # or {"files":["10-mq-round-trip.sit.ts"]}
+#   curl https://gavriq-test-engine.onrender.com/sit/api/status               # progress, then the result
+# The SIT_*_BASE settings below are what point the console at Sand Bench; without them it probes the
+# Docker hostnames (api:8787, web:80, ...) and every target is unreachable. Changing environment
+# variables through the Render API does not redeploy: trigger a deploy afterwards.
 
 services:
   - type: web
     name: gavriq-test-engine
     runtime: docker
     plan: free
-    region: oregon
+    region: singapore
     branch: main
     dockerfilePath: ./Dockerfile
     dockerContext: .
@@ -40,3 +51,13 @@ services:
         value: "false"
       - key: TARGET_BASE_URL
         value: "https://sandbench-web.onrender.com"
+      - key: SIT_API_BASE
+        value: https://sandbench-api.onrender.com
+      - key: SIT_WEB_BASE
+        value: https://sandbench-web.onrender.com
+      - key: SIT_DBVIEWER_BASE
+        value: https://sandbench-dbviewer.onrender.com
+      - key: SIT_TESTHUB_BASE
+        value: https://sandbench-testhub.onrender.com
+      - key: SIT_APP_ASSIST_BASE
+        value: https://sandbench-app-assist.onrender.com

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+**Changed — Render Blueprint points the SIT console at the Sand Bench deployment (KAN-2370)**
+- `render.yaml` now sets `SIT_API_BASE`, `SIT_WEB_BASE`, `SIT_DBVIEWER_BASE`, `SIT_TESTHUB_BASE` and `SIT_APP_ASSIST_BASE` to the Sand Bench services on Render. Without them the console probed Docker hostnames (`api:8787`, `web:80`, ...) and every target was unreachable.
+- The service moves to `region: singapore`, the region of the shared Postgres, so the internal `DATABASE_URL` works.
+- How to run the Sand Bench cases on demand against Render (`POST /sit/api/run`, `GET /sit/api/status`) is written at the top of `render.yaml`. `tests/render-blueprint.test.ts` pins the settings.
+
 **Changed — test cases, suites and runs now use Sand Bench's representation, written in plain language**
 - Every test case carries the fields of Sand Bench's Test cases screen (Title, Test ID, Priority Critical/High/Medium/Low, Status from the latest run, Owner, Component, Environment, Estimated duration, Tags, Visibility, **Objective**, Preconditions, Steps as *what is done / what should happen / data used*, Dependencies, Automation link, Overall test data, Attachments, flakiness notes, known workarounds, common failure causes, Triage, Notes, Watchers). `test_cases` gained the columns; `CaseDef.objective` is required and every catalog case (Sand Bench, use-case flows, engine self-tests, SIT imports) has one, written for a reader with no technical background
 - `apps/api/src/catalog/plain-language.ts` narrates every executable step into plain words and fills the screen fields a case leaves unset; `tests/plain-language-catalog.test.ts` rejects jargon in an objective and incomplete representations. The standing rule is `.github/skills/plain-language-test-cases/SKILL.md`
