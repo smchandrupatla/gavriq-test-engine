@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Fixed — the API-coverage sweep follows the current Sand Bench routes (KAN-2390)**
+- `sandbench-route-baseline.json` was stale: routes that moved behind the administrator were called as an operator (403), and about 20 newer routes had no case. It is regenerated against the current source and the Render API (482 routes). `GET /api/v1/access/users` and `GET /api/v1/test-coverage/metrics/series` are held to their documented validation refusal, and the two improvement-library routes accept the documented 503 of a deployment with no local checkout. The `sand-bench-render` environment now carries its `config.vars` (API, web, test hub, db viewer and the demo sign-ins), without which every case failed on an unresolved `{{api}}`.
+
 **Fixed — an embedded worker on Render, so runs start (KAN-2388)**
 - The Render service ran only the API and the SIT console, so the portal said "No live worker (no heartbeat in the last 90s)" and every run waited in the queue. `scripts/consolidated-entrypoint.mjs` now starts the multi-runner worker as a third child when `ENGINE_EMBEDDED_WORKER=1` (`render.yaml`), talking to the API over loopback. `WORKER_BROWSERS=off` registers it without the browser capabilities and skips browser cases (Playwright, Selenium, e2e and SIT files that drive a browser) with a reason, instead of taking the 512 MB container down. Compose and paid plans keep the separate worker image with browsers. `tests/embedded-worker.test.ts` pins it.
 
