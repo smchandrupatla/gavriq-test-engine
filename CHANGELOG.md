@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Changed — three MQ send cases are tagged needs-broker (KAN-2391)**
+- `SB-MQ-PORTAL-SBE-TESTHUB-REACHABLE`, `SB-MQ-PORTAL-SEND-ACCEPTED` and `SB-MQ-PORTAL-MULTI-SEND-INDEPENDENT` need a real MQ broker the free environment does not have, so they carry the `needs-broker` tag and can be filtered out of continuous runs until the RabbitMQ stand-in is wired in. Operator decision 2026-12-04.
+
 **Fixed — two injection cases accept the platform edge refusing the request (KAN-2391)**
 - `SB-CH-INJECTION-SHAPED-CHANNEL-VALUE` (202 or 403) and `SB-CH-DBVIEWER-INJECTION-SHAPED-TABLE-PARAM` (400 or 403): on Render the platform edge blocks an injection-shaped request with a 403 before the app sees it. Operator decision 2026-12-04: both answers count as handled; a 5xx still fails. The body checks still run for the app's own answer.
 
