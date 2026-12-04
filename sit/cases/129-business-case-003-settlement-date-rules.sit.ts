@@ -66,7 +66,7 @@ test("BUC-003 adversarial: rule preview without a session is refused", async () 
   const res = await fetch(`${ENV.apiBase}/api/v1/rules/preview`, {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ condition: { kind: "compare", path: ref("/SttlmDt"), operator: "lt", otherPath: ref("/TradDt") } }),
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(ENV.requestTimeoutMs),
   });
   assert.equal(res.status, 401);
 });

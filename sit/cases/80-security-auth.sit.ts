@@ -16,7 +16,7 @@ async function postLogin(body: unknown) {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(ENV.requestTimeoutMs),
   });
   const json = await res.json().catch(() => ({}));
   return { status: res.status, json };
@@ -27,14 +27,14 @@ async function postJson(url: string, body: unknown, headers: Record<string, stri
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(ENV.requestTimeoutMs),
   });
   const json = await res.json().catch(() => ({}));
   return { status: res.status, headers: res.headers, json };
 }
 
 async function getJson(url: string, headers: Record<string, string> = {}) {
-  const res = await fetch(url, { headers, signal: AbortSignal.timeout(5000) });
+  const res = await fetch(url, { headers, signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   const json = await res.json().catch(() => ({}));
   return { status: res.status, json };
 }
@@ -71,7 +71,7 @@ test("ASVS V1 login rejects injection-shaped username", async () => {
 });
 
 test("ASVS V7 session/me requires a bearer token", async () => {
-  const res = await fetch(`${ENV.apiBase}/api/v1/session/me`, { signal: AbortSignal.timeout(5000) });
+  const res = await fetch(`${ENV.apiBase}/api/v1/session/me`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(res.status, 401);
 });
 
@@ -133,7 +133,7 @@ test("ASVS V3.5 session/me rejects a token with a tampered signature", async () 
     .setIssuedAt()
     .setExpirationTime("8h")
     .sign(new TextEncoder().encode("not-the-real-jwt-secret"));
-  const res = await fetch(ME, { headers: { authorization: `Bearer ${forged}` }, signal: AbortSignal.timeout(5000) });
+  const res = await fetch(ME, { headers: { authorization: `Bearer ${forged}` }, signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(res.status, 401);
 });
 
@@ -142,7 +142,7 @@ test("ASVS V3.5 session/me rejects an unsigned alg=none token (algorithm confusi
     .setIssuedAt()
     .setExpirationTime("8h")
     .encode();
-  const res = await fetch(ME, { headers: { authorization: `Bearer ${none}` }, signal: AbortSignal.timeout(5000) });
+  const res = await fetch(ME, { headers: { authorization: `Bearer ${none}` }, signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(res.status, 401);
 });
 
@@ -157,13 +157,13 @@ test("ASVS V7.1 logging out revokes the session so the same token is refused aft
   const token = json.token as string;
   const auth = { authorization: `Bearer ${token}` };
 
-  const beforeLogout = await fetch(ME, { headers: auth, signal: AbortSignal.timeout(5000) });
+  const beforeLogout = await fetch(ME, { headers: auth, signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(beforeLogout.status, 200, "the fresh token must work before logout");
 
-  const logout = await fetch(LOGOUT, { method: "POST", headers: auth, signal: AbortSignal.timeout(5000) });
+  const logout = await fetch(LOGOUT, { method: "POST", headers: auth, signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(logout.status, 200);
 
-  const afterLogout = await fetch(ME, { headers: auth, signal: AbortSignal.timeout(5000) });
+  const afterLogout = await fetch(ME, { headers: auth, signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(afterLogout.status, 401, "a logged-out token must be refused, not just expired 8h later");
 });
 
@@ -188,7 +188,7 @@ test("the TOTP authenticator login path stays fail-closed on this deployment", a
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ code: "123456" }),
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(ENV.requestTimeoutMs),
   });
   // Disabled by default (DEFAULT_AUTHENTICATOR.enabled=false): routes are not even
   // registered, so this is a 404, never a successful sign-in.

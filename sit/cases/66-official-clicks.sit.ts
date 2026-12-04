@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { ENV } from "../lib/env.ts";
 
 test("official-clicks binder is served on the console host", async () => {
-  const res = await fetch(`${ENV.webBase}/js/official-clicks.js`, { signal: AbortSignal.timeout(5000) });
+  const res = await fetch(`${ENV.webBase}/js/official-clicks.js`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(res.status, 200, "official-clicks.js missing on web");
   const src = await res.text();
   assert.match(src, /overlayPrimaryClicks/);
@@ -13,7 +13,7 @@ test("official-clicks binder is served on the console host", async () => {
 });
 
 test("index.html loads official-clicks after live-bind", async () => {
-  const res = await fetch(`${ENV.webBase}/index.html`, { signal: AbortSignal.timeout(5000) });
+  const res = await fetch(`${ENV.webBase}/index.html`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(res.status, 200);
   const html = await res.text();
   const live = html.indexOf("live-bind.js");

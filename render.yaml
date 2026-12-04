@@ -61,3 +61,6 @@ services:
         value: https://sandbench-testhub.onrender.com
       - key: SIT_APP_ASSIST_BASE
         value: https://sandbench-app-assist.onrender.com
+      # KAN-2383: free instances sleep when idle and need far longer than 5 s for their first answer.
+      - key: SIT_REQUEST_TIMEOUT_MS
+        value: "30000"

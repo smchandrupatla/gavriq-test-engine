@@ -20,7 +20,7 @@ const RESET = `${ENV.apiBase}/api/v1/session/password-reset`;
 const SECURITY_Q = `${ENV.apiBase}/api/v1/session/security-question`;
 
 test("functional: users limit endpoint reports maxUsers 200 when API is up", async () => {
-  const res = await fetch(LIMIT, { signal: AbortSignal.timeout(5000) });
+  const res = await fetch(LIMIT, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   const json = await res.json().catch(() => ({}));
   assert.ok(!/jwtSecret|password_hash|pepper/i.test(JSON.stringify(json)));
   if (res.status === 200) {
@@ -36,7 +36,7 @@ test("functional: POST users/:id/actions without token is rejected", async () =>
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ action: "suspend" }),
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(ENV.requestTimeoutMs),
   });
   assert.ok([401, 403, 404].includes(res.status), `expected auth wall, got ${res.status}`);
 });
@@ -46,7 +46,7 @@ test("functional: password-reset without fields is validation or unauthorized (n
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({}),
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(ENV.requestTimeoutMs),
   });
   assert.ok([401, 422, 404].includes(res.status), `expected 401/422/404 got ${res.status}`);
   assert.notEqual(res.status, 500);
@@ -59,13 +59,13 @@ test("gui: user-management page is served", async () => {
   // itself for the shell and the user-limit figure, and the controller script for the real
   // action verbs (the old static mockup's "Force password reset"/"Disable account" wording is
   // gone -- this is the real, tested admin screen, not a mockup).
-  const res = await fetch(`${ENV.webBase}/user-management.html`, { signal: AbortSignal.timeout(5000) });
+  const res = await fetch(`${ENV.webBase}/user-management.html`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(res.status, 200);
   const html = await res.text();
   assert.match(html, /User management/i);
   assert.match(html, /200/);
 
-  const scriptRes = await fetch(`${ENV.webBase}/js/configuration-users.js`, { signal: AbortSignal.timeout(5000) });
+  const scriptRes = await fetch(`${ENV.webBase}/js/configuration-users.js`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(scriptRes.status, 200);
   const script = await scriptRes.text();
   assert.match(script, /Reset password/i);
@@ -77,7 +77,7 @@ test("gui: the console sidebar's User management entry points at the merged page
   // Replaces the old user-admin-bind.js check: that script was a stop-gap workaround for the
   // page being unreachable from the real sidebar (IMP-QA054) and has been deleted now that the
   // real Configuration > User management sidebar entry links here directly.
-  const res = await fetch(`${ENV.webBase}/js/ops-console-preview.js`, { signal: AbortSignal.timeout(5000) });
+  const res = await fetch(`${ENV.webBase}/js/ops-console-preview.js`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(res.status, 200);
   const js = await res.text();
   assert.match(js, /User management/);
@@ -93,7 +93,7 @@ test("penetration: unauthenticated user create is rejected", async () => {
       email: "pen@example.invalid",
       username: "pentest",
     }),
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(ENV.requestTimeoutMs),
   });
   assert.ok([401, 403, 404, 422].includes(res.status), `expected closed, got ${res.status}`);
   const body = await res.text();
@@ -109,7 +109,7 @@ test("penetration: login with injection-shaped name does not 500", async () => {
       password: "x",
       tenantSlug: ENV.tenantSlug,
     }),
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(ENV.requestTimeoutMs),
   });
   assert.ok([401, 422].includes(res.status), `expected 401/422 got ${res.status}`);
   assert.notEqual(res.status, 500);
@@ -117,7 +117,7 @@ test("penetration: login with injection-shaped name does not 500", async () => {
 
 test("penetration: security-question probe does not leak account existence via 500", async () => {
   const res = await fetch(`${SECURITY_Q}?username=definitely-not-a-user`, {
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(ENV.requestTimeoutMs),
   });
   assert.notEqual(res.status, 500);
   const json = await res.json().catch(() => ({}));

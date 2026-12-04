@@ -31,26 +31,26 @@ const read = async (response: Response) => ({ response, body: await response.jso
 const login = async (username: string, password: string) => read(await jsonRequest("POST", LOGIN, undefined, { username, password }));
 
 test("functional: GET .../sessions without a token is rejected, not 500", async () => {
-  const res = await fetch(`${admin("t_unknown")}/sessions`, { signal: AbortSignal.timeout(5000) });
+  const res = await fetch(`${admin("t_unknown")}/sessions`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.ok([401, 403, 404].includes(res.status), `expected auth wall, got ${res.status}`);
   assert.notEqual(res.status, 500);
 });
 
 test("penetration: DELETE .../sessions/:id without a token is rejected and leaks nothing", async () => {
-  const res = await fetch(`${admin("t_unknown")}/sessions/ses_nobody`, { method: "DELETE", signal: AbortSignal.timeout(5000) });
+  const res = await fetch(`${admin("t_unknown")}/sessions/ses_nobody`, { method: "DELETE", signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.ok([401, 403, 404].includes(res.status), `expected closed, got ${res.status}`);
   const body = await res.text();
   assert.ok(!/stack|jwtSecret|pepper|password_hash/i.test(body));
 });
 
 test("gui: user-management page and its Active Connections controller script are served", async () => {
-  const page = await fetch(`${ENV.webBase}/user-management.html`, { signal: AbortSignal.timeout(5000) });
+  const page = await fetch(`${ENV.webBase}/user-management.html`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /Active Connections/);
   assert.match(html, /configuration-active-sessions\.js/);
 
-  const script = await fetch(`${ENV.webBase}/js/configuration-active-sessions.js`, { signal: AbortSignal.timeout(5000) });
+  const script = await fetch(`${ENV.webBase}/js/configuration-active-sessions.js`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(script.status, 200);
   const js = await script.text();
   assert.match(js, /Sign out/);
@@ -106,8 +106,8 @@ test("functional+penetration: admin lists every live session tenant-wide, ends o
     // The API never echoes which session id a login produced, so to prove "one ended, the
     // other did not" we probe both device tokens against /session/me and expect exactly one
     // of the two still-live.
-    const still1 = await fetch(`${ENV.apiBase}/api/v1/session/me`, { headers: { authorization: `Bearer ${device1.body.token}` }, signal: AbortSignal.timeout(5000) });
-    const still2 = await fetch(`${ENV.apiBase}/api/v1/session/me`, { headers: { authorization: `Bearer ${device2.body.token}` }, signal: AbortSignal.timeout(5000) });
+    const still1 = await fetch(`${ENV.apiBase}/api/v1/session/me`, { headers: { authorization: `Bearer ${device1.body.token}` }, signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
+    const still2 = await fetch(`${ENV.apiBase}/api/v1/session/me`, { headers: { authorization: `Bearer ${device2.body.token}` }, signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
     const liveCount = [still1.status, still2.status].filter((s) => s === 200).length;
     assert.equal(liveCount, 1, "ending one specific session leaves exactly the other device's session live");
 
