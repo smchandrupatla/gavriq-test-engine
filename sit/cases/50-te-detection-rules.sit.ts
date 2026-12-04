@@ -109,18 +109,29 @@ test("rolling upgrade: an unknown or retired condition kind is rejected", async 
   }
 });
 
-test("use case: a control owner creates a rule and approves it into active", async () => {
+test("use case: a control owner stages a rule and cannot publish their own rule", async () => {
+  // The product's lifecycle is in_review -> staged -> active, and publishing needs a different person from the author
+  // (maker-checker). One SIT session proves the first half and the refusal; a second approver is not available here.
   const amount = (await fields()).find((f) => f.type === "amount");
   const rule = await createRule({ kind: "amount_gte", field: amount?.id || "amt", value: 5000 }, "approve path");
   assert.equal(rule.status, "in_review", "a new rule must start in review");
-  const res = await apiJson<Rule>(`/api/v1/rules/${encodeURIComponent(rule.id)}/transitions`, {
+  const staged = await apiJson<Rule>(`/api/v1/rules/${encodeURIComponent(rule.id)}/transitions`, {
     method: "POST",
     headers: { "if-match": rule.etag },
-    body: JSON.stringify({ transition: "activate", reason: "SIT-TE approval" }),
+    body: JSON.stringify({ transition: "stage", environment: "uat", reason: "SIT-TE staging" }),
   });
-  assert.ok(res.status < 300, `activate failed: ${res.status} ${JSON.stringify(res.body)}`);
-  const after = await apiJson<{ data: Rule }>(`/api/v1/rules/${encodeURIComponent(rule.id)}`);
-  assert.equal(after.body.data.status, "active");
+  assert.ok(staged.status < 300, `stage failed: ${staged.status} ${JSON.stringify(staged.body)}`);
+  const afterStage = await apiJson<{ data: Rule }>(`/api/v1/rules/${encodeURIComponent(rule.id)}`);
+  assert.equal(afterStage.body.data.status, "staged");
+  const publish = await apiJson(`/api/v1/rules/${encodeURIComponent(rule.id)}/transitions`, {
+    method: "POST",
+    headers: { "if-match": afterStage.body.data.etag },
+    body: JSON.stringify({ transition: "activate", reason: "SIT-TE self-approval attempt" }),
+  });
+  assert.equal(publish.status, 422, `the author must not be able to publish their own rule (got ${publish.status})`);
+  assert.match(JSON.stringify(publish.body), /maker-checker/);
+  const afterRefusal = await apiJson<{ data: Rule }>(`/api/v1/rules/${encodeURIComponent(rule.id)}`);
+  assert.equal(afterRefusal.body.data.status, "staged", "a refused publish must leave the rule staged");
   const stale = await apiJson(`/api/v1/rules/${encodeURIComponent(rule.id)}/transitions`, {
     method: "POST",
     headers: { "if-match": rule.etag },
@@ -150,7 +161,7 @@ test("regression: adding a rule does not change existing rules' coverage", async
   const seed = correlationId("te-stable");
   const before = new Map<string, number>();
   for (const r of existing) before.set(r.id, (await validateRule(r.id, seed)).triggered);
-  await createRule({ kind: "country_in", field: "ctry", values: ["KP"] }, "coverage probe");
+  await createRule({ kind: "country_in", field: "cdtrCtry", values: ["KP"] }, "coverage probe");
   for (const r of existing) {
     assert.equal((await validateRule(r.id, seed)).triggered, before.get(r.id), `coverage of "${r.name}" changed after an unrelated rule was added`);
   }

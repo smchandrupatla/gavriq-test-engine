@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+**Changed — SIT request timeout is configurable, 30 s on Render (KAN-2383)**
+- The SIT client and 21 case files used a fixed 5 s timeout, so the first request to a sleeping free-tier instance failed (the `health` suite dropped to 9/11 for the db viewer and web console). `SIT_REQUEST_TIMEOUT_MS` (default 5000, 1 s to 120 s) now sets it; `render.yaml` sets 30000. `tests/render-blueprint.test.ts` pins it.
+
+**Fixed — detection-rule cases follow the product's lifecycle and field names (KAN-2381)**
+- `50-te-detection-rules.sit.ts`: the "approves it into active" case could never pass, because the product moves a rule in_review -> staged -> active and refuses the author publishing their own rule (maker-checker). It is now "a control owner stages a rule and cannot publish their own rule": it stages the rule (into `uat`), expects the self-publish to be refused with 422 and leaves the rule staged. The coverage case used the unknown field `ctry`; it now uses `cdtrCtry`.
+- The two `50-te-message-quality` cases that fail on generated IBANs are left failing on purpose: they are the defect report for KAN-2380 (a product decision).
+
 **Fixed — the audit-integrity case reads every page of the db viewer (KAN-2378)**
 - `sit/cases/50-te-audit-integrity.sit.ts` read one page of `audit_events`. The viewer caps a page at 100 rows with no fixed order, so once the trail passed 100 events (302 on Render) the newest run was on a later page and "every re-run is recorded in the audit log" failed. It now pages up to `total`.
 

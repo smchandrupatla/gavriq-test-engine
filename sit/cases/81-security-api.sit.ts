@@ -5,7 +5,7 @@ import { ENV } from "../lib/env.ts";
 import { apiJson } from "../lib/client.ts";
 
 test("OWASP API1 unauthenticated catalogue read is rejected", async () => {
-  const res = await fetch(`${ENV.apiBase}/api/v1/message-types`, { signal: AbortSignal.timeout(5000) });
+  const res = await fetch(`${ENV.apiBase}/api/v1/message-types`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.ok([401, 403, 404].includes(res.status), `expected auth wall, got ${res.status}`);
 });
 

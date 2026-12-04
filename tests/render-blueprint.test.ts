@@ -19,6 +19,11 @@ test("the SIT console targets the Sand Bench deployment on Render, not Docker ho
   assert.equal(value("SIT_APP_ASSIST_BASE"), "https://sandbench-app-assist.onrender.com");
 });
 
+test("the SIT requests get a budget that covers a sleeping free instance waking up (KAN-2383)", () => {
+  const ms = Number(value("SIT_REQUEST_TIMEOUT_MS"));
+  assert.ok(ms >= 15000 && ms <= 120000, `SIT_REQUEST_TIMEOUT_MS=${ms}`);
+});
+
 test("the engine runs in the same region as the shared Postgres, so its internal DATABASE_URL works", () => {
   // The Sand Bench Blueprint puts sandbench-db in Singapore; an internal URL is only reachable in-region.
   assert.match(blueprint, /region:\s*singapore/);

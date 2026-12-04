@@ -11,7 +11,7 @@ const pages = [
 
 for (const page of pages) {
   test(`GUI page ${page.path} is served after deploy`, async () => {
-    const res = await fetch(`${ENV.webBase}${page.path}`, { signal: AbortSignal.timeout(5000) });
+    const res = await fetch(`${ENV.webBase}${page.path}`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
     assert.equal(res.status, 200, `${page.path} was not 200`);
     const html = await res.text();
     assert.match(html, page.must);

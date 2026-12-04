@@ -86,6 +86,6 @@ test("BUC018/078 adversarial case — category-value manipulation never bypasses
       assert.equal(res.status, 422, `category manipulation (${attempt.label}) must be a clean 422, never a silent save under a disguised label: ${res.status} ${res.text.slice(0, 200)}`);
     }
   }
-  const health = await fetch(`${ENV.apiBase}/health`, { signal: AbortSignal.timeout(5000) });
+  const health = await fetch(`${ENV.apiBase}/health`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(health.status, 200, "the API must stay healthy after the adversarial category sweep");
 });

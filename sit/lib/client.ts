@@ -4,7 +4,7 @@ import { ENV } from "./env.ts";
 // fast and cleanly instead of hanging on an OS-level TCP timeout — important since this
 // engine is expected to run (and be watched live, via the SIT console) against a
 // deployment that may genuinely be partway up or down.
-const REQUEST_TIMEOUT_MS = 5000;
+const REQUEST_TIMEOUT_MS = ENV.requestTimeoutMs;
 
 let cachedToken: Promise<string> | null = null;
 
