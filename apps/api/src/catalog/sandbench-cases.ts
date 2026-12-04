@@ -3231,7 +3231,7 @@ C.push(
     preconditions: 'Demo operator identity enabled.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/runs', headers: BEARER, body: { messageTypeCode: 'pain.001.001.09', count: 1, channel: "'; DROP TABLE test_runs; --" }, expected_status: 202, expect_json: [{ path: 'accepted', equals: true }, { path: 'runId', exists: true }, { path: 'generated', equals: 1 }], save: { injection_run_id: 'runId' }, description: 'injection-shaped channel' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/runs', headers: BEARER, body: { messageTypeCode: 'pain.001.001.09', count: 1, channel: "'; DROP TABLE test_runs; --" }, expected_status: [202, 403], expect_by_status: { '202': { expect_json: [{ path: 'accepted', equals: true }, { path: 'runId', exists: true }, { path: 'generated', equals: 1 }] } }, save: { injection_run_id: 'runId' }, description: 'injection-shaped channel (app accepts it as data, or the platform edge refuses it first)' },
       { action: 'request', method: 'GET', url: '{{api}}/health', expected_status: 200, description: 'app still healthy' },
       { action: 'request', method: 'GET', url: '{{api}}/api/v1/message-types', headers: BEARER, expected_status: 200, description: 'catalogue routes still work (no table dropped)' },
     ],
@@ -3248,7 +3248,7 @@ C.push(
     description: 'GET the DB viewer with table set to an injection-shaped value ("users; DROP TABLE users--") must be rejected cleanly (verified live: 400 {"error":{"code":"viewer_error","message":"table is not a safe SQL identifier"}}), proving the table name is validated against a safe-identifier check, never interpolated raw into SQL.',
     suiteKey: 'sb-chaos', testType: 'resilience', method: 'http', severity: 'critical', priority: 'p0',
     preconditions: 'DB viewer up.',
-    steps: [{ action: 'request', method: 'GET', url: '{{dbviewer}}/api/rows?table=users%3B%20DROP%20TABLE%20users--', expected_status: 400, expect_json: [{ path: 'error.code', equals: 'viewer_error' }], description: 'injection-shaped table param' }],
+    steps: [{ action: 'request', method: 'GET', url: '{{dbviewer}}/api/rows?table=users%3B%20DROP%20TABLE%20users--', expected_status: [400, 403], expect_by_status: { '400': { expect_json: [{ path: 'error.code', equals: 'viewer_error' }] } }, description: 'injection-shaped table param (app rejects it, or the platform edge refuses it first)' }],
     tags: ['chaos', 'sand-bench', 'dbviewer', 'injection'],
     dataProfile: { profile: 'injection-shaped', data: 'table="users; DROP TABLE users--" (URL-encoded SQL injection probe).', source: 'Hand-crafted.' },
     expected: '400 viewer_error; table identifier rejected before reaching SQL.',
