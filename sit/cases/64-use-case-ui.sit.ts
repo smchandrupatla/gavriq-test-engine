@@ -8,35 +8,22 @@ for (const uc of useCases()) {
   const entry = regressionCases().find((row: { useCaseId: string; layer: string }) => row.useCaseId === uc.id && row.layer === 'frontend');
   test(entry!.name, { timeout: 60000 }, async () => {
     await withConsolePage(async page => {
-      // The console authenticates browsers with an HttpOnly session cookie (IMP-PM029), set only
-      // when the login request itself carries x-sbe-client: browser. Writing a value into
-      // sessionStorage (an older approach here) only ever reaches session-cookie.js's own display-
-      // token bookkeeping cookie, never the real sbe_sid cookie, so every API call the page made
-      // 401'd and #name was never filled. page.request shares this page's cookie jar, so logging
-      // in through it before navigating leaves the browser holding the real session exactly as an
-      // actual sign-in would.
+      // The use-case viewer and its section editors moved from the console to App Assist
+      // (IMP-ASSIST001, 8a5ed984); the console answers 404 for /use-case.html now, which is what
+      // sit/cases/136 APPASSIST4 holds in place. Until this case followed the screen, every one of
+      // its use cases waited out a 30 s timeout on a page that was not there.
       //
-      // The comparison fetch below also goes through this same page.request (not the module-level
-      // cached bearer token from ../lib/client.ts) for the same reason: the server caps concurrent
-      // sessions per user, and this file logs in a fresh browser session per use case (164 of
-      // them). A separately cached bearer token survives only the first few browser logins, then
-      // gets evicted once the cap is hit -- every case after that got a silent 401 whose body still
-      // parsed as JSON (no .name field), which looked like a frontend bug, not an auth collision.
-      // Using the one session this test already holds for both calls removes the second session
-      // entirely, so there is nothing left to evict.
-      const login = await page.request.post(`${ENV.webBase}/api/v1/session/login`, {
-        headers: { 'content-type': 'application/json', 'x-sbe-client': 'browser' },
-        data: { tenantSlug: ENV.tenantSlug, username: ENV.username, password: ENV.password },
-      });
-      assert.equal(login.status(), 200, 'browser sign-in must succeed for the use-case editor to load');
-      const apiRes = await page.request.get(`${ENV.webBase}/api/v1/use-cases/${encodeURIComponent(uc.page)}`, {
-        headers: { 'x-sbe-client': 'browser' },
-      });
-      assert.equal(apiRes.status(), 200, `GET /api/v1/use-cases/${uc.page} must succeed for the comparison fetch`);
+      // App Assist has no sign-in. Its server holds one service session and relays it on every
+      // proxied call, so this file no longer signs a browser in per use case. That also takes
+      // its sign-ins (one per use case) out of the administrator's session cap, which used to end
+      // other files' sessions while this one ran.
+      const apiRes = await page.request.get(`${ENV.appAssistBase}/api/v1/use-cases/${encodeURIComponent(uc.page)}`);
+      assert.equal(apiRes.status(), 200, `GET /api/v1/use-cases/${uc.page} through App Assist must succeed for the comparison fetch`);
       const actual = await apiRes.json();
+      assert.equal(typeof actual.name, 'string', 'the comparison record is the use case itself, not an error body');
       for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
         await page.setViewportSize(viewport);
-        await page.goto(`${ENV.webBase}/use-case.html?page=${encodeURIComponent(uc.page)}`, { waitUntil: 'domcontentloaded' });
+        await page.goto(`${ENV.appAssistBase}/use-case.html?page=${encodeURIComponent(uc.page)}`, { waitUntil: 'domcontentloaded' });
         const identity = page.locator('a.card', { hasText: 'Identity' });
         assert.ok((await identity.getAttribute('href'))?.includes(`page=${encodeURIComponent(uc.page)}`));
         await identity.click();

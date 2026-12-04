@@ -43,7 +43,7 @@ test("creating a suite with real case IDs, renaming it, re-bundling it and delet
     method: "POST",
     body: JSON.stringify({ name: suiteName, caseIds: [caseA.body.id] }),
   });
-  assert.equal(created.status, 200, `create failed: ${JSON.stringify(created.body)}`);
+  assert.equal(created.status, 201, `create failed: ${JSON.stringify(created.body)}`);
   assert.ok(created.body.id, "create response had no id");
   const suiteId = created.body.id;
   let currentEtag = created.body.etag;
@@ -99,7 +99,7 @@ test("deleting a bundled test case removes it from the suite, instead of leaving
     method: "POST",
     body: JSON.stringify({ name: correlationId("sit-aurora-suite-dangling-check"), caseIds: [kept.body.id, removed.body.id] }),
   });
-  assert.equal(suite.status, 200);
+  assert.equal(suite.status, 201);
   const suiteId = suite.body.id;
 
   try {
@@ -121,7 +121,7 @@ test("deleting a bundled test case removes it from the suite, instead of leaving
 
 test("a stale If-Match on a suite update is rejected (concurrent-edit safety the screen's inline editor relies on)", async () => {
   const created = await apiJson<TestSuite>("/api/v1/test-suites", { method: "POST", body: JSON.stringify({ name: correlationId("sit-aurora-suite-conflict") }) });
-  assert.equal(created.status, 200);
+  assert.equal(created.status, 201);
   const suiteId = created.body.id;
   try {
     const conflict = await apiJson(`/api/v1/test-suites/${suiteId}`, {

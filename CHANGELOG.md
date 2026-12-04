@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Changed — SIT cases re-synced from Sand Bench (KAN-2383)**
+- `sit/cases`, `sit/lib` and the other synced paths are re-copied from Sand Bench `main` (`scripts/sync-sandbench-sit.mjs`). The configurable request timeout (`SIT_REQUEST_TIMEOUT_MS`) now lives in the Sand Bench source, so the hand edits made here first no longer drift from it; new Sand Bench cases (170 to 174, 52) arrive with it.
+
 **Changed — SIT request timeout is configurable, 30 s on Render (KAN-2383)**
 - The SIT client and 21 case files used a fixed 5 s timeout, so the first request to a sleeping free-tier instance failed (the `health` suite dropped to 9/11 for the db viewer and web console). `SIT_REQUEST_TIMEOUT_MS` (default 5000, 1 s to 120 s) now sets it; `render.yaml` sets 30000. `tests/render-blueprint.test.ts` pins it.
 

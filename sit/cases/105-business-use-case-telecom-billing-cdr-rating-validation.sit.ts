@@ -188,7 +188,7 @@ test("BUC06-4 a Test Case and Test Suite assemble the release regression, and th
     });
     const suite = await step("group it into a release Test Suite", async () => {
       const res = await apiJson("/api/v1/test-suites", { method: "POST", body: JSON.stringify({ name: `${root} Release suite`, caseIds: [testCase.id] }) });
-      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.status, 201, JSON.stringify(res.body));
       return { id: res.body.id, name: `${root} Release suite` };
     });
     await step("Test Suites lists it", async () => {
@@ -265,7 +265,7 @@ test("BUC06-7 a recurring Schedule re-runs the suite ahead of every tariff chang
     });
     const suite = await step("group it into a suite", async () => {
       const res = await apiJson("/api/v1/test-suites", { method: "POST", body: JSON.stringify({ name: `${root} suite`, caseIds: [testCase.id] }) });
-      assert.equal(res.status, 200);
+      assert.equal(res.status, 201);
       return { id: res.body.id, name: `${root} suite` };
     });
     // The product's own cadence choices are once/hourly/daily/weekly (scheduleStore.ts's
