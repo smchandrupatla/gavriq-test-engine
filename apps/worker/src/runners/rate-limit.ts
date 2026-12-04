@@ -6,6 +6,11 @@
  * their waiting but never exceed the budget. All onrender.com hosts share one bucket (they leave through the same edge);
  * any other host has a bucket of its own.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+/** Set while a case runs: told how long the case waited for its turn, so the worker can keep that out of the case's time limit (KAN-2401). */
+export const waitCredit = new AsyncLocalStorage<(ms: number) => void>();
+
 export type Interval = number | (() => number);
 
 export interface RateLimiter {
@@ -37,7 +42,11 @@ export function createRateLimiter(opts: {
       const at = Math.max(now(), nextFree.get(key) ?? 0);
       nextFree.set(key, at + gap);
       const wait = at - now();
-      if (wait > 0) await sleep(wait);
+      if (wait > 0) {
+        // Credit first: the wait must not be able to run the case's clock out while it is still queueing.
+        waitCredit.getStore()?.(wait);
+        await sleep(wait);
+      }
     },
   };
 }

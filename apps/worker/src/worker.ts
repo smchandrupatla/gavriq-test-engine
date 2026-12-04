@@ -13,6 +13,8 @@ import { withIdentityLane } from './identity-lane.js';
 import { runPerformance } from './runners/performance.js';
 import { runSit, runSitGroup, isSitScript, sitSourceRoot, sitTestOf, browsersOff } from './runners/sit.js';
 import { runE2E } from './runners/e2e.js';
+import { waitCredit } from './runners/rate-limit.js';
+import { createCaseDeadline } from './case-deadline.js';
 import { closeBrowserPool } from './runners/playwright.js';
 import { ensureEvidence, evidencePreflight, publishEvidence, secretValues } from './evidence.js';
 
@@ -717,11 +719,18 @@ async function runJob(execution: any) {
     const started = new Date().toISOString();
     const testType = tc?.test_type || 'other';
     const limitMs = caseLimitMs(settings, tc);
-    const caseSignal = AbortSignal.any([cancel.signal, AbortSignal.timeout(limitMs)]);
+    // The case's own clock does not tick while it waits for its turn on the shared request budget (KAN-2401).
+    const deadline = createCaseDeadline(limitMs, { parent: cancel.signal });
+    const caseSignal = deadline.signal;
     // A case the engine could not give us is an error, never a default browser visit that "passes".
-    let result: RunnerResult = tc
-      ? await executeCase(tc, baseUrl, env, headlessOverride, caseSignal, lane)
-      : { status: 'error', verdict: 'fail', message: `Could not read test case ${caseId} from the engine; it was not run`, classification: 'infrastructure_failure', duration_ms: 0 } as RunnerResult;
+    let result: RunnerResult;
+    try {
+      result = tc
+        ? await waitCredit.run(deadline.extend, () => executeCase(tc, baseUrl, env, headlessOverride, caseSignal, lane))
+        : { status: 'error', verdict: 'fail', message: `Could not read test case ${caseId} from the engine; it was not run`, classification: 'infrastructure_failure', duration_ms: 0 } as RunnerResult;
+    } finally {
+      deadline.dispose();
+    }
     // The result of a case that was cut short by a run cancel is not a verdict: it is not reported.
     if (cancel.signal.aborted) return stopped();
     // The per-test-type timeout fired instead: the case is killed and recorded as timed out,
