@@ -11,7 +11,7 @@ import { runHttp } from './runners/http.js';
 import { validateCaseShape } from './case-shape.js';
 import { withIdentityLane } from './identity-lane.js';
 import { runPerformance } from './runners/performance.js';
-import { runSit, runSitGroup, isSitScript, sitSourceRoot, sitTestOf } from './runners/sit.js';
+import { runSit, runSitGroup, isSitScript, sitSourceRoot, sitTestOf, browsersOff } from './runners/sit.js';
 import { runE2E } from './runners/e2e.js';
 import { closeBrowserPool } from './runners/playwright.js';
 import { ensureEvidence, evidencePreflight, publishEvidence, secretValues } from './evidence.js';
@@ -30,6 +30,8 @@ const CANCEL_POLL_MS = Number(process.env.WORKER_CANCEL_POLL_MS || 5000);
  * the worker will actually accept.
  */
 const MAX_CONCURRENCY = Number(process.env.WORKER_MAX_CONCURRENCY || 3);
+/** WORKER_BROWSERS=off: this worker has no browser (the embedded worker on Render's 512 MB plan), so browser cases are skipped, not crashed. */
+const BROWSERS_OFF = browsersOff();
 
 /**
  * Inside a container "127.0.0.1"/"localhost" is the worker itself, not the
@@ -99,10 +101,12 @@ async function register() {
     body: JSON.stringify({
       id: WORKER_ID,
       name: `Multi-runner Worker ${WORKER_ID}`,
-      capabilities: [
-        'selenium', 'playwright', 'http', 'rest', 'api', 'performance', 'load', 'sit', 'e2e',
-        'out_of_container', 'in_container', 'ui', 'smoke',
-      ],
+      capabilities: BROWSERS_OFF
+        ? ['http', 'rest', 'api', 'performance', 'load', 'sit', 'out_of_container', 'in_container', 'smoke']
+        : [
+            'selenium', 'playwright', 'http', 'rest', 'api', 'performance', 'load', 'sit', 'e2e',
+            'out_of_container', 'in_container', 'ui', 'smoke',
+          ],
       labels: { kind: 'multi', runtime: 'node' },
       max_concurrency: MAX_CONCURRENCY,
     }),
@@ -379,6 +383,18 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
     steps: Array.isArray(tc?.steps) && tc.steps.length ? tc.steps : undefined,
     vars,
   };
+
+  if (BROWSERS_OFF && (method === 'playwright' || method === 'e2e' || method === 'selenium' || method === 'ui')) {
+    return runCase(async () => ({
+      status: 'skipped',
+      verdict: undefined,
+      duration_ms: 0,
+      message: `Needs a browser (${method}); this worker runs without one (WORKER_BROWSERS=off)`,
+      classification: 'environment',
+      metrics: {},
+      evidence: [],
+    }));
+  }
 
   if (method === 'playwright') {
     return runCase(async () => {

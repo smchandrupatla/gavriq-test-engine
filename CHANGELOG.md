@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Fixed — an embedded worker on Render, so runs start (KAN-2388)**
+- The Render service ran only the API and the SIT console, so the portal said "No live worker (no heartbeat in the last 90s)" and every run waited in the queue. `scripts/consolidated-entrypoint.mjs` now starts the multi-runner worker as a third child when `ENGINE_EMBEDDED_WORKER=1` (`render.yaml`), talking to the API over loopback. `WORKER_BROWSERS=off` registers it without the browser capabilities and skips browser cases (Playwright, Selenium, e2e and SIT files that drive a browser) with a reason, instead of taking the 512 MB container down. Compose and paid plans keep the separate worker image with browsers. `tests/embedded-worker.test.ts` pins it.
+
 **Changed — SIT request timeout is configurable, 30 s on Render (KAN-2383)**
 - The SIT client and 21 case files used a fixed 5 s timeout, so the first request to a sleeping free-tier instance failed (the `health` suite dropped to 9/11 for the db viewer and web console). `SIT_REQUEST_TIMEOUT_MS` (default 5000, 1 s to 120 s) now sets it; `render.yaml` sets 30000. `tests/render-blueprint.test.ts` pins it.
 

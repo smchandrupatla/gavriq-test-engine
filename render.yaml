@@ -64,3 +64,8 @@ services:
       # KAN-2383: free instances sleep when idle and need far longer than 5 s for their first answer.
       - key: SIT_REQUEST_TIMEOUT_MS
         value: "30000"
+      # KAN-2388: the free plan has no background worker; run the worker inside this service, without browsers (512 MB).
+      - key: ENGINE_EMBEDDED_WORKER
+        value: "1"
+      - key: WORKER_BROWSERS
+        value: "off"

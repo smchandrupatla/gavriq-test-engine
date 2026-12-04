@@ -57,6 +57,21 @@ startChild('sit', 'node', ['sit/console.mjs'], {
   PORT: String(SIT_INTERNAL_PORT),
 });
 
+// Render's free plan has no background worker, so without this the portal reports "No live worker (no heartbeat in the
+// last 90s)" and every run waits in the queue (KAN-2388). ENGINE_EMBEDDED_WORKER=1 runs the multi-runner worker as a third
+// child of this container, talking to the API over loopback. WORKER_BROWSERS=off keeps it to the cases that fit in the
+// free plan's 512 MB (HTTP, API, SIT files without a browser, performance): a browser case is skipped with a reason instead of
+// taking the whole container down. Compose and a paid plan keep running the separate worker image with browsers.
+if (process.env.ENGINE_EMBEDDED_WORKER === '1') {
+  startChild('worker', 'npx', ['tsx', 'apps/worker/src/worker.ts'], {
+    TEST_ENGINE_API: `http://127.0.0.1:${API_INTERNAL_PORT}`,
+    WORKER_ID: process.env.WORKER_ID || 'render-embedded',
+    WORKER_MAX_CONCURRENCY: process.env.WORKER_MAX_CONCURRENCY || '1',
+    WORKER_BROWSERS: process.env.WORKER_BROWSERS || 'off',
+    WORKER_IN_CONTAINER: 'false',
+  });
+}
+
 const proxy = createServer((req, res) => {
   const targetPort = req.url && (req.url === '/sit' || req.url.startsWith('/sit/') || req.url.startsWith('/sit?'))
     ? SIT_INTERNAL_PORT
