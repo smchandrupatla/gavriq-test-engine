@@ -20,10 +20,21 @@ async function startRun(): Promise<string> {
   return run.body.runId;
 }
 
+// The viewer caps a page at 100 rows and has no fixed order, so a table that has grown past one page is read in full by
+// paging (a single page would miss the newest rows once the audit trail is longer than 100 events).
 async function auditRows(): Promise<DbRows<AuditRow>> {
-  const res = await dbviewerJson<DbRows<AuditRow>>("/api/rows?table=audit_events&page_size=500");
-  assert.equal(res.status, 200, "db viewer could not read audit_events");
-  return res.body;
+  let all: AuditRow[] = [];
+  let columns: string[] = [];
+  let total = 0;
+  for (let page = 1; page <= 50; page += 1) {
+    const res = await dbviewerJson<DbRows<AuditRow>>(`/api/rows?table=audit_events&page_size=100&page=${page}`);
+    assert.equal(res.status, 200, "db viewer could not read audit_events");
+    columns = res.body.columns;
+    total = res.body.total;
+    all = all.concat(res.body.data);
+    if (!res.body.data.length || all.length >= total) break;
+  }
+  return { total, columns, data: all };
 }
 
 test("compliance: every audit event carries an action, an actor or system source, and a timestamp", async () => {

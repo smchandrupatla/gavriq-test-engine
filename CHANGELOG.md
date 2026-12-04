@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Fixed — the audit-integrity case reads every page of the db viewer (KAN-2378)**
+- `sit/cases/50-te-audit-integrity.sit.ts` read one page of `audit_events`. The viewer caps a page at 100 rows with no fixed order, so once the trail passed 100 events (302 on Render) the newest run was on a later page and "every re-run is recorded in the audit log" failed. It now pages up to `total`.
+
 **Changed — Render Blueprint points the SIT console at the Sand Bench deployment (KAN-2370)**
 - `render.yaml` now sets `SIT_API_BASE`, `SIT_WEB_BASE`, `SIT_DBVIEWER_BASE`, `SIT_TESTHUB_BASE` and `SIT_APP_ASSIST_BASE` to the Sand Bench services on Render. Without them the console probed Docker hostnames (`api:8787`, `web:80`, ...) and every target was unreachable.
 - The service moves to `region: singapore`, the region of the shared Postgres, so the internal `DATABASE_URL` works.
