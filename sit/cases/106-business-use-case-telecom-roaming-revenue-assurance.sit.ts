@@ -217,7 +217,7 @@ test("BUC07-6 a Test Suite assembles the baseline and adversarial runs for this 
     });
     const suite = await step("group it into a settlement-cycle Test Suite", async () => {
       const res = await apiJson("/api/v1/test-suites", { method: "POST", body: JSON.stringify({ name: `${root} Settlement suite`, caseIds: [testCase.id] }) });
-      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.status, 201, JSON.stringify(res.body));
       return { id: res.body.id, name: `${root} Settlement suite` };
     });
     await step("download the suite evidence pack and confirm it names this suite and this case", async () => {

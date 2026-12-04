@@ -164,7 +164,7 @@ test("BUC08-5 a Test Case and Test Suite assemble the compliance sign-off packag
     });
     const suite = await step("group it into the sign-off Test Suite", async () => {
       const res = await apiJson("/api/v1/test-suites", { method: "POST", body: JSON.stringify({ name: `${root} Sign-off suite`, caseIds: [testCase.id] }) });
-      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.status, 201, JSON.stringify(res.body));
       return { id: res.body.id, name: `${root} Sign-off suite` };
     });
     await step("Test Suites lists it", async () => {
@@ -190,7 +190,7 @@ test("BUC08-6 a recurring Schedule re-runs the suite whenever the sanctioned-ori
     });
     const suite = await step("group it into a suite", async () => {
       const res = await apiJson("/api/v1/test-suites", { method: "POST", body: JSON.stringify({ name: `${root} suite`, caseIds: [testCase.id] }) });
-      assert.equal(res.status, 200);
+      assert.equal(res.status, 201);
       return { id: res.body.id, name: `${root} suite` };
     });
     const schedule = await step("set a recurring Schedule through the real form", async () => {

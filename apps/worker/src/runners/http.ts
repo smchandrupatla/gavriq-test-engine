@@ -24,6 +24,7 @@
  * Every run leaves an `http_transcript` evidence file: each request as sent and
  * the response as received (secrets masked, bodies capped), pass or fail.
  */
+import { createRateLimiter } from './rate-limit.js';
 import { redact, redactBody, redactText, secretValues, writeJsonEvidence, type EvidenceItem } from '../evidence.js';
 
 export interface HttpStep {
@@ -208,6 +209,53 @@ export function clearSharedSessions(): void {
   sharedSessions.clear();
 }
 
+/**
+ * Pacing for targets behind an edge that rate-limits bursts (Render's Cloudflare answers a flood from one address with a 429
+ * "Just a moment..." challenge page, KAN-2390). WORKER_HTTP_MIN_INTERVAL_MS spaces requests apart; a Cloudflare challenge is
+ * retried after a pause, up to WORKER_HTTP_CHALLENGE_RETRIES times. Both are off by default, so Compose runs are unchanged.
+ */
+export function httpPacing(env: NodeJS.ProcessEnv = process.env): { minIntervalMs: number; challengeRetries: number } {
+  const num = (v: string | undefined, max: number) => Math.min(Math.max(Number(v) || 0, 0), max);
+  return { minIntervalMs: num(env.WORKER_HTTP_MIN_INTERVAL_MS, 5000), challengeRetries: num(env.WORKER_HTTP_CHALLENGE_RETRIES, 6) };
+}
+/** One request budget for every job in this worker process (KAN-2399): parallel jobs share it instead of each pacing alone. */
+const requestBudget = createRateLimiter({ minIntervalMs: () => httpPacing().minIntervalMs });
+export function isEdgeChallenge(status: number, text: string): boolean {
+  return status === 429 && /Just a moment|cf-chl|challenge-platform/i.test(text);
+}
+/**
+ * Node reports every network failure as a bare "fetch failed". Name what failed underneath (refused, no such host, timed
+ * out) and where, so a private-network address that does not answer can be told apart from one that does not resolve (KAN-2400).
+ */
+export function describeFetchError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const cause = error instanceof Error ? (error as { cause?: unknown }).cause : undefined;
+  const parts: string[] = [];
+  const seen = new Set<unknown>();
+  const visit = (c: unknown) => {
+    if (!c || typeof c !== 'object' || seen.has(c)) return;
+    seen.add(c);
+    const e = c as { code?: unknown; hostname?: unknown; address?: unknown; port?: unknown; errors?: unknown[] };
+    if (typeof e.code === 'string') {
+      const where = typeof e.hostname === 'string' ? e.hostname : typeof e.address === 'string' ? `${e.address}${e.port ? ':' + e.port : ''}` : '';
+      parts.push(where ? `${e.code} ${where}` : e.code);
+    }
+    if (Array.isArray(e.errors)) e.errors.forEach(visit);
+  };
+  visit(cause);
+  return parts.length ? `${message} (${[...new Set(parts)].join('; ')})` : message;
+}
+async function pacedFetch(url: string, init: RequestInit): Promise<{ res: Response; text: string }> {
+  const { minIntervalMs, challengeRetries } = httpPacing();
+  for (let attempt = 0; ; attempt++) {
+    if (minIntervalMs > 0) await requestBudget.take(url);
+    const res = await fetch(url, init);
+    const text = await res.text();
+    if (attempt >= challengeRetries || !isEdgeChallenge(res.status, text)) return { res, text };
+    await new Promise((r) => setTimeout(r, Math.min(2000 * 2 ** attempt, 20_000)));
+  }
+}
+
 async function sessionStillValid(text: string, checkUrl: string, tokenPath: string): Promise<boolean> {
   let token: unknown;
   try { token = getPath(JSON.parse(text), tokenPath); } catch { return false; }
@@ -232,8 +280,8 @@ async function sendStep(
   signal: AbortSignal
 ): Promise<{ res: Response; text: string; reused: boolean }> {
   const direct = async () => {
-    const res = await fetch(request.url, { method: request.method, headers: request.headers, body: request.body, signal });
-    return { res, text: await res.text(), reused: false };
+    const { res, text } = await pacedFetch(request.url, { method: request.method, headers: request.headers, body: request.body, signal });
+    return { res, text, reused: false };
   };
   const reuse = step.reuse_session;
   if (!reuse || request.method !== 'POST' || !reuse.check_url) return direct();
@@ -500,7 +548,7 @@ async function executeCleanup(input: HttpRunInput, trace: Trace): Promise<string
         }
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = describeFetchError(error);
       trace.exchanges.push({ ...trace.current, outcome: 'failed', error: message });
       errors.push(`step ${idx + 1} (${description}): ${message}`);
     } finally {
@@ -647,6 +695,18 @@ async function execute(input: HttpRunInput, trace: Trace): Promise<HttpRunResult
               remarks,
             };
           }
+          // The answer is the edge's challenge page, not the product's: an environment result, so the case is inconclusive (KAN-2401).
+          if (isEdgeChallenge(outcome.res.status, outcome.text)) {
+            remarks.push(`${stepLabel(step, idx, method)}: the edge answered with its challenge page (${outcome.res.status}) — an environment result, not a product failure.`);
+            return {
+              status: 'error',
+              message: `step ${idx + 1}${step.description ? ` (${step.description})` : ''}: edge challenge — the platform's edge answered ${outcome.res.status} "Just a moment..." instead of the product; inconclusive, not a product failure`,
+              duration_ms: Date.now() - start,
+              classification: 'infrastructure_failure',
+              metrics: { latency_ms: lastLatency, status_code: lastStatus, failed_step: idx + 1 },
+              remarks,
+            };
+          }
           remarks.push(`${stepLabel(step, idx, method)}: FAILED — ${failure}.`, `Result: failed at step ${idx + 1} of ${input.steps.length}.`);
           return {
             status: 'failed',
@@ -690,7 +750,7 @@ async function execute(input: HttpRunInput, trace: Trace): Promise<HttpRunResult
       metrics: { status_code: res.status },
     };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = describeFetchError(err);
     let classification = 'unknown';
     if (/timeout|aborted/i.test(msg)) classification = 'timeout';
     else if (/ECONNREFUSED|fetch failed|network/i.test(msg)) classification = 'network_failure';

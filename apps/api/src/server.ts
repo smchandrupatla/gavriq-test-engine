@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import { migrate, query } from './db/client.js';
 import { maybeAutoSeed } from './boot-seed.js';
+import { reclaimQuietly } from './execution-reaper.js';
 import { registerTargets } from './targets.js';
 import { applicationRoutes } from './routes/applications.js';
 import { testCaseRoutes } from './routes/test-cases.js';
@@ -117,6 +118,9 @@ async function main() {
   } catch (err) {
     console.warn('[boot] auto-seed warning:', (err as Error).message);
   }
+
+  // Executions left 'running' by a previous process (a restart, or Render hibernating the free service) go back to the queue.
+  await reclaimQuietly({ query });
 
   try {
     const keys = await registerTargets(query);

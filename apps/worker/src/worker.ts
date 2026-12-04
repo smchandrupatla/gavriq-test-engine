@@ -11,8 +11,10 @@ import { runHttp } from './runners/http.js';
 import { validateCaseShape } from './case-shape.js';
 import { withIdentityLane } from './identity-lane.js';
 import { runPerformance } from './runners/performance.js';
-import { runSit, runSitGroup, isSitScript, sitSourceRoot, sitTestOf } from './runners/sit.js';
+import { runSit, runSitGroup, isSitScript, sitSourceRoot, sitTestOf, browsersOff } from './runners/sit.js';
 import { runE2E } from './runners/e2e.js';
+import { waitCredit } from './runners/rate-limit.js';
+import { createCaseDeadline } from './case-deadline.js';
 import { closeBrowserPool } from './runners/playwright.js';
 import { ensureEvidence, evidencePreflight, publishEvidence, secretValues } from './evidence.js';
 
@@ -30,6 +32,8 @@ const CANCEL_POLL_MS = Number(process.env.WORKER_CANCEL_POLL_MS || 5000);
  * the worker will actually accept.
  */
 const MAX_CONCURRENCY = Number(process.env.WORKER_MAX_CONCURRENCY || 3);
+/** WORKER_BROWSERS=off: this worker has no browser (the embedded worker on Render's 512 MB plan), so browser cases are skipped, not crashed. */
+const BROWSERS_OFF = browsersOff();
 
 /**
  * Inside a container "127.0.0.1"/"localhost" is the worker itself, not the
@@ -99,10 +103,12 @@ async function register() {
     body: JSON.stringify({
       id: WORKER_ID,
       name: `Multi-runner Worker ${WORKER_ID}`,
-      capabilities: [
-        'selenium', 'playwright', 'http', 'rest', 'api', 'performance', 'load', 'sit', 'e2e',
-        'out_of_container', 'in_container', 'ui', 'smoke',
-      ],
+      capabilities: BROWSERS_OFF
+        ? ['http', 'rest', 'api', 'performance', 'load', 'sit', 'out_of_container', 'in_container', 'smoke']
+        : [
+            'selenium', 'playwright', 'http', 'rest', 'api', 'performance', 'load', 'sit', 'e2e',
+            'out_of_container', 'in_container', 'ui', 'smoke',
+          ],
       labels: { kind: 'multi', runtime: 'node' },
       max_concurrency: MAX_CONCURRENCY,
     }),
@@ -391,6 +397,18 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
     steps: Array.isArray(tc?.steps) && tc.steps.length ? tc.steps : undefined,
     vars,
   };
+
+  if (BROWSERS_OFF && (method === 'playwright' || method === 'e2e' || method === 'selenium' || method === 'ui')) {
+    return runCase(async () => ({
+      status: 'skipped',
+      verdict: undefined,
+      duration_ms: 0,
+      message: `Needs a browser (${method}); this worker runs without one (WORKER_BROWSERS=off)`,
+      classification: 'environment',
+      metrics: {},
+      evidence: [],
+    }));
+  }
 
   if (method === 'playwright') {
     return runCase(async () => {
@@ -734,11 +752,18 @@ async function runJob(execution: any) {
     const started = new Date().toISOString();
     const testType = tc?.test_type || 'other';
     const limitMs = caseLimitMs(settings, tc);
-    const caseSignal = AbortSignal.any([cancel.signal, AbortSignal.timeout(limitMs)]);
+    // The case's own clock does not tick while it waits for its turn on the shared request budget (KAN-2401).
+    const deadline = createCaseDeadline(limitMs, { parent: cancel.signal });
+    const caseSignal = deadline.signal;
     // A case the engine could not give us is an error, never a default browser visit that "passes".
-    let result: RunnerResult = tc
-      ? await executeCase(tc, baseUrl, env, headlessOverride, caseSignal, lane)
-      : { status: 'error', verdict: 'fail', message: `Could not read test case ${caseId} from the engine; it was not run`, classification: 'infrastructure_failure', duration_ms: 0 } as RunnerResult;
+    let result: RunnerResult;
+    try {
+      result = tc
+        ? await waitCredit.run(deadline.extend, () => executeCase(tc, baseUrl, env, headlessOverride, caseSignal, lane))
+        : { status: 'error', verdict: 'fail', message: `Could not read test case ${caseId} from the engine; it was not run`, classification: 'infrastructure_failure', duration_ms: 0 } as RunnerResult;
+    } finally {
+      deadline.dispose();
+    }
     // The result of a case that was cut short by a run cancel is not a verdict: it is not reported.
     if (cancel.signal.aborted) return stopped();
     // The per-test-type timeout fired instead: the case is killed and recorded as timed out,

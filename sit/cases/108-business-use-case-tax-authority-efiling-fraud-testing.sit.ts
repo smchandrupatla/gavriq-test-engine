@@ -187,7 +187,7 @@ test("BUC09-6 a Test Suite assembles the filing-season regression record, with a
     });
     const suite = await step("group it into the filing-season Test Suite", async () => {
       const res = await apiJson("/api/v1/test-suites", { method: "POST", body: JSON.stringify({ name: `${root} Filing-season suite`, caseIds: [testCase.id] }) });
-      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.status, 201, JSON.stringify(res.body));
       return { id: res.body.id, name: `${root} Filing-season suite` };
     });
     await step("download the suite evidence pack and confirm it names this suite and this case", async () => {

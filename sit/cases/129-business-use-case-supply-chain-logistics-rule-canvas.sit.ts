@@ -137,7 +137,7 @@ test("BUC074/075/076/097-5 (shared, confirmed defect, kept red on purpose) a sui
   const testCase = await apiJson<{ id: string }>("/api/v1/test-cases", { method: "POST", body: JSON.stringify({ name: `${root} case`, status: "active" }) });
   assert.equal(testCase.status, 200, JSON.stringify(testCase.body));
   const suite = await apiJson<{ id: string; name: string }>("/api/v1/test-suites", { method: "POST", body: JSON.stringify({ name: `${root} suite`, caseIds: [testCase.body.id] }) });
-  assert.equal(suite.status, 200, JSON.stringify(suite.body));
+  assert.equal(suite.status, 201, JSON.stringify(suite.body));
   const evidence = await apiJson<{ cases: Array<{ id: string; result: string }>; totals: { passed: number; failed: number; excluded: number; detected: number } }>(`/api/v1/test-suites/${suite.body.id}/evidence`);
   assert.equal(evidence.status, 200);
   const row = evidence.body.cases.find((c) => c.id === testCase.body.id);

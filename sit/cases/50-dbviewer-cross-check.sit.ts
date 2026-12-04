@@ -18,21 +18,37 @@ test("a completed run is independently visible through the db viewer", async () 
   assert.equal(run.status, 202);
   assert.equal(run.body.status, "completed");
 
+  // The viewer caps a page at 100 rows and has no fixed order, so read every page: a single page misses the newest
+  // run once more than 100 runs exist.
+  const readAllRuns = async () => {
+    let data: Array<{ id: string; status: string }> = [];
+    for (let page = 1; page <= 50; page += 1) {
+      const res = await dbviewerJson<DbRows<{ id: string; status: string }>>(`/api/rows?table=test_runs&page_size=100&page=${page}`);
+      data = data.concat(res.body.data || []);
+      if (!res.body.data?.length || data.length >= res.body.total) break;
+    }
+    return { body: { data } };
+  };
   const rows = await pollUntil(
-    () => dbviewerJson<DbRows<{ id: string; status: string }>>(`/api/rows?table=test_runs&page_size=100`),
-    (result) => result.body.data?.some((row) => row.id === run.body.runId),
+    readAllRuns,
+    (result) => result.body.data.some((row) => row.id === run.body.runId),
     { timeoutMs: 6000 }
   );
-  const persisted = rows.body.data?.find((row) => row.id === run.body.runId);
+  const persisted = rows.body.data.find((row) => row.id === run.body.runId);
   assert.ok(persisted, `run ${run.body.runId} was reported completed but never appears in test_runs`);
   assert.equal(persisted?.status, "completed");
 });
 
 test("audit events for the SIT session are independently visible through the db viewer", async () => {
-  const rows = await dbviewerJson<DbRows<{ action: string }>>("/api/rows?table=audit_events&page_size=100");
-  assert.equal(rows.status, 200);
+  let actions: string[] = [];
+  for (let page = 1; page <= 50; page += 1) {
+    const res = await dbviewerJson<DbRows<{ action: string }>>(`/api/rows?table=audit_events&page_size=100&page=${page}`);
+    assert.equal(res.status, 200);
+    actions = actions.concat(res.body.data.map((row) => row.action));
+    if (!res.body.data.length || actions.length >= res.body.total) break;
+  }
   assert.ok(
-    rows.body.data.some((row) => row.action === "session.login"),
+    actions.includes("session.login"),
     "no session.login audit row found — the application's own audit trail is not being written"
   );
 });

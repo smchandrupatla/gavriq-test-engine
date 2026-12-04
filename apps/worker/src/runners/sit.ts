@@ -308,6 +308,29 @@ async function seleniumUrl(): Promise<string | undefined> {
  * console, …) rather than importing webdriver.mjs themselves, so any import from
  * that folder counts; without a driver URL those cases skip themselves.
  */
+/** WORKER_BROWSERS=off: the worker has no browser, so a SIT file that drives one is skipped with a reason (KAN-2388). */
+export function browsersOff(env: NodeJS.ProcessEnv = process.env): boolean {
+  return String(env.WORKER_BROWSERS || '').toLowerCase() === 'off';
+}
+
+/** Does this SIT file launch a browser (WebDriver helpers, Playwright, Chromium or the shared UI helper)? */
+export function fileNeedsBrowser(abs: string): boolean {
+  try {
+    return /selenium|playwright|chromium|lib\/ui\b|SIT_SELENIUM_URL/.test(readFileSync(abs, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+function noBrowserResult(file: string, start: number): SitRunResult {
+  return {
+    status: 'skipped',
+    message: `${file} drives a browser; this worker runs without one (WORKER_BROWSERS=off)`,
+    duration_ms: Date.now() - start,
+    classification: 'environment',
+  };
+}
+
 function usesRawWebDriver(abs: string): boolean {
   try {
     return /lib\/selenium\/|SIT_SELENIUM_URL/.test(readFileSync(abs, 'utf8'));
@@ -430,6 +453,8 @@ export async function runSit(input: SitRunInput): Promise<SitRunResult> {
       classification: 'script_problem',
     };
   }
+
+  if (browsersOff() && fileNeedsBrowser(abs)) return noBrowserResult(parsed.fileRel, start);
 
   const tsxBin = path.join(root, 'node_modules/tsx/dist/cli.mjs');
   // A whole file or a parameterised name is dozens of tests (one browser
@@ -665,6 +690,8 @@ export async function runSitGroup(input: SitGroupInput): Promise<Map<string, Sit
       classification: 'script_problem',
     });
   }
+
+  if (browsersOff() && fileNeedsBrowser(abs)) return answerAll(noBrowserResult(input.file, start));
 
   const wholeFile = input.tests.some((t) => !t.name);
   const names = [...new Set(input.tests.map((t) => t.name).filter((n): n is string => !!n))];

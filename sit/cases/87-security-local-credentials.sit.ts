@@ -42,7 +42,7 @@ test("local credentials: change-password requires a bearer token", async () => {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ currentPassword: "x", newPassword: "LocalOnly!Change-Me-2026" }),
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(ENV.requestTimeoutMs),
   });
   assert.equal(res.status, 401);
 });

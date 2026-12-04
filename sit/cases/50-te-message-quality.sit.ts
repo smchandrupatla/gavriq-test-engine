@@ -183,7 +183,7 @@ test("compatibility: Unicode names pass validation and the privacy screen", asyn
 });
 
 test("non-functional: synthetic data never looks like production PII and the target is not production", async () => {
-  const health = (await (await fetch(`${ENV.apiBase}/health`, { signal: AbortSignal.timeout(5000) })).json()) as { classification?: string };
+  const health = (await (await fetch(`${ENV.apiBase}/health`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) })).json()) as { classification?: string };
   assert.notEqual(health.classification, "production");
   const hits: string[] = [];
   for (const m of await preview(ENV.messageTypeCode, 30, "te-nf-privacy")) {

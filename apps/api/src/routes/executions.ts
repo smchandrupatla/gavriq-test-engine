@@ -5,7 +5,6 @@ import { audit } from '../middleware/rbac.js';
 import { humanDateTime } from '../lib/naming.js';
 import { deployFirstIfDown } from '../infra.js';
 import { ingestExecution } from '../defects/service.js';
-import { RUNNABLE_SQL, leftOutMessage, partitionRunnable, skipSuspendedAtClaim, suspendedRemark } from '../suspension.js';
 
 /** "<case name> — <timestamp>" for a single case, "<suite name> — <timestamp>" for many, else "Run — <timestamp>". */
 function runName(caseNames: string[], suiteName: string | null, at: Date): string {
@@ -555,6 +554,10 @@ export async function executionRoutes(app: FastifyInstance) {
               SELECT 1 FROM workers w
                WHERE w.id = e.worker_id AND w.last_heartbeat > now() - interval '3 minutes')`
       );
+
+      // A worker that came back under the same id (the embedded one always does) keeps heartbeating, so the check above
+      // never sees it as gone. An execution with no sign of life for the whole lease is requeued (KAN-2458).
+      await reclaimQuietly({ query });
 
       const row = await withTransaction(async (client) => {
         // Oldest first. An execution that has to wait — no identity lane free on its

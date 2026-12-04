@@ -20,8 +20,6 @@ export const FIRST_WAVE = [
 
 export const GAPS = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10"];
 
-export const STATUSES = ["Not run", "In progress", "Passed", "Failed", "Blocked"];
-
 export const SCENARIOS = [
   { id: "E2E-01", priority: "P0", title: "New reporting schema to an evidenced test result", traces: ["S1", "S2", "S3", "S4", "S5", "S6"], watch: ["G1", "G2", "G3", "G4", "G5", "G6", "G9"], wave: 1 },
   { id: "E2E-02", priority: "P0", title: "Import an XML reporting schema and use it through execution", traces: ["S1", "S2", "S3"], watch: ["G1", "G2", "G3"], wave: 1 },

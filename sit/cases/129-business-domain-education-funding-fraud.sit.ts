@@ -164,7 +164,7 @@ test("UC-businessCase101 | adversarial: creating a rule without a session token 
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ name: `SIT no-auth rule ${suiteTag}`, category: "fraud", condition: { kind: "amount_gte", field: "claimedAmount", value: 1 } }),
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(ENV.requestTimeoutMs),
   });
   assert.equal(res.status, 401, "an unauthenticated rule-create attempt must be rejected");
 });

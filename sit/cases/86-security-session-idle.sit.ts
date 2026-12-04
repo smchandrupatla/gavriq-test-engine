@@ -49,7 +49,7 @@ async function postLogin(body: unknown) {
 async function getMe(token: string) {
   const res = await fetch(ME, {
     headers: { authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(ENV.requestTimeoutMs),
   });
   const json = await res.json().catch(() => ({}));
   return { status: res.status, json };

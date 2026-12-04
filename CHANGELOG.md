@@ -2,6 +2,59 @@
 
 ## [Unreleased]
 
+**Fixed — executions stranded by a restart or hibernation are reclaimed (KAN-2458)**
+- On Render's free plan the service sleeps after about 15 minutes without a request and the embedded worker dies with it. An execution it was running stayed `running` for ever and stalled the whole run (seen twice on 2026-12-04). The old reaper never saw the loss because the worker returns under the same id (`render-embedded`) and its fresh heartbeat looked healthy.
+- `apps/api/src/execution-reaper.ts`: an execution in `running` or `preparing` with no sign of life (start or latest result) for longer than `EXECUTION_LEASE_SECONDS` (default 600) goes back to `queued` with `metadata.attempts` incremented, keeping its queue position; the third loss marks it `failed` with "worker lost: service restarted or hibernated, 3 attempts". Queued, finished and cancelled executions are never touched.
+- Runs once at API boot, on every claim, and when a worker registers (a fresh worker holds no jobs, so its previous executions are reclaimed at once). Each reclaim is logged and audited (`execution.requeued` / `execution.failed`). Tests: `tests/execution-reaper.test.ts`; documented in `docs/RUN-TRIGGER-AND-EVIDENCE.md`.
+
+**Changed — three MQ send cases are tagged needs-broker (KAN-2391)**
+- `SB-MQ-PORTAL-SBE-TESTHUB-REACHABLE`, `SB-MQ-PORTAL-SEND-ACCEPTED` and `SB-MQ-PORTAL-MULTI-SEND-INDEPENDENT` need a real MQ broker the free environment does not have, so they carry the `needs-broker` tag and can be filtered out of continuous runs until the RabbitMQ stand-in is wired in. Operator decision 2026-12-04.
+
+**Fixed — two injection cases accept the platform edge refusing the request (KAN-2391)**
+- `SB-CH-INJECTION-SHAPED-CHANNEL-VALUE` (202 or 403) and `SB-CH-DBVIEWER-INJECTION-SHAPED-TABLE-PARAM` (400 or 403): on Render the platform edge blocks an injection-shaped request with a 403 before the app sees it. Operator decision 2026-12-04: both answers count as handled; a 5xx still fails. The body checks still run for the app's own answer.
+
+**Fixed — an edge challenge is inconclusive, and queueing no longer times a case out (KAN-2401)**
+- A 429 "Just a moment..." page from the platform edge is reported as `error` with classification `infrastructure_failure` (inconclusive), not as a product failure. An application 429 still fails.
+- Time spent queueing behind the shared request limiter is credited back to the case timeout (`case-deadline.ts`, capped at 10 minutes), so a long queue no longer shows as "Timed out after 1 minute".
+
+**Fixed — a network failure now says why (KAN-2400)**
+- The HTTP runner reported every network failure as a bare `fetch failed`. It now names the underlying cause and address, for example `fetch failed (ECONNREFUSED 127.0.0.1:8080)` or `(ENOTFOUND host)`, so a private Render address that does not resolve can be told apart from one that refuses the connection.
+
+**Added — parallel execution on the Render worker, one shared request budget (KAN-2399)**
+- The embedded worker runs 3 executions at once (`WORKER_MAX_CONCURRENCY=3`) instead of 1. All of them take turns from one limiter (`runners/rate-limit.ts`): onrender.com hosts share one bucket, so the edge sees no more requests per second than with a single job and parallelism only overlaps waiting.
+- A large suite is now split across the free slots (`shardCountFor`), not only across the SLA plan's `target_workers`, so one 232-case suite no longer runs as a single execution. SIT suites are still never split and still do not overlap on an environment.
+- Known: `tests/upload-catalog.test.ts` ("supplied upload fixtures") fails on `main` without this change.
+
+**Fixed — the Kafka desk cases follow the desk's wire contract (KAN-2392)**
+- The Kafka desk's default wire is Redpanda and the testhub is used only when a send selects it. `SB-KAFKA-PORTAL-SBE-TESTHUB-REACHABLE` now expects `defaultWire: redpanda`; the empty-send case names `target: testhub`; the round-trip case no longer reads back from the Redpanda wire (no broker on Render), which is proved only where a broker runs. The desk's `SBE_STUB_BASE` was set on Render so the testhub is reachable.
+
+**Fixed — the desk portal cases follow the desks as deployed (KAN-2392)**
+- The MQ and API desk cases were written for the old compose portals. They now hold the GAVRIQ desks to what they really answer: the MQ desk names itself `mqdesk`, reports no `decoupled` flag, has no `/app/headers` route (clean "not found"), refuses an empty send with 422, is titled "GARVIQ MQ Desk", and answers `/ready` 200 or 503 depending on whether a queue manager REST endpoint is configured (each answer held to its own contract). The API desk may run in `postgres` or `memory` mode. Evidence: probes of the Render desks and re-run of the failing cases (KAN-2391).
+
+**Fixed — the worker survives Render's edge rate limit (KAN-2390)**
+- A full run against the Render deployment sent hundreds of requests a minute from one address and Render's Cloudflare edge answered with `429 "Just a moment..."` challenge pages, failing unrelated cases. The HTTP runner can now space requests (`WORKER_HTTP_MIN_INTERVAL_MS`) and retry a challenge page with backoff (`WORKER_HTTP_CHALLENGE_RETRIES`); both are off by default and `render.yaml` sets 300 ms and 6 retries. Only a challenge page is retried, never the product's own 429.
+
+**Fixed — the API-coverage sweep follows the current Sand Bench routes (KAN-2390)**
+- `sandbench-route-baseline.json` was stale: routes that moved behind the administrator were called as an operator (403), and about 20 newer routes had no case. It is regenerated against the current source and the Render API (482 routes). `GET /api/v1/access/users` and `GET /api/v1/test-coverage/metrics/series` are held to their documented validation refusal, and the two improvement-library routes accept the documented 503 of a deployment with no local checkout. The `sand-bench-render` environment now carries its `config.vars` (API, web, test hub, db viewer and the demo sign-ins), without which every case failed on an unresolved `{{api}}`.
+
+**Fixed — an embedded worker on Render, so runs start (KAN-2388)**
+- The Render service ran only the API and the SIT console, so the portal said "No live worker (no heartbeat in the last 90s)" and every run waited in the queue. `scripts/consolidated-entrypoint.mjs` now starts the multi-runner worker as a third child when `ENGINE_EMBEDDED_WORKER=1` (`render.yaml`), talking to the API over loopback. `WORKER_BROWSERS=off` registers it without the browser capabilities and skips browser cases (Playwright, Selenium, e2e and SIT files that drive a browser) with a reason, instead of taking the 512 MB container down. Compose and paid plans keep the separate worker image with browsers. `tests/embedded-worker.test.ts` pins it.
+
+**Changed — SIT request timeout is configurable, 30 s on Render (KAN-2383)**
+- The SIT client and 21 case files used a fixed 5 s timeout, so the first request to a sleeping free-tier instance failed (the `health` suite dropped to 9/11 for the db viewer and web console). `SIT_REQUEST_TIMEOUT_MS` (default 5000, 1 s to 120 s) now sets it; `render.yaml` sets 30000. `tests/render-blueprint.test.ts` pins it.
+
+**Fixed — detection-rule cases follow the product's lifecycle and field names (KAN-2381)**
+- `50-te-detection-rules.sit.ts`: the "approves it into active" case could never pass, because the product moves a rule in_review -> staged -> active and refuses the author publishing their own rule (maker-checker). It is now "a control owner stages a rule and cannot publish their own rule": it stages the rule (into `uat`), expects the self-publish to be refused with 422 and leaves the rule staged. The coverage case used the unknown field `ctry`; it now uses `cdtrCtry`.
+- The two `50-te-message-quality` cases that fail on generated IBANs are left failing on purpose: they are the defect report for KAN-2380 (a product decision).
+
+**Fixed — the audit-integrity case reads every page of the db viewer (KAN-2378)**
+- `sit/cases/50-te-audit-integrity.sit.ts` read one page of `audit_events`. The viewer caps a page at 100 rows with no fixed order, so once the trail passed 100 events (302 on Render) the newest run was on a later page and "every re-run is recorded in the audit log" failed. It now pages up to `total`.
+
+**Changed — Render Blueprint points the SIT console at the Sand Bench deployment (KAN-2370)**
+- `render.yaml` now sets `SIT_API_BASE`, `SIT_WEB_BASE`, `SIT_DBVIEWER_BASE`, `SIT_TESTHUB_BASE` and `SIT_APP_ASSIST_BASE` to the Sand Bench services on Render. Without them the console probed Docker hostnames (`api:8787`, `web:80`, ...) and every target was unreachable.
+- The service moves to `region: singapore`, the region of the shared Postgres, so the internal `DATABASE_URL` works.
+- How to run the Sand Bench cases on demand against Render (`POST /sit/api/run`, `GET /sit/api/status`) is written at the top of `render.yaml`. `tests/render-blueprint.test.ts` pins the settings.
+
 **Changed — test cases, suites and runs now use Sand Bench's representation, written in plain language**
 - Every test case carries the fields of Sand Bench's Test cases screen (Title, Test ID, Priority Critical/High/Medium/Low, Status from the latest run, Owner, Component, Environment, Estimated duration, Tags, Visibility, **Objective**, Preconditions, Steps as *what is done / what should happen / data used*, Dependencies, Automation link, Overall test data, Attachments, flakiness notes, known workarounds, common failure causes, Triage, Notes, Watchers). `test_cases` gained the columns; `CaseDef.objective` is required and every catalog case (Sand Bench, use-case flows, engine self-tests, SIT imports) has one, written for a reader with no technical background
 - `apps/api/src/catalog/plain-language.ts` narrates every executable step into plain words and fills the screen fields a case leaves unset; `tests/plain-language-catalog.test.ts` rejects jargon in an objective and incomplete representations. The standing rule is `.github/skills/plain-language-test-cases/SKILL.md`

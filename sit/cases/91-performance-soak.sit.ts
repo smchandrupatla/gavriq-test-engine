@@ -55,7 +55,7 @@ function summarize(samples: Sample[]) {
 
 test("sustained load against /ready shows no meaningful error-rate or latency drift over the soak window", async () => {
   const samples = await sustainedLoad(
-    () => fetch(`${ENV.apiBase}/ready`, { signal: AbortSignal.timeout(5000) }),
+    () => fetch(`${ENV.apiBase}/ready`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) }),
     ENV.soakDurationMs,
     ENV.soakConcurrency
   );
@@ -81,7 +81,7 @@ test("sustained load against /ready shows no meaningful error-rate or latency dr
 test("main application stays reachable throughout the soak window with no sustained outage", async () => {
   const durationMs = Math.min(ENV.soakDurationMs, 10000);
   const samples = await sustainedLoad(
-    () => fetch(`${ENV.apiBase}/health`, { signal: AbortSignal.timeout(5000) }),
+    () => fetch(`${ENV.apiBase}/health`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) }),
     durationMs,
     Math.max(1, Math.floor(ENV.soakConcurrency / 2))
   );

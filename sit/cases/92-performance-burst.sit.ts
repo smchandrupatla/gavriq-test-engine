@@ -60,8 +60,8 @@ test("repeated bursts against the API recover between waves instead of degrading
 });
 
 test("a burst immediately following a prior burst does not compound failures", async () => {
-  await fireBurst(() => fetch(`${ENV.apiBase}/health`, { signal: AbortSignal.timeout(5000) }), ENV.burstSize);
-  const results = await fireBurst(() => fetch(`${ENV.apiBase}/health`, { signal: AbortSignal.timeout(5000) }), ENV.burstSize);
+  await fireBurst(() => fetch(`${ENV.apiBase}/health`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) }), ENV.burstSize);
+  const results = await fireBurst(() => fetch(`${ENV.apiBase}/health`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) }), ENV.burstSize);
   const rate = successRate(results);
   console.log(`[burst] back-to-back /health burst (no gap): ${(rate * 100).toFixed(1)}% succeeded`);
   assert.ok(rate >= 0.9, `back-to-back burst success rate too low: ${(rate * 100).toFixed(1)}%`);

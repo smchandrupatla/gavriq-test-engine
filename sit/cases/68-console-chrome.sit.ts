@@ -8,7 +8,7 @@ import { ENV } from "../lib/env.ts";
 // of the real console and was removed; see tests/gui/console-chrome.spec.ts for the
 // browser-level version of this check.
 test("brand footer overlay is not served on the console host", async () => {
-  const res = await fetch(`${ENV.webBase}/js/live-bind-parts/part-05.js`, { signal: AbortSignal.timeout(5000) });
+  const res = await fetch(`${ENV.webBase}/js/live-bind-parts/part-05.js`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(res.status, 200, "live-bind-parts/part-05.js missing on web");
   const src = await res.text();
   assert.doesNotMatch(src, /overlayBrandFooter/, "overlayBrandFooter must stay removed");
@@ -21,7 +21,7 @@ test("brand footer overlay is not served on the console host", async () => {
 // last populated the box -- e.g. "Delivery channel" (New test run) still visible on
 // Test Runs / Test Cases. See tests/gui/console-chrome.spec.ts GUI-CHROME-03.
 test("attachWorkbench resets the shared overlay box on page change", async () => {
-  const res = await fetch(`${ENV.webBase}/js/live-bind-parts/part-05.js`, { signal: AbortSignal.timeout(5000) });
+  const res = await fetch(`${ENV.webBase}/js/live-bind-parts/part-05.js`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(res.status, 200, "live-bind-parts/part-05.js missing on web");
   const src = await res.text();
   assert.match(src, /__sbeWorkbenchPage/, "attachWorkbench must gate the workbench reset on the page actually changing");
