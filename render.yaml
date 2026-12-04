@@ -64,3 +64,13 @@ services:
       # KAN-2383: free instances sleep when idle and need far longer than 5 s for their first answer.
       - key: SIT_REQUEST_TIMEOUT_MS
         value: "30000"
+      # KAN-2388: the free plan has no background worker; run the worker inside this service, without browsers (512 MB).
+      - key: ENGINE_EMBEDDED_WORKER
+        value: "1"
+      - key: WORKER_BROWSERS
+        value: "off"
+      # KAN-2390: Render's edge answers a burst from one address with a 429 challenge page; pace the worker's HTTP steps and retry a challenge.
+      - key: WORKER_HTTP_MIN_INTERVAL_MS
+        value: "300"
+      - key: WORKER_HTTP_CHALLENGE_RETRIES
+        value: "6"

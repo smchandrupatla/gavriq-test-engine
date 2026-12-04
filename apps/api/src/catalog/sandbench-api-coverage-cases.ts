@@ -98,6 +98,8 @@ const REQUIRED_QUERY: Record<string, { status: number; message: string }> = {
   'GET /api/v1/analytics/suite-compare': { status: 400, message: 'leftSuiteId and rightSuiteId are required' },
   'GET /api/v1/rules/field-catalog': { status: 422, message: 'Give definitionId or messageTypeCode' },
   'GET /api/v1/test-coverage/waivers/export': { status: 422, message: 'Say which repository to export waivers for.' },
+  'GET /api/v1/test-coverage/metrics/series': { status: 422, message: 'Say which repository to draw.' },
+  'GET /api/v1/access/users': { status: 422, message: 'Type at least 2 characters of a name or username to find a person' },
 };
 
 // Lists backed by an integration a deployment may leave unconfigured. Such a
@@ -108,6 +110,9 @@ const OPTIONAL_INTEGRATIONS: Record<string, { status: number; code: string; mess
   'GET /api/v1/improvements': { status: 503, code: 'not_ready', message: 'Improvements Log is not configured' },
   'GET /api/v1/lake/events': { status: 404, code: 'not_found', message: 'event lake is not configured' },
   'GET /api/v1/lake/events/summary': { status: 404, code: 'not_found', message: 'event lake is not configured' },
+  // Read from a local checkout's improvements/ folder; a hosted deployment has none and says so.
+  'GET /api/v1/improvement-library': { status: 503, code: 'not_ready', message: 'The improvement library is available only on a local checkout' },
+  'GET /api/v1/improvement-library/template': { status: 503, code: 'not_ready', message: 'The improvement library is available only on a local checkout' },
 };
 
 // Routes that read a whole library from disk and take seconds to answer — tens of
