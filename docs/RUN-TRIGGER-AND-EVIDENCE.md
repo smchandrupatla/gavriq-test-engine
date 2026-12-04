@@ -57,6 +57,20 @@ safety policy prohibits their category (`load`, `soak`, `chaos`, `security_scan`
 | `completed` | Every execution finished |
 | `cancelled` | Every execution was cancelled |
 
+### Lost workers: executions are reclaimed (KAN-2458)
+
+A worker can disappear with an execution in hand: Render's free web service is stopped after about 15 minutes without a request, and the embedded worker goes with it. An execution in `running` or `preparing` whose last sign of life (the later of its `started_at` and its latest recorded result) is older than the lease is reclaimed, so the run does not stay `running` for ever.
+
+| Case | What happens |
+|------|--------------|
+| First or second loss | The execution goes back to `queued` with `metadata.attempts` incremented (1, then 2), keeping its place in the queue. Results recorded by the lost attempt are discarded because the whole execution runs again. |
+| Third loss | The execution is `failed` with `metadata.abandoned = true` and `metadata.abandoned_reason = "worker lost: service restarted or hibernated, 3 attempts"`. |
+| `queued`, finished and `cancelled` executions | Never touched. |
+
+The check runs once when the API boots, on every `POST /api/v1/executions/claim`, and when a worker registers (a worker that has just started holds no jobs, so anything still assigned to its id is reclaimed at once, without waiting for the lease). Each reclaim is logged (`[reaper] ...`) and written to the audit log as `execution.requeued` or `execution.failed` by `system:execution-reaper`.
+
+`EXECUTION_LEASE_SECONDS` sets the lease (default `600`; a value that is not a positive number means the default). Keep it longer than the slowest single case. Separately, an execution whose worker has stopped heartbeating for 3 minutes is still closed as `error` with `metadata.abandoned` (a worker that never came back).
+
 | `verdict` | Meaning |
 |-----------|---------|
 | `pass` | Exit criteria met |
