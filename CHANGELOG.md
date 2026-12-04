@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Fixed — two injection cases accept the platform edge refusing the request (KAN-2391)**
+- `SB-CH-INJECTION-SHAPED-CHANNEL-VALUE` (202 or 403) and `SB-CH-DBVIEWER-INJECTION-SHAPED-TABLE-PARAM` (400 or 403): on Render the platform edge blocks an injection-shaped request with a 403 before the app sees it. Operator decision 2026-12-04: both answers count as handled; a 5xx still fails. The body checks still run for the app's own answer.
+
 **Fixed — an edge challenge is inconclusive, and queueing no longer times a case out (KAN-2401)**
 - A 429 "Just a moment..." page from the platform edge is reported as `error` with classification `infrastructure_failure` (inconclusive), not as a product failure. An application 429 still fails.
 - Time spent queueing behind the shared request limiter is credited back to the case timeout (`case-deadline.ts`, capped at 10 minutes), so a long queue no longer shows as "Timed out after 1 minute".
