@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+**Fixed — Running now names runs active in other environments (KAN-2462)**
+- `GET /api/v1/ui/live` also returns `active_elsewhere`: this application's queued, preparing and running executions in the environments other than the selected one (counts only, no case lists, 100 at most). The Running now page showed only the selected environment, so it said "Nothing in progress" while a run was active in another one. It now says where the runs are, lists them by environment with a "Switch to" button, and the sidebar count includes them.
+
+**Added — the Overview and Dashboard stay current (KAN-2463)**
+- The Overview reloads its rollup every 30 seconds while open and the tab is visible, has a Refresh button with the time of the last update, and the Overview and the Dashboard both reload as soon as the live poll sees a run finish. A failed reload keeps the last numbers; loads never overlap.
+
 **Fixed — executions stranded by a restart or hibernation are reclaimed (KAN-2458)**
 - On Render's free plan the service sleeps after about 15 minutes without a request and the embedded worker dies with it. An execution it was running stayed `running` for ever and stalled the whole run (seen twice on 2026-12-04). The old reaper never saw the loss because the worker returns under the same id (`render-embedded`) and its fresh heartbeat looked healthy.
 - `apps/api/src/execution-reaper.ts`: an execution in `running` or `preparing` with no sign of life (start or latest result) for longer than `EXECUTION_LEASE_SECONDS` (default 600) goes back to `queued` with `metadata.attempts` incremented, keeping its queue position; the third loss marks it `failed` with "worker lost: service restarted or hibernated, 3 attempts". Queued, finished and cancelled executions are never touched.

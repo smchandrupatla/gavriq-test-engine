@@ -454,7 +454,7 @@ export async function uiRoutes(app: FastifyInstance) {
     const since = parseSince(q.since);
     const envId = await resolveEnvironmentId(q.environment_id);
 
-    const [executions, workers, changed, sig, envDeployment] = await Promise.all([
+    const [executions, workers, changed, sig, envDeployment, elsewhere] = await Promise.all([
       query(
         `SELECT e.id, e.key, e.name, e.status, e.trigger_source, e.test_suite_id, e.worker_id,
                 e.environment_id,
@@ -525,6 +525,33 @@ export async function uiRoutes(app: FastifyInstance) {
       envId
         ? query(`SELECT config->'deployment' AS deployment, key FROM environments WHERE id = $1::uuid`, [envId])
         : Promise.resolve({ rows: [] as any[] }),
+      // KAN-2462: this application's active runs in the OTHER environments. The board above is scoped to the selected
+      // environment, so without this the Running now page says "nothing in progress" while a run is active elsewhere.
+      // Counts only, no case id lists, so the poll stays cheap.
+      envId
+        ? query(
+            `SELECT e.id, e.key, e.name, e.status, e.environment_id,
+                    (SELECT env.name FROM environments env WHERE env.id = e.environment_id) AS environment_name,
+                    e.created_at, e.started_at,
+                    cardinality(e.test_case_ids)::int AS total,
+                    COALESCE(r.done, 0)::int AS done,
+                    COALESCE(r.passed, 0)::int AS passed,
+                    COALESCE(r.failed, 0)::int AS failed
+             FROM executions e
+             LEFT JOIN LATERAL (
+               SELECT count(*) AS done,
+                      count(*) FILTER (WHERE status = 'passed') AS passed,
+                      count(*) FILTER (WHERE status IN ${FAILED}) AS failed
+               FROM execution_results WHERE execution_id = e.id
+             ) r ON true
+             WHERE e.status IN ${ACTIVE}
+               AND e.environment_id IS DISTINCT FROM $2::uuid
+               AND e.metadata->>'application_key' = $1
+             ORDER BY e.created_at DESC
+             LIMIT 100`,
+            [appKey, envId]
+          )
+        : Promise.resolve({ rows: [] as any[] }),
     ]);
 
     // Deploy-failure loop for this app+env (if one is open): the console banners
@@ -539,6 +566,7 @@ export async function uiRoutes(app: FastifyInstance) {
         now: sig.rows[0]?.now,
         catalog_sig: sig.rows[0]?.catalog_sig,
         executions: executions.rows,
+        active_elsewhere: elsewhere.rows,
         workers: workers.rows,
         changed: changed.rows,
         environment_deployment: envId ? (envDeployment.rows[0]?.deployment ?? null) : undefined,
