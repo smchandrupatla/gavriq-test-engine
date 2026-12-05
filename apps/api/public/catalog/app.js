@@ -842,7 +842,7 @@ function renderSideNav(){
   document.body.classList.remove('home-only');
   const tl=typeList();
   // KAN-2462: runs active in the other environments count too, so the badge never reads zero while something is running.
-  const live=activeRuns().filter(e=>!isStalled(e)).length+(state.activeElsewhere||[]).length;
+  const live=activeRuns().filter(e=>!isStalled(e)).length+(state.activeElsewhere||[]).reduce((n,g)=>n+(g.runs||0),0);
   const V=state.view;
   // Tests: everything about test content (cases, suites).
   // "New test case" is now a + New button on the Test cases page.
@@ -1625,10 +1625,10 @@ function renderHistory(){
     const head=`<div class="group-head first"><h2>${live.length?liveHeading(live):'Running now'}</h2><div class="hp-actions"><span class="muted small">${hot?`${plural(hot,'run')} in progress · updates every ${POLL_ACTIVE/1000}s`:live.length?'No progress reported — cancel or restart the worker':'Nothing in progress'}</span>${live.length?'<button class="btn" data-action="cancel-all-runs">Cancel all</button>':''}</div></div>`;
     // KAN-2462: the board above is the selected environment; runs active in the other environments are summarised below it.
     const other=state.activeElsewhere||[];
-    const byEnv=new Map();
-    for(const r of other){const g=byEnv.get(r.environment_id)||{id:r.environment_id,name:r.environment_name||'another environment',running:0,queued:0,done:0,total:0};if(r.status==='running')g.running++;else g.queued++;g.done+=r.done||0;g.total+=Math.max(r.total||0,r.done||0);byEnv.set(r.environment_id,g);}
-    const elsewhereHtml=other.length?`<div class="group-head"><h2>Also running in other environments</h2><span class="muted small">${plural(other.length,'run')} in progress outside ${esc(envName())}</span></div><div class="card"><table><thead><tr><th>Environment</th><th>Runs</th><th>Cases done</th><th></th></tr></thead><tbody>${[...byEnv.values()].map(g=>`<tr><td>${esc(g.name)}</td><td>${g.running?`${g.running} running`:''}${g.running&&g.queued?' · ':''}${g.queued?`${g.queued} queued`:''}</td><td>${g.done} / ${g.total}</td><td><button class="btn" data-action="switch-env" data-env="${esc(g.id)}">Switch to ${esc(g.name)}</button></td></tr>`).join('')}</tbody></table></div>`:'';
-    const emptyText=other.length?`Nothing is running in ${esc(envName())}, but ${plural(other.length,'run')} ${other.length===1?'is':'are'} in progress in other environments (below).`:'No runs in progress. Start one from any catalog page — it appears here with live per-case progress.';
+    const otherRuns=other.reduce((n,g)=>n+(g.runs||0),0);
+    const byEnv=new Map(other.map(g=>[g.environment_id,{id:g.environment_id,name:g.environment_name||'another environment',running:g.running||0,queued:g.queued||0,done:g.done||0,total:Math.max(g.total||0,g.done||0)}]));
+    const elsewhereHtml=other.length?`<div class="group-head"><h2>Also running in other environments</h2><span class="muted small">${plural(otherRuns,'run')} in progress outside ${esc(envName())}</span></div><div class="card"><table><thead><tr><th>Environment</th><th>Runs</th><th>Cases done</th><th></th></tr></thead><tbody>${[...byEnv.values()].map(g=>`<tr><td>${esc(g.name)}</td><td>${g.running?`${g.running} running`:''}${g.running&&g.queued?' · ':''}${g.queued?`${g.queued} queued`:''}</td><td>${g.done} / ${g.total}</td><td><button class="btn" data-action="switch-env" data-env="${esc(g.id)}">Switch to ${esc(g.name)}</button></td></tr>`).join('')}</tbody></table></div>`:'';
+    const emptyText=otherRuns?`Nothing is running in ${esc(envName())}, but ${plural(otherRuns,'run')} ${otherRuns===1?'is':'are'} in progress in other environments (below).`:'No runs in progress. Start one from any catalog page — it appears here with live per-case progress.';
     body=head+(live.length?`<div class="live-board">${live.map(liveCardHtml).join('')}</div>`:`<div class="card empty">${emptyText}</div>`)+elsewhereHtml;
   }else if(V==='history'){
     body=state.loaded

@@ -527,28 +527,25 @@ export async function uiRoutes(app: FastifyInstance) {
         : Promise.resolve({ rows: [] as any[] }),
       // KAN-2462: this application's active runs in the OTHER environments. The board above is scoped to the selected
       // environment, so without this the Running now page says "nothing in progress" while a run is active elsewhere.
-      // Counts only, no case id lists, so the poll stays cheap.
+      // One summary row per environment (counts only, no case id lists), so the poll stays cheap and the number is exact.
       envId
         ? query(
-            `SELECT e.id, e.key, e.name, e.status, e.environment_id,
+            `SELECT e.environment_id,
                     (SELECT env.name FROM environments env WHERE env.id = e.environment_id) AS environment_name,
-                    e.created_at, e.started_at,
-                    cardinality(e.test_case_ids)::int AS total,
-                    COALESCE(r.done, 0)::int AS done,
-                    COALESCE(r.passed, 0)::int AS passed,
-                    COALESCE(r.failed, 0)::int AS failed
+                    count(*)::int AS runs,
+                    (count(*) FILTER (WHERE e.status = 'running'))::int AS running,
+                    (count(*) FILTER (WHERE e.status <> 'running'))::int AS queued,
+                    COALESCE(sum(cardinality(e.test_case_ids)), 0)::int AS total,
+                    COALESCE(sum(r.done), 0)::int AS done
              FROM executions e
              LEFT JOIN LATERAL (
-               SELECT count(*) AS done,
-                      count(*) FILTER (WHERE status = 'passed') AS passed,
-                      count(*) FILTER (WHERE status IN ${FAILED}) AS failed
-               FROM execution_results WHERE execution_id = e.id
+               SELECT count(*) AS done FROM execution_results WHERE execution_id = e.id
              ) r ON true
              WHERE e.status IN ${ACTIVE}
                AND e.environment_id IS DISTINCT FROM $2::uuid
                AND e.metadata->>'application_key' = $1
-             ORDER BY e.created_at DESC
-             LIMIT 100`,
+             GROUP BY e.environment_id
+             ORDER BY runs DESC`,
             [appKey, envId]
           )
         : Promise.resolve({ rows: [] as any[] }),
