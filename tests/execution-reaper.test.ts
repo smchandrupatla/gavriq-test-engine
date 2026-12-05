@@ -246,3 +246,22 @@ test("the reaper runs at API boot, on every claim and when a worker registers", 
   assert.match(claim, /reclaimQuietly\(\{ query \}\);\s*\n\s*const row = await withTransaction/);
   assert.match(readFileSync("apps/api/src/routes/workers.ts", "utf8"), /reclaimQuietly\(\{ query \}, \{ restartedWorkerId: String\(b\.id\) \}\)/);
 });
+
+// KAN-2458 regression: a merge dropped the import of reclaimQuietly from routes/executions.ts, so every
+// POST /api/v1/executions/claim answered 500 "reclaimQuietly is not defined" and no suite could run.
+// Every route file that calls the reaper must import it.
+test("every file that calls reclaimQuietly imports it from the reaper", () => {
+  for (const file of ["apps/api/src/routes/executions.ts", "apps/api/src/routes/workers.ts", "apps/api/src/server.ts"]) {
+    const source = readFileSync(file, "utf8");
+    assert.match(source, /\breclaimQuietly\s*\(/, `${file} should call reclaimQuietly`);
+    assert.match(source, /import\s*\{[^}]*\breclaimQuietly\b[^}]*\}\s*from\s*['"][^'"]*execution-reaper\.js['"]/, `${file} calls reclaimQuietly but does not import it`);
+  }
+});
+
+// Same merge dropped the suspension imports (RUNNABLE_SQL, partitionRunnable, ...) from routes/executions.ts.
+test("routes/executions.ts imports every suspension helper it uses", () => {
+  const source = readFileSync("apps/api/src/routes/executions.ts", "utf8");
+  for (const name of ["RUNNABLE_SQL", "leftOutMessage", "partitionRunnable", "skipSuspendedAtClaim", "suspendedRemark"]) {
+    assert.match(source, new RegExp(`import\\s*\\{[^}]*\\b${name}\\b[^}]*\\}\\s*from\\s*['"][^'"]*suspension\\.js['"]`), `${name} is used but not imported`);
+  }
+});
