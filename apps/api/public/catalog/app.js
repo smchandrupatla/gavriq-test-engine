@@ -41,6 +41,8 @@ const ACTIVE=new Set(['queued','preparing','running','claiming']);
 const FAILED=new Set(['failed','error']);
 const ROWS=100;                            // case-table rows rendered before "Show more"
 const POLL_ACTIVE=3000,POLL_IDLE=15000,POLL_HIDDEN=60000;
+// KAN-2463: the Overview reloads its rollup this often while it is open and the tab is visible (a finished run reloads it at once).
+const OVERVIEW_REFRESH_MS=30000;
 const STALL_MS=15*60*1000;                 // active run with no new result for this long is flagged as stalled
 const WORKER_FRESH_MS=90*1000;             // workers heartbeat every 15s
 const TONES={
@@ -67,7 +69,7 @@ const state={
   // navigation to the same scope paints from cache without re-fetching.
   viewCases:new Map(),
   // Live poll (/api/v1/ui/live)
-  liveLoaded:false,executions:[],workers:[],since:null,catalogSig:null,liveSig:'',skew:0,lastPoll:null,
+  liveLoaded:false,executions:[],activeElsewhere:[],workers:[],since:null,catalogSig:null,liveSig:'',skew:0,lastPoll:null,
   // UI
   envId:null,headed:false,search:'',selected:new Set(),rowLimit:ROWS,tile:null,tiles:new Map(),panels:new Set(),
   history:new Map(),charts:new Map(),open:new Set(),section:null,live:{inRun:new Map(),current:new Set()},
@@ -363,13 +365,20 @@ async function loadOverviewStats(force){
   state.overviewStats={...(state.overviewStats||{}),_loading:true};
   try{
     const d=(await api('/api/v1/ui/overview-stats'+appQuery()+envQuery())).data||{};
-    state.overviewStats={by_type:d.by_type||{},_loadedForApp:state.appKey,_loadedForEnv:state.envId,_loading:false};
+    state.overviewStats={by_type:d.by_type||{},_loadedForApp:state.appKey,_loadedForEnv:state.envId,_loading:false,_at:Date.now()};
     state.build=d.build||null;
     state.stats=d.stats||{};
   }catch(e){state.overviewStats={...(state.overviewStats||{}),_loading:false,error:e.message};}
   // Overview and sidebar depend on this rollup for tile stats and tone colour.
   if(state.view==='overview'||state.view==='home'){renderSideNav();renderCurrentView();}
   else renderSideNav();
+}
+// KAN-2463: a run just finished, so the numbers on the Overview and the Dashboard are out of date. Reload whichever is open now;
+// the Overview, when it is not open, is marked stale so it reloads the next time it is opened.
+function refreshSummaryViews(){
+  if(state.view==='overview'||state.view==='home')loadOverviewStats(true);
+  else if(state.overviewStats)state.overviewStats={...state.overviewStats,_loadedForEnv:'stale'};
+  if(state.view==='dashboard'&&typeof dbLoad==='function')dbLoad(true);
 }
 let polling=false,pollTimer=null;
 async function pollLive(){
@@ -392,7 +401,7 @@ async function pollLive(){
 async function applyLive(d){
   const before=new Map(state.executions.map(e=>[e.id,e.status]));
   if(d.now){state.skew=ms(d.now)-Date.now();state.since=d.now;}
-  state.executions=d.executions||[];state.workers=d.workers||[];state.liveLoaded=true;state.lastPoll=d.now||new Date().toISOString();
+  state.executions=d.executions||[];state.activeElsewhere=d.active_elsewhere||[];state.workers=d.workers||[];state.liveLoaded=true;state.lastPoll=d.now||new Date().toISOString();
   let dirty=false;
   // The selected environment's stack state (up/down/deploying…) rides along with the live poll.
   if(d.environment_deployment!==undefined){const env=currentEnv();if(env&&JSON.stringify(env.deployment||null)!==JSON.stringify(d.environment_deployment)){env.deployment=d.environment_deployment;renderEnvSelect();dirty=true;}}
@@ -421,9 +430,11 @@ async function applyLive(d){
     const c=state.idx&&state.idx.caseById.get(r.test_case_id);
     if(c&&(c.last_status!==r.status||c.last_at!==r.last_at)){c.last_status=r.status;c.last_at=r.last_at;c.last_duration_ms=r.duration_ms;dirty=true;}
   }
+  // Regular refresh while the Overview is open and visible (KAN-2463).
+  if((state.view==='overview'||state.view==='home')&&!document.hidden&&Date.now()-((state.overviewStats&&state.overviewStats._at)||0)>OVERVIEW_REFRESH_MS)loadOverviewStats(true);
   for(const e of state.executions){
     const was=before.get(e.id);
-    if(was&&ACTIVE.has(String(was))&&TERMINAL.has(String(e.status))){toast(e.key+' finished: '+e.status,'#/run/'+e.id);markHistoryStale();dirty=true;}
+    if(was&&ACTIVE.has(String(was))&&TERMINAL.has(String(e.status))){toast(e.key+' finished: '+e.status,'#/run/'+e.id);markHistoryStale();refreshSummaryViews();dirty=true;}
   }
   if(state.catalogSig&&d.catalog_sig&&d.catalog_sig!==state.catalogSig){await loadSummary();dirty=true;}
   if(d.catalog_sig)state.catalogSig=d.catalog_sig;
@@ -830,7 +841,8 @@ function renderSideNav(){
   if(state.view==='home'){el('sideNav').innerHTML='';document.body.classList.add('home-only');return;}
   document.body.classList.remove('home-only');
   const tl=typeList();
-  const live=activeRuns().filter(e=>!isStalled(e)).length;
+  // KAN-2462: runs active in the other environments count too, so the badge never reads zero while something is running.
+  const live=activeRuns().filter(e=>!isStalled(e)).length+(state.activeElsewhere||[]).length;
   const V=state.view;
   // Tests: everything about test content (cases, suites).
   // "New test case" is now a + New button on the Test cases page.
@@ -1042,6 +1054,8 @@ function renderOverview(){
   // Deploy actions bar + cycle progress + deploy stage tile — the operator
   // always sees them. Running now and Run by test type have moved out of
   // the Overview (dedicated sidebar entries) so there is no tab strip.
+  {const at=state.overviewStats&&state.overviewStats._at,busy=!!(state.overviewStats&&state.overviewStats._loading);
+    h+=`<div class="ov-refresh" style="display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-bottom:6px"><span class="muted small">${at?`Updated <span data-ago="${esc(new Date(at).toISOString())}">${ago(new Date(at).toISOString())}</span> · refreshes every ${OVERVIEW_REFRESH_MS/1000}s and when a run finishes`:'Loading…'}</span><button class="btn" data-action="overview-refresh"${busy?' disabled':''}>${busy?'Refreshing…':'↻ Refresh'}</button></div>`;}
   h+=overviewActionsAndStatusHtml();
   {
     // The repo-wide rollup is the sum of every per-type rollup — pulling it
@@ -1609,7 +1623,13 @@ function renderHistory(){
     const live=activeRuns();
     const hot=live.filter(e=>!isStalled(e)).length;
     const head=`<div class="group-head first"><h2>${live.length?liveHeading(live):'Running now'}</h2><div class="hp-actions"><span class="muted small">${hot?`${plural(hot,'run')} in progress · updates every ${POLL_ACTIVE/1000}s`:live.length?'No progress reported — cancel or restart the worker':'Nothing in progress'}</span>${live.length?'<button class="btn" data-action="cancel-all-runs">Cancel all</button>':''}</div></div>`;
-    body=head+(live.length?`<div class="live-board">${live.map(liveCardHtml).join('')}</div>`:'<div class="card empty">No runs in progress. Start one from any catalog page — it appears here with live per-case progress.</div>');
+    // KAN-2462: the board above is the selected environment; runs active in the other environments are summarised below it.
+    const other=state.activeElsewhere||[];
+    const byEnv=new Map();
+    for(const r of other){const g=byEnv.get(r.environment_id)||{id:r.environment_id,name:r.environment_name||'another environment',running:0,queued:0,done:0,total:0};if(r.status==='running')g.running++;else g.queued++;g.done+=r.done||0;g.total+=Math.max(r.total||0,r.done||0);byEnv.set(r.environment_id,g);}
+    const elsewhereHtml=other.length?`<div class="group-head"><h2>Also running in other environments</h2><span class="muted small">${plural(other.length,'run')} in progress outside ${esc(envName())}</span></div><div class="card"><table><thead><tr><th>Environment</th><th>Runs</th><th>Cases done</th><th></th></tr></thead><tbody>${[...byEnv.values()].map(g=>`<tr><td>${esc(g.name)}</td><td>${g.running?`${g.running} running`:''}${g.running&&g.queued?' · ':''}${g.queued?`${g.queued} queued`:''}</td><td>${g.done} / ${g.total}</td><td><button class="btn" data-action="switch-env" data-env="${esc(g.id)}">Switch to ${esc(g.name)}</button></td></tr>`).join('')}</tbody></table></div>`:'';
+    const emptyText=other.length?`Nothing is running in ${esc(envName())}, but ${plural(other.length,'run')} ${other.length===1?'is':'are'} in progress in other environments (below).`:'No runs in progress. Start one from any catalog page — it appears here with live per-case progress.';
+    body=head+(live.length?`<div class="live-board">${live.map(liveCardHtml).join('')}</div>`:`<div class="card empty">${emptyText}</div>`)+elsewhereHtml;
   }else if(V==='history'){
     body=state.loaded
       ?`<div class="group-head first"><h2>Test runs</h2><span class="muted small">pass/fail across every engine-executed case</span></div>`+historyPanelHtml({key:'all',title:'All tests',sub:'Pass/fail per run across the whole repository',all:true,total:totalCases()},{fixed:true})
@@ -3518,7 +3538,9 @@ function toggleTile(key){
 }
 function handleAction(action,node){
   const key=node.dataset.key;
-  if(action==='close-tile'){const t=state.tiles.get(state.tile);if(t&&t.suiteId)state.suiteId=null;state.tile=null;renderCurrentView();}
+  if(action==='overview-refresh'){loadOverviewStats(true);}
+  else if(action==='switch-env'){if(node.dataset.env)switchEnvironment(node.dataset.env);}
+  else if(action==='close-tile'){const t=state.tiles.get(state.tile);if(t&&t.suiteId)state.suiteId=null;state.tile=null;renderCurrentView();}
   else if(action==='scroll-details'){const d=el('details');if(d)d.scrollIntoView({behavior:'smooth',block:'start'});}
   else if(action==='run-tile'){const t=state.tiles.get(key);if(!t)return;const ids=(t.cases||[]).map(c=>c.id);if(t.suiteId)runSuite(t.suiteId,ids,t.title);else runCases(ids,t.title);}
   else if(action==='retry-history'){state.history.delete(key);renderCurrentView();}
