@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 **Fixed — Running now names runs active in other environments (KAN-2462)**
-- `GET /api/v1/ui/live` also returns `active_elsewhere`: this application's queued, preparing and running executions in the environments other than the selected one (counts only, no case lists, 100 at most). The Running now page showed only the selected environment, so it said "Nothing in progress" while a run was active in another one. It now says where the runs are, lists them by environment with a "Switch to" button, and the sidebar count includes them.
+- `GET /api/v1/ui/live` also returns `active_elsewhere`: this application's queued, preparing and running executions in the environments other than the selected one (one summary row per environment: runs, running, queued, cases done and total). The Running now page showed only the selected environment, so it said "Nothing in progress" while a run was active in another one. It now says where the runs are, lists them by environment with a "Switch to" button, and the sidebar count includes them.
 
 **Added — the Overview and Dashboard stay current (KAN-2463)**
 - The Overview reloads its rollup every 30 seconds while open and the tab is visible, has a Refresh button with the time of the last update, and the Overview and the Dashboard both reload as soon as the live poll sees a run finish. A failed reload keeps the last numbers; loads never overlap.

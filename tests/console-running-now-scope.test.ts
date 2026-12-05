@@ -24,9 +24,10 @@ describe('KAN-2462 Running now across environments', () => {
     assert.match(live, /e\.status IN \$\{ACTIVE\}/);
     assert.match(live, /environment_name/);
   });
-  it('the elsewhere rows carry no case id list (the poll stays cheap)', () => {
+  it('the elsewhere answer is one summary row per environment, with no case id list (the poll stays cheap and the count is exact)', () => {
     const q = fn(live, 'KAN-2462: this application', ': Promise.resolve');
-    assert.match(q, /LIMIT 100/);
+    assert.match(q, /GROUP BY e\.environment_id/, 'one row per environment, so the count is exact');
+    assert.doesNotMatch(q, /LIMIT/);
     assert.doesNotMatch(q, /\bcase_ids\b/, "a case id list is not selected, only the count");
   });
   it('applyLive keeps them in state.activeElsewhere', () => {
