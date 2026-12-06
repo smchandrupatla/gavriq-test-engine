@@ -17,9 +17,9 @@ import {
   apiJson, captureDownloads, click, count, pageText, rowsOf, saveShot, selectOption, setValue, sharedBrowser,
   text, typeInto, uniqueName, uploadText, visible, waitDownload, waitFor, waitVisible,
 } from "../lib/selenium/flow.mjs";
-import { storedImports } from "../lib/selenium/flows.mjs";
+import { createExternalSystem, feederFromApi, fillFeeder, saveFeeder, storedImports } from "../lib/selenium/flows.mjs";
 import {
-  dsListSearch, dsNewFill, dsNewPick, dsNewSubmit, dsOpenList, dsVisibleIds,
+  createRuleViaWizard, dsListSearch, dsNewFill, dsNewPick, dsNewSubmit, dsOpenList, dsVisibleIds,
   makeDataset, makeTestCase, screenFill, screenReady, screenSave, waitByName, waitStatus,
 } from "../lib/selenium/work-items.mjs";
 
@@ -74,33 +74,6 @@ const HOUR = 3600 * 1000;
 function windowFromNow(startInHours = 1, lengthHours = 1) {
   const start = new Date(Math.ceil((Date.now() + startInHours * HOUR) / 60000) * 60000);
   return { start, end: new Date(start.getTime() + lengthHours * HOUR) };
-}
-
-// Confirmed build/deploy mismatch (not a scheme/rule defect): the deployed web image still
-// serves the pre-wizard classic one-page "Create new rule" form at /rule-bench-create.html,
-// not the multi-step Rule wizard sit/lib/selenium/work-items.mjs's createRuleViaWizard()/
-// rwOpen() now drive (#rw-next never exists there). Full writeup in
-// sit/cases/115-business-use-case-core-banking-sysintegrator-uat-bench.sit.ts. This local
-// same-named helper drives the classic form that is actually live, via the generic
-// screenFill()/screenSave() convention, translating this file's own {field, operator, value}
-// rule specs into the classic form's condition JSON.
-function classicCondition(spec: { field: string; operator: string; value: unknown }) {
-  if (spec.operator === "equals") return { kind: "field_equals", field: spec.field, value: spec.value };
-  if (spec.operator === "gte") return { kind: "amount_gte", field: spec.field, value: spec.value };
-  if (spec.operator === "in_list") return { kind: "country_in", field: spec.field, values: spec.value };
-  throw new Error(`classicCondition: unsupported operator ${spec.operator}`);
-}
-async function createRuleViaWizard(sess: any, browser: any, o: { name: string; category: string; severity: string; condition: { field: string; operator: string; value: unknown } }) {
-  await browser.open("/rule-bench-create.html");
-  await screenReady(sess);
-  await screenFill(sess, "name", o.name);
-  await screenFill(sess, "category", o.category);
-  await screenFill(sess, "severity", o.severity);
-  await screenFill(sess, "condition", JSON.stringify(classicCondition(o.condition)));
-  await screenSave(sess);
-  const status = await waitStatus(sess, /.+/, 15000);
-  if (/saved/i.test(status)) return { status, row: await waitByName("/api/v1/rules", o.name) };
-  return { status };
 }
 
 /** A PNR/booking XSD: PassengerName, ResidencyCountry, a repeating Segment leg (Origin,
@@ -221,7 +194,7 @@ test("BUC17 airline booking & fraud testing: model the PNR scheme, encode fraud 
     await step("encode the card-testing low-value-booking threshold rule (amount_gte)", async () => {
       const { status, row } = await createRuleViaWizard(sess, browser, {
         name: thresholdName, category: "fraud", severity: "high",
-        condition: { field: "instdAmt", operator: "gte", value: 50 },
+        condition: { field: "amount", operator: "gte", value: 50 },
       });
       assert.match(status, /saved/i, status);
       assert.equal(row.condition_json.kind, "amount_gte");
@@ -239,7 +212,7 @@ test("BUC17 airline booking & fraud testing: model the PNR scheme, encode fraud 
     const loyaltyRule = await step("encode the loyalty-tier discount validity rule (field_equals)", async () => {
       const { status, row } = await createRuleViaWizard(sess, browser, {
         name: loyaltyName, category: "fraud", severity: "medium",
-        condition: { field: "purp", operator: "equals", value: "validated" },
+        condition: { field: "status", operator: "equals", value: "validated" },
       });
       assert.match(status, /saved/i, status);
       assert.equal(row.condition_json.kind, "field_equals");
@@ -297,15 +270,29 @@ test("BUC17 airline booking & fraud testing: model the PNR scheme, encode fraud 
     //    pre-production (case 17 step 6).
     await step("run the booking-engine regression over the API channel", async () => { await channelRun(sess, "api", 3); });
 
-    // 7. Data Feeders: case 17 calls for a reduced-scale flash-sale rehearsal. CONFIRMED
-    //    DEFECT, not attempted via the GUI here: apps/web/public/data-feeder-form.html has
-    //    become a multi-step wizard (df-step-2..5 panels) since sit/lib/selenium/flows.mjs's
-    //    fillFeeder() was written -- its "Number of times to repeat" field is now #df-repeat,
-    //    not the #df-count fillFeeder() still sets, so fillFeeder() throws immediately on
-    //    this build. Full writeup in
-    //    sit/cases/115-business-use-case-core-banking-sysintegrator-uat-bench.sit.ts; not
-    //    re-derived or fixed here.
-    createdAssets.feeder = "not attempted (confirmed Data Feeders wizard/helper mismatch, see case 16's file)";
+    // 7. Data Feeders: case 17 calls for a reduced-scale flash-sale rehearsal, built in the
+    //    five-step wizard through fillFeeder() (which now drives the wizard, KAN-2484).
+    createdAssets.feeder = `Feeder ${root}`;
+    const rehearsalTargetId = await step("create the rehearsal's target as an API-channel connection", async () => createExternalSystem(sess, browser, { name: `Rehearsal intake ${root}`, channel: "api", destination: "" }));
+    const rehearsalFeederId = await step("build the reduced-scale flash-sale rehearsal Data Feeder from the 6-message dataset in the five-step wizard and save it", async () => {
+      const { start, end } = windowFromNow(1, 1);
+      await browser.open("/data-feeder-form.html");
+      await waitVisible(sess, "#df-name", { timeout: 20000 });
+      // The form asks for repeats, not a message count: 6 messages x 5 repeats = 30.
+      await fillFeeder(sess, { name: `Feeder ${root}`, description: "BUC17 reduced-scale flash-sale rehearsal", dataset: normalPublished.datasetName, repeat: 5, system: `Rehearsal intake ${root}`, start, end });
+      return saveFeeder(sess);
+    });
+    await step("the API holds the feeder against the rehearsal target and its plan sends 30 messages", async () => {
+      const feeder = await feederFromApi(rehearsalFeederId);
+      assert.ok(feeder, "the feeder must exist");
+      assert.equal(feeder.externalSystemId, rehearsalTargetId);
+      assert.equal(feeder.repeatCount, 5);
+      assert.equal(feeder.messageCount, 30);
+      const plan = await apiJson(`/api/v1/data-feeders/${rehearsalFeederId}/plan`);
+      assert.equal(plan.status, 200);
+      const summary = (plan.body.data?.plan || plan.body.plan || plan.body.data || plan.body).summary;
+      assert.equal(summary.messageCount, 30);
+    });
 
     // 8. The suite evidence pack: durable proof of what fraud scenarios were tested before
     //    launch (case 17 step 9), via the Test suite reports console overlay (same mechanism

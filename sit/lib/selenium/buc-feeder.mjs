@@ -1,10 +1,10 @@
 // Shared page object for /data-feeder-form.html, written for the business-use-case acceptance
 // cases (sit/cases/110-114). The wizard was rebuilt (data-feeder-form.js "v=20261014-wizard2")
 // into five tabbed steps (Basics, Data, Target, Delivery, Review) -- it no longer matches the
-// flat single-page shape sit/lib/selenium/flows.mjs's fillFeeder()/saveFeeder() were written
-// against (#df-count, a bare "select" for the dataset, #df-save as the only action). Those
-// helpers are kept as-is for the existing 72-75 cases (not this agent's file to rewrite); this
-// is a new, separate helper that drives the wizard as it is actually shipped today. Confirmed
+// flat single-page shape fillFeeder()/saveFeeder() were written against. Since KAN-2484
+// flows.mjs's fillFeeder() drives the same wizard (through feeder-nav.mjs's fillFeederForm), for journeys
+// that only need to fill the form and save; this helper is the one that also walks every step, adds a spike
+// and waits for the plan chart (110, 111, 114). Confirmed
 // backward-compatible: the GET /api/v1/data-feeders/:id response (dataFeeders.ts) still
 // returns messageCount/externalSystemId/datasets[].datasetId/pacing/windowStart/windowEnd, so
 // flows.mjs's feederFromApi() stays valid for confirmation.
@@ -92,7 +92,7 @@ export async function fillFeederWizard(sess, o) {
 }
 
 export async function chartRendered(sess) {
-  return count(sess, "#df-chart svg, #df-chart canvas, #df-chart [role], #df-chart *") > 0;
+  return (await count(sess, "#df-chart svg, #df-chart canvas, #df-chart [role], #df-chart *")) > 0;
 }
 
 export async function saveFeederWizard(sess) {

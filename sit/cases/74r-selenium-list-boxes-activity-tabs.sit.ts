@@ -47,7 +47,7 @@ nodeTest("list-box item activity panel: an added item already shows in History, 
     const before = await sourceFormatItems();
     if (before.some((i) => i.value === "xml")) await apiJson(`/api/v1/list-boxes/sourceFormat/items/${encodeURIComponent(before.find((i) => i.value === "xml")!.id)}`, { method: "DELETE" });
 
-    await browser.open("/configuration-list-boxes.html");
+    await browser.open("/configuration-list-boxes.html?embed=1");
     await waitVisible(sess, "#lb-card");
     await typeInto(sess, "#lb-add-label", label);
     await selectOption(sess, "#lb-add-value", "xml");

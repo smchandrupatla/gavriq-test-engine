@@ -19,7 +19,10 @@ const tag = `sit101_${Date.now()}`;
 
 test("message-definitions: create, note, a real Save versions it, autosave (/working) does not", async () => {
   const token = await adminToken();
-  const created = await asToken(token, "POST", "/api/v1/definitions", { name: `SIT PLAT001 definition ${tag}` });
+  // A draft: the Message Designer's autosave writes a draft's work in place, but keeps an
+  // active definition's published version untouched and puts the work beside it as its
+  // working copy (messageDefinitions.ts saveWorkingCopy), where it can not be a Save's "before".
+  const created = await asToken(token, "POST", "/api/v1/definitions", { name: `SIT PLAT001 definition ${tag}`, status: "draft" });
   assert.equal(created.status, 201, created.text.slice(0, 300));
   const def = created.json as { id: string; etag: string };
   try {

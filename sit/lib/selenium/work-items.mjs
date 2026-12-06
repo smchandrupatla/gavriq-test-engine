@@ -100,7 +100,9 @@ export async function screenViewReady(sess, { timeout = 12000 } = {}) {
  *  the page) with no equivalent data attribute. Reads that table directly instead. */
 export async function existingRulesRowFor(sess, needle, { timeout = 20000 } = {}) {
   return waitFor(
-    async () => (await sess.exec("return [...document.querySelectorAll('#rows tr')].map(r=>(r.innerText||r.textContent).replace(/\\s+/g,' ').trim());")).find((r) => r.includes(needle)) || null,
+    // KAN-2480: a row shows the rule's name (rule-bench-existing.html: `esc(r.name || r.id)`), and the rule id only in its
+    // Open link's address, so the id a case holds is matched against the row's link addresses as well as its text.
+    async () => (await sess.exec("return [...document.querySelectorAll('#rows tr')].map(r=>(r.innerText||r.textContent).replace(/\\s+/g,' ').trim()+' '+[...r.querySelectorAll('a[href]')].map(a=>a.getAttribute('href')).join(' '));")).find((r) => r.includes(needle)) || null,
     { timeout, message: `a row containing ${needle} in #rows` }
   );
 }
@@ -170,7 +172,7 @@ export async function makeTestCase(name, extra = {}) {
 }
 export async function makeSuite(name, caseIds) {
   const res = await apiJson("/api/v1/test-suites", { method: "POST", body: JSON.stringify({ name, caseIds }) });
-  if (res.status !== 200) throw new Error(`suite setup failed: ${res.status} ${JSON.stringify(res.body)}`);
+  if (res.status !== 201) throw new Error(`suite setup failed: ${res.status} ${JSON.stringify(res.body)}`);
   return { id: res.body.id, name };
 }
 export async function tcOpen(browser, sess, query = "") {

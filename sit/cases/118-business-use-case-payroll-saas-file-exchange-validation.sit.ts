@@ -17,9 +17,9 @@ import {
   apiJson, captureDownloads, click, count, pageText, rowsOf, saveShot, selectOption, setValue, sharedBrowser,
   text, typeInto, uniqueName, uploadText, visible, waitDownload, waitFor, waitVisible,
 } from "../lib/selenium/flow.mjs";
-import { storedImports } from "../lib/selenium/flows.mjs";
+import { createExternalSystem, feederFromApi, fillFeeder, saveFeeder, storedImports } from "../lib/selenium/flows.mjs";
 import {
-  dsListSearch, dsNewFill, dsNewPick, dsNewSubmit, dsOpenList, dsVisibleIds, field,
+  createRuleViaWizard, dsListSearch, dsNewFill, dsNewPick, dsNewSubmit, dsOpenList, dsVisibleIds, field,
   makeDataset, makeTestCase, screenFill, screenReady, screenSave, selectOptionContaining, waitByName, waitStatus,
 } from "../lib/selenium/work-items.mjs";
 
@@ -72,33 +72,6 @@ const HOUR = 3600 * 1000;
 function windowFromNow(startInHours = 1, lengthHours = 1) {
   const start = new Date(Math.ceil((Date.now() + startInHours * HOUR) / 60000) * 60000);
   return { start, end: new Date(start.getTime() + lengthHours * HOUR) };
-}
-
-// Confirmed build/deploy mismatch (not a scheme/rule defect): the deployed web image still
-// serves the pre-wizard classic one-page "Create new rule" form at /rule-bench-create.html,
-// not the multi-step Rule wizard sit/lib/selenium/work-items.mjs's createRuleViaWizard()/
-// rwOpen() now drive (#rw-next never exists there). Full writeup in
-// sit/cases/115-business-use-case-core-banking-sysintegrator-uat-bench.sit.ts. This local
-// same-named helper drives the classic form that is actually live, via the generic
-// screenFill()/screenSave() convention, translating this file's own {field, operator, value}
-// rule specs into the classic form's condition JSON.
-function classicCondition(spec: { field: string; operator: string; value: unknown }) {
-  if (spec.operator === "equals") return { kind: "field_equals", field: spec.field, value: spec.value };
-  if (spec.operator === "gte") return { kind: "amount_gte", field: spec.field, value: spec.value };
-  if (spec.operator === "in_list") return { kind: "country_in", field: spec.field, values: spec.value };
-  throw new Error(`classicCondition: unsupported operator ${spec.operator}`);
-}
-async function createRuleViaWizard(sess: any, browser: any, o: { name: string; category: string; severity: string; condition: { field: string; operator: string; value: unknown } }) {
-  await browser.open("/rule-bench-create.html");
-  await screenReady(sess);
-  await screenFill(sess, "name", o.name);
-  await screenFill(sess, "category", o.category);
-  await screenFill(sess, "severity", o.severity);
-  await screenFill(sess, "condition", JSON.stringify(classicCondition(o.condition)));
-  await screenSave(sess);
-  const status = await waitStatus(sess, /.+/, 15000);
-  if (/saved/i.test(status)) return { status, row: await waitByName("/api/v1/rules", o.name) };
-  return { status };
 }
 
 /** An employee-master XSD: EmployeeId, Jurisdiction, a repeating Deduction leg (Code, Amount)
@@ -219,7 +192,7 @@ test("BUC19 payroll SaaS file exchange validation: build the employee-master sch
     const wageFloorRule = await step("encode the minimum-wage-floor rule (amount_gte)", async () => {
       const { status, row } = await createRuleViaWizard(sess, browser, {
         name: wageFloorName, category: "aml", severity: "high",
-        condition: { field: "instdAmt", operator: "gte", value: 1500 },
+        condition: { field: "amount", operator: "gte", value: 1500 },
       });
       assert.match(status, /saved/i, status);
       assert.equal(row.condition_json.kind, "amount_gte");
@@ -238,7 +211,7 @@ test("BUC19 payroll SaaS file exchange validation: build the employee-master sch
     await step("encode the deduction-code/benefit-enrollment match rule (field_equals)", async () => {
       const { status, row } = await createRuleViaWizard(sess, browser, {
         name: deductionName, category: "aml", severity: "low",
-        condition: { field: "purp", operator: "equals", value: "enrolled" },
+        condition: { field: "status", operator: "equals", value: "enrolled" },
       });
       assert.match(status, /saved/i, status);
       assert.equal(row.condition_json.kind, "field_equals");
@@ -297,14 +270,29 @@ test("BUC19 payroll SaaS file exchange validation: build the employee-master sch
     await step("run the payroll regression over the file channel", async () => { await channelRun(sess, "file", 3); });
 
     // 7. Data Feeders: case 19's own getting-started checklist advises a reduced-scale
-    //    rehearsal first. CONFIRMED DEFECT, not attempted via the GUI here:
-    //    apps/web/public/data-feeder-form.html has become a multi-step wizard (df-step-2..5
-    //    panels) since sit/lib/selenium/flows.mjs's fillFeeder() was written -- its "Number
-    //    of times to repeat" field is now #df-repeat, not the #df-count fillFeeder() still
-    //    sets, so fillFeeder() throws immediately on this build. Full writeup in
-    //    sit/cases/115-business-use-case-core-banking-sysintegrator-uat-bench.sit.ts; not
-    //    re-derived or fixed here.
-    createdAssets.feeder = "not attempted (confirmed Data Feeders wizard/helper mismatch, see case 16's file)";
+    //    rehearsal first, built in the five-step wizard through fillFeeder() (which now
+    //    drives the wizard, KAN-2484).
+    createdAssets.feeder = `Feeder ${inboundRoot}`;
+    const rehearsalTargetId = await step("create the rehearsal's target as an API-channel connection", async () => createExternalSystem(sess, browser, { name: `Rehearsal intake ${inboundRoot}`, channel: "api", destination: "" }));
+    const rehearsalFeederId = await step("build the reduced-scale pay-run rehearsal Data Feeder from the 8-message dataset in the five-step wizard and save it", async () => {
+      const { start, end } = windowFromNow(1, 1);
+      await browser.open("/data-feeder-form.html");
+      await waitVisible(sess, "#df-name", { timeout: 20000 });
+      // The form asks for repeats, not a message count: 8 messages x 3 repeats = 24.
+      await fillFeeder(sess, { name: `Feeder ${inboundRoot}`, description: "BUC19 reduced-scale pay-run rehearsal", dataset: mainPublished.datasetName, repeat: 3, system: `Rehearsal intake ${inboundRoot}`, start, end });
+      return saveFeeder(sess);
+    });
+    await step("the API holds the feeder against the rehearsal target and its plan sends 24 messages", async () => {
+      const feeder = await feederFromApi(rehearsalFeederId);
+      assert.ok(feeder, "the feeder must exist");
+      assert.equal(feeder.externalSystemId, rehearsalTargetId);
+      assert.equal(feeder.repeatCount, 3);
+      assert.equal(feeder.messageCount, 24);
+      const plan = await apiJson(`/api/v1/data-feeders/${rehearsalFeederId}/plan`);
+      assert.equal(plan.status, 200);
+      const summary = (plan.body.data?.plan || plan.body.plan || plan.body.data || plan.body).summary;
+      assert.equal(summary.messageCount, 24);
+    });
 
     // 8. Schedules: an automatic re-run the night before every client pay run (case 19 step 8).
     const scheduleName = uniqueName("PayPreRunSchedule");

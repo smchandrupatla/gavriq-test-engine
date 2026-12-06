@@ -20,7 +20,7 @@ import {
 } from "../lib/selenium/flow.mjs";
 import { storedImports } from "../lib/selenium/flows.mjs";
 import {
-  dsListSearch, dsNewFill, dsNewPick, dsNewSubmit, dsOpenList, dsVisibleIds, field,
+  createRuleViaWizard, dsListSearch, dsNewFill, dsNewPick, dsNewSubmit, dsOpenList, dsVisibleIds, field,
   makeDataset, makeTestCase, screenFill, screenReady, screenSave, selectOptionContaining, waitByName, waitStatus,
 } from "../lib/selenium/work-items.mjs";
 
@@ -75,33 +75,6 @@ const HOUR = 3600 * 1000;
 function windowFromNow(startInHours = 1, lengthHours = 1) {
   const start = new Date(Math.ceil((Date.now() + startInHours * HOUR) / 60000) * 60000);
   return { start, end: new Date(start.getTime() + lengthHours * HOUR) };
-}
-
-// Confirmed build/deploy mismatch (not a scheme/rule defect): the deployed web image still
-// serves the pre-wizard classic one-page "Create new rule" form at /rule-bench-create.html,
-// not the multi-step Rule wizard sit/lib/selenium/work-items.mjs's createRuleViaWizard()/
-// rwOpen() now drive (#rw-next never exists there). Full writeup in
-// sit/cases/115-business-use-case-core-banking-sysintegrator-uat-bench.sit.ts. This local
-// same-named helper drives the classic form that is actually live, via the generic
-// screenFill()/screenSave() convention, translating this file's own {field, operator, value}
-// rule specs into the classic form's condition JSON.
-function classicCondition(spec: { field: string; operator: string; value: unknown }) {
-  if (spec.operator === "equals") return { kind: "field_equals", field: spec.field, value: spec.value };
-  if (spec.operator === "gte") return { kind: "amount_gte", field: spec.field, value: spec.value };
-  if (spec.operator === "in_list") return { kind: "country_in", field: spec.field, values: spec.value };
-  throw new Error(`classicCondition: unsupported operator ${spec.operator}`);
-}
-async function createRuleViaWizard(sess: any, browser: any, o: { name: string; category: string; severity: string; condition: { field: string; operator: string; value: unknown } }) {
-  await browser.open("/rule-bench-create.html");
-  await screenReady(sess);
-  await screenFill(sess, "name", o.name);
-  await screenFill(sess, "category", o.category);
-  await screenFill(sess, "severity", o.severity);
-  await screenFill(sess, "condition", JSON.stringify(classicCondition(o.condition)));
-  await screenSave(sess);
-  const status = await waitStatus(sess, /.+/, 15000);
-  if (/saved/i.test(status)) return { status, row: await waitByName("/api/v1/rules", o.name) };
-  return { status };
 }
 
 /** A purchase-order/ASN XSD: PoNumber, SupplierCode, a repeating Line leg (PartNumber,
@@ -218,7 +191,7 @@ test("BUC18 manufacturing B2B EDI integration: import the baseline PO/ASN scheme
     await step("encode the part-number cross-reference check (field_equals)", async () => {
       const { status, row } = await createRuleViaWizard(sess, browser, {
         name: partNumberRuleName, category: "aml", severity: "medium",
-        condition: { field: "purp", operator: "equals", value: "matched" },
+        condition: { field: "status", operator: "equals", value: "matched" },
       });
       assert.match(status, /saved/i, status);
       assert.equal(row.condition_json.kind, "field_equals");
@@ -226,7 +199,7 @@ test("BUC18 manufacturing B2B EDI integration: import the baseline PO/ASN scheme
     const toleranceRule = await step("encode the ASN quantity-tolerance window rule (amount_gte)", async () => {
       const { status, row } = await createRuleViaWizard(sess, browser, {
         name: toleranceRuleName, category: "fraud", severity: "high",
-        condition: { field: "instdAmt", operator: "gte", value: 95 },
+        condition: { field: "amount", operator: "gte", value: 95 },
       });
       assert.match(status, /saved/i, status);
       assert.equal(row.condition_json.kind, "amount_gte");

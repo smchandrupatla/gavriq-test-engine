@@ -51,9 +51,14 @@ nodeTest("PUT /designer-types/:id updates the same scheme in place, visible on S
   try {
     await browser.open(`/?page=schemeDefinitions&scheme=${encodeURIComponent(id)}`);
     await waitFor(async () => (await pageText(sess)).includes("Fields, constraints, and rules"), { message: "the scheme detail view" });
+    // The field views are the .sbe-ftree region. The page also carries the History panel, whose change diff
+    // (KAN-2419) legitimately names the removed field, so the whole page text cannot say "gone".
+    const fieldViews = () => sess.exec("const e=document.querySelector('.sbe-ftree');return e?e.innerText:'';") as Promise<string>;
+    await waitFor(async () => /after1/.test(await fieldViews()), { message: "the field views to show the field added by the update" });
+    const views = await fieldViews();
+    assert.match(views, /after2/, "the detail view must show every field the update added");
+    assert.ok(!views.includes("before1"), "the pre-edit field must be gone from the field views, not merged alongside the new ones");
     let text = await pageText(sess);
-    assert.match(text, /after1/, "the detail view must show the field added by the update");
-    assert.ok(!text.includes("before1"), "the pre-edit field must be gone from the field views, not merged alongside the new ones");
 
     await waitFor(() => sess.exec(
       "const els=[...document.querySelectorAll('.sbe-aa-tab')].filter(e=>e.textContent.trim()==='Versions');if(!els.length)return false;els[0].click();return true;"

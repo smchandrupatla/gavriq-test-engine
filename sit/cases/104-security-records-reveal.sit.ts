@@ -18,6 +18,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { sharedBrowser, waitFor as baseWaitFor, saveShot } from "../lib/selenium/flow.mjs";
 import { ENV } from "../lib/env.ts";
+import { acceptTemporaryPassword } from "../lib/forcedPasswordChange.ts";
 
 type Json = Record<string, any>;
 const nonce = Date.now().toString(36);
@@ -57,7 +58,8 @@ before(async () => {
   memberId = made.body.id;
   const member = await call("POST", "/api/v1/session/login", undefined, { username: `sec${nonce}.member`, password: PASSWORD });
   assert.equal(member.status, 200, JSON.stringify(member.body));
-  memberToken = member.body.token;
+  // KAN-2442: finish the forced change of the admin-issued password, or every call below answers 403 password_change_required.
+  memberToken = (await acceptTemporaryPassword({ token: member.body.token, temporaryPassword: PASSWORD })).token;
 });
 
 after(async () => {
@@ -129,7 +131,7 @@ test("KAN-1975: the Security screen shows a revealed value in its own box, not t
   const sess = await browser.signedIn();
   await browser.open("/");
   await sess.exec("for (const s of [sessionStorage, localStorage]) { s.setItem('sbe_token', arguments[0]); s.setItem('sbe.token', arguments[0]); s.removeItem('sbe_session'); }", [adminToken]);
-  await browser.open("/security.html");
+  await browser.open("/security.html?embed=1");
   try {
     await waitFor(async () => Boolean(await sess.exec("var id = arguments[0]; return Array.from(document.querySelectorAll('#rows tr')).some(function (tr) { return tr.textContent.indexOf(id) >= 0; });", [recordId])), { message: "the protected record in the list" });
     await sess.exec(
@@ -180,7 +182,7 @@ test("KAN-2045: the Security screen's Delete button asks first, removes the row 
   const sess = await browser.signedIn();
   await browser.open("/");
   await sess.exec("for (const s of [sessionStorage, localStorage]) { s.setItem('sbe_token', arguments[0]); s.setItem('sbe.token', arguments[0]); s.removeItem('sbe_session'); }", [adminToken]);
-  await browser.open("/security.html");
+  await browser.open("/security.html?embed=1");
   try {
     await waitFor(async () => Boolean(await sess.exec("var id = arguments[0]; return Array.from(document.querySelectorAll('#rows tr')).some(function (tr) { return tr.textContent.indexOf(id) >= 0; });", [id])), { message: "the new record in the list" });
     // The confirmation is stubbed so the case can see what it asks and answer it: declining leaves everything in place.

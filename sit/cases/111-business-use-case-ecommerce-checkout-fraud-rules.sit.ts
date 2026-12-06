@@ -45,8 +45,7 @@ import {
   addField, createSchema, designerTypeDetailFromApi, fillField, nextStep, openCreateSchema, setupSchema,
 } from "../lib/selenium/create-schema-page.mjs";
 import {
-  apiRule, makeDataset, makeSuite, makeTestCase, screenFill, screenReady, screenSave, screenStatus,
-  uniqueName as uniqueName2, waitByName,
+  createRuleViaWizard, apiRule, makeDataset, makeSuite, makeTestCase, screenFill, screenReady, screenSave, uniqueName as uniqueName2,
 } from "../lib/selenium/work-items.mjs";
 import { createExternalSystem, externalSystem, feederFromApi } from "../lib/selenium/flows.mjs";
 import { chartRendered, fillFeederWizard, localInputValue, openNewFeeder, saveFeederWizard } from "../lib/selenium/buc-feeder.mjs";
@@ -102,27 +101,18 @@ test("BUC12 a fraud product manager builds a checkout scheme, stages card-testin
     // 2. Rule Bench: a card-testing threshold and a high-risk-shipping-country rule (see header
     //    note on the deployed form's reality).
     const rules: Array<{ name: string; row: any }> = [];
-    const stageRule = async (label: string, condition: Record<string, unknown>) => {
+    const stageRule = async (label: string, condition: { field: string; operator: string; value: unknown }) => {
       return step(label, async () => {
         const name = uniqueName(`SitCheckoutRule${label.replace(/\W+/g, "")}`);
-        await browser.open("/rule-bench-create.html");
-        await screenReady(sess);
-        await screenFill(sess, "name", name);
-        await screenFill(sess, "category", "fraud");
-        await screenFill(sess, "severity", "high");
-        await screenFill(sess, "condition", JSON.stringify(condition));
-        await screenSave(sess);
-        await waitFor(async () => (await screenStatus(sess)).length > 0, { timeout: 15000, message: "a save outcome" });
-        const status = await screenStatus(sess);
-        assert.doesNotMatch(status, /error|fail|required/i, `rule "${name}" should save: ${status}`);
-        const row = await waitByName("/api/v1/rules", name);
+        const { status, row } = await createRuleViaWizard(sess, browser, { name, category: "fraud", severity: "high", condition });
+        assert.match(status, /saved/i, `rule "${name}" should save: ${status}`);
         assert.ok(row, `rule "${name}" must exist via the API`);
         rules.push({ name, row });
         return row;
       });
     };
-    await stageRule("CardTesting", { kind: "amount_gte", field: "instdAmt", value: 5000 });
-    await stageRule("HighRiskShipping", { kind: "country_in", field: "cdtrCtry", values: ["NG", "KP"] });
+    await stageRule("CardTesting", { field: "amount", operator: "gte", value: 5000 });
+    await stageRule("HighRiskShipping", { field: "cdtrCtry", operator: "in_list", value: ["NG", "KP"] });
     await step("the API holds both rules with the condition kinds the case names", async () => {
       assert.equal(rules.length, 2);
       const kinds = await Promise.all(rules.map(async (r) => (await apiRule(r.row.id)).condition_json?.kind));
@@ -187,9 +177,10 @@ test("BUC12 a fraud product manager builds a checkout scheme, stages card-testin
     // 5. The target: the API channel, pointed at a Testhub-backed connection (the case's own
     //    "useful for rule logic, not production infrastructure" mode unless a real adapter is
     //    configured -- out of scope here, see the header comment).
-    const targetId = `sit_${root.toLowerCase()}`;
+    // The Connections form assigns the connection id itself; createExternalSystem returns it.
+    let targetId = "";
     await step("create the API-channel target for the checkout service", async () => {
-      await createExternalSystem(sess, browser, { id: targetId, name: `Checkout API ${root}`, channel: "api" });
+      targetId = await createExternalSystem(sess, browser, { name: `Checkout API ${root}`, channel: "api" });
       const target = await externalSystem(targetId);
       assert.ok(target, "the API target must exist");
       assert.equal(target.channel, "api");
@@ -231,7 +222,7 @@ test("BUC12 a fraud product manager builds a checkout scheme, stages card-testin
 
     // 8. Events & Audit: chain of custody for the rules, the reviewer's approval and the feeder.
     await step("confirm Application events (Events & Audit) recorded this run", async () => {
-      await browser.open("/application-events.html");
+      await browser.open("/application-events.html?embed=1");
       await waitVisible(sess, "#screen-output");
       const events = await apiJson("/api/v1/events?limit=200");
       assert.equal(events.status, 200);

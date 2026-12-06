@@ -46,8 +46,7 @@ import { apiJson, pageText, sharedBrowser, setValue, uniqueName, waitFor, waitVi
 import { makeJourney } from "../lib/selenium/buc-journey.mjs";
 import { addField, createSchema, designerTypeDetailFromApi, fillField, nextStep, openCreateSchema, setupSchema } from "../lib/selenium/create-schema-page.mjs";
 import {
-  apiRule, field, makeDataset, makeSuite, makeTestCase, screenFill, screenReady, screenSave, screenStatus,
-  selectOptionContaining, stageRuleApi, uniqueName as uniqueName2, waitByName,
+  createRuleViaWizard, apiRule, field, makeDataset, makeSuite, makeTestCase, screenFill, screenReady, screenSave, selectOptionContaining, stageRuleApi, uniqueName as uniqueName2, waitByName,
 } from "../lib/selenium/work-items.mjs";
 
 const browser = sharedBrowser({ prompts: true });
@@ -95,28 +94,19 @@ test("BUC13 a surveillance rule owner stages baseline outlier/concentration cond
 
     // 2. Rule Bench: baseline outlier and concentration conditions (see header note on scope).
     const rules: Array<{ name: string; row: any }> = [];
-    const stageRule = async (label: string, condition: Record<string, unknown>) => {
+    const stageRule = async (label: string, condition: { field: string; operator: string; value: unknown }) => {
       return step(label, async () => {
         const name = uniqueName(`SitTradeRule${label.replace(/\W+/g, "")}`);
-        await browser.open("/rule-bench-create.html");
-        await screenReady(sess);
-        await screenFill(sess, "name", name);
-        await screenFill(sess, "category", "aml");
-        await screenFill(sess, "severity", "high");
-        await screenFill(sess, "condition", JSON.stringify(condition));
-        await screenSave(sess);
-        await waitFor(async () => (await screenStatus(sess)).length > 0, { timeout: 15000, message: "a save outcome" });
-        const status = await screenStatus(sess);
-        assert.doesNotMatch(status, /error|fail|required/i, `rule "${name}" should save: ${status}`);
-        const row = await waitByName("/api/v1/rules", name);
+        const { status, row } = await createRuleViaWizard(sess, browser, { name, category: "aml", severity: "high", condition });
+        assert.match(status, /saved/i, `rule "${name}" should save: ${status}`);
         assert.ok(row, `rule "${name}" must exist via the API`);
         rules.push({ name, row });
         return row;
       });
     };
-    await stageRule("PriceDeviation", { kind: "amount_gte", field: "instdAmt", value: 1000000 });
-    await stageRule("VolumeOutlier", { kind: "amount_gte", field: "instdAmt", value: 500000 });
-    await stageRule("CounterpartyConcentration", { kind: "country_in", field: "cdtrCtry", values: ["IR", "KP", "SY", "CU"] });
+    await stageRule("PriceDeviation", { field: "amount", operator: "gte", value: 1000000 });
+    await stageRule("VolumeOutlier", { field: "amount", operator: "gte", value: 500000 });
+    await stageRule("CounterpartyConcentration", { field: "cdtrCtry", operator: "in_list", value: ["IR", "KP", "SY", "CU"] });
     await step("the API holds all three baseline rules with the condition kinds the case names", async () => {
       assert.equal(rules.length, 3);
       const conds = await Promise.all(rules.map(async (r) => {
@@ -187,7 +177,7 @@ test("BUC13 a surveillance rule owner stages baseline outlier/concentration cond
       }, { timeout: 15000, message: "the evidence pack output" });
     });
     await step("confirm Application events (Events & Audit) recorded this run", async () => {
-      await browser.open("/application-events.html");
+      await browser.open("/application-events.html?embed=1");
       await waitVisible(sess, "#screen-output");
       const events = await apiJson("/api/v1/events?limit=200");
       assert.equal(events.status, 200);

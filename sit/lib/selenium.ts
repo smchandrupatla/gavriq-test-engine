@@ -75,9 +75,24 @@ export async function openConsole(driver: WebDriver): Promise<void> {
     const cls = (await gates[0]!.getAttribute("class")) || "";
     return !cls.split(/\s+/).includes("hidden");
   };
+  // KAN-2480: the click above starts an asynchronous sign-in. Checking the gate straight after it and clicking
+  // again raced the console mount: the gate was still unhidden for a moment, the second click then landed on the
+  // console already drawn over it ("element click intercepted ... opsc-stat-card"). Give the sign-in already in
+  // flight time to finish; only when the gate is still showing after that is a second Sign in click needed (a
+  // stack that showed the form late), and an interception then means the console mounted meanwhile, which is the goal.
+  if (await gateShown()) {
+    await driver.wait(async () => !(await gateShown()), 8000).catch(() => undefined);
+  }
   if (await gateShown()) {
     const buttons = await driver.findElements(By.id("login"));
-    if (buttons.length) await buttons[0]!.click();
+    if (buttons.length) {
+      try {
+        await buttons[0]!.click();
+      } catch (error) {
+        const name = (error as { name?: string }).name || "";
+        if (name !== "ElementClickInterceptedError" && name !== "StaleElementReferenceError") throw error;
+      }
+    }
   }
   await driver.wait(async () => !(await gateShown()), 20000, "console gate never hid — sign-in/mount did not complete");
   await driver.wait(until.elementLocated(By.css('#console-root .opsc-sidebar')), 20000, 'console sidebar did not mount');

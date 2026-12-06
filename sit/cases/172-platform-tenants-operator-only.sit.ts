@@ -14,6 +14,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { raw } from "../lib/pentest/http.ts";
 import { adminToken } from "../lib/pentest/provision.ts";
+import { acceptTemporaryPassword } from "../lib/forcedPasswordChange.ts";
 
 const tag = `kan2351${Date.now().toString(36)}`;
 const PASSWORD = `Pentest-${tag}-Pass!9`;
@@ -40,11 +41,12 @@ async function tenantAdminOf(operator: string, tenantId: string): Promise<string
   assert.equal(roles.status, 200, `list roles: ${roles.text}`);
   const adminRole = ((roles.json as { data: Array<{ id: string; name: string; system?: boolean }> }).data).find((r) => r.system && r.name === "Admin");
   assert.ok(adminRole, "the new tenant has a system Admin role");
-  const granted = await raw({ method: "PATCH", path: `/api/v1/admin/tenants/${tenantId}/users/${user.id}`, token: operator, headers: { "if-match": user.etag }, body: JSON.stringify({ roleIds: [adminRole!.id] }) });
+  const granted = await raw({ method: "PATCH", path: `/api/v1/admin/tenants/${tenantId}/users/${user.id}`, token: operator, headers: { "if-match": user.etag }, body: JSON.stringify({ roleIds: [adminRole.id] }) });
   assert.equal(granted.status, 200, `grant Admin role: ${granted.text}`);
   const signedIn = await raw({ method: "POST", path: "/api/v1/session/login", body: JSON.stringify({ username, password: PASSWORD }) });
   assert.equal(signedIn.status, 200, `tenant admin signs in: ${signedIn.text}`);
-  return (signedIn.json as { token: string }).token;
+  // KAN-2442: finish the forced change of the admin-issued password, or the "refused" checks would be 403 password_change_required.
+  return (await acceptTemporaryPassword({ token: (signedIn.json as { token: string }).token, temporaryPassword: PASSWORD })).token;
 }
 
 test("a tenant administrator cannot list, create, suspend or rename tenants; the platform operator can", async () => {

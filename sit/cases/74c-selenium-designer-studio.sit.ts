@@ -16,7 +16,7 @@ import {
 import {
   chipLabels, chooseMode, chooseTile, closePanel, datasetsLinkedTo, definitionFull, definitionRow, goTab, messageCountText, nameDefinition,
   openHelper, openMore, openStudio, panelText, preview, publishState, rowsOf, sampleNames, savedDefinition, savedFromApi, saveStatusText,
-  setBatchCount, studioAttr, tileCodes, waitPublished,
+  setBatchCount, studioAttr, tileCodes, waitPublished, esc,
 } from "../lib/selenium/definitions.mjs";
 
 const browser = sharedBrowser({ prompts: true });
@@ -40,7 +40,7 @@ function test(name: string, a: Body | { todo: string }, b?: Body) {
   });
 }
 
-const PAIN = "pain.001.001.09"; // 13 tags, 12 required, 1 optional (BICFI)
+const PAIN = "pain.001.001.09"; // 14 tags, 12 required, 2 optional (BICFI and the purpose code Purp/Cd)
 const CAMT = "camt.053.001.08"; // 7 tags, all required
 const PACS = "pacs.008.001.08";
 
@@ -218,9 +218,10 @@ test("MD12 a batch of 10000 is accepted; only the first ten are shown as samples
   await waitFor(async () => /10000 messages/.test(await generateHint(sess)), { message: "10000 in the tab hint" });
   assert.equal(await problemText(sess), "");
   await goTab(sess, "generate");
-  await waitFor(async () => (await sampleNames(sess)).length === 10, { timeout: 30000, message: "ten samples" });
+  // The review set is SAMPLE_LIMIT messages (definition-studio-core.js; raised from 10 to 100 by IMP-MSG101).
+  await waitFor(async () => (await sampleNames(sess)).length === 100, { timeout: 30000, message: "a hundred samples" });
   assert.equal(await text(sess, "[data-testid='studio-download-all']"), "Download all 10000");
-  assert.match(await text(sess, "[data-testid='studio-batch-status']"), /^10000 messages, 7 tags each\. The first 10 are shown as samples\./);
+  assert.match(await text(sess, "[data-testid='studio-batch-status']"), /^10000 messages, 7 tags each\. The first 100 are shown as samples\./);
 });
 
 test("MD13 counts of 0, 10001, blank, 2.5 and -3 are refused with a reason and the last good count stays", async (sess) => {
@@ -433,7 +434,8 @@ test("MD28 Show tags I can add is on by default: it counts the optional tags and
   await start(sess, { tile: PAIN });
   const label = () => sess.exec("return [...document.querySelectorAll('label.sbe-studio-check')].map(l=>l.textContent.trim()).find(t=>/Show tags I can add/.test(t));");
   const box = () => sess.exec("return [...document.querySelectorAll('label.sbe-studio-check')].find(l=>/Show tags I can add/.test(l.textContent)).querySelector('input').checked;");
-  assert.equal(await label(), "Show tags I can add (1)");
+  // pain.001.001.09 has two optional tags: the creditor agent BIC and the purpose code (catalogue.ts, pinned by tests/iso-catalog.test.ts).
+  assert.equal(await label(), "Show tags I can add (2)");
   assert.equal(await box(), true);
   await waitFor(async () => (await count(sess, ".sbe-studio-line.is-ghost")) > 0, { message: "ghost lines" });
   assert.match(await sess.exec("return document.querySelector(\".sbe-studio-line.is-ghost .sbe-studio-plain\").textContent;"), /not in your message/);
@@ -458,7 +460,8 @@ test("MD29 adding an optional tag puts it in the message, counts a change and is
   await addBic(sess);
   await waitFor(async () => (await headerCount(sess)) === changes + 1, { message: "a new change" });
   assert.match(await text(sess, "[data-testid='studio-validity']"), /No problems found, 14 tags|No problems found, 13 tags/);
-  assert.equal(await sess.exec("return document.querySelectorAll('.sbe-studio-line.is-ghost').length;"), 0, "the tag is no longer a ghost");
+  // The purpose code is still an optional tag that is not in the message, so other ghost lines remain; BICFI must not be one.
+  assert.equal(await sess.exec("return [...document.querySelectorAll('.sbe-studio-line.is-ghost .sbe-studio-tagbtn')].filter(b=>/tag BICFI/.test(b.getAttribute('aria-label'))).length;"), 0, "the tag is no longer a ghost");
   await waitFor(async () => (await definitionRow(name))?.fieldCount === before + 1, { timeout: 15000, message: "the saved field count to grow by one" });
 });
 
@@ -474,8 +477,8 @@ test("MD31 Browse all tags: the All, Mandatory and Optional filters count the sc
   await start(sess, { tile: PAIN });
   await openBrowse(sess);
   const labels = await sess.exec("return [...document.querySelectorAll('.sbe-fpick-bar button')].map(b=>b.textContent.trim());");
-  assert.ok(labels.includes("All (13)") && labels.includes("Mandatory (12)") && labels.includes("Optional (1)"), labels.join());
-  await waitFor(async () => /Selected 12 of 13 fields/.test(await pageText(sess)), { message: "the selected-fields count" });
+  assert.ok(labels.includes("All (14)") && labels.includes("Mandatory (12)") && labels.includes("Optional (2)"), labels.join());
+  await waitFor(async () => /Selected 12 of 14 fields/.test(await pageText(sess)), { message: "the selected-fields count" });
   await pickerChip(sess, "Optional");
   await waitFor(async () => (await pickerRows(sess)).some((p) => p.endsWith("/BICFI")), { message: "the optional tag" });
   assert.ok(!(await pickerRows(sess)).some((p) => p.endsWith("/MsgId")), "required tags are hidden under Optional");
@@ -490,8 +493,8 @@ test("MD32 Browse all tags: Find a field filters the tree and Tree / List change
   await openBrowse(sess);
   const treeRows = (await pickerRows(sess)).length;
   await clickText(sess, ".opsc-viewtoggle button", "List");
-  await waitFor(async () => (await pickerRows(sess)).length === 13, { message: "13 flat rows in List" });
-  assert.ok((await pickerRows(sess)).length !== treeRows || treeRows === 13);
+  await waitFor(async () => (await pickerRows(sess)).length === 14, { message: "14 flat rows in List" });
+  assert.ok((await pickerRows(sess)).length !== treeRows || treeRows === 14);
   assert.equal(await sess.exec("return [...document.querySelectorAll('.sbe-fpick-item')].every(e=>e.getAttribute('aria-expanded')===null);"), true, "the list has no groups");
   await setValue(sess, ".sbe-fpick input[type=search]", "IBAN");
   await waitFor(async () => (await pickerRows(sess)).length === 2, { message: "two IBAN rows" });
@@ -521,40 +524,61 @@ test("MD34 Browse all tags: an optional tag's Include box adds it, a required ta
   await sess.exec("document.querySelector(\".sbe-fpick-item[data-path$='/BICFI'] input.sbe-fpick-check\").click();");
   await waitFor(async () => (await headerCount(sess)) === changes + 1, { message: "a change for the added tag" });
   assert.equal(await sess.exec("return document.querySelector(\".sbe-fpick-item[data-path$='/BICFI'] input.sbe-fpick-check\").checked;"), true);
-  assert.match(await text(sess, ".sbe-fpick-bar"), /Selected 13 of 13 fields/);
+  assert.match(await text(sess, ".sbe-fpick-bar"), /Selected 13 of 14 fields/);
 });
 
 // ==========================================================================================
 // Publish and datasets
 // ==========================================================================================
 test("MD35 Publish is off until a message is chosen, named and saved; it is off again once published", async (sess) => {
+  // IMP-MSG101 / KAN-2480: there is no separate Publish control. "Save definition" (studio-save-button) both
+  // saves the working copy and publishes it as the version test cases use; it is off for a new, unnamed
+  // piece of work and again once the saved version has no changes ("Saved").
   await openStudio(sess, browser);
   assert.equal((await publishState(sess)).disabled, true);
   await chooseTile(sess, CAMT);
   await chooseMode(sess, false);
   assert.equal((await publishState(sess)).disabled, true, "chosen but not yet saved");
-  assert.match(await saveStatusText(sess), /Unsaved changes|Saving/);
+  assert.match(await saveStatusText(sess), /Changes not kept yet|Keeping your draft/);
   const name = uniqueName("MdGate");
   await nameDefinition(sess, name);
   await savedDefinition(name);
-  await waitFor(async () => (await publishState(sess)).disabled === false, { timeout: 15000, message: "Publish to enable once saved" });
-  assert.equal((await publishState(sess)).label, "Publish");
-  await click(sess, "[data-testid='studio-publish']");
+  await waitFor(async () => (await publishState(sess)).disabled === false, { timeout: 15000, message: "Save definition to enable once the draft is kept" });
+  assert.equal((await publishState(sess)).label, "Save definition");
+  await click(sess, "[data-testid='studio-save-button']");
   await waitPublished(sess, name);
-  await waitFor(async () => (await publishState(sess)).disabled === true, { message: "Publish to disable" });
-  assert.equal((await publishState(sess)).label, "Published");
+  await waitFor(async () => (await publishState(sess)).disabled === true, { message: "Save definition to disable once saved" });
   assert.equal(await studioAttr(sess, "data-state"), "active");
+  assert.equal(await text(sess, "[data-testid='studio-status']"), "Saved");
 });
 
+/** Saves the working copy as the next version (the studio's one "Save definition" action) and waits for it to be active. */
+async function saveVersion(sess: Sess) {
+  await waitFor(async () => (await publishState(sess)).disabled === false, { timeout: 15000, message: "Save definition to enable" });
+  await click(sess, "[data-testid='studio-save-button']");
+  await waitFor(async () => (await studioAttr(sess, "data-state")) === "active", { timeout: 30000, message: "the definition to be saved as a version" });
+}
+/** "Save as data set" on the Generate tab (a window.prompt for the name, answered with its own suggestion, "<name> v<version>"). */
+async function saveDataset(sess: Sess, name: string) {
+  await goTab(sess, "generate");
+  await waitVisible(sess, "[data-testid='studio-create-dataset']", { timeout: 20000 });
+  await sess.exec("window.prompt = function (message, suggested) { return suggested; };");
+  await click(sess, "[data-testid='studio-create-dataset']");
+  const line = await waitFor(async () => new RegExp(`Dataset .${esc(name)} v\\d+. holds (\\d+) messages?`).exec(await pageText(sess)), { timeout: 30000, message: "the dataset notice" });
+  return Number(line[1]);
+}
+
 test("MD36 publishing, changing and publishing again makes a second dataset v2 and keeps v1", async (sess) => {
+  // Save definition makes the version; the dataset of each version is made on the Generate tab ("Save as data set").
   const name = uniqueName("MdV2");
   const def = await start(sess, { tile: CAMT, name });
-  await click(sess, "[data-testid='studio-publish']");
-  const first = await waitPublished(sess, name);
-  assert.equal(first.held, 1);
+  await saveVersion(sess);
+  assert.equal(await saveDataset(sess, name), 1);
+  await goTab(sess, "build");
   await chooseMode(sess, true, { count: 3 });
-  await waitFor(async () => (await publishState(sess)).disabled === false && (await publishState(sess)).label === "Publish changes", { timeout: 15000, message: "Publish changes to enable" });
-  await click(sess, "[data-testid='studio-publish']");
+  await waitFor(async () => (await studioAttr(sess, "data-state")) === "edited", { timeout: 15000, message: "the saved definition to show it has changes" });
+  await saveVersion(sess);
+  assert.equal(await saveDataset(sess, name), 3);
   await waitFor(async () => (await datasetsLinkedTo(def!.id)).length === 2, { timeout: 40000, message: "two datasets linked to the definition" });
   const linked = (await datasetsLinkedTo(def!.id)).sort((a: { definition_version: string }, b: { definition_version: string }) => Number(a.definition_version) - Number(b.definition_version));
   assert.deepEqual(linked.map((d: { name: string }) => d.name), [`${name} v1`, `${name} v2`]);
@@ -620,7 +644,7 @@ test("MD39 Choose a system lists the enabled external systems and Send stays off
   await waitFor(async () => !(await exists(sess, "select[aria-label='Delivery target']")), { message: "the send panel to close" });
 });
 
-test("MD40 Send messages to a test system reports how many messages were accepted, or why not", { todo: "Send messages POSTs /api/v1/external-systems/:id/send, a route that is never registered (404), so no target can ever accept a message" }, async (sess) => {
+test("MD40 Send messages to a test system reports how many messages were accepted, or why not", async (sess) => {
   await start(sess, { tile: CAMT });
   await goTab(sess, "generate");
   await openMore(sess);

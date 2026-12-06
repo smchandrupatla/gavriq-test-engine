@@ -121,7 +121,7 @@ export async function authorCaseRule(step, browser, { schemeFragment, name, cate
     assert.equal(rule.name, name);
     assert.equal(rule.category, category);
     assert.equal(rule.severity, severity);
-    assert.equal(rule.status, "draft", "a newly saved rule stays in review until staged");
+    assert.equal(rule.status, "in_review", "a newly saved rule stays in review until staged");
     if (expectCondition) assert.deepEqual(rule.condition, expectCondition, "the persisted condition must match the rule's described logic");
     return rule;
   });

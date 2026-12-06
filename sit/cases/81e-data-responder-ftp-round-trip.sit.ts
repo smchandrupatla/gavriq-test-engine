@@ -1,7 +1,12 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { apiJson, correlationId, expectedDeliveryStatus } from "../lib/client.ts";
+import { apiJson, expectedDeliveryStatus } from "../lib/client.ts";
+import { createStubCleanup } from "../lib/stub-cleanup.ts";
 import { ENV } from "../lib/env.ts";
+
+// Archive every stub this file created, so a run leaves no SIT-DR-* stub behind (KAN-2416).
+const stubs = createStubCleanup();
+after(() => stubs.run());
 
 // IMP-DR012: the live FTP consumer, the final spec of the originally-planned Data Responder
 // transports (Kafka, API, MQ, FTP). Same confirmed, plainly-stated limitation as
@@ -54,7 +59,7 @@ async function ftpDestination(): Promise<{ externalSystemId: string; topic: stri
 async function publishedFtpStub(): Promise<{ stub: ResponderStub; revision: StubRevision; field: { id: string; xpath: string } }> {
   const field = await seededField();
   const destination = await ftpDestination();
-  const name = correlationId("SIT-DR-ftp");
+  const name = stubs.name("SIT-DR-ftp");
   const stub = (await apiJson<ResponderStub>("/api/v1/data-responders", { method: "POST", body: JSON.stringify({ name, technology: "ftp", topic: "/inbound/sit" }) })).body;
   assert.equal(stub.technology, "ftp");
   const draft = (await apiJson<StubRevision>(`/api/v1/data-responders/${stub.id}/revisions`, { method: "POST", body: "{}" })).body;

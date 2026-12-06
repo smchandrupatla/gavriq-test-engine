@@ -131,7 +131,8 @@ test("BUC07-2 a simple high-risk-network rule is staged, then a composite SIM-bo
         const before = await apiJson(`/api/v1/rules/${compositeRule.id}`);
         const staged = await apiJson(`/api/v1/rules/${compositeRule.id}/transitions`, { method: "POST", headers: { "if-match": before.body.data.etag }, body: JSON.stringify({ transition: "stage", environment: "lab" }) });
         assert.equal(staged.status, 200, JSON.stringify(staged.body));
-        const selfPromote = await apiJson(`/api/v1/rules/${compositeRule.id}/transitions`, { method: "POST", headers: { "if-match": staged.body.data.etag }, body: JSON.stringify({ transition: "activate", environment: "lab", reason: "self" }) });
+        // POST .../transitions returns the rule row itself (not {data}); only GET wraps it.
+        const selfPromote = await apiJson(`/api/v1/rules/${compositeRule.id}/transitions`, { method: "POST", headers: { "if-match": staged.body.etag }, body: JSON.stringify({ transition: "activate", environment: "lab", reason: "self" }) });
         assert.equal(selfPromote.status, 422, `self-promotion must be refused, got ${selfPromote.status} ${JSON.stringify(selfPromote.body)}`);
         assert.match(selfPromote.body.error.message, /maker-checker|cannot publish/i);
       });
@@ -139,8 +140,8 @@ test("BUC07-2 a simple high-risk-network rule is staged, then a composite SIM-bo
         const current = await apiJson(`/api/v1/rules/${compositeRule.id}`);
         const res = await apiAs(checker.token, `/api/v1/rules/${compositeRule.id}/transitions`, { method: "POST", headers: { "if-match": current.body.data.etag }, body: JSON.stringify({ transition: "activate", environment: "lab", reason: "Reviewed and approved for this settlement cycle" }) });
         assert.equal(res.status, 200, JSON.stringify(res.body));
-        assert.equal(res.body.data.status, "active");
-        return res.body.data;
+        assert.equal(res.body.status, "active");
+        return res.body;
       });
       await step("the approval is attributable to the checker, distinct from the rule's author", async () => {
         assert.notEqual(promoted.created_by, checker.userId);

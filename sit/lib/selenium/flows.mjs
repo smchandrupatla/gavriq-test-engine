@@ -3,9 +3,10 @@
 // finished, and returns what the page reported. Callers then confirm the same fact through the
 // API, so a toast that lies (or a page that silently fails) cannot pass.
 import {
-  apiJson, clickText, click, findByText, localInputValue, must, pageText, rowsOf, selectOption, setValue, sleep, text,
+  apiJson, clickText, click, findByText, must, pageText, rowsOf, selectOption, setValue, sleep, text,
   typeInto, uploadText, value, visible, waitFor, waitVisible,
 } from "./flow.mjs";
+import { addConnection, allConnections, openConnections } from "./definitions.mjs";
 
 const CONFIRM_STORE = /Are you sure you want to store this schema\?/;
 
@@ -126,8 +127,14 @@ export async function storedImports() {
 // Message Designer → Create message definition → Publish (this is what makes a dataset)
 // ------------------------------------------------------------------------------------------
 /**
- * Chooses a message tile, decides one message or many, names the definition and publishes it.
- * Publishing saves the messages the definition makes as a dataset of its own.
+ * Chooses a message tile, decides one message or many, names the definition, saves it as a version and keeps the
+ * messages it makes as a dataset.
+ *
+ * KAN-2480: the studio has no "Publish" button any more. "Save definition" (data-testid studio-save-button) makes the
+ * kept draft the version test cases use, and the dataset is a separate step on the Generate tab: "Save as data set"
+ * (data-testid studio-create-dataset) asks for the dataset's name with window.prompt, suggesting "<definition> v<version>",
+ * then fills it and reports `Dataset "<name> v<N>" holds <n> message(s).` Selenium sessions here do not hold dialogs open,
+ * so the prompt is answered with its own suggestion by replacing window.prompt on the page before the click.
  */
 export async function publishDefinition(sess, browser, { tile, name, messages = 1 }) {
   await browser.open("/?page=messageDesigner");
@@ -143,14 +150,19 @@ export async function publishDefinition(sess, browser, { tile, name, messages = 
   }
   await waitVisible(sess, "#sbe-studio-name");
   await typeInto(sess, "#sbe-studio-name", name);
-  // The studio saves the working copy as you go, and Publish stays off until that save lands.
-  await waitFor(() => sess.exec("const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='Publish');return !!b&&!b.disabled;"), { timeout: 20000, message: "Publish to enable" });
-  await clickText(sess, "button", "Publish");
+  // The studio saves the working copy as you go, and Save definition stays off until that save lands.
+  await waitFor(() => sess.exec("const b=document.querySelector(\"[data-testid='studio-save-button']\");return !!b&&!b.disabled;"), { timeout: 20000, message: "Save definition to enable" });
+  await click(sess, "[data-testid='studio-save-button']");
+  await waitFor(() => sess.exec("const s=document.querySelector(\"[data-testid='studio']\");return !!s&&s.getAttribute('data-state')==='active';"), { timeout: 30000, message: "the definition to be saved as a version" });
+  await click(sess, "#sbe-studio-tab-generate");
+  await waitVisible(sess, "[data-testid='studio-create-dataset']", { timeout: 20000 });
+  await sess.exec("window.prompt = function (message, suggested) { return suggested; };");
+  await click(sess, "[data-testid='studio-create-dataset']");
   const line = await waitFor(async () => {
     const t = await pageText(sess);
-    return new RegExp(`Dataset "${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} v\\d+" holds (\\d+) messages?`).exec(t);
+    return new RegExp(`Dataset [\"\u201c]${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} v\\d+[\"\u201d] holds (\\d+) messages?`).exec(t);
   }, { timeout: 30000, message: "the published-dataset notice" });
-  return { datasetName: line[0].match(/Dataset "([^"]+)"/)[1], held: Number(line[1]) };
+  return { datasetName: line[0].match(/Dataset [\"\u201c]([^\"\u201d]+)[\"\u201d]/)[1], held: Number(line[1]) };
 }
 
 export async function definitionByName(name) {
@@ -164,18 +176,32 @@ export async function datasetByName(name) {
 }
 
 // ------------------------------------------------------------------------------------------
-// Configuration → External systems (the target a feeder sends to)
+// Configuration → Connections (the target a feeder sends to). /external-systems.html is now only
+// a redirect to /connections.html (IMP-CONN002); the Connections form assigns the record id itself
+// (`<tech>_<timestamp>`, connections.js submit handler), so a caller cannot choose one.
 // ------------------------------------------------------------------------------------------
-export async function createExternalSystem(sess, browser, { id, name, channel, endpoint = "http://testhub:8091/stub", destination = "" }) {
-  await browser.open("/external-systems.html");
-  await waitVisible(sess, "#add");
-  await typeInto(sess, "#new-id", id);
-  await typeInto(sess, "#new-name", name);
-  await selectOption(sess, "#new-channel", channel);
-  await typeInto(sess, "#new-endpoint", endpoint);
-  await typeInto(sess, "#new-dest", destination);
-  await click(sess, "#add");
-  await waitFor(async () => (await text(sess, "#status")).includes(`created ${id}`), { message: "external system creation notice" });
+const CONNECTION_TECH_FOR_CHANNEL = { kafka: "kafka", mq: "mq", file: "ftp", ftp: "ftp", api: "api" };
+
+/**
+ * Creates one connection through the Connections screen for the given channel and returns the
+ * id the screen assigned (read back through the API by the unique name, the same way the screen
+ * list is confirmed in definitions.mjs). `destination` is the queue (MQ), base directory (FTP /
+ * file) or topic (Kafka); `endpoint` is the base URL for the API channel.
+ */
+export async function createExternalSystem(sess, browser, { name, channel, endpoint = "http://testhub:8091/stub", destination = "" }) {
+  const tech = CONNECTION_TECH_FOR_CHANNEL[channel];
+  if (!tech) throw new Error(`no Connections screen for channel "${channel}"`);
+  await openConnections(sess, browser, tech);
+  const fields = { name };
+  if (tech === "api") fields.endpoint = endpoint;
+  if (tech === "mq" && destination) fields.queue = destination;
+  if (tech === "ftp" && destination) fields.remotePath = destination;
+  if (tech === "kafka" && destination) fields.topic = destination;
+  const status = await addConnection(sess, tech, fields);
+  if (status !== `Created ${name}.`) throw new Error(`connection "${name}" was not created: ${status}`);
+  const row = (await allConnections()).find((s) => s.name === name);
+  if (!row) throw new Error(`connection "${name}" is not listed by the API after creation`);
+  return row.id;
 }
 
 export async function externalSystem(id) {
@@ -186,22 +212,17 @@ export async function externalSystem(id) {
 // ------------------------------------------------------------------------------------------
 // Data Feeders → New feeder (dataset + count + target + window + pacing)
 // ------------------------------------------------------------------------------------------
+/**
+ * Fills the New feeder form. Kept for the callers written against the single-page form: `f.count` is still
+ * the total number of messages to send from the one dataset, now converted to the wizard's "Number of times to
+ * repeat" (plan = records x share x repeats, so `count` must be a whole multiple of the dataset's record
+ * count); `f.repeat` sets the repeats directly. The form is driven by `fillFeederForm` (feeder-nav.mjs), which
+ * knows the five wizard steps; it is imported on use because feeder-nav.mjs itself imports this file.
+ */
 export async function fillFeeder(sess, f) {
-  await typeInto(sess, "#df-name", f.name);
-  if (f.description !== undefined) await typeInto(sess, "#df-description", f.description);
-  await selectOptionContaining(sess, "select", f.dataset);
-  if (f.count !== undefined) await setValue(sess, "#df-count", String(f.count));
-  if (f.order) await clickText(sess, "button", f.order === "random" ? "Random" : "In order");
-  if (f.system) await selectOptionContaining(sess, "#df-system", f.system);
-  if (f.start) await setValue(sess, "#df-start", localInputValue(f.start));
-  if (f.end) await setValue(sess, "#df-end", localInputValue(f.end));
-  if (f.gaps) {
-    for (const g of f.gaps) await clickText(sess, "button", g);
-  }
-  if (f.interval !== undefined) {
-    await sess.exec("const r=[...document.querySelectorAll('input[name=pacingMode]')].find(x=>x.value==='fixed'||/fixed/i.test((x.closest('label')||{}).innerText||''));if(r)r.click();");
-    await setValue(sess, "#df-interval", String(f.interval));
-  }
+  const { fillFeederForm } = await import("./feeder-nav.mjs");
+  const { count, ...rest } = f;
+  await fillFeederForm(sess, count === undefined ? rest : { ...rest, messages: count });
 }
 
 export async function saveFeeder(sess) {

@@ -1,6 +1,6 @@
 // Scheme Definitions message grid (step 1): Tiles/List toggle, sort, and that per-scheme
 // delete still works from both views (Piece 2 of the Scheme Definitions detail-UX plan,
-// idempotent-beaming-fern). Registers one distinctively-named custom scheme, opens its
+// idempotent-beaming-fern). Registers one distinctively-named scheme (a family of its own, named like it), opens its
 // family, confirms List view shows the same scheme the tile does, confirms the sort control
 // reorders without error, then deletes the scheme from its list row and confirms it is gone.
 // Removes anything left over in the after hook regardless of outcome. Modeled directly on
@@ -39,9 +39,10 @@ nodeTest("message grid: List view matches Tiles, sort reorders, and a scheme del
   try {
     await browser.open("/?page=schemeDefinitions");
     await waitFor(async () => (await count(sess, ".opsc-family-card")) > 0, { message: "the family grid" });
+    // A scheme's family is the part of its code before the first ".", so this dot-free name is a family of its own.
     await waitFor(() => sess.exec(
-      "const el=[...document.querySelectorAll('.opsc-family-card')].find(e=>e.textContent.toLowerCase().includes('custom'));if(!el)return false;el.click();return true;"
-    ), { message: "the custom family tile" });
+      "const el=[...document.querySelectorAll('.opsc-family-card')].find(e=>e.querySelector('.opsc-family-name')?.textContent.trim()===arguments[0]);if(!el)return false;el.click();return true;", [name]
+    ), { message: "the scheme's own family tile" });
     await waitFor(async () => (await count(sess, ".opsc-msgtype-card")) > 0, { message: "the message grid (tiles)" });
     const tilesText = await pageText(sess);
     assert.match(tilesText, new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "the registered scheme must show as a tile");

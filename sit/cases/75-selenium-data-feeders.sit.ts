@@ -13,7 +13,7 @@ import { captureDownloads, saveShot, sharedBrowser, typeInto, waitDownload } fro
 import {
   FEEDER_URL, WIN_END_1H, WIN_END_24H, WIN_START, addDataset, addSpike, apiJson, chartBarCount, chartTable, chooseSystem, choosePacing,
   click, count, createDataset, datasetRows, downloadCsvText, feederBody, feederCountNamed, feederNamed, fieldErrors, formState, gapChips,
-  gapChipsDisabled, getFeeder, isoOf, makeFeeder, openNewFeeder, openSavedFeeder, pickDataset, planFor, planMessages, planShown, plusHours,
+  gapChipsDisabled, getFeeder, isoOf, makeFeeder, openNewFeeder, openSavedFeeder, openWizardStep, pickDataset, planFor, planMessages, planShown, plusHours,
   postFeeder, pressed, previewPlan, removeDataset, rowsOf, sampleHeaders, sampleTable, saveEdit, saveNew, saveRefused, setCount, setOnlyGaps,
   setOrder, setSpike, setValue, setWeight, setWindow, sleep, spikeRows, statusLine, text, tileValue, tiles, toggleGap, typeCustomGap, uniqueName,
   value, waitFor, warnings, feederRig,
@@ -69,7 +69,9 @@ test("DFW3 current and past feeder run pages provide feeder-aware search (status
     assert.equal(await sess.exec("return !!document.querySelector('#df-runs-status-filter');"), false);
     await browser.open("/data-feeder-past-runs.html?feederId=missing-feeder");
     await waitFor(async () => (await sess.exec("return !!document.querySelector('#df-runs-search');")) === true, { message: "past runs search" });
-    assert.equal(await sess.exec("return location.pathname.endsWith('data-feeder-past-runs.html') && location.search.includes('feederId=');"), true);
+    // The route shield answers /data-feeder-past-runs.html with a redirect to an opaque /v/<id> address (the query string
+    // is kept), so the page is identified by the screen it is, not by its path.
+    assert.equal(await sess.exec("return document.body.dataset.sbePage==='dfPastRuns' && location.search.includes('feederId=missing-feeder');"), true);
   });
 });
 
@@ -208,7 +210,8 @@ test("DFD10 the API refuses no datasets, a blank dataset id, an unknown dataset 
     const cases: Array<[string, any[], string]> = [
       ["none", [], "at_least_one_dataset"],
       ["blank id", [{ datasetId: "", weight: 1 }], "dataset_required"],
-      ["unknown", [{ datasetId: "ds_does_not_exist", weight: 1 }], "dataset_not_found"],
+      // A single dataset must hold 100%: with any other share the percentage check answers before the lookup does.
+      ["unknown", [{ datasetId: "ds_does_not_exist", weight: 100 }], "dataset_not_found"],
       ["eleven", Array.from({ length: 11 }, (_v, i) => ({ datasetId: `ds_fake_${i}`, weight: 1 })), "max_10_datasets"],
     ];
     for (const [label, datasets, code] of cases) {
@@ -228,14 +231,15 @@ test("DFD11 the plan splits messages by percentage: 99 to 1 sends almost everyth
     await addDataset(sess); await pickDataset(sess, 2, fx.b.name);
     await setWeight(sess, 1, 99);
     await setWeight(sess, 2, 1);
-    await planMessages(sess, 160);
+    // 20 repeats of (5 records x 99% + 3 records x 1%) = 20 x 4.98 = 99.6, planned as 100 messages.
+    await planMessages(sess, 100);
     const note = await waitFor(async () => {
       const n = (await tiles(sess)).find((x: any) => x.label === "Messages")?.note || "";
       return n.includes(fx.a.name) && n.includes(fx.b.name) ? n : null;
     }, { message: "the per-dataset split in the Messages tile" });
     const [na, nb] = [Number(new RegExp(`${fx.a.name} (\\d+)`).exec(note)![1]), Number(new RegExp(`${fx.b.name} (\\d+)`).exec(note)![1])];
-    assert.equal(na + nb, 160);
-    assert.ok(na >= 150, `first dataset should get nearly all of 160, got ${na}`);
+    assert.equal(na + nb, 100);
+    assert.ok(na >= 90, `first dataset should get nearly all of 100, got ${na}`);
     const id = await saveNew(sess);
     const plan = await planFor(id);
     assert.deepEqual(plan.summary.datasets.map((d: any) => d.messages), [na, nb]);
@@ -261,8 +265,10 @@ test("DFD13 the plan warns when messages outnumber the records, and stops warnin
     await pickDataset(sess, 1, fx.a.name);
     await setCount(sess, 12);
     await waitFor(async () => (await warnings(sess)).includes("The selected datasets hold 5 records, so each record is sent about 12.0 times."), { message: "the re-send warning" });
-    await setCount(sess, 4);
-    await planMessages(sess, 20);
+    // The warning stays for as long as the plan sends more messages than the datasets hold records, so it only clears
+    // when one repeat (5 records, 5 messages) is all the plan asks for.
+    await setCount(sess, 1);
+    await planMessages(sess, 5);
     await waitFor(async () => (await warnings(sess)).length === 0, { message: "the warning to clear" });
   });
 });
@@ -287,7 +293,7 @@ test("DFD15 the dataset drop-down lists datasets as 'name · records' and a feed
     await openNewFeeder(browser);
     const rows = await datasetRows(sess);
     const opt = rows[0].options.find((o: any) => o.value === velocity.id);
-    const expected = `Velocity breach set${velocity.message_type_code ? ` · ${velocity.message_type_code}` : ""} · ${velocity.row_count} records`;
+    const expected = `${velocity.name} · ${velocity.messageTypeCode} · ${velocity.rows} records`;
     assert.equal(opt.text, expected);
     const name = await fillBasic(sess, velocity, { count: 30 });
     await addDataset(sess); await pickDataset(sess, 2, sanctions.name);
@@ -356,17 +362,18 @@ test("ORD2 In order is stored as 'sequential', and the reopened form shows In or
 test("ORD3 In order walks a 5-record dataset top to bottom and starts again: records 1,2,3,4,5,1,2,3,4,5,1,2", async (t) => {
   await gui("ord3", t, async (sess: any, fx: any) => {
     await openNewFeeder(browser);
-    await fillBasic(sess, fx.a, { count: 12 });
+    // Three repeats of the 5-record dataset: 15 messages, and the first twelve are the records the title lists.
+    await fillBasic(sess, fx.a, { count: 3 });
     await setOrder(sess, "sequential");
-    await planMessages(sess, 12);
-    await waitFor(async () => (await sampleTable(sess)).length === 12, { message: "12 sample rows" });
-    await waitFor(async () => (await sampleTable(sess)).map((r: string[]) => r[4]).join(",") === "1,2,3,4,5,1,2,3,4,5,1,2", { message: "sequential record numbers" });
+    await planMessages(sess, 15);
+    await waitFor(async () => (await sampleTable(sess)).length === 15, { message: "15 sample rows" });
+    await waitFor(async () => (await sampleTable(sess)).map((r: string[]) => r[4]).join(",") === "1,2,3,4,5,1,2,3,4,5,1,2,3,4,5", { message: "sequential record numbers" });
   });
 });
 
 test("ORD4 Random order is repeatable for one seed, differs from In order, and every record number is inside the dataset", async (t) => {
   await gui("ord4", t, async (_sess: any, fx: any) => {
-    const body = feederBody(fx.a.id, { messageCount: 40, seed: 777 });
+    const body = feederBody(fx.a.id, { repeatCount: 8, seed: 777 });
     const one = (await previewPlan(body)).body.plan.sample.map((r: any) => r.record);
     const two = (await previewPlan(body)).body.plan.sample.map((r: any) => r.record);
     assert.deepEqual(one, two, "same seed, same records");
@@ -379,7 +386,8 @@ test("ORD4 Random order is repeatable for one seed, differs from In order, and e
 
 test("ORD5 In order with two datasets cycles each dataset separately", async (t) => {
   await gui("ord5", t, async (_sess: any, fx: any) => {
-    const body = feederBody(fx.a.id, { messageCount: 60, sendOrder: "sequential", datasets: [{ datasetId: fx.a.id, weight: 1 }, { datasetId: fx.b.id, weight: 1 }] });
+    // Two datasets must share 100%; 15 repeats of (5 x 50% + 3 x 50% = 4 records) is 60 messages.
+    const body = feederBody(fx.a.id, { repeatCount: 15, sendOrder: "sequential", datasets: [{ datasetId: fx.a.id, weight: 50 }, { datasetId: fx.b.id, weight: 50 }] });
     const sample = (await previewPlan(body)).body.plan.sample;
     for (const [ds, rows] of [[fx.a.id, 5], [fx.b.id, 3]] as Array<[string, number]>) {
       const mine = sample.filter((r: any) => r.datasetId === ds).map((r: any) => r.record);
@@ -436,11 +444,13 @@ test("WIN5 a manual start and end are stored exactly and shown again on reopen, 
   });
 });
 
+// The form no longer opens on 1000 messages: it asks for "Number of times to repeat" the chosen records and starts on 1 repeat.
+// The case name is kept as registered (Test Engine registration and the Test Hub catalog key on it); read "1000 messages" as "the default count".
 test("WIN6 a new feeder starts on the next full hour, for 24 hours, with 1000 messages", async (t) => {
   await gui("win6", t, async (sess: any) => {
     await openNewFeeder(browser);
     const f = await formState(sess);
-    assert.equal(f.count, "1000");
+    assert.equal(f.count, "1");
     assert.match(f.start, /T\d\d:00$/, "starts on the hour");
     assert.ok(Date.parse(f.start) > Date.now() - 3600e3, "starts within the next hour, not in the past");
     assert.equal(f.end, await plusHours(sess, f.start, 24));
@@ -450,6 +460,8 @@ test("WIN6 a new feeder starts on the next full hour, for 24 hours, with 1000 me
 test("WIN7 a quick length with no start date focuses the Start box and leaves the end alone", async (t) => {
   await gui("win7", t, async (sess: any) => {
     await openNewFeeder(browser);
+    // The quick-length chips and the Start box are on the Delivery step; a box in a hidden step cannot take focus.
+    await openWizardStep(sess, 4);
     const endBefore = await value(sess, "#df-end");
     await setValue(sess, "#df-start", "");
     await click(sess, '[data-hours="12"]');
@@ -692,24 +704,26 @@ test("PAC12 switching back from Fixed to Random gap keeps the gap chips as they 
 test("FIT1 fit mode is 'stretch': the API reports it and the plan says 'Stretch to fit' with the natural pace", async (t) => {
   await gui("fit1", t, async (sess: any, fx: any) => {
     await openNewFeeder(browser);
-    await fillBasic(sess, fx.a, { count: 11, start: WIN_START, end: WIN_END_1H });
+    // 2 repeats of the 5-record dataset are 10 messages.
+    await fillBasic(sess, fx.a, { count: 2, start: WIN_START, end: WIN_END_1H });
     await choosePacing(sess, "fixed");
     await setValue(sess, "#df-interval", "10");
-    // 11 messages at a fixed 10 s take 100 s naturally; one hour stretches that x36.
-    await waitFor(async () => (await tileValue(sess, "Stretch to fit")) === "×36", { message: "the ×36 stretch tile" });
+    // 10 messages at a fixed 10 s take 90 s naturally (nine gaps); one hour stretches that x40.
+    await waitFor(async () => (await tileValue(sess, "Stretch to fit")) === "×40", { message: "the ×40 stretch tile" });
     const note = (await tiles(sess)).find((x: any) => x.label === "Stretch to fit").note;
-    assert.equal(note, "natural pace would take 1m", "100 s is shown as 1m: the page drops the seconds once a duration passes a minute");
+    assert.equal(note, "natural pace would take 1m", "90 s is shown as 1m: the page drops the seconds once a duration passes a minute");
     const id = await saveNew(sess);
     assert.equal((await getFeeder(id)).fitMode, "stretch");
     const plan = await planFor(id);
-    assert.equal(plan.summary.stretchFactor, 36);
-    assert.equal(plan.summary.naturalDurationSeconds, 100);
+    assert.equal(plan.summary.stretchFactor, 40);
+    assert.equal(plan.summary.naturalDurationSeconds, 90);
   });
 });
 
 test("FIT2 stretching fills the whole window: the first message goes at the start and the last at the end", async (t) => {
   await gui("fit2", t, async (sess: any, fx: any) => {
-    const f = await makeFeeder(fx.a.id, { messageCount: 25, windowStart: "2031-03-10T09:00:00.000Z", windowEnd: "2031-03-10T10:30:00.000Z" });
+    // 5 repeats of the 5-record dataset are 25 messages.
+    const f = await makeFeeder(fx.a.id, { repeatCount: 5, windowStart: "2031-03-10T09:00:00.000Z", windowEnd: "2031-03-10T10:30:00.000Z" });
     const plan = await planFor(f.id);
     assert.equal(plan.sample[0].at, "2031-03-10T09:00:00.000Z");
     assert.equal(plan.sample[24].at, "2031-03-10T10:30:00.000Z");

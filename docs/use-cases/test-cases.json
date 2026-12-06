@@ -1,6 +1,6 @@
 {
   "executionStatus": "No product step definitions are supplied. These are specification examples, not passing test results.",
-  "total": 881,
+  "total": 976,
   "cases": [
     {
       "id": "UC-overview-EX-001",
@@ -5107,12 +5107,52 @@
       "useCaseId": "UC-connectionsKafka",
       "useCaseName": "Connections · Kafka",
       "page": "connectionsKafka",
-      "name": "Disabled target",
+      "name": "Console strip, all answering",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-connectionsKafka",
         "@AC-05",
+        "@specification"
+      ],
+      "steps": [
+        "the broker proxy and the Redpanda Console both answer",
+        "an administrator opens Connections > Kafka",
+        "the Connected badge, the time of the check and an enabled Open Redpanda Console link are shown without delaying the page"
+      ],
+      "source": "docs/use-cases/features/UC-connectionsKafka.feature"
+    },
+    {
+      "id": "UC-connectionsKafka-EX-006",
+      "useCaseId": "UC-connectionsKafka",
+      "useCaseName": "Connections · Kafka",
+      "page": "connectionsKafka",
+      "name": "Console strip, nothing set up",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-connectionsKafka",
+        "@AC-06",
+        "@specification"
+      ],
+      "steps": [
+        "no console and no broker proxy are configured",
+        "an administrator opens Connections > Kafka",
+        "the Not configured badge, a disabled link and the docker command are shown"
+      ],
+      "source": "docs/use-cases/features/UC-connectionsKafka.feature"
+    },
+    {
+      "id": "UC-connectionsKafka-EX-007",
+      "useCaseId": "UC-connectionsKafka",
+      "useCaseName": "Connections · Kafka",
+      "page": "connectionsKafka",
+      "name": "Disabled target",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-connectionsKafka",
+        "@AC-07",
         "@specification"
       ],
       "steps": [
@@ -7644,7 +7684,7 @@
     {
       "id": "UC-configurationUsers-EX-001",
       "useCaseId": "UC-configurationUsers",
-      "useCaseName": "User management",
+      "useCaseName": "Users",
       "page": "configurationUsers",
       "name": "Create needs a credential",
       "language": "en",
@@ -7664,7 +7704,7 @@
     {
       "id": "UC-configurationUsers-EX-002",
       "useCaseId": "UC-configurationUsers",
-      "useCaseName": "User management",
+      "useCaseName": "Users",
       "page": "configurationUsers",
       "name": "Menu access override",
       "language": "en",
@@ -7684,7 +7724,7 @@
     {
       "id": "UC-configurationUsers-EX-003",
       "useCaseId": "UC-configurationUsers",
-      "useCaseName": "User management",
+      "useCaseName": "Users",
       "page": "configurationUsers",
       "name": "Menu save needs a choice",
       "language": "en",
@@ -7704,74 +7744,14 @@
     {
       "id": "UC-configurationUsers-EX-004",
       "useCaseId": "UC-configurationUsers",
-      "useCaseName": "User management",
-      "page": "configurationUsers",
-      "name": "Frozen sign-ups",
-      "language": "en",
-      "status": "specified-not-executed",
-      "tags": [
-        "@UC-configurationUsers",
-        "@AC-04",
-        "@specification"
-      ],
-      "steps": [
-        "Freeze new sign-ups is saved with admin contact email help@example.org",
-        "a visitor posts POST /api/v1/session/signup",
-        "the API answers 403 signup_blocked with that email attached, nothing is created, and signup.blocked is audited"
-      ],
-      "source": "docs/use-cases/features/UC-configurationUsers.feature"
-    },
-    {
-      "id": "UC-configurationUsers-EX-005",
-      "useCaseId": "UC-configurationUsers",
-      "useCaseName": "User management",
-      "page": "configurationUsers",
-      "name": "Invite survives a blocked sign-up",
-      "language": "en",
-      "status": "specified-not-executed",
-      "tags": [
-        "@UC-configurationUsers",
-        "@AC-05",
-        "@specification"
-      ],
-      "steps": [
-        "a valid invite exists and the tenant is at its user limit",
-        "the visitor signs up with the invite and is refused for the limit",
-        "the invite is not marked used and works after the limit is raised"
-      ],
-      "source": "docs/use-cases/features/UC-configurationUsers.feature"
-    },
-    {
-      "id": "UC-configurationUsers-EX-006",
-      "useCaseId": "UC-configurationUsers",
-      "useCaseName": "User management",
-      "page": "configurationUsers",
-      "name": "Limit floor",
-      "language": "en",
-      "status": "specified-not-executed",
-      "tags": [
-        "@UC-configurationUsers",
-        "@AC-06",
-        "@specification"
-      ],
-      "steps": [
-        "the tenant has 12 people",
-        "the administrator saves a user limit of 10",
-        "the API answers 422 below_current_usage and the limit is unchanged"
-      ],
-      "source": "docs/use-cases/features/UC-configurationUsers.feature"
-    },
-    {
-      "id": "UC-configurationUsers-EX-007",
-      "useCaseId": "UC-configurationUsers",
-      "useCaseName": "User management",
+      "useCaseName": "Users",
       "page": "configurationUsers",
       "name": "Limit reached",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-configurationUsers",
-        "@AC-07",
+        "@AC-04",
         "@specification"
       ],
       "steps": [
@@ -7782,16 +7762,16 @@
       "source": "docs/use-cases/features/UC-configurationUsers.feature"
     },
     {
-      "id": "UC-configurationUsers-EX-008",
+      "id": "UC-configurationUsers-EX-005",
       "useCaseId": "UC-configurationUsers",
-      "useCaseName": "User management",
+      "useCaseName": "Users",
       "page": "configurationUsers",
       "name": "Admin password not resettable",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-configurationUsers",
-        "@AC-08",
+        "@AC-05",
         "@specification"
       ],
       "steps": [
@@ -7802,16 +7782,16 @@
       "source": "docs/use-cases/features/UC-configurationUsers.feature"
     },
     {
-      "id": "UC-configurationUsers-EX-009",
+      "id": "UC-configurationUsers-EX-006",
       "useCaseId": "UC-configurationUsers",
-      "useCaseName": "User management",
+      "useCaseName": "Users",
       "page": "configurationUsers",
       "name": "Sign out everywhere ends live sessions",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-configurationUsers",
-        "@AC-09",
+        "@AC-06",
         "@specification"
       ],
       "steps": [
@@ -7822,16 +7802,16 @@
       "source": "docs/use-cases/features/UC-configurationUsers.feature"
     },
     {
-      "id": "UC-configurationUsers-EX-010",
+      "id": "UC-configurationUsers-EX-007",
       "useCaseId": "UC-configurationUsers",
-      "useCaseName": "User management",
+      "useCaseName": "Users",
       "page": "configurationUsers",
       "name": "Suspend ends the session",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-configurationUsers",
-        "@AC-10",
+        "@AC-07",
         "@specification"
       ],
       "steps": [
@@ -7842,16 +7822,16 @@
       "source": "docs/use-cases/features/UC-configurationUsers.feature"
     },
     {
-      "id": "UC-configurationUsers-EX-011",
+      "id": "UC-configurationUsers-EX-008",
       "useCaseId": "UC-configurationUsers",
-      "useCaseName": "User management",
+      "useCaseName": "Users",
       "page": "configurationUsers",
       "name": "Reset unlocks",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-configurationUsers",
-        "@AC-11",
+        "@AC-08",
         "@specification"
       ],
       "steps": [
@@ -7862,16 +7842,16 @@
       "source": "docs/use-cases/features/UC-configurationUsers.feature"
     },
     {
-      "id": "UC-configurationUsers-EX-012",
+      "id": "UC-configurationUsers-EX-009",
       "useCaseId": "UC-configurationUsers",
-      "useCaseName": "User management",
+      "useCaseName": "Users",
       "page": "configurationUsers",
       "name": "Built-in admin is protected",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-configurationUsers",
-        "@AC-12",
+        "@AC-09",
         "@specification"
       ],
       "steps": [
@@ -7882,16 +7862,16 @@
       "source": "docs/use-cases/features/UC-configurationUsers.feature"
     },
     {
-      "id": "UC-configurationUsers-EX-013",
+      "id": "UC-configurationUsers-EX-010",
       "useCaseId": "UC-configurationUsers",
-      "useCaseName": "User management",
+      "useCaseName": "Users",
       "page": "configurationUsers",
       "name": "Reset refuses reuse",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-configurationUsers",
-        "@AC-13",
+        "@AC-10",
         "@specification"
       ],
       "steps": [
@@ -7902,16 +7882,16 @@
       "source": "docs/use-cases/features/UC-configurationUsers.feature"
     },
     {
-      "id": "UC-configurationUsers-EX-014",
+      "id": "UC-configurationUsers-EX-011",
       "useCaseId": "UC-configurationUsers",
-      "useCaseName": "User management",
+      "useCaseName": "Users",
       "page": "configurationUsers",
       "name": "Reset refuses identifying content",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-configurationUsers",
-        "@AC-14",
+        "@AC-11",
         "@specification"
       ],
       "steps": [
@@ -7922,22 +7902,42 @@
       "source": "docs/use-cases/features/UC-configurationUsers.feature"
     },
     {
-      "id": "UC-configurationUsers-EX-015",
+      "id": "UC-configurationUsers-EX-012",
       "useCaseId": "UC-configurationUsers",
-      "useCaseName": "User management",
+      "useCaseName": "Users",
       "page": "configurationUsers",
-      "name": "Active Connections ends one session, not every device",
+      "name": "Filter chips define their trigger",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-configurationUsers",
-        "@AC-15",
+        "@AC-12",
         "@specification"
       ],
       "steps": [
-        "a user is signed in on two devices",
-        "the administrator opens Active Connections and selects Sign out on just one row",
-        "that device's next request is refused (401) while the user's other device stays signed in; the row disappears and the action is audited as session.revoke with the administrator as actor"
+        "the Users list shows a locked user and a user with no password",
+        "the administrator hovers Needs attention and selects it",
+        "the tooltip says the account is locked after failed sign-in attempts or has no password set yet, and the list shows only those users"
+      ],
+      "source": "docs/use-cases/features/UC-configurationUsers.feature"
+    },
+    {
+      "id": "UC-configurationUsers-EX-013",
+      "useCaseId": "UC-configurationUsers",
+      "useCaseName": "Users",
+      "page": "configurationUsers",
+      "name": "Built-in admin offers no destructive action",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationUsers",
+        "@AC-13",
+        "@specification"
+      ],
+      "steps": [
+        "the administrator looks at the built-in admin row",
+        "they open the row's actions",
+        "Suspend and Delete are not offered, only the Built-in badge, and the administrator's own row offers neither either"
       ],
       "source": "docs/use-cases/features/UC-configurationUsers.feature"
     },
@@ -8078,6 +8078,26 @@
         "an administrator's API key lists only results:read",
         "the key calls GET /api/v1/access/assets and /api/v1/access/me",
         "it sees only the administrator's own and shared assets and admin is false; a key naming * sees everything"
+      ],
+      "source": "docs/use-cases/features/UC-dataAccess.feature"
+    },
+    {
+      "id": "UC-dataAccess-EX-008",
+      "useCaseId": "UC-dataAccess",
+      "useCaseName": "Data access",
+      "page": "dataAccess",
+      "name": "Rename someone else's asset",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-dataAccess",
+        "@AC-08",
+        "@specification"
+      ],
+      "steps": [
+        "analyst owns private dataset A; reviewer holds artefacts:write but has no share on A",
+        "reviewer sends PATCH /api/v1/datasets/A (right or wrong If-Match) or PATCH /api/v1/reports/R",
+        "the request answers 404 either way, never 412, so an etag cannot probe for it, and the name is unchanged (KAN-2499)"
       ],
       "source": "docs/use-cases/features/UC-dataAccess.feature"
     },
@@ -8918,6 +8938,86 @@
         "a user enters a contact email with no @ or domain",
         "they save",
         "the API answers a validation error naming contactEmail and nothing is saved"
+      ],
+      "source": "docs/use-cases/features/UC-configurationMyProfile.feature"
+    },
+    {
+      "id": "UC-configurationMyProfile-EX-005",
+      "useCaseId": "UC-configurationMyProfile",
+      "useCaseName": "My profile",
+      "page": "configurationMyProfile",
+      "name": "Set up an authenticator",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationMyProfile",
+        "@AC-05",
+        "@specification"
+      ],
+      "steps": [
+        "a signed-in user has no authenticator",
+        "they scan the QR, enter the current code and confirm",
+        "it is turned on, eight backup codes are shown once, and the status reads On"
+      ],
+      "source": "docs/use-cases/features/UC-configurationMyProfile.feature"
+    },
+    {
+      "id": "UC-configurationMyProfile-EX-006",
+      "useCaseId": "UC-configurationMyProfile",
+      "useCaseName": "My profile",
+      "page": "configurationMyProfile",
+      "name": "Wrong confirmation code",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationMyProfile",
+        "@AC-06",
+        "@specification"
+      ],
+      "steps": [
+        "a user is setting up an authenticator",
+        "they enter a code that is not right",
+        "the API answers a validation error naming code and the authenticator stays Off"
+      ],
+      "source": "docs/use-cases/features/UC-configurationMyProfile.feature"
+    },
+    {
+      "id": "UC-configurationMyProfile-EX-007",
+      "useCaseId": "UC-configurationMyProfile",
+      "useCaseName": "My profile",
+      "page": "configurationMyProfile",
+      "name": "Regenerate backup codes",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationMyProfile",
+        "@AC-07",
+        "@specification"
+      ],
+      "steps": [
+        "a user with an authenticator confirms with a current code",
+        "they regenerate",
+        "eight new codes are shown once and the old ones stop working"
+      ],
+      "source": "docs/use-cases/features/UC-configurationMyProfile.feature"
+    },
+    {
+      "id": "UC-configurationMyProfile-EX-008",
+      "useCaseId": "UC-configurationMyProfile",
+      "useCaseName": "My profile",
+      "page": "configurationMyProfile",
+      "name": "Password change leaves the authenticator alone",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationMyProfile",
+        "@AC-08",
+        "@specification"
+      ],
+      "steps": [
+        "a user has an authenticator on",
+        "they change their password",
+        "the same app and the same backup codes still work"
       ],
       "source": "docs/use-cases/features/UC-configurationMyProfile.feature"
     },
@@ -9982,6 +10082,386 @@
       "source": "docs/use-cases/features/UC-designerTypesTenantIsolation.feature"
     },
     {
+      "id": "UC-configurationActiveConnections-EX-001",
+      "useCaseId": "UC-configurationActiveConnections",
+      "useCaseName": "Active connections",
+      "page": "configurationActiveConnections",
+      "name": "Ends one session, not every device",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationActiveConnections",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "a user is signed in on two devices",
+        "the administrator selects Sign out on just one row",
+        "that device's next request is refused (401) while the user's other device stays signed in, and the row disappears"
+      ],
+      "source": "docs/use-cases/features/UC-configurationActiveConnections.feature"
+    },
+    {
+      "id": "UC-configurationActiveConnections-EX-002",
+      "useCaseId": "UC-configurationActiveConnections",
+      "useCaseName": "Active connections",
+      "page": "configurationActiveConnections",
+      "name": "Non-administrator refused",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationActiveConnections",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "a signed-in user who is not an administrator",
+        "they call GET .../sessions",
+        "the API answers 403 and no session is listed"
+      ],
+      "source": "docs/use-cases/features/UC-configurationActiveConnections.feature"
+    },
+    {
+      "id": "UC-configurationActiveConnections-EX-003",
+      "useCaseId": "UC-configurationActiveConnections",
+      "useCaseName": "Active connections",
+      "page": "configurationActiveConnections",
+      "name": "Search narrows the list",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationActiveConnections",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "the tenant has live sessions for several users",
+        "the administrator types part of a username, device or IP into the search box",
+        "only matching rows remain, the count reads \"n of m\", and no match shows \"No active connections match these filters.\""
+      ],
+      "source": "docs/use-cases/features/UC-configurationActiveConnections.feature"
+    },
+    {
+      "id": "UC-configurationUserConfiguration-EX-001",
+      "useCaseId": "UC-configurationUserConfiguration",
+      "useCaseName": "User configuration",
+      "page": "configurationUserConfiguration",
+      "name": "Limit floor",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationUserConfiguration",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "the tenant has 12 people",
+        "the administrator types a user limit of 10",
+        "the screen warns that 12 accounts already exist, Save limit stays disabled, and the API would answer 422 below_current_usage"
+      ],
+      "source": "docs/use-cases/features/UC-configurationUserConfiguration.feature"
+    },
+    {
+      "id": "UC-configurationUserConfiguration-EX-002",
+      "useCaseId": "UC-configurationUserConfiguration",
+      "useCaseName": "User configuration",
+      "page": "configurationUserConfiguration",
+      "name": "Frozen sign-ups",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationUserConfiguration",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "Freeze new sign-ups is saved with admin contact email help@example.org",
+        "a visitor posts POST /api/v1/session/signup",
+        "the API answers 403 signup_blocked with that email attached, nothing is created, and signup.blocked is audited"
+      ],
+      "source": "docs/use-cases/features/UC-configurationUserConfiguration.feature"
+    },
+    {
+      "id": "UC-configurationUserConfiguration-EX-003",
+      "useCaseId": "UC-configurationUserConfiguration",
+      "useCaseName": "User configuration",
+      "page": "configurationUserConfiguration",
+      "name": "Non-administrator refused",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationUserConfiguration",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "a signed-in user who is not an administrator",
+        "they call GET .../user-limit or PATCH .../signup-settings",
+        "the API answers 403 and nothing is read or written"
+      ],
+      "source": "docs/use-cases/features/UC-configurationUserConfiguration.feature"
+    },
+    {
+      "id": "UC-configurationUserConfiguration-EX-004",
+      "useCaseId": "UC-configurationUserConfiguration",
+      "useCaseName": "User configuration",
+      "page": "configurationUserConfiguration",
+      "name": "Read-only administrator refused",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationUserConfiguration",
+        "@AC-04",
+        "@specification"
+      ],
+      "steps": [
+        "an administrator whose key names only users:read",
+        "they call GET .../signup-settings",
+        "the API answers 403 because User configuration needs users:write"
+      ],
+      "source": "docs/use-cases/features/UC-configurationUserConfiguration.feature"
+    },
+    {
+      "id": "UC-appConfigDefaults-EX-001",
+      "useCaseId": "UC-appConfigDefaults",
+      "useCaseName": "Defaults & limits",
+      "page": "appConfigDefaults",
+      "name": "Tabs",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appConfigDefaults",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "the signed-in account is an administrator",
+        "the operator opens the screen",
+        "4 tabs are shown, the first is selected and only its screen is loaded"
+      ],
+      "source": "docs/use-cases/features/UC-appConfigDefaults.feature"
+    },
+    {
+      "id": "UC-appConfigDefaults-EX-002",
+      "useCaseId": "UC-appConfigDefaults",
+      "useCaseName": "Defaults & limits",
+      "page": "appConfigDefaults",
+      "name": "Old address",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appConfigDefaults",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "a bookmark or link points at a retired standalone address",
+        "the operator opens it",
+        "the browser lands on this screen with the matching tab selected"
+      ],
+      "source": "docs/use-cases/features/UC-appConfigDefaults.feature"
+    },
+    {
+      "id": "UC-appConfigDefaults-EX-003",
+      "useCaseId": "UC-appConfigDefaults",
+      "useCaseName": "Defaults & limits",
+      "page": "appConfigDefaults",
+      "name": "Not an administrator",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appConfigDefaults",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "the signed-in account has no administrator flag",
+        "the account opens this screen or any of its old addresses",
+        "the administrators-only guard sends the account away and the menu group is hidden"
+      ],
+      "source": "docs/use-cases/features/UC-appConfigDefaults.feature"
+    },
+    {
+      "id": "UC-appConfigLists-EX-001",
+      "useCaseId": "UC-appConfigLists",
+      "useCaseName": "Lists & naming",
+      "page": "appConfigLists",
+      "name": "Tabs",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appConfigLists",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "the signed-in account is an administrator",
+        "the operator opens the screen",
+        "3 tabs are shown, the first is selected and only its screen is loaded"
+      ],
+      "source": "docs/use-cases/features/UC-appConfigLists.feature"
+    },
+    {
+      "id": "UC-appConfigLists-EX-002",
+      "useCaseId": "UC-appConfigLists",
+      "useCaseName": "Lists & naming",
+      "page": "appConfigLists",
+      "name": "Old address",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appConfigLists",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "a bookmark or link points at a retired standalone address",
+        "the operator opens it",
+        "the browser lands on this screen with the matching tab selected"
+      ],
+      "source": "docs/use-cases/features/UC-appConfigLists.feature"
+    },
+    {
+      "id": "UC-appConfigLists-EX-003",
+      "useCaseId": "UC-appConfigLists",
+      "useCaseName": "Lists & naming",
+      "page": "appConfigLists",
+      "name": "Not an administrator",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appConfigLists",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "the signed-in account has no administrator flag",
+        "the account opens this screen or any of its old addresses",
+        "the administrators-only guard sends the account away and the menu group is hidden"
+      ],
+      "source": "docs/use-cases/features/UC-appConfigLists.feature"
+    },
+    {
+      "id": "UC-appConfigEvents-EX-001",
+      "useCaseId": "UC-appConfigEvents",
+      "useCaseName": "Events",
+      "page": "appConfigEvents",
+      "name": "Tabs",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appConfigEvents",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "the signed-in account is an administrator",
+        "the operator opens the screen",
+        "4 tabs are shown, the first is selected and only its screen is loaded"
+      ],
+      "source": "docs/use-cases/features/UC-appConfigEvents.feature"
+    },
+    {
+      "id": "UC-appConfigEvents-EX-002",
+      "useCaseId": "UC-appConfigEvents",
+      "useCaseName": "Events",
+      "page": "appConfigEvents",
+      "name": "Old address",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appConfigEvents",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "a bookmark or link points at a retired standalone address",
+        "the operator opens it",
+        "the browser lands on this screen with the matching tab selected"
+      ],
+      "source": "docs/use-cases/features/UC-appConfigEvents.feature"
+    },
+    {
+      "id": "UC-appConfigEvents-EX-003",
+      "useCaseId": "UC-appConfigEvents",
+      "useCaseName": "Events",
+      "page": "appConfigEvents",
+      "name": "Not an administrator",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appConfigEvents",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "the signed-in account has no administrator flag",
+        "the account opens this screen or any of its old addresses",
+        "the administrators-only guard sends the account away and the menu group is hidden"
+      ],
+      "source": "docs/use-cases/features/UC-appConfigEvents.feature"
+    },
+    {
+      "id": "UC-appConfigSecurity-EX-001",
+      "useCaseId": "UC-appConfigSecurity",
+      "useCaseName": "Security & access",
+      "page": "appConfigSecurity",
+      "name": "Tabs",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appConfigSecurity",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "the signed-in account is an administrator",
+        "the operator opens the screen",
+        "3 tabs are shown, the first is selected and only its screen is loaded"
+      ],
+      "source": "docs/use-cases/features/UC-appConfigSecurity.feature"
+    },
+    {
+      "id": "UC-appConfigSecurity-EX-002",
+      "useCaseId": "UC-appConfigSecurity",
+      "useCaseName": "Security & access",
+      "page": "appConfigSecurity",
+      "name": "Old address",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appConfigSecurity",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "a bookmark or link points at a retired standalone address",
+        "the operator opens it",
+        "the browser lands on this screen with the matching tab selected"
+      ],
+      "source": "docs/use-cases/features/UC-appConfigSecurity.feature"
+    },
+    {
+      "id": "UC-appConfigSecurity-EX-003",
+      "useCaseId": "UC-appConfigSecurity",
+      "useCaseName": "Security & access",
+      "page": "appConfigSecurity",
+      "name": "Not an administrator",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appConfigSecurity",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "the signed-in account has no administrator flag",
+        "the account opens this screen or any of its old addresses",
+        "the administrators-only guard sends the account away and the menu group is hidden"
+      ],
+      "source": "docs/use-cases/features/UC-appConfigSecurity.feature"
+    },
+    {
       "id": "UC-helpCenter-EX-001",
       "useCaseId": "UC-helpCenter",
       "useCaseName": "Help Center",
@@ -10557,7 +11037,7 @@
       "steps": [
         "the page is open",
         "the Shortcuts line is read",
-        "? this page, 1 Import schema, 2 Create definition, 3 New test run, 4 Suites and r replay last run shape are listed"
+        "only bindings that exist are listed: ?, /, Esc and Ctrl or Cmd+S"
       ],
       "source": "docs/use-cases/features/UC-helpStandalone.feature"
     },
@@ -10566,12 +11046,32 @@
       "useCaseId": "UC-helpStandalone",
       "useCaseName": "Help & Shortcuts",
       "page": "helpStandalone",
-      "name": "No write",
+      "name": "Sign in help",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-helpStandalone",
         "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "the page is open",
+        "the Sign in section is read",
+        "it describes the one-page sign-in with Authentication code, Use a backup code, Forgot password, invite sign-up and forced set-up, not the retired authenticator toggle"
+      ],
+      "source": "docs/use-cases/features/UC-helpStandalone.feature"
+    },
+    {
+      "id": "UC-helpStandalone-EX-004",
+      "useCaseId": "UC-helpStandalone",
+      "useCaseName": "Help & Shortcuts",
+      "page": "helpStandalone",
+      "name": "No write",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-helpStandalone",
+        "@AC-04",
         "@specification"
       ],
       "steps": [
@@ -10582,7 +11082,7 @@
       "source": "docs/use-cases/features/UC-helpStandalone.feature"
     },
     {
-      "id": "UC-helpStandalone-EX-004",
+      "id": "UC-helpStandalone-EX-005",
       "useCaseId": "UC-helpStandalone",
       "useCaseName": "Help & Shortcuts",
       "page": "helpStandalone",
@@ -10591,7 +11091,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-helpStandalone",
-        "@AC-04",
+        "@AC-05",
         "@specification"
       ],
       "steps": [
@@ -10602,7 +11102,7 @@
       "source": "docs/use-cases/features/UC-helpStandalone.feature"
     },
     {
-      "id": "UC-helpStandalone-EX-005",
+      "id": "UC-helpStandalone-EX-006",
       "useCaseId": "UC-helpStandalone",
       "useCaseName": "Help & Shortcuts",
       "page": "helpStandalone",
@@ -10611,7 +11111,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-helpStandalone",
-        "@AC-05",
+        "@AC-06",
         "@specification"
       ],
       "steps": [
@@ -10637,7 +11137,7 @@
       "steps": [
         "/demo.html loads",
         "the operator reads the heading",
-        "fixtures are named sben.001.001.01"
+        "the walk names the N-2 example type sben.001.001.01 and no file path that the release does not ship"
       ],
       "source": "docs/use-cases/features/UC-demoWalkthrough.feature"
     },
@@ -11346,12 +11846,212 @@
       "useCaseId": "UC-sessionLogin",
       "useCaseName": "Ops Console shell + login gate",
       "page": "sessionLogin",
-      "name": "Successful session",
+      "name": "One-page sign-in",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-sessionLogin",
         "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "an account has an authenticator",
+        "username, password and the current code are posted in one request",
+        "a session opens and the audit row session.login names method authenticator; the same code a second time is refused with the generic 401 (KAN-2451)"
+      ],
+      "source": "docs/use-cases/features/UC-sessionLogin.feature"
+    },
+    {
+      "id": "UC-sessionLogin-EX-003",
+      "useCaseId": "UC-sessionLogin",
+      "useCaseName": "Ops Console shell + login gate",
+      "page": "sessionLogin",
+      "name": "One text for every refusal",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-sessionLogin",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "a code is wrong or missing, the password is wrong, the user is unknown or the account is locked",
+        "login is posted",
+        "the identical 401 \"Username, password or code is incorrect.\" with no hint of which part failed (KAN-2451)"
+      ],
+      "source": "docs/use-cases/features/UC-sessionLogin.feature"
+    },
+    {
+      "id": "UC-sessionLogin-EX-004",
+      "useCaseId": "UC-sessionLogin",
+      "useCaseName": "Ops Console shell + login gate",
+      "page": "sessionLogin",
+      "name": "Forced set-up",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-sessionLogin",
+        "@AC-04",
+        "@specification"
+      ],
+      "steps": [
+        "Require authenticator is On and the account has no authenticator",
+        "the right password is posted with no code",
+        "200 enrolment_required with a single-use ticket and no session; enrol/start, enrol/confirm and enrol/finish end in a session, and the next sign-in asks for the code (KAN-2451)"
+      ],
+      "source": "docs/use-cases/features/UC-sessionLogin.feature"
+    },
+    {
+      "id": "UC-sessionLogin-EX-005",
+      "useCaseId": "UC-sessionLogin",
+      "useCaseName": "Ops Console shell + login gate",
+      "page": "sessionLogin",
+      "name": "Reset needs the code",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-sessionLogin",
+        "@AC-05",
+        "@specification"
+      ],
+      "steps": [
+        "an account has an authenticator and the right security answer is posted to the reset with no code, or a wrong one",
+        "POST /api/v1/session/password-reset is called",
+        "the identical 401 \"Username, security answer or code is incorrect.\" as for a wrong answer or an unknown user, the password is unchanged and no code is spent (KAN-2467)"
+      ],
+      "source": "docs/use-cases/features/UC-sessionLogin.feature"
+    },
+    {
+      "id": "UC-sessionLogin-EX-006",
+      "useCaseId": "UC-sessionLogin",
+      "useCaseName": "Ops Console shell + login gate",
+      "page": "sessionLogin",
+      "name": "Reset with a code",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-sessionLogin",
+        "@AC-06",
+        "@specification"
+      ],
+      "steps": [
+        "an account has an authenticator",
+        "the right answer, a current code (or an unused backup code) and a new password are posted",
+        "200 { username, next: \"sign_in\" } with no token or cookie; every open session ends; the code or backup code is spent; the audit row records secondFactor (KAN-2467)"
+      ],
+      "source": "docs/use-cases/features/UC-sessionLogin.feature"
+    },
+    {
+      "id": "UC-sessionLogin-EX-007",
+      "useCaseId": "UC-sessionLogin",
+      "useCaseName": "Ops Console shell + login gate",
+      "page": "sessionLogin",
+      "name": "Reset without an authenticator",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-sessionLogin",
+        "@AC-07",
+        "@specification"
+      ],
+      "steps": [
+        "Require authenticator is On and the account has none",
+        "the right answer and a new password are posted",
+        "200 { username, next: \"authenticator_setup\" } and no session; the next sign-in answers enrolment_required before any session (KAN-2467)"
+      ],
+      "source": "docs/use-cases/features/UC-sessionLogin.feature"
+    },
+    {
+      "id": "UC-sessionLogin-EX-008",
+      "useCaseId": "UC-sessionLogin",
+      "useCaseName": "Ops Console shell + login gate",
+      "page": "sessionLogin",
+      "name": "Requirement Off",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-sessionLogin",
+        "@AC-08",
+        "@specification"
+      ],
+      "steps": [
+        "Require authenticator is Off and the account has no authenticator",
+        "the password is posted with no code",
+        "a session opens with method password; an account that does have an authenticator still needs its code (KAN-2451)"
+      ],
+      "source": "docs/use-cases/features/UC-sessionLogin.feature"
+    },
+    {
+      "id": "UC-sessionLogin-EX-009",
+      "useCaseId": "UC-sessionLogin",
+      "useCaseName": "Ops Console shell + login gate",
+      "page": "sessionLogin",
+      "name": "Standing code",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-sessionLogin",
+        "@AC-09",
+        "@specification"
+      ],
+      "steps": [
+        "the built-in administrator has not enrolled",
+        "its right password and the standing code in backupCode are posted",
+        "a session opens with method standing_code and biz.authenticator.login.standing_code_used is audited without the code; a wrong password, the code field, or any other account is refused (KAN-2451)"
+      ],
+      "source": "docs/use-cases/features/UC-sessionLogin.feature"
+    },
+    {
+      "id": "UC-sessionLogin-EX-010",
+      "useCaseId": "UC-sessionLogin",
+      "useCaseName": "Ops Console shell + login gate",
+      "page": "sessionLogin",
+      "name": "Odd input is never a 500",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-sessionLogin",
+        "@AC-10",
+        "@specification"
+      ],
+      "steps": [
+        "a username is a number, holds a NUL byte or is thousands of characters",
+        "login or password reset is posted",
+        "422 for a non-string, otherwise the ordinary 401 counted against the address; never a 500 (KAN-2452)"
+      ],
+      "source": "docs/use-cases/features/UC-sessionLogin.feature"
+    },
+    {
+      "id": "UC-sessionLogin-EX-011",
+      "useCaseId": "UC-sessionLogin",
+      "useCaseName": "Ops Console shell + login gate",
+      "page": "sessionLogin",
+      "name": "Return only to this site",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-sessionLogin",
+        "@AC-11",
+        "@specification"
+      ],
+      "steps": [
+        "the gate is opened with ?next=/ then a tab then /example.org",
+        "the operator signs in",
+        "the console opens on this site; the foreign address is never requested (KAN-2452)"
+      ],
+      "source": "docs/use-cases/features/UC-sessionLogin.feature"
+    },
+    {
+      "id": "UC-sessionLogin-EX-012",
+      "useCaseId": "UC-sessionLogin",
+      "useCaseName": "Ops Console shell + login gate",
+      "page": "sessionLogin",
+      "name": "Successful session",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-sessionLogin",
+        "@AC-12",
         "@specification"
       ],
       "steps": [
@@ -11362,7 +12062,7 @@
       "source": "docs/use-cases/features/UC-sessionLogin.feature"
     },
     {
-      "id": "UC-sessionLogin-EX-003",
+      "id": "UC-sessionLogin-EX-013",
       "useCaseId": "UC-sessionLogin",
       "useCaseName": "Ops Console shell + login gate",
       "page": "sessionLogin",
@@ -11371,7 +12071,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-sessionLogin",
-        "@AC-03",
+        "@AC-13",
         "@specification"
       ],
       "steps": [
@@ -11382,7 +12082,7 @@
       "source": "docs/use-cases/features/UC-sessionLogin.feature"
     },
     {
-      "id": "UC-sessionLogin-EX-004",
+      "id": "UC-sessionLogin-EX-014",
       "useCaseId": "UC-sessionLogin",
       "useCaseName": "Ops Console shell + login gate",
       "page": "sessionLogin",
@@ -11391,7 +12091,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-sessionLogin",
-        "@AC-04",
+        "@AC-14",
         "@specification"
       ],
       "steps": [
@@ -11402,7 +12102,47 @@
       "source": "docs/use-cases/features/UC-sessionLogin.feature"
     },
     {
-      "id": "UC-sessionLogin-EX-005",
+      "id": "UC-sessionLogin-EX-015",
+      "useCaseId": "UC-sessionLogin",
+      "useCaseName": "Ops Console shell + login gate",
+      "page": "sessionLogin",
+      "name": "Unknown and inactive users look the same",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-sessionLogin",
+        "@AC-15",
+        "@specification"
+      ],
+      "steps": [
+        "a username does not exist, or belongs to a suspended account",
+        "login is posted with any password",
+        "the API answers the same 401 as a wrong password for a real account, after the same argon2id work (KAN-2443)"
+      ],
+      "source": "docs/use-cases/features/UC-sessionLogin.feature"
+    },
+    {
+      "id": "UC-sessionLogin-EX-016",
+      "useCaseId": "UC-sessionLogin",
+      "useCaseName": "Ops Console shell + login gate",
+      "page": "sessionLogin",
+      "name": "Temporary password limited to changing it",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-sessionLogin",
+        "@AC-16",
+        "@specification"
+      ],
+      "steps": [
+        "an administrator created the user, who has signed in with the temporary password",
+        "the token calls any route other than session/me, change-password or logout",
+        "the API answers 403 password_change_required and audits biz.session.password_change.denied; after change-password the same token works (KAN-2442)"
+      ],
+      "source": "docs/use-cases/features/UC-sessionLogin.feature"
+    },
+    {
+      "id": "UC-sessionLogin-EX-017",
       "useCaseId": "UC-sessionLogin",
       "useCaseName": "Ops Console shell + login gate",
       "page": "sessionLogin",
@@ -11411,7 +12151,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-sessionLogin",
-        "@AC-05",
+        "@AC-17",
         "@specification"
       ],
       "steps": [
@@ -11422,7 +12162,7 @@
       "source": "docs/use-cases/features/UC-sessionLogin.feature"
     },
     {
-      "id": "UC-sessionLogin-EX-006",
+      "id": "UC-sessionLogin-EX-018",
       "useCaseId": "UC-sessionLogin",
       "useCaseName": "Ops Console shell + login gate",
       "page": "sessionLogin",
@@ -11431,7 +12171,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-sessionLogin",
-        "@AC-06",
+        "@AC-18",
         "@specification"
       ],
       "steps": [
@@ -11442,7 +12182,7 @@
       "source": "docs/use-cases/features/UC-sessionLogin.feature"
     },
     {
-      "id": "UC-sessionLogin-EX-007",
+      "id": "UC-sessionLogin-EX-019",
       "useCaseId": "UC-sessionLogin",
       "useCaseName": "Ops Console shell + login gate",
       "page": "sessionLogin",
@@ -11451,7 +12191,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-sessionLogin",
-        "@AC-07",
+        "@AC-19",
         "@specification"
       ],
       "steps": [
@@ -11462,7 +12202,7 @@
       "source": "docs/use-cases/features/UC-sessionLogin.feature"
     },
     {
-      "id": "UC-sessionLogin-EX-008",
+      "id": "UC-sessionLogin-EX-020",
       "useCaseId": "UC-sessionLogin",
       "useCaseName": "Ops Console shell + login gate",
       "page": "sessionLogin",
@@ -11471,7 +12211,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-sessionLogin",
-        "@AC-08",
+        "@AC-20",
         "@specification"
       ],
       "steps": [
@@ -11482,7 +12222,7 @@
       "source": "docs/use-cases/features/UC-sessionLogin.feature"
     },
     {
-      "id": "UC-sessionLogin-EX-009",
+      "id": "UC-sessionLogin-EX-021",
       "useCaseId": "UC-sessionLogin",
       "useCaseName": "Ops Console shell + login gate",
       "page": "sessionLogin",
@@ -11491,7 +12231,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-sessionLogin",
-        "@AC-09",
+        "@AC-21",
         "@specification"
       ],
       "steps": [
@@ -11502,7 +12242,7 @@
       "source": "docs/use-cases/features/UC-sessionLogin.feature"
     },
     {
-      "id": "UC-sessionLogin-EX-010",
+      "id": "UC-sessionLogin-EX-022",
       "useCaseId": "UC-sessionLogin",
       "useCaseName": "Ops Console shell + login gate",
       "page": "sessionLogin",
@@ -11511,7 +12251,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-sessionLogin",
-        "@AC-10",
+        "@AC-22",
         "@specification"
       ],
       "steps": [
@@ -11522,7 +12262,7 @@
       "source": "docs/use-cases/features/UC-sessionLogin.feature"
     },
     {
-      "id": "UC-sessionLogin-EX-011",
+      "id": "UC-sessionLogin-EX-023",
       "useCaseId": "UC-sessionLogin",
       "useCaseName": "Ops Console shell + login gate",
       "page": "sessionLogin",
@@ -11531,7 +12271,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-sessionLogin",
-        "@AC-11",
+        "@AC-23",
         "@specification"
       ],
       "steps": [
@@ -11542,7 +12282,7 @@
       "source": "docs/use-cases/features/UC-sessionLogin.feature"
     },
     {
-      "id": "UC-sessionLogin-EX-012",
+      "id": "UC-sessionLogin-EX-024",
       "useCaseId": "UC-sessionLogin",
       "useCaseName": "Ops Console shell + login gate",
       "page": "sessionLogin",
@@ -11551,7 +12291,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-sessionLogin",
-        "@AC-12",
+        "@AC-24",
         "@specification"
       ],
       "steps": [
@@ -12564,7 +13304,7 @@
     {
       "id": "UC-dataResponders-EX-001",
       "useCaseId": "UC-dataResponders",
-      "useCaseName": "Data Responder",
+      "useCaseName": "Test stubs",
       "page": "dataResponders",
       "name": "Create",
       "language": "en",
@@ -12584,7 +13324,7 @@
     {
       "id": "UC-dataResponders-EX-002",
       "useCaseId": "UC-dataResponders",
-      "useCaseName": "Data Responder",
+      "useCaseName": "Test stubs",
       "page": "dataResponders",
       "name": "Reject non-Kafka connection",
       "language": "en",
@@ -12604,7 +13344,7 @@
     {
       "id": "UC-dataResponders-EX-003",
       "useCaseId": "UC-dataResponders",
-      "useCaseName": "Data Responder",
+      "useCaseName": "Test stubs",
       "page": "dataResponders",
       "name": "Archive is reversible context",
       "language": "en",
@@ -12624,7 +13364,7 @@
     {
       "id": "UC-dataResponders-EX-004",
       "useCaseId": "UC-dataResponders",
-      "useCaseName": "Data Responder",
+      "useCaseName": "Test stubs",
       "page": "dataResponders",
       "name": "Stale save",
       "language": "en",
@@ -12644,7 +13384,7 @@
     {
       "id": "UC-dataResponders-EX-005",
       "useCaseId": "UC-dataResponders",
-      "useCaseName": "Data Responder",
+      "useCaseName": "Test stubs",
       "page": "dataResponders",
       "name": "Branch, match, publish",
       "language": "en",
@@ -12664,7 +13404,7 @@
     {
       "id": "UC-dataResponders-EX-006",
       "useCaseId": "UC-dataResponders",
-      "useCaseName": "Data Responder",
+      "useCaseName": "Test stubs",
       "page": "dataResponders",
       "name": "Second draft refused",
       "language": "en",
@@ -12938,6 +13678,46 @@
         "Authenticator login is open",
         "the operator looks for sign-in",
         "the official login gate remains /"
+      ],
+      "source": "docs/use-cases/features/UC-authenticator.feature"
+    },
+    {
+      "id": "UC-authenticator-EX-005",
+      "useCaseId": "UC-authenticator",
+      "useCaseName": "Authenticator login",
+      "page": "authenticator",
+      "name": "One-page sign-in",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-authenticator",
+        "@AC-05",
+        "@specification"
+      ],
+      "steps": [
+        "an account has an authenticator",
+        "the user types username, password and the 6-digit code and clicks Sign in",
+        "one POST /api/v1/session/login opens the session; any wrong part answers only Username, password or code is incorrect."
+      ],
+      "source": "docs/use-cases/features/UC-authenticator.feature"
+    },
+    {
+      "id": "UC-authenticator-EX-006",
+      "useCaseId": "UC-authenticator",
+      "useCaseName": "Authenticator login",
+      "page": "authenticator",
+      "name": "Forced set-up",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-authenticator",
+        "@AC-06",
+        "@specification"
+      ],
+      "steps": [
+        "Require authenticator is On and the account has none",
+        "the user signs in with the right password",
+        "the set-up screen shows the QR code and the session starts only after the first code and the saved backup codes"
       ],
       "source": "docs/use-cases/features/UC-authenticator.feature"
     },
@@ -16000,6 +16780,1126 @@
         "no signed HTTP notification is sent; this remains a documentation-only use case"
       ],
       "source": "docs/use-cases/features/UC-outbound-webhooks.feature"
+    },
+    {
+      "id": "UC-listFramework-EX-001",
+      "useCaseId": "UC-listFramework",
+      "useCaseName": "Lists: sort, columns, saved views and export (uniform list framework)",
+      "page": "listFramework",
+      "name": "Sort with a second key",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-listFramework",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "a list is open with the default sort",
+        "the person clicks Status, then shift-clicks Name",
+        "the rows are ordered by Status ascending, then Name ascending, both headers show their direction and the note reads sorted by Status ascending, then Name ascending"
+      ],
+      "source": "docs/use-cases/features/UC-listFramework.feature"
+    },
+    {
+      "id": "UC-listFramework-EX-002",
+      "useCaseId": "UC-listFramework",
+      "useCaseName": "Lists: sort, columns, saved views and export (uniform list framework)",
+      "page": "listFramework",
+      "name": "Sort cycles back to default",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-listFramework",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "a list is sorted by one column descending",
+        "the person clicks that header once more",
+        "the sort is off and the list's default sort applies again"
+      ],
+      "source": "docs/use-cases/features/UC-listFramework.feature"
+    },
+    {
+      "id": "UC-listFramework-EX-003",
+      "useCaseId": "UC-listFramework",
+      "useCaseName": "Lists: sort, columns, saved views and export (uniform list framework)",
+      "page": "listFramework",
+      "name": "Choose and order columns",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-listFramework",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "the Columns menu is open",
+        "the person hides Description and moves Status earlier",
+        "the table shows the new columns in the new order and PUT /api/v1/user-prefs/lists/:listKey stores that order"
+      ],
+      "source": "docs/use-cases/features/UC-listFramework.feature"
+    },
+    {
+      "id": "UC-listFramework-EX-004",
+      "useCaseId": "UC-listFramework",
+      "useCaseName": "Lists: sort, columns, saved views and export (uniform list framework)",
+      "page": "listFramework",
+      "name": "Last column stays",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-listFramework",
+        "@AC-04",
+        "@specification"
+      ],
+      "steps": [
+        "only one column is shown",
+        "the person unticks it",
+        "it stays ticked and shown, because a list is never left with nothing to read"
+      ],
+      "source": "docs/use-cases/features/UC-listFramework.feature"
+    },
+    {
+      "id": "UC-listFramework-EX-005",
+      "useCaseId": "UC-listFramework",
+      "useCaseName": "Lists: sort, columns, saved views and export (uniform list framework)",
+      "page": "listFramework",
+      "name": "Choices come back",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-listFramework",
+        "@AC-05",
+        "@specification"
+      ],
+      "steps": [
+        "a person saved their columns and sort on one browser",
+        "they open the same list in another browser with their account",
+        "the list opens with those columns and that sort, and the note reads Your choice is saved for you"
+      ],
+      "source": "docs/use-cases/features/UC-listFramework.feature"
+    },
+    {
+      "id": "UC-listFramework-EX-006",
+      "useCaseId": "UC-listFramework",
+      "useCaseName": "Lists: sort, columns, saved views and export (uniform list framework)",
+      "page": "listFramework",
+      "name": "Save a view",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-listFramework",
+        "@AC-06",
+        "@specification"
+      ],
+      "steps": [
+        "a search and a filter are set",
+        "the person names the view Active and saves it",
+        "POST creates it with 201, it appears in the Views menu and biz.list_view.created is emitted"
+      ],
+      "source": "docs/use-cases/features/UC-listFramework.feature"
+    },
+    {
+      "id": "UC-listFramework-EX-007",
+      "useCaseId": "UC-listFramework",
+      "useCaseName": "Lists: sort, columns, saved views and export (uniform list framework)",
+      "page": "listFramework",
+      "name": "One default view",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-listFramework",
+        "@AC-07",
+        "@specification"
+      ],
+      "steps": [
+        "view A is the default",
+        "the person stars view B",
+        "B is the default, A is not, and both changes are in the audit log"
+      ],
+      "source": "docs/use-cases/features/UC-listFramework.feature"
+    },
+    {
+      "id": "UC-listFramework-EX-008",
+      "useCaseId": "UC-listFramework",
+      "useCaseName": "Lists: sort, columns, saved views and export (uniform list framework)",
+      "page": "listFramework",
+      "name": "Duplicate view name",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-listFramework",
+        "@AC-08",
+        "@specification"
+      ],
+      "steps": [
+        "a view called Active exists for this list",
+        "the person saves another called active",
+        "the server answers 409 duplicate_view and the form shows the server message saying the person already has a view of that name for this list"
+      ],
+      "source": "docs/use-cases/features/UC-listFramework.feature"
+    },
+    {
+      "id": "UC-listFramework-EX-009",
+      "useCaseId": "UC-listFramework",
+      "useCaseName": "Lists: sort, columns, saved views and export (uniform list framework)",
+      "page": "listFramework",
+      "name": "View limit",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-listFramework",
+        "@AC-09",
+        "@specification"
+      ],
+      "steps": [
+        "a person has 50 saved views for a list",
+        "they save one more",
+        "the server answers 422 view_limit and asks them to delete one first"
+      ],
+      "source": "docs/use-cases/features/UC-listFramework.feature"
+    },
+    {
+      "id": "UC-listFramework-EX-010",
+      "useCaseId": "UC-listFramework",
+      "useCaseName": "Lists: sort, columns, saved views and export (uniform list framework)",
+      "page": "listFramework",
+      "name": "Reset to default",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-listFramework",
+        "@AC-10",
+        "@specification"
+      ],
+      "steps": [
+        "a person has saved columns for a list",
+        "they click Reset to default",
+        "DELETE removes the saved choice, biz.list_prefs.deleted is emitted and the list shows its default columns and sort"
+      ],
+      "source": "docs/use-cases/features/UC-listFramework.feature"
+    },
+    {
+      "id": "UC-listFramework-EX-011",
+      "useCaseId": "UC-listFramework",
+      "useCaseName": "Lists: sort, columns, saved views and export (uniform list framework)",
+      "page": "listFramework",
+      "name": "Export what is shown",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-listFramework",
+        "@AC-11",
+        "@specification"
+      ],
+      "steps": [
+        "a search leaves 3 of 40 rows and two columns are hidden",
+        "the person clicks Export CSV",
+        "the file holds a header row with the shown column labels and exactly 3 data rows in the shown order"
+      ],
+      "source": "docs/use-cases/features/UC-listFramework.feature"
+    },
+    {
+      "id": "UC-listFramework-EX-012",
+      "useCaseId": "UC-listFramework",
+      "useCaseName": "Lists: sort, columns, saved views and export (uniform list framework)",
+      "page": "listFramework",
+      "name": "Formula cell is neutralised",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-listFramework",
+        "@AC-12",
+        "@specification"
+      ],
+      "steps": [
+        "a cell value starts with an equals sign",
+        "the person exports CSV",
+        "the cell is written with a leading apostrophe so a spreadsheet does not run it"
+      ],
+      "source": "docs/use-cases/features/UC-listFramework.feature"
+    },
+    {
+      "id": "UC-listFramework-EX-013",
+      "useCaseId": "UC-listFramework",
+      "useCaseName": "Lists: sort, columns, saved views and export (uniform list framework)",
+      "page": "listFramework",
+      "name": "Empty list",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-listFramework",
+        "@AC-13",
+        "@specification"
+      ],
+      "steps": [
+        "the filters match no row",
+        "the list renders",
+        "the table is hidden, the empty text appears and the count line reads 0 of the total shown"
+      ],
+      "source": "docs/use-cases/features/UC-listFramework.feature"
+    },
+    {
+      "id": "UC-listFramework-EX-014",
+      "useCaseId": "UC-listFramework",
+      "useCaseName": "Lists: sort, columns, saved views and export (uniform list framework)",
+      "page": "listFramework",
+      "name": "No session",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-listFramework",
+        "@AC-14",
+        "@specification"
+      ],
+      "steps": [
+        "the browser has no valid session",
+        "the person sorts a list and saves a view",
+        "the list keeps working, the choice and the view are kept in this browser, and the Columns note reads Your choice is saved on this device"
+      ],
+      "source": "docs/use-cases/features/UC-listFramework.feature"
+    },
+    {
+      "id": "UC-listFramework-EX-015",
+      "useCaseId": "UC-listFramework",
+      "useCaseName": "Lists: sort, columns, saved views and export (uniform list framework)",
+      "page": "listFramework",
+      "name": "API key refused",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-listFramework",
+        "@AC-15",
+        "@specification"
+      ],
+      "steps": [
+        "a caller presents an API key",
+        "it sends GET /api/v1/user-prefs/lists",
+        "the answer is 403 and nothing is read"
+      ],
+      "source": "docs/use-cases/features/UC-listFramework.feature"
+    },
+    {
+      "id": "UC-listFramework-EX-016",
+      "useCaseId": "UC-listFramework",
+      "useCaseName": "Lists: sort, columns, saved views and export (uniform list framework)",
+      "page": "listFramework",
+      "name": "Another person's view",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-listFramework",
+        "@AC-16",
+        "@specification"
+      ],
+      "steps": [
+        "view v1 belongs to another person",
+        "a caller sends GET /api/v1/user-prefs/lists/:listKey/views/v1",
+        "the answer is 404 as if it did not exist"
+      ],
+      "source": "docs/use-cases/features/UC-listFramework.feature"
+    },
+    {
+      "id": "UC-entityActivity-EX-001",
+      "useCaseId": "UC-entityActivity",
+      "useCaseName": "History, versions and notes (shared entity panel)",
+      "page": "entityActivity",
+      "name": "Read a change",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-entityActivity",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "a dataset was renamed by another person",
+        "the person opens the dataset and the History tab",
+        "the newest entries show the action, the time, who made it and a line 'name: old to new', and etag and updatedAt are not listed"
+      ],
+      "source": "docs/use-cases/features/UC-entityActivity.feature"
+    },
+    {
+      "id": "UC-entityActivity-EX-002",
+      "useCaseId": "UC-entityActivity",
+      "useCaseName": "History, versions and notes (shared entity panel)",
+      "page": "entityActivity",
+      "name": "Show all",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-entityActivity",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "an asset has seven History entries",
+        "the person opens History",
+        "three entries show with a 'Show all 7 entries' button, and the button turns the list into all seven"
+      ],
+      "source": "docs/use-cases/features/UC-entityActivity.feature"
+    },
+    {
+      "id": "UC-entityActivity-EX-003",
+      "useCaseId": "UC-entityActivity",
+      "useCaseName": "History, versions and notes (shared entity panel)",
+      "page": "entityActivity",
+      "name": "Empty history",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-entityActivity",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "a record has no recorded events, changes or notes",
+        "the person opens History",
+        "the status line reads 'No history recorded yet.'"
+      ],
+      "source": "docs/use-cases/features/UC-entityActivity.feature"
+    },
+    {
+      "id": "UC-entityActivity-EX-004",
+      "useCaseId": "UC-entityActivity",
+      "useCaseName": "History, versions and notes (shared entity panel)",
+      "page": "entityActivity",
+      "name": "Add a note with a file",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-entityActivity",
+        "@AC-04",
+        "@specification"
+      ],
+      "steps": [
+        "the person may write to the record",
+        "they type a note, choose a 40 KB PNG and click Add note",
+        "POST .../notes answers with the note, the file is saved with it, note.added is audited, the Notes tab lists the note with a Download button and the status line ends on 'Note added.'"
+      ],
+      "source": "docs/use-cases/features/UC-entityActivity.feature"
+    },
+    {
+      "id": "UC-entityActivity-EX-005",
+      "useCaseId": "UC-entityActivity",
+      "useCaseName": "History, versions and notes (shared entity panel)",
+      "page": "entityActivity",
+      "name": "Oversize file",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-entityActivity",
+        "@AC-05",
+        "@specification"
+      ],
+      "steps": [
+        "the chosen file is 2 MB",
+        "the person clicks Add note",
+        "the panel says the file exceeds the 1048576 byte limit, nothing is sent and no note is saved"
+      ],
+      "source": "docs/use-cases/features/UC-entityActivity.feature"
+    },
+    {
+      "id": "UC-entityActivity-EX-006",
+      "useCaseId": "UC-entityActivity",
+      "useCaseName": "History, versions and notes (shared entity panel)",
+      "page": "entityActivity",
+      "name": "Empty note",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-entityActivity",
+        "@AC-06",
+        "@specification"
+      ],
+      "steps": [
+        "the text box holds only spaces",
+        "the person clicks Add note",
+        "the panel says 'Write a note before adding it.' and the server would answer 422 'text is required'"
+      ],
+      "source": "docs/use-cases/features/UC-entityActivity.feature"
+    },
+    {
+      "id": "UC-entityActivity-EX-007",
+      "useCaseId": "UC-entityActivity",
+      "useCaseName": "History, versions and notes (shared entity panel)",
+      "page": "entityActivity",
+      "name": "View and restore a stub version",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-entityActivity",
+        "@AC-07",
+        "@specification"
+      ],
+      "steps": [
+        "a stub was edited twice",
+        "the person opens Versions, clicks Restore on the older one and confirms",
+        "the stub's name, description, external system and topic return to that version, biz.data_responder.stub_restored is emitted, the page reloads and the restore appears as a new change"
+      ],
+      "source": "docs/use-cases/features/UC-entityActivity.feature"
+    },
+    {
+      "id": "UC-entityActivity-EX-008",
+      "useCaseId": "UC-entityActivity",
+      "useCaseName": "History, versions and notes (shared entity panel)",
+      "page": "entityActivity",
+      "name": "No Restore on a dataset",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-entityActivity",
+        "@AC-08",
+        "@specification"
+      ],
+      "steps": [
+        "a dataset has versions",
+        "the person opens Versions",
+        "each version shows View and Delete but no Restore, and POST .../restore for it would answer 501 restore_not_supported"
+      ],
+      "source": "docs/use-cases/features/UC-entityActivity.feature"
+    },
+    {
+      "id": "UC-entityActivity-EX-009",
+      "useCaseId": "UC-entityActivity",
+      "useCaseName": "History, versions and notes (shared entity panel)",
+      "page": "entityActivity",
+      "name": "Delete a version",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-entityActivity",
+        "@AC-09",
+        "@specification"
+      ],
+      "steps": [
+        "a rule has three versions",
+        "the person deletes the middle one and confirms",
+        "the Versions list shows two, History still shows the original change, and asset.version.deleted is audited"
+      ],
+      "source": "docs/use-cases/features/UC-entityActivity.feature"
+    },
+    {
+      "id": "UC-entityActivity-EX-010",
+      "useCaseId": "UC-entityActivity",
+      "useCaseName": "History, versions and notes (shared entity panel)",
+      "page": "entityActivity",
+      "name": "Restore a deleted version",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-entityActivity",
+        "@AC-10",
+        "@specification"
+      ],
+      "steps": [
+        "a version was deleted",
+        "a caller sends POST .../versions/<that id>/restore",
+        "the answer is 404 'Version not found' and nothing changes"
+      ],
+      "source": "docs/use-cases/features/UC-entityActivity.feature"
+    },
+    {
+      "id": "UC-entityActivity-EX-011",
+      "useCaseId": "UC-entityActivity",
+      "useCaseName": "History, versions and notes (shared entity panel)",
+      "page": "entityActivity",
+      "name": "Reader",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-entityActivity",
+        "@AC-11",
+        "@specification"
+      ],
+      "steps": [
+        "a person has the read permission only",
+        "they send POST .../notes",
+        "the answer is 403 and no note is saved"
+      ],
+      "source": "docs/use-cases/features/UC-entityActivity.feature"
+    },
+    {
+      "id": "UC-entityActivity-EX-012",
+      "useCaseId": "UC-entityActivity",
+      "useCaseName": "History, versions and notes (shared entity panel)",
+      "page": "entityActivity",
+      "name": "Orphan note",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-entityActivity",
+        "@AC-12",
+        "@specification"
+      ],
+      "steps": [
+        "no dataset or rule has id nope, and the type has no visibility check (a detection rule)",
+        "a caller with write permission sends POST /api/v1/rules/nope/notes",
+        "a note is saved against nope, because only the 7 types with a visibility check refuse it"
+      ],
+      "source": "docs/use-cases/features/UC-entityActivity.feature"
+    },
+    {
+      "id": "UC-entityActivity-EX-013",
+      "useCaseId": "UC-entityActivity",
+      "useCaseName": "History, versions and notes (shared entity panel)",
+      "page": "entityActivity",
+      "name": "Names",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-entityActivity",
+        "@AC-13",
+        "@specification"
+      ],
+      "steps": [
+        "a person other than the viewer edited a dataset and a stub",
+        "the viewer reads History on each",
+        "the stub shows the person's name and the dataset shows the person's user id"
+      ],
+      "source": "docs/use-cases/features/UC-entityActivity.feature"
+    },
+    {
+      "id": "UC-testHub-EX-001",
+      "useCaseId": "UC-testHub",
+      "useCaseName": "Test Hub (external systems stand-in, port 8091)",
+      "page": "testHub",
+      "name": "Send to the application",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-testHub",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "the hub and the application are both running",
+        "the person picks Core banking, channel mq, and clicks Send to app",
+        "POST /hub/to-app answers 202 forwarded true and the card says 'forwarded to app'"
+      ],
+      "source": "docs/use-cases/features/UC-testHub.feature"
+    },
+    {
+      "id": "UC-testHub-EX-002",
+      "useCaseId": "UC-testHub",
+      "useCaseName": "Test Hub (external systems stand-in, port 8091)",
+      "page": "testHub",
+      "name": "Application down",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-testHub",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "the application is stopped",
+        "the person clicks Send to app",
+        "the answer is 202 with forwarded false and 'Main app not reachable', the event is still in the inbox and the card says it was recorded on the hub"
+      ],
+      "source": "docs/use-cases/features/UC-testHub.feature"
+    },
+    {
+      "id": "UC-testHub-EX-003",
+      "useCaseId": "UC-testHub",
+      "useCaseName": "Test Hub (external systems stand-in, port 8091)",
+      "page": "testHub",
+      "name": "Capture to a stub",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-testHub",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "stub mq-delivery is in its default mode",
+        "the person sends payload { MsgId: TH-001 } to queue sandbench.out",
+        "POST /hub/send answers 200 captured true, the inbox shows the event with sentFrom testhub-ui and the card says 'captured'"
+      ],
+      "source": "docs/use-cases/features/UC-testHub.feature"
+    },
+    {
+      "id": "UC-testHub-EX-004",
+      "useCaseId": "UC-testHub",
+      "useCaseName": "Test Hub (external systems stand-in, port 8091)",
+      "page": "testHub",
+      "name": "Dummy message",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-testHub",
+        "@AC-04",
+        "@specification"
+      ],
+      "steps": [
+        "the Send MQ / Kafka card is open",
+        "the person clicks Send dummy message",
+        "a payload with DbtrNm NEAR MATCH PERSON and scheme sben.001.001.01 is captured and the card says 'dummy captured'"
+      ],
+      "source": "docs/use-cases/features/UC-testHub.feature"
+    },
+    {
+      "id": "UC-testHub-EX-005",
+      "useCaseId": "UC-testHub",
+      "useCaseName": "Test Hub (external systems stand-in, port 8091)",
+      "page": "testHub",
+      "name": "Failing stub",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-testHub",
+        "@AC-05",
+        "@specification"
+      ],
+      "steps": [
+        "an API caller sets kafka to mode failure with status 503 through PUT /hub/stubs/kafka",
+        "the person sends a Kafka message",
+        "the answer is 503, the card says 'stub mode 503' and the event is still written to the inbox with status 503"
+      ],
+      "source": "docs/use-cases/features/UC-testHub.feature"
+    },
+    {
+      "id": "UC-testHub-EX-006",
+      "useCaseId": "UC-testHub",
+      "useCaseName": "Test Hub (external systems stand-in, port 8091)",
+      "page": "testHub",
+      "name": "Timeout mode",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-testHub",
+        "@AC-06",
+        "@specification"
+      ],
+      "steps": [
+        "http-delivery is set to timeout with delayMs 1000",
+        "a caller posts to /stubs/http-delivery",
+        "the answer is 504 'stub timeout' after about two seconds, because the delay is applied once for the delay setting and once more for the timeout"
+      ],
+      "source": "docs/use-cases/features/UC-testHub.feature"
+    },
+    {
+      "id": "UC-testHub-EX-007",
+      "useCaseId": "UC-testHub",
+      "useCaseName": "Test Hub (external systems stand-in, port 8091)",
+      "page": "testHub",
+      "name": "Bad channel",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-testHub",
+        "@AC-07",
+        "@specification"
+      ],
+      "steps": [
+        "a caller sends channel file to /hub/send",
+        "the request arrives",
+        "the answer is 422 'channel must be mq or kafka' and nothing is captured"
+      ],
+      "source": "docs/use-cases/features/UC-testHub.feature"
+    },
+    {
+      "id": "UC-testHub-EX-008",
+      "useCaseId": "UC-testHub",
+      "useCaseName": "Test Hub (external systems stand-in, port 8091)",
+      "page": "testHub",
+      "name": "Filter the inbox",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-testHub",
+        "@AC-08",
+        "@specification"
+      ],
+      "steps": [
+        "the inbox holds MQ and Kafka events",
+        "the person clicks Show Kafka",
+        "only rows whose channel is kafka, or whose stub name contains kafka, are shown"
+      ],
+      "source": "docs/use-cases/features/UC-testHub.feature"
+    },
+    {
+      "id": "UC-testHub-EX-009",
+      "useCaseId": "UC-testHub",
+      "useCaseName": "Test Hub (external systems stand-in, port 8091)",
+      "page": "testHub",
+      "name": "Pump",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-testHub",
+        "@AC-09",
+        "@specification"
+      ],
+      "steps": [
+        "the inbox is empty",
+        "the person clicks Pump example payments",
+        "four pumped events are added, covering file, MQ, Kafka and API"
+      ],
+      "source": "docs/use-cases/features/UC-testHub.feature"
+    },
+    {
+      "id": "UC-testHub-EX-010",
+      "useCaseId": "UC-testHub",
+      "useCaseName": "Test Hub (external systems stand-in, port 8091)",
+      "page": "testHub",
+      "name": "Restart",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-testHub",
+        "@AC-10",
+        "@specification"
+      ],
+      "steps": [
+        "the hub has captured events and a stub is set to failure",
+        "the container restarts",
+        "the inbox returns from the volume (last 500) and the stub is back to success"
+      ],
+      "source": "docs/use-cases/features/UC-testHub.feature"
+    },
+    {
+      "id": "UC-testHubCoverage-EX-001",
+      "useCaseId": "UC-testHubCoverage",
+      "useCaseName": "Test Hub: test coverage",
+      "page": "testHubCoverage",
+      "name": "Open the page",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-testHubCoverage",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "the hub is running with the seeded data",
+        "the person opens /coverage.html",
+        "the page shows 258 catalogued tests in 67 files, the Test Hub category passing, one run dated 2026-08-31 and a 'catalogued' status on the rest"
+      ],
+      "source": "docs/use-cases/features/UC-testHubCoverage.feature"
+    },
+    {
+      "id": "UC-testHubCoverage-EX-002",
+      "useCaseId": "UC-testHubCoverage",
+      "useCaseName": "Test Hub: test coverage",
+      "page": "testHubCoverage",
+      "name": "Filter",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-testHubCoverage",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "the cases table is showing all cases",
+        "the person types kafka",
+        "only cases whose name, file or category contains kafka remain, and the line reads 'N of 258 cases shown'"
+      ],
+      "source": "docs/use-cases/features/UC-testHubCoverage.feature"
+    },
+    {
+      "id": "UC-testHubCoverage-EX-003",
+      "useCaseId": "UC-testHubCoverage",
+      "useCaseName": "Test Hub: test coverage",
+      "page": "testHubCoverage",
+      "name": "No match",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-testHubCoverage",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "the person types a word no case contains",
+        "the table redraws",
+        "it reads 'No cases match this filter'"
+      ],
+      "source": "docs/use-cases/features/UC-testHubCoverage.feature"
+    },
+    {
+      "id": "UC-testHubCoverage-EX-004",
+      "useCaseId": "UC-testHubCoverage",
+      "useCaseName": "Test Hub: test coverage",
+      "page": "testHubCoverage",
+      "name": "Record a run",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-testHubCoverage",
+        "@AC-04",
+        "@specification"
+      ],
+      "steps": [
+        "a runner has a result for three case ids",
+        "it posts the run with failed 1",
+        "the answer is 201, those three cases show as fail and the Failing figure rises by up to three"
+      ],
+      "source": "docs/use-cases/features/UC-testHubCoverage.feature"
+    },
+    {
+      "id": "UC-testHubCoverage-EX-005",
+      "useCaseId": "UC-testHubCoverage",
+      "useCaseName": "Test Hub: test coverage",
+      "page": "testHubCoverage",
+      "name": "Run today",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-testHubCoverage",
+        "@AC-05",
+        "@specification"
+      ],
+      "steps": [
+        "a run is posted with today's date",
+        "the person reloads the page",
+        "the Passing and Failing figures change, but the Recorded runs table, Runs this week and the Pre-pass summary do not include it"
+      ],
+      "source": "docs/use-cases/features/UC-testHubCoverage.feature"
+    },
+    {
+      "id": "UC-testHubCoverage-EX-006",
+      "useCaseId": "UC-testHubCoverage",
+      "useCaseName": "Test Hub: test coverage",
+      "page": "testHubCoverage",
+      "name": "Bad body",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-testHubCoverage",
+        "@AC-06",
+        "@specification"
+      ],
+      "steps": [
+        "a caller posts text that is not JSON to /hub/coverage/runs",
+        "the request arrives",
+        "the answer is 422 'JSON body required' and nothing is recorded"
+      ],
+      "source": "docs/use-cases/features/UC-testHubCoverage.feature"
+    },
+    {
+      "id": "UC-testHubCoverage-EX-007",
+      "useCaseId": "UC-testHubCoverage",
+      "useCaseName": "Test Hub: test coverage",
+      "page": "testHubCoverage",
+      "name": "Hub unreachable",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-testHubCoverage",
+        "@AC-07",
+        "@specification"
+      ],
+      "steps": [
+        "the hub's data request fails",
+        "the page loads",
+        "every section stays empty and no message is shown"
+      ],
+      "source": "docs/use-cases/features/UC-testHubCoverage.feature"
+    },
+    {
+      "id": "UC-deploymentControl-EX-001",
+      "useCaseId": "UC-deploymentControl",
+      "useCaseName": "Deployment Control (Docker and repository operations, port 8110)",
+      "page": "deploymentControl",
+      "name": "Check status",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-deploymentControl",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "the portal runs with Docker access",
+        "the operator clicks Check status",
+        "a job 'status' is queued and ends succeeded with the compose ps output on the Jobs page"
+      ],
+      "source": "docs/use-cases/features/UC-deploymentControl.feature"
+    },
+    {
+      "id": "UC-deploymentControl-EX-002",
+      "useCaseId": "UC-deploymentControl",
+      "useCaseName": "Deployment Control (Docker and repository operations, port 8110)",
+      "page": "deploymentControl",
+      "name": "Redeploy one service",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-deploymentControl",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "the stack is running",
+        "the operator types api and clicks Redeploy",
+        "docker compose up -d api runs, and the job shows target api"
+      ],
+      "source": "docs/use-cases/features/UC-deploymentControl.feature"
+    },
+    {
+      "id": "UC-deploymentControl-EX-003",
+      "useCaseId": "UC-deploymentControl",
+      "useCaseName": "Deployment Control (Docker and repository operations, port 8110)",
+      "page": "deploymentControl",
+      "name": "Confirm a destructive action",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-deploymentControl",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "the operator clicks Stop stack",
+        "the page sends the request, receives a 409 with a confirmationId and a summary, and the operator agrees",
+        "POST /api/actions/run is sent again with that confirmationId and the job runs; declining sends nothing more"
+      ],
+      "source": "docs/use-cases/features/UC-deploymentControl.feature"
+    },
+    {
+      "id": "UC-deploymentControl-EX-004",
+      "useCaseId": "UC-deploymentControl",
+      "useCaseName": "Deployment Control (Docker and repository operations, port 8110)",
+      "page": "deploymentControl",
+      "name": "Direct call without confirmation",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-deploymentControl",
+        "@AC-04",
+        "@specification"
+      ],
+      "steps": [
+        "a caller with the token sends action down without a confirmationId, or with an invented one or the old text 'CONFIRM down'",
+        "the request arrives",
+        "the answer is 409 with a fresh confirmationId and no job is created"
+      ],
+      "source": "docs/use-cases/features/UC-deploymentControl.feature"
+    },
+    {
+      "id": "UC-deploymentControl-EX-005",
+      "useCaseId": "UC-deploymentControl",
+      "useCaseName": "Deployment Control (Docker and repository operations, port 8110)",
+      "page": "deploymentControl",
+      "name": "Call without the token",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-deploymentControl",
+        "@AC-05",
+        "@specification"
+      ],
+      "steps": [
+        "a caller sends any API request without x-deploy-token or with a wrong one",
+        "the request arrives",
+        "the answer is 401 and nothing runs"
+      ],
+      "source": "docs/use-cases/features/UC-deploymentControl.feature"
+    },
+    {
+      "id": "UC-deploymentControl-EX-006",
+      "useCaseId": "UC-deploymentControl",
+      "useCaseName": "Deployment Control (Docker and repository operations, port 8110)",
+      "page": "deploymentControl",
+      "name": "Failing step",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-deploymentControl",
+        "@AC-06",
+        "@specification"
+      ],
+      "steps": [
+        "an orchestrator chain has git-sync, rebuild, deploy-app",
+        "rebuild fails",
+        "rebuild is failed, deploy-app is skipped and the job is failed"
+      ],
+      "source": "docs/use-cases/features/UC-deploymentControl.feature"
+    },
+    {
+      "id": "UC-deploymentControl-EX-007",
+      "useCaseId": "UC-deploymentControl",
+      "useCaseName": "Deployment Control (Docker and repository operations, port 8110)",
+      "page": "deploymentControl",
+      "name": "Flow with a script",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-deploymentControl",
+        "@AC-07",
+        "@specification"
+      ],
+      "steps": [
+        "a flow holds an Embedded script job",
+        "the operator clicks Run flow and confirms the summary the server returns",
+        "the script runs with sh -lc in the workspace and its output is in the job"
+      ],
+      "source": "docs/use-cases/features/UC-deploymentControl.feature"
+    },
+    {
+      "id": "UC-deploymentControl-EX-008",
+      "useCaseId": "UC-deploymentControl",
+      "useCaseName": "Deployment Control (Docker and repository operations, port 8110)",
+      "page": "deploymentControl",
+      "name": "Flow without confirmation",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-deploymentControl",
+        "@AC-08",
+        "@specification"
+      ],
+      "steps": [
+        "the same flow",
+        "a caller posts it without confirmation",
+        "the answer is 409 with a confirmationId for that exact flow, and nothing runs"
+      ],
+      "source": "docs/use-cases/features/UC-deploymentControl.feature"
+    },
+    {
+      "id": "UC-deploymentControl-EX-009",
+      "useCaseId": "UC-deploymentControl",
+      "useCaseName": "Deployment Control (Docker and repository operations, port 8110)",
+      "page": "deploymentControl",
+      "name": "No Docker",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-deploymentControl",
+        "@AC-09",
+        "@specification"
+      ],
+      "steps": [
+        "the portal has no Docker engine",
+        "the operator opens Overview",
+        "every application reads 'unavailable' and no job can succeed"
+      ],
+      "source": "docs/use-cases/features/UC-deploymentControl.feature"
+    },
+    {
+      "id": "UC-deploymentControl-EX-010",
+      "useCaseId": "UC-deploymentControl",
+      "useCaseName": "Deployment Control (Docker and repository operations, port 8110)",
+      "page": "deploymentControl",
+      "name": "No database",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-deploymentControl",
+        "@AC-10",
+        "@specification"
+      ],
+      "steps": [
+        "DATABASE_URL is unset",
+        "the operator runs a job and restarts the portal",
+        "the header chip read 'memory', no audit row existed and the job list is empty after the restart"
+      ],
+      "source": "docs/use-cases/features/UC-deploymentControl.feature"
     },
     {
       "id": "UC-ANL-dashboard-kpi-cards-EX-001",

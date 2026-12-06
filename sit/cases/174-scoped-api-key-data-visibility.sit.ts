@@ -11,12 +11,14 @@ import { ENV } from "../lib/env.ts";
 
 const suffix = Math.random().toString(16).slice(2, 8);
 
+type AccessBody = { admin?: boolean; me?: { admin?: boolean }; data?: unknown };
+
 async function withKey(key: string, method: string, path: string, body?: unknown) {
   const res = await fetch(`${ENV.apiBase}${path}`, {
     method, headers: { "content-type": "application/json", "x-api-key": key },
     body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(15000),
   });
-  return { status: res.status, body: (await res.json().catch(() => ({}))) as any };
+  return { status: res.status, body: (await res.json().catch(() => ({}))) as AccessBody };
 }
 
 async function makeKey(scopes: string[]) {

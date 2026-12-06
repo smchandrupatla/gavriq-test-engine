@@ -85,7 +85,8 @@ test("BUC-005/046/047/048/049/050 maker-checker: the rule's own author cannot pu
     assert.equal(created.status, 200, `expected rule create to succeed, got ${created.status}: ${created.text}`);
     const rule = created.json as RuleJson;
 
-    const staged = await asToken(author.token, "POST", `/api/v1/rules/${rule.id}/stage`, { reason: "staging for review" });
+    // KAN-2480: POST /api/v1/rules/:id/stage needs If-Match like /promote does (registerSpecGaps.ts's transitionAlias).
+    const staged = await asTokenWithIfMatch(author.token, rule.id, rule.etag, "staging for review", "stage");
     assert.equal(staged.status, 200, `expected stage to succeed, got ${staged.status}: ${staged.text}`);
     const stagedRule = staged.json as RuleJson;
 
@@ -100,13 +101,13 @@ test("BUC-005/046/047/048/049/050 maker-checker: the rule's own author cannot pu
   });
 });
 
-/** POST /api/v1/rules/:id/promote requires If-Match (registerSpecGaps.ts's transitionAlias) --
+/** POST /api/v1/rules/:id/stage and /promote require If-Match (registerSpecGaps.ts's transitionAlias) --
  *  asToken() (provision.ts) has no header param, so this wraps the lower-level raw() call. */
-async function asTokenWithIfMatch(token: string, id: string, etag: string, reason: string) {
+async function asTokenWithIfMatch(token: string, id: string, etag: string, reason: string, verb: "stage" | "promote" = "promote") {
   const { raw } = await import("../lib/pentest/http.ts");
   return raw({
     method: "POST",
-    path: `/api/v1/rules/${id}/promote`,
+    path: `/api/v1/rules/${id}/${verb}`,
     token,
     headers: { "if-match": etag },
     body: JSON.stringify({ reason }),

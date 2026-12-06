@@ -17,6 +17,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { ENV } from "../lib/env.ts";
+import { acceptTemporaryPassword } from "../lib/forcedPasswordChange.ts";
 
 type Json = Record<string, any>;
 const TAG = `uib${Date.now().toString(36)}`;
@@ -56,7 +57,8 @@ before(async () => {
     assert.equal(user.status, 201, `create ${suffix}: ${JSON.stringify(user.body)}`);
     created.push(user.body.id);
   }
-  memberToken = await signIn(`${TAG}.member`, PASSWORD);
+  // KAN-2442: finish the forced change of the admin-issued password, or every call below answers 403 password_change_required.
+  memberToken = (await acceptTemporaryPassword({ token: await signIn(`${TAG}.member`, PASSWORD), temporaryPassword: PASSWORD })).token;
 });
 
 after(async () => {

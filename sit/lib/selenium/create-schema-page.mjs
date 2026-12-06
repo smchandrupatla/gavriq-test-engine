@@ -64,7 +64,13 @@ export async function setRecordMode(sess, mode) {
  *  this allows more time than a plain client-side step change needs. */
 export async function nextStep(sess, toStep) {
   await click(sess, "#schema-next");
-  await waitVisible(sess, `[data-step='${toStep}']`, { timeout: 20000 });
+  try {
+    await waitVisible(sess, `[data-step='${toStep}']`, { timeout: 20000 });
+  } catch (error) {
+    // Say why the wizard stayed put: its own status line carries the validation or conversion message.
+    const status = await text(sess, "#schema-status").catch(() => "");
+    throw new Error(`${error.message} The wizard's status line says: ${JSON.stringify(status)}`);
+  }
 }
 
 export async function backStep(sess, toStep) {

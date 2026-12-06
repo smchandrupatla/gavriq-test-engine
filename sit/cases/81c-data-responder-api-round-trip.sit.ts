@@ -1,7 +1,12 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { apiJson, correlationId } from "../lib/client.ts";
+import { apiJson } from "../lib/client.ts";
+import { createStubCleanup } from "../lib/stub-cleanup.ts";
 import { ENV } from "../lib/env.ts";
+
+// Archive every stub this file created, so a run leaves no SIT-DR-* stub behind (KAN-2416).
+const stubs = createStubCleanup();
+after(() => stubs.run());
 
 // IMP-DR007/IMP-DR008: 'api' technology. Unlike Kafka (sit/cases/81), there is no background
 // consumer and no network-access limitation to document here -- the inbound HTTP request IS the
@@ -24,7 +29,7 @@ async function seededField(): Promise<{ id: string; xpath: string }> {
 
 async function publishedApiStub(): Promise<{ stub: ResponderStub; revision: StubRevision; token: string; field: { id: string; xpath: string } }> {
   const field = await seededField();
-  const name = correlationId("SIT-DR-api");
+  const name = stubs.name("SIT-DR-api");
   const stub = (await apiJson<ResponderStub>("/api/v1/data-responders", { method: "POST", body: JSON.stringify({ name, technology: "api" }) })).body;
   assert.equal(stub.technology, "api");
   const draft = (await apiJson<StubRevision>(`/api/v1/data-responders/${stub.id}/revisions`, { method: "POST", body: "{}" })).body;

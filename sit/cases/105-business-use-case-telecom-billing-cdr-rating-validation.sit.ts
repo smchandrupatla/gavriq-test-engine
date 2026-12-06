@@ -225,9 +225,10 @@ test("BUC06-6 a month-end-volume Data Feeder is built against the rating intake,
   await journey("cdr-feeder", async (step, sess) => {
     const root = uniqueName("SitCdrF");
     const dataset = await step("generate a CDR-volume dataset", async () => makeDataset(`${root} CDR feeder dataset`, 30, STD_TYPE));
-    const targetId = `sit_${root.toLowerCase()}`;
+    // The Connections form assigns the connection id itself; createExternalSystem returns it.
+    let targetId = "";
     await step("create the rating engine's intake as a file-channel target system", async () => {
-      await createExternalSystem(sess, browser, { id: targetId, name: `Rating intake ${root}`, channel: "file", destination: "" });
+      targetId = await createExternalSystem(sess, browser, { name: `Rating intake ${root}`, channel: "file", destination: "" });
       const target = await externalSystem(targetId);
       assert.ok(target);
       assert.equal(target.channel, "file");
@@ -235,7 +236,7 @@ test("BUC06-6 a month-end-volume Data Feeder is built against the rating intake,
     const { start, end } = windowFromNow(1, 24);
     const feederId = await step("build a month-end-volume Data Feeder with random-gaps pacing over a 24h window", async () => {
       await browser.open("/data-feeder-form.html");
-      await waitVisible(sess, "#df-count", { timeout: 20000 });
+      await waitVisible(sess, "#df-name", { timeout: 20000 });
       await fillFeeder(sess, { name: `Feeder ${root}`, description: "BUC-06 month-end rehearsal", dataset: dataset.name, count: 30, system: `Rating intake ${root}`, start, end, gaps: ["10 s"] });
       return saveFeeder(sess);
     });

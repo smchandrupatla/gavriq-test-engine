@@ -61,7 +61,9 @@ async function createRule(messageTypeCode: string, name: string, conditionJson: 
 async function transition(rule: Rule, body: Record<string, unknown>): Promise<{ status: number; body: Rule & { error?: { message: string; code: string } } }> {
   return apiJson(`/api/v1/rules/${rule.id}/transitions`, {
     method: "POST",
-    headers: { "If-Match": `"${rule.etag}"` },
+    // KAN-2480: the API's etag already carries its own quotes (kernel/ids.ts etagFrom) and is compared as is, so it is
+    // sent back unchanged; wrapping it in another pair of quotes never matched ("If-Match does not match").
+    headers: { "If-Match": rule.etag },
     body: JSON.stringify(body),
   });
 }

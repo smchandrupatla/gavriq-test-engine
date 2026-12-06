@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import { CUSTOMER_JSD, FLAT_TEMPLATE, ORDER_XSD } from "../lib/selenium/converter-fixtures.mjs";
 import {
   apiJson, captureDownloads, click, clickText, count, exists, attribute, isDisabled, pageText, saveShot, selectOption, setValue, sharedBrowser, sleep, text,
-  typeInto, uniqueName, uploadText, value, waitDownload, waitFor as baseWaitFor, waitVisible,
+  typeInto, uniqueName, uploadText, waitDownload, waitFor as baseWaitFor, waitVisible,
 } from "../lib/selenium/flow.mjs";
 import { confirmImport, importOutcome, importSchema } from "../lib/selenium/flows.mjs";
 import {
@@ -121,7 +121,8 @@ test("SCH5 the Diagram view groups fields with their mandatory counts and marks 
   await waitFor(async () => /5 fields · 4 mandatory/.test(await mainText(sess)), { message: "the diagram summary" });
   const t = await mainText(sess);
   assert.match(t, /Line\s+2 fields · 2 mandatory/);
-  assert.match(t, /Note[\s\S]*Optional/);
+  // The diagram marks an optional field by the box itself (class is-optional, dashed edge), not with the word "Optional".
+  assert.deepEqual(await sess.exec("return [...document.querySelectorAll('.sbe-dg-box.is-optional .sbe-dg-name')].map(e=>e.textContent.trim());"), ["Note"]);
   assert.match(t, /Order Identification/);
 });
 
@@ -174,7 +175,7 @@ test("SCH10 Back from the details returns to the message list, and from there to
   await openSchemeDetails(sess, browser, r);
   await clickDetail(sess, "Back");
   await waitFor(() => exists(sess, ".opsc-msgtype-card"), { message: "the message cards" });
-  assert.ok(!(await exists(sess, ".opsc-viewtoggle")));
+  assert.ok(!(await exists(sess, ".sbe-ftree")), "the field views are gone from the message list");
   await clickDetail(sess, "Back");
   await waitFor(() => exists(sess, ".opsc-family-card"), { message: "the family cards" });
 });
@@ -435,9 +436,12 @@ async function openImport(sess: Sess) {
   await browser.open("/?page=msgImportSchema");
   await waitVisible(sess, "#sbe-confirm-upload", { timeout: 20000 });
 }
-const chosenLine = (sess: Sess) => text(sess, "#sbe-import-selected");
-async function attachMany(sess: Sess, css: string, files: Array<[string, string]>) {
-  await sess.exec("const dt=new DataTransfer();for(const [n,c] of arguments[1])dt.items.add(new File([c],n,{type:'text/plain'}));const e=document.querySelector(arguments[0]);e.files=dt.files;e.dispatchEvent(new Event('change',{bubbles:true}));", [css, files]);
+/** The name(s) the dropzone shows for the chosen file (import-schema-fix.js paintChosen(): <span data-sbe-chosen>). */
+const chosenName = (sess: Sess, chosenId: string) => sess.exec("const e=document.querySelector('#'+arguments[0]+' [data-sbe-chosen]');return e?e.textContent.trim():'';", [chosenId]);
+const isShown = (sess: Sess, id: string) => sess.exec("const e=document.getElementById(arguments[0]);return !!e&&e.style.display!=='none';", [id]);
+/** Drops several files at once on a dropzone: only a drop can hold more than one file (the file inputs carry no `multiple`). */
+async function dropMany(sess: Sess, zoneId: string, files: Array<[string, string]>) {
+  await sess.exec("const dt=new DataTransfer();for(const [n,c] of arguments[1])dt.items.add(new File([c],n,{type:'text/plain'}));const z=document.getElementById(arguments[0]);z.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt}));", [zoneId, files]);
 }
 
 test("IMP1 the Source format list is XSD, JSON Schema and Flat file, as configured under List boxes", async (sess) => {
@@ -457,37 +461,43 @@ test("IMP2 the file picker's accepted types follow the chosen source format", as
 });
 
 test("IMP3 a fresh Import Scheme screen has nothing chosen, Confirm upload off and the Markdown answer No", async (sess) => {
+  // import-schema-fix.js: the "Markdown? Yes/No" select and the "No files chosen yet." line are gone; the screen has
+  // "Also upload markdown (optional)" (unchecked = No) and one chosen-file line per dropzone.
   await openImport(sess);
-  assert.equal(await chosenLine(sess), "No files chosen yet.");
   assert.equal(await text(sess, "#sbe-schema-chosen"), "No schema file chosen.");
   assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), true);
-  assert.equal(await value(sess, "#sbe-markdown-choice"), "no");
-  assert.equal(await sess.exec("return document.getElementById('sbe-markdown-section').hidden;"), true);
+  assert.equal(await sess.exec("return document.getElementById('sbe-include-markdown').checked;"), false);
+  assert.equal(await isShown(sess, "sbe-md-section"), false);
 });
 
 test("IMP4 choosing a schema file names it, says how it will be uploaded and turns Confirm upload on", async (sess) => {
+  // Choosing names the file; Confirm upload is gated on Validate (owner decision 2026-11-03), so it turns on once Validate passes.
   await openImport(sess);
   const r = root("SitImp");
   await uploadText(sess, "#sbe-schema-file", `${r}.xsd`, xsdFor(r), "application/xml");
-  await waitFor(async () => (await text(sess, "#sbe-schema-chosen")) === `Chosen: ${r}.xsd`, { message: "the chosen name" });
-  assert.equal(await chosenLine(sess), `Ready — schema: ${r}.xsd · markdown: none. Confirm upload without Markdown.`);
-  assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), false);
+  await waitFor(async () => (await chosenName(sess, "sbe-schema-chosen")) === `${r}.xsd`, { message: "the chosen name" });
+  assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), true, "Confirm needs Validate first");
+  await click(sess, "#sbe-validate-md");
+  await waitFor(async () => /^Well-formed XSD schema\. \d+ fields? detected\./.test(await text(sess, "#sbe-import-result")), { timeout: 20000, message: "the Validate verdict" });
+  await waitFor(async () => !(await isDisabled(sess, "#sbe-confirm-upload")), { message: "Confirm upload to turn on" });
 });
 
 test("IMP5 answering Yes to Markdown shows the Markdown file box and Validate, and turns Confirm off until validated; No hides them again", async (sess) => {
   await openImport(sess);
   const r = root("SitImp");
   await uploadText(sess, "#sbe-schema-file", `${r}.xsd`, xsdFor(r), "application/xml");
-  await selectOption(sess, "#sbe-markdown-choice", "Yes");
-  await waitFor(async () => !(await sess.exec("return document.getElementById('sbe-markdown-section').hidden;")), { message: "the Markdown section" });
+  assert.equal(await isShown(sess, "sbe-md-section"), false);
+  await click(sess, "#sbe-include-markdown");
+  await waitFor(() => isShown(sess, "sbe-md-section"), { message: "the Markdown section" });
   assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), true, "Confirm needs Validate first");
-  assert.equal(await isDisabled(sess, "#sbe-validate-md"), true, "Validate needs the Markdown file");
   await uploadText(sess, "#sbe-md-file", `${r}.md`, `# ${r}`, "text/markdown");
-  await waitFor(async () => !(await isDisabled(sess, "#sbe-validate-md")), { message: "Validate to enable" });
+  await waitFor(async () => (await chosenName(sess, "sbe-md-chosen")) === `${r}.md`, { message: "the chosen Markdown file" });
   assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), true);
-  await selectOption(sess, "#sbe-markdown-choice", "No");
-  await waitFor(async () => !(await isDisabled(sess, "#sbe-confirm-upload")), { message: "Confirm to enable without Markdown" });
-  assert.equal(await sess.exec("return document.getElementById('sbe-markdown-section').hidden;"), true);
+  await click(sess, "#sbe-validate-md");
+  await waitFor(async () => !(await isDisabled(sess, "#sbe-confirm-upload")), { message: "Confirm to enable once validated" });
+  await click(sess, "#sbe-include-markdown");
+  await waitFor(async () => !(await isShown(sess, "sbe-md-section")), { message: "the Markdown section to hide" });
+  assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), false, "the schema itself was validated, so Confirm stays on without Markdown");
   assert.equal(await text(sess, "#sbe-md-chosen"), "No markdown file chosen.");
 });
 
@@ -496,15 +506,13 @@ test("IMP6 with Markdown: Validate passes each check, Confirm upload is offered,
   await openImport(sess);
   await selectOption(sess, "#sbe-source-format", "XSD");
   await uploadText(sess, "#sbe-schema-file", `${r}.xsd`, xsdFor(r), "application/xml");
-  await selectOption(sess, "#sbe-markdown-choice", "Yes");
+  await click(sess, "#sbe-include-markdown");
+  await waitFor(() => isShown(sess, "sbe-md-section"), { message: "the Markdown section" });
   await uploadText(sess, "#sbe-md-file", `${r}.md`, `# ${r}\n\nFields: OrderId, Customer, Line, Sku, Qty, Note.\n`, "text/markdown");
-  await waitFor(async () => !(await isDisabled(sess, "#sbe-validate-md")), { message: "Validate to enable" });
   await click(sess, "#sbe-validate-md");
-  await waitFor(async () => (await text(sess, "#sbe-import-result")) === "All checks passed. Confirm upload is now available.", { timeout: 20000, message: "the validation verdict" });
-  const steps = await text(sess, "#sbe-import-progress");
-  assert.match(steps, /✓\s*Parsing schema file/);
-  assert.match(steps, /✓\s*Parsing markdown definition/);
-  assert.match(steps, /✓\s*Checking markdown covers schema fields/);
+  // The step checklist is gone: Validate reports the schema's verdict, then the Markdown coverage, on one result line.
+  await waitFor(async () => /^Well-formed XSD schema\. \d+ fields? detected\. Markdown also covers every detected tag\.$/.test(await text(sess, "#sbe-import-result")), { timeout: 20000, message: "the validation verdict" });
+  assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), false);
   await confirmImport(sess, { accept: true });
   const outcome = await importOutcome(sess);
   assert.equal(outcome.stored, true, outcome.text);
@@ -515,24 +523,28 @@ test("IMP6 with Markdown: Validate passes each check, Confirm upload is offered,
 });
 
 test("IMP7 with Markdown that leaves a field out: Validate names the missing field, Confirm stays off, nothing is stored", async (sess) => {
+  // Owner decision 2026-11-03 (UC-msgImportSchema AC-02): Markdown is informational. A gap is named in a non-blocking note,
+  // Confirm upload is gated on the schema alone, and nothing is stored until it is clicked.
   const r = root("SitMd");
   await openImport(sess);
   await uploadText(sess, "#sbe-schema-file", `${r}.xsd`, xsdFor(r), "application/xml");
-  await selectOption(sess, "#sbe-markdown-choice", "Yes");
+  await click(sess, "#sbe-include-markdown");
+  await waitFor(() => isShown(sess, "sbe-md-section"), { message: "the Markdown section" });
   await uploadText(sess, "#sbe-md-file", `${r}.md`, `# ${r}\n\nFields: OrderId, Customer, Line, Sku, Note.\n`, "text/markdown");
-  await waitFor(async () => !(await isDisabled(sess, "#sbe-validate-md")), { message: "Validate to enable" });
   await click(sess, "#sbe-validate-md");
-  await waitFor(async () => /^Information about these schema elements is not available in the markdown: /.test(await text(sess, "#sbe-import-result")), { timeout: 20000, message: "the verdict" });
-  assert.match(await text(sess, "#sbe-import-result"), /Qty/);
-  assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), true);
-  assert.equal(await uploadByCode(r), null);
+  await waitFor(async () => /Note: the markdown does not mention .*\(this does not block Confirm upload\)\.$/.test(await text(sess, "#sbe-import-result")), { timeout: 20000, message: "the verdict" });
+  assert.match(await text(sess, "#sbe-import-result"), /does not mention [^()]*Qty/);
+  assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), false, "a Markdown gap does not block Confirm upload");
+  assert.equal(await uploadByCode(r), null, "nothing is stored until Confirm upload is clicked");
 });
 
 test("IMP8 two schema files at once are refused: 'Choose one schema file', and the choice is cleared", async (sess) => {
+  // Only a drop can carry two files (the picker has no `multiple`), and the dropzone refuses it before anything is selected (KAN-2236).
   await openImport(sess);
   const a = root("SitTwo"), b = root("SitTwo");
-  await attachMany(sess, "#sbe-schema-file", [[`${a}.xsd`, xsdFor(a)], [`${b}.xsd`, xsdFor(b)]]);
-  await waitFor(async () => (await text(sess, "#sbe-import-result")) === "Choose one schema file. You chose 2; import them one at a time.", { message: "the refusal" });
+  await dropMany(sess, "sbe-schema-drop", [[`${a}.xsd`, xsdFor(a)], [`${b}.xsd`, xsdFor(b)]]);
+  await waitFor(async () => (await text(sess, "#sbe-import-result")) === "Choose one schema file. 2 files were dropped, so nothing was selected.", { message: "the refusal" });
+  assert.equal(await attribute(sess, "#sbe-import-result", "data-sbe-rejected"), "one_schema_only");
   assert.equal(await text(sess, "#sbe-schema-chosen"), "No schema file chosen.");
   assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), true);
   assert.equal(await uploadByCode(a), null);
@@ -606,35 +618,37 @@ test("IMP15 the same content under a new file name is refused as a duplicate and
 });
 
 test("IMP16 an oversize file (over 28 million characters) is refused with a reason and nothing is stored", async (sess) => {
+  // import-schema-fix.js rejectIfSchemaTooLarge(): the screen refuses a file over the configured Import schema limit the
+  // moment it is chosen (default 1 MB), before Validate or Confirm upload send anything; the server's own 28M cap stays behind it.
   const r = root("SitBig");
   await openImport(sess);
   await selectOption(sess, "#sbe-source-format", "XSD");
+  await waitFor(async () => !(await sess.exec("return document.getElementById('sbe-schema-file').disabled;")), { message: "the file picker to be ready (the limit is loaded)" });
   await sess.exec("const c='<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><xs:element name=\"'+arguments[0]+'\" type=\"xs:string\"/><!--'+' '.repeat(28000100)+'--></xs:schema>';const dt=new DataTransfer();dt.items.add(new File([c],arguments[0]+'.xsd',{type:'application/xml'}));const e=document.getElementById('sbe-schema-file');e.files=dt.files;e.dispatchEvent(new Event('change',{bubbles:true}));", [r]);
-  await waitFor(async () => (await text(sess, "#sbe-schema-chosen")) === `Chosen: ${r}.xsd`, { message: "the chosen file" });
-  await confirmImport(sess, { accept: true });
-  await waitFor(async () => {
-    const result = await text(sess, "#sbe-import-result");
-    return /^Stopped at/.test(result) || /^Stored/.test(result) || /✗/.test(await text(sess, "#sbe-import-progress"));
-  }, { timeout: 90000, message: "the oversize verdict" });
-  await sleep(500);
-  const outcome = { steps: await text(sess, "#sbe-import-progress"), result: await text(sess, "#sbe-import-result") };
-  assert.doesNotMatch(outcome.result, /^Stored/, "an oversize file must not be stored");
-  assert.match(outcome.steps, /exceeds the 28000000 character import cap|too large/i);
+  await waitFor(async () => /MB, over the configured .* limit\./.test(await text(sess, "#sbe-import-result")), { message: "the oversize refusal" });
+  const result = await text(sess, "#sbe-import-result");
+  assert.ok(result.startsWith(`${r}.xsd is `), result);
+  assert.match(result, /Choose a smaller file, or raise the limit in Configuration > Import schema limits\.$/);
+  assert.equal(await text(sess, "#sbe-schema-chosen"), "No schema file chosen.");
+  assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), true);
   assert.equal(await uploadByCode(r), null);
 });
 
 test("IMP17 after a successful import the checklist shows both steps done and the result links to Scheme definitions", async (sess) => {
+  // The step checklist (#sbe-import-progress) was replaced by the "Ready" panel: a green "Ready · <code> · <n> fields"
+  // line and the next-step links (renderNextSteps() in import-schema-fix.js).
   const r = root("SitOk");
   await importSchema(sess, browser, { format: "XSD", fileName: `${r}.xsd`, content: xsdFor(r) });
   const outcome = await importOutcome(sess);
   assert.equal(outcome.stored, true);
-  await waitFor(async () => /✓\s*Confirming it can be read back from Scheme Definitions/.test(await text(sess, "#sbe-import-progress")), { message: "the read-back step" });
-  const steps = await text(sess, "#sbe-import-progress");
-  assert.match(steps, new RegExp(`✓\\s*Storing schema, markdown, and constraints\\s*Stored as ${r} — 5 fields, 4 mandatory\\.`));
-  assert.match(steps, /Confirmed readable — status: stored\./);
-  await click(sess, "#sbe-import-jump");
-  await waitFor(() => exists(sess, ".opsc-family-card"), { timeout: 20000, message: "Scheme definitions" });
-  assert.ok(await sess.exec("return [...document.querySelectorAll('.opsc-family-card')].some(c=>c.innerText.includes(arguments[0]));", [r]));
+  assert.equal(outcome.code, r);
+  assert.equal(outcome.fieldCount, 5);
+  const next = await text(sess, "#sbe-next-steps");
+  assert.match(next, new RegExp(`Ready · ${r} · 5 fields`));
+  assert.match(next, /Open Scheme Definitions/);
+  assert.match(await attribute(sess, "#sbe-next-steps a", "href") || "", /^\/\?page=schemeDefinitions&scheme=/);
+  await clickText(sess, "#sbe-next-steps a", "Open Scheme Definitions");
+  await waitFor(async () => (await pageText(sess)).includes(r), { timeout: 20000, message: "Scheme definitions showing the new scheme" });
 });
 
 test("IMP18 Confirm upload after choosing a file clears the choice so the same file is not sent twice", async (sess) => {
@@ -686,11 +700,13 @@ test("IMP22 switching from URL mode back to Upload file resets Confirm's enabled
   const r = root("SitModeSwitch");
   await openImport(sess);
   await uploadText(sess, "#sbe-schema-file", `${r}.xsd`, xsdFor(r), "application/xml");
-  await waitFor(async () => !(await isDisabled(sess, "#sbe-confirm-upload")), { message: "Confirm to enable for the chosen file" });
+  assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), true, "choosing a file alone does not enable Confirm; Validate does");
+  await click(sess, "#sbe-validate-md");
+  await waitFor(async () => !(await isDisabled(sess, "#sbe-confirm-upload")), { message: "Confirm to enable for the validated file" });
   await click(sess, "#sbe-source-mode-url");
   await waitFor(async () => (await isDisabled(sess, "#sbe-confirm-upload")) === true, { message: "Confirm to reset after switching to URL mode" });
   await click(sess, "#sbe-source-mode-file");
-  assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), true, "switching back must not resurrect the earlier file's enabled state without re-choosing it");
+  assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), true, "switching back must not resurrect the earlier file's enabled state without validating it again");
 });
 
 // KAN-1763 (operator report: "the import from URL ... is not working"): every IMP20-22 case
@@ -708,10 +724,9 @@ test("IMP23 Import from URL: a real public URL downloads, validates and stores e
   await typeInto(sess, "#sbe-schema-url", "https://www.w3.org/2001/XMLSchema.xsd");
   await selectOption(sess, "#sbe-source-format", "XSD");
   await click(sess, "#sbe-validate-md");
-  await waitFor(async () => /schema is valid/i.test(await text(sess, "#sbe-import-result")), { timeout: 20000, message: "Validate to accept the downloaded schema" });
+  await waitFor(async () => /^Well-formed XSD schema\. \d+ fields? detected\./.test(await text(sess, "#sbe-import-result")), { timeout: 20000, message: "Validate to accept the downloaded schema" });
   assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), false, "Confirm upload must enable after a successful URL download+validate");
   await click(sess, "#sbe-confirm-upload");
-  await answerAlert(sess, true);
   await waitFor(async () => /^Stored\.?/.test((await text(sess, "#sbe-import-result")) || ""), { timeout: 20000, message: "Confirm upload to store the URL-sourced schema" });
 });
 

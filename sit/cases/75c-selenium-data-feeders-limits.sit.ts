@@ -69,17 +69,20 @@ test("SYS2 'Not chosen yet' saves as a draft with no target, and the page says a
 
 async function targetCase(sess: any, fx: any, systemId: string, channel: string) {
   await openNewFeeder(browser);
-  const name = await fillBasic(sess, fx.a, { count: 15 });
+  // 3 repeats of the 5-record dataset are 15 messages.
+  const name = await fillBasic(sess, fx.a, { count: 3 });
   await chooseSystem(sess, systemId);
   const id = await saveNew(sess);
   assert.equal((await getFeeder(id)).externalSystemId, systemId);
+  assert.equal((await getFeeder(id)).messageCount, 15);
   await openSavedFeeder(browser, id, name);
   assert.equal(await value(sess, "#df-system"), systemId);
   const shown = await sess.exec("const e=document.getElementById('df-system');return e.options[e.selectedIndex].text;");
   assert.ok(shown.endsWith(` · ${channel}`), shown);
   await waitFor(async () => (await sendButton(sess))?.disabled === false, { message: "Start sending to be enabled" });
-  assert.equal((await sendButton(sess)).text, "Start sending");
-  assert.equal(await sendHint(sess), `Sends 15 messages to ${shown}. Results appear here and under Test Runs.`);
+  // The delivery step opens on Run now (natural pacing); its hint names how long the batch takes at that pace.
+  assert.equal((await sendButton(sess)).text, "Run now");
+  assert.match(await sendHint(sess), /^The complete batch will follow its natural pacing for about .+\.$/);
 }
 
 test("SYS3 target 'Dummy sanctions list · API': saved, reopened, and Start sending becomes available", async (t) => {
@@ -102,7 +105,7 @@ test("SYS7 the remaining targets (reporting hub, scheme registry, Kafka Desk) ea
 
 test("SYS8 unsaved edits switch Start sending off with 'Save your changes first', and saving switches it back on", async (t) => {
   await gui("sys8", t, async (sess: any, fx: any) => {
-    const f = await makeFeeder(fx.a.id, { externalSystemId: "ext_core", messageCount: 10 });
+    const f = await makeFeeder(fx.a.id, { externalSystemId: "ext_core", repeatCount: 2 });
     await openSavedFeeder(browser, f.id, f.name);
     await waitFor(async () => (await sendButton(sess))?.disabled === false, { message: "Start sending enabled" });
     await setCount(sess, 11);
@@ -110,7 +113,8 @@ test("SYS8 unsaved edits switch Start sending off with 'Save your changes first'
     assert.match(await sendHint(sess), /Save your changes first — a run uses the saved settings\./);
     await saveEdit(sess);
     await waitFor(async () => (await sendButton(sess))?.disabled === false, { message: "Start sending enabled again" });
-    assert.match(await sendHint(sess), /^Sends 11 messages to /);
+    assert.match(await sendHint(sess), /^The complete batch will follow its natural pacing for about /);
+    assert.equal((await getFeeder(f.id)).repeatCount, 11, "the saved change is what the run would use");
   });
 });
 
@@ -125,6 +129,7 @@ test("SYS9 changing the target back to 'Not chosen yet' and saving clears extern
   });
 });
 
+// The case name is kept as registered: a disabled system is no longer listed as "(disabled)" for a new feeder, it is not offered at all.
 test("SYS10 an unknown external system is refused by the API (external_system_not_found); a disabled one is labelled '(disabled)' and cannot start a run", async (t) => {
   await gui("sys10", t, async (sess: any, fx: any) => {
     const unknown = await postFeeder(feederBody(fx.a.id, { externalSystemId: "ext_nope" }));
@@ -135,7 +140,8 @@ test("SYS10 an unknown external system is refused by the API (external_system_no
     try {
       await openNewFeeder(browser);
       const label = await sess.exec("const o=[...document.getElementById('df-system').options].find(x=>x.value===arguments[0]);return o?o.text:null;", [sysId]);
-      assert.equal(label, `Off ${sysId} · API (disabled)`);
+      // data-feeder-form.js lists only enabled systems for a new feeder ("Delisted systems ... must not be selectable").
+      assert.equal(label, null);
       const f = await makeFeeder(fx.a.id, { externalSystemId: sysId });
       const run = await apiJson(`/api/v1/data-feeders/${f.id}/runs`, { method: "POST", body: JSON.stringify({ startMode: "now" }) });
       assert.deepEqual([run.status, (run.body as any).error.fields.externalSystemId], [422, "external_system_disabled"]);
@@ -254,13 +260,14 @@ async function refusedCount(sess: any, fx: any, typed: string, apiValue: unknown
   const name = await fillBasic(sess, fx.a);
   await setCount(sess, typed);
   const refused = await saveRefused(sess);
-  assert.equal(refused.errors["err-messageCount"], COUNT_MSG, `typed "${typed}"`);
-  assert.equal(await sess.exec("return document.getElementById('df-count').getAttribute('aria-invalid');"), "true");
+  // The count is "Number of times to repeat" (#df-repeat); its message slot is err-repeatCount and the API field is repeatCount.
+  assert.equal(refused.errors["err-repeatCount"], COUNT_MSG, `typed "${typed}"`);
+  assert.equal(await sess.exec("return document.getElementById('df-repeat').getAttribute('aria-invalid');"), "true");
   assert.equal(await feederCountNamed(name), 0, "nothing was created");
-  const api = await postFeeder(feederBody(fx.a.id, { messageCount: apiValue }));
+  const api = await postFeeder(feederBody(fx.a.id, { repeatCount: apiValue }));
   assert.equal(api.status, 422, `API ${JSON.stringify(apiValue)}`);
-  assert.equal(api.body.error.fields.messageCount, "whole_number_1_to_1000000");
-  assert.equal(api.body.error.message, "Check the feeder settings: messageCount (whole_number_1_to_1000000)");
+  assert.equal(api.body.error.fields.repeatCount, "whole_number_1_to_1000000");
+  assert.equal(api.body.error.message, "Check the feeder settings: repeatCount (whole_number_1_to_1000000)");
 }
 
 test("CNT1 a blank message count is refused: inline 'Enter a whole number from 1 to 1,000,000.' and API 422", async (t) => {
@@ -281,17 +288,24 @@ test("CNT5 the lower bound 1 is accepted and stored", async (t) => {
     await openNewFeeder(browser);
     await fillBasic(sess, fx.a, { count: 1 });
     const id = await saveNew(sess);
-    assert.equal((await getFeeder(id)).messageCount, 1);
+    assert.equal((await getFeeder(id)).repeatCount, 1);
+    assert.equal((await getFeeder(id)).messageCount, 5, "one repeat of the 5-record dataset");
   });
 });
 
 test("CNT6 the upper bound 1000000 is accepted: stored, the plan still lists 200 rows, and the table says so", async (t) => {
   await gui("cnt6", t, async (sess: any, fx: any) => {
+    // The plan holds at most 1,000,000 messages: 1,000,000 repeats is only possible for a one-record dataset (a 5-record
+    // dataset would plan 5,000,000 and is refused as plan_too_large).
+    const single = await createDataset("DfxOne", 1);
+    const tooBig = await postFeeder(feederBody(fx.a.id, { repeatCount: 1000000 }));
+    assert.deepEqual([tooBig.status, tooBig.body.error.fields.repeatCount], [422, "plan_too_large"]);
     await openNewFeeder(browser);
-    await fillBasic(sess, fx.a, { count: 1000000 });
+    await fillBasic(sess, single, { count: 1000000 });
     await planMessages(sess, 1000000);
     await waitFor(async () => /^Showing the first 200 of 1,000,000\./.test(await text(sess, "#df-sample p")), { message: "the 200 of 1,000,000 note" });
     const id = await saveNew(sess);
+    assert.equal((await getFeeder(id)).repeatCount, 1000000);
     assert.equal((await getFeeder(id)).messageCount, 1000000);
     assert.equal((await planFor(id)).sample.length, 200);
   });
@@ -303,12 +317,13 @@ test("CNT7 '10.0' counts as 10; the API also accepts the numeric strings '12' an
     await fillBasic(sess, fx.a, { count: 5 });
     await setCount(sess, "10.0");
     const id = await saveNew(sess);
-    assert.equal((await getFeeder(id)).messageCount, 10);
+    assert.equal((await getFeeder(id)).repeatCount, 10);
+    assert.equal((await getFeeder(id)).messageCount, 50, "10 repeats of the 5-record dataset");
     for (const [given, stored] of [["12", 12], ["1e3", 1000]] as Array<[string, number]>) {
-      const ok = await postFeeder(feederBody(fx.a.id, { messageCount: given }));
-      assert.deepEqual([ok.status, ok.body.messageCount], [201, stored]);
+      const ok = await postFeeder(feederBody(fx.a.id, { repeatCount: given }));
+      assert.deepEqual([ok.status, ok.body.repeatCount], [201, stored]);
     }
-    for (const bad of ["abc", null]) assert.equal((await postFeeder(feederBody(fx.a.id, { messageCount: bad }))).status, 422);
+    for (const bad of ["abc", null]) assert.equal((await postFeeder(feederBody(fx.a.id, { repeatCount: bad }))).status, 422);
   });
 });
 
@@ -334,8 +349,9 @@ test("RT1 a feeder using every option round-trips GUI -> API -> reopen -> edit -
     const f = await getFeeder(id);
     assert.deepEqual(
       { n: f.name, d: f.description, ds: f.datasets, c: f.messageCount, o: f.sendOrder, s: f.externalSystemId, p: f.pacing, fit: f.fitMode, sp: f.spikes.map((s: any) => [s.startMinute, s.endMinute, s.multiplier, s.label]) },
-      { n: name, d: "kitchen sink", ds: [{ datasetId: fx.a.id, weight: 30 }, { datasetId: fx.b.id, weight: 70 }], c: 40, o: "sequential", s: "ext_core", p: { mode: "random-gaps", gapsSeconds: [0.5, 7, 10] }, fit: "stretch", sp: [[2940, 3060, 5, "second"], [5544, 5604, 3, "first"]] },
+      { n: name, d: "kitchen sink", ds: [{ datasetId: fx.a.id, weight: 30 }, { datasetId: fx.b.id, weight: 70 }], c: 144, o: "sequential", s: "ext_core", p: { mode: "random-gaps", gapsSeconds: [0.5, 7, 10] }, fit: "stretch", sp: [[2940, 3060, 5, "second"], [5544, 5604, 3, "first"]] },
     );
+    assert.equal(f.repeatCount, 40);
     assert.equal(Date.parse(f.windowEnd) - Date.parse(f.windowStart), 7 * 86400e3);
     await openSavedFeeder(browser, id, name);
     const form = await formState(sess);
@@ -349,7 +365,7 @@ test("RT1 a feeder using every option round-trips GUI -> API -> reopen -> edit -
     await click(sess, 'button[aria-label="Remove spike 2"]');
     await saveEdit(sess);
     const g = await getFeeder(id);
-    assert.deepEqual([g.messageCount, g.pacing, g.spikes.length, g.id, g.name], [55, { mode: "fixed", intervalSeconds: 4 }, 1, id, name]);
+    assert.deepEqual([g.repeatCount, g.messageCount, g.pacing, g.spikes.length, g.id, g.name], [55, 198, { mode: "fixed", intervalSeconds: 4 }, 1, id, name]);
     assert.notEqual(g.etag, f.etag);
   });
 });
@@ -372,14 +388,14 @@ test("RT2 an archived feeder opens read-only: Save and Archive hidden, fields di
 
 test("RT3 Duplicate on the form opens a new draft 'Copy of ...' with the same settings, its own id, a fresh seed and the 'new copy' notice", async (t) => {
   await gui("rt3", t, async (sess: any, fx: any) => {
-    const f = await makeFeeder(fx.a.id, { messageCount: 33, seed: 5150, externalSystemId: "ext_sanctions" });
+    const f = await makeFeeder(fx.a.id, { repeatCount: 33, seed: 5150, externalSystemId: "ext_sanctions" });
     await openSavedFeeder(browser, f.id, f.name);
     await click(sess, "#df-duplicate");
     const copyId = await waitFor(async () => /[?&]id=(dfd_\w+)/.exec(String(await sess.url()))?.[1] !== f.id ? /[?&]id=(dfd_\w+)/.exec(String(await sess.url()))?.[1] : null, { message: "the copy's address" });
     assert.match(String(await sess.url()), /copied=1/);
     await waitFor(async () => (await statusLine(sess)) === "This is a new copy. Rename it, swap datasets or move the window, then save.", { message: "the copy notice" });
     const copy = await getFeeder(copyId);
-    assert.deepEqual([copy.name, copy.messageCount, copy.externalSystemId, copy.sourceFeederId, copy.status], [`Copy of ${f.name}`, 33, "ext_sanctions", f.id, "draft"]);
+    assert.deepEqual([copy.name, copy.repeatCount, copy.messageCount, copy.externalSystemId, copy.sourceFeederId, copy.status], [`Copy of ${f.name}`, 33, 165, "ext_sanctions", f.id, "draft"]);
     assert.notEqual(copy.seed, 5150);
     assert.deepEqual(copy.datasets, f.datasets);
     assert.equal((await getFeeder(f.id)).name, f.name, "the original is untouched");
@@ -434,11 +450,11 @@ test("RT6 a stale or missing If-Match is refused (412) and a change made elsewhe
     assert.equal((await put("\"stale\"")).status, 412);
     assert.equal((await put(undefined)).status, 412);
     await openSavedFeeder(browser, f.id, f.name);
-    assert.equal((await put(f.etag, { messageCount: 77 })).status, 200);
+    assert.equal((await put(f.etag, { repeatCount: 77 })).status, 200);
     await typeInto(sess, "#df-description", "mine");
     await click(sess, "#df-save");
     await waitFor(async () => (await statusLine(sess)) === "Someone else changed this feeder since you opened it. Reload to see their changes.", { message: "the conflict notice" });
-    assert.equal((await getFeeder(f.id)).messageCount, 77);
+    assert.equal((await getFeeder(f.id)).repeatCount, 77);
     assert.equal((await getFeeder(f.id)).description, "");
   });
 });
@@ -461,6 +477,6 @@ test("RT8 pressing Enter in the Name box saves the form, and the next save says 
     assert.equal((await getFeeder(id)).name, name);
     await setCount(sess, 21);
     assert.equal(await saveEdit(sess), "Saved.");
-    assert.equal((await getFeeder(id)).messageCount, 21);
+    assert.equal((await getFeeder(id)).repeatCount, 21);
   });
 });

@@ -98,7 +98,8 @@ test("SPK5 a spike's rate and label are stored, and the plan names it: tile 'Spi
 test("SPK6 a x5 spike over 2 of 24 hours carries 312 of 1000 evenly paced messages, and the tile matches the API plan", async (t) => {
   await gui("spk6", t, async (sess: any, fx: any) => {
     await openNewFeeder(browser);
-    await fillBasic(sess, fx.a, { count: 1000, start: WIN_START, end: WIN_END_24H });
+    // 200 repeats of the 5-record dataset are the 1000 messages of the title.
+    await fillBasic(sess, fx.a, { count: 200, start: WIN_START, end: WIN_END_24H });
     await choosePacing(sess, "fixed");
     await addSpike(sess);
     await setSpike(sess, 1, "from", "2031-03-10T12:00"); await setSpike(sess, 1, "to", "2031-03-10T14:00");
@@ -205,7 +206,8 @@ test("SPK12 spikes are stored as minutes after the start: moving the window move
 // ------------------------------------------------------------------------------------------
 async function granularityCase(sess: any, fx: any, o: { end: string; press: string; auto: string; min: number; max: number }) {
   await openNewFeeder(browser);
-  await fillBasic(sess, fx.a, { count: 200, start: WIN_START, end: o.end });
+  // 40 repeats of the 5-record dataset are the 200 messages of the titles.
+  await fillBasic(sess, fx.a, { count: 40, start: WIN_START, end: o.end });
   await planMessages(sess, 200);
   await waitFor(async () => (await pressed(sess, "[data-granularity]")).find((p: string[]) => p[1] === "true")?.[0] === o.auto, { message: `${o.auto} pressed automatically` });
   await click(sess, `[data-granularity="${o.press}"]`);
@@ -231,7 +233,7 @@ test("GRN3 a 7 day window opens on Per day; Per day draws 7-8 bars and the table
 test("GRN4 'Show chart as a table' opens a From / Messages / Spike table, the button reads 'Hide table', and clicking again hides it", async (t) => {
   await gui("grn4", t, async (sess: any, fx: any) => {
     await openNewFeeder(browser);
-    await fillBasic(sess, fx.a, { count: 30 });
+    await fillBasic(sess, fx.a, { count: 6 });
     await planMessages(sess, 30);
     assert.equal(await text(sess, "#df-chart-table-toggle"), "Show chart as a table");
     assert.equal(await sess.exec("return document.getElementById('df-chart-table').hidden;"), true);
@@ -249,7 +251,7 @@ test("GRN4 'Show chart as a table' opens a From / Messages / Spike table, the bu
 test("GRN5 the table follows the rate unit while it is open and marks spike periods with 'Yes'", async (t) => {
   await gui("grn5", t, async (sess: any, fx: any) => {
     await openNewFeeder(browser);
-    await fillBasic(sess, fx.a, { count: 300, start: WIN_START, end: WIN_END_24H });
+    await fillBasic(sess, fx.a, { count: 60, start: WIN_START, end: WIN_END_24H });
     await addSpike(sess);
     await setSpike(sess, 1, "from", "2031-03-10T12:00"); await setSpike(sess, 1, "to", "2031-03-10T14:00");
     await planMessages(sess, 300);
@@ -267,11 +269,12 @@ test("GRN5 the table follows the rate unit while it is open and marks spike peri
 test("SHF1 Reshuffle changes the plan's send times and Save stores a new seed that reproduces exactly that plan", async (t) => {
   await gui("shf1", t, async (sess: any, fx: any) => {
     await openNewFeeder(browser);
-    const name = await fillBasic(sess, fx.a, { count: 12 });
+    // 3 repeats of the 5-record dataset are 15 messages.
+    const name = await fillBasic(sess, fx.a, { count: 3 });
     const id = await saveNew(sess);
     const seedBefore = (await getFeeder(id)).seed;
     await openSavedFeeder(browser, id, name);
-    await planMessages(sess, 12);
+    await planMessages(sess, 15);
     const times = async () => (await sampleTable(sess)).map((r: string[]) => `${r[1]}|${r[3]}|${r[4]}`).join(";");
     const before = await times();
     await click(sess, "#df-reshuffle");
@@ -281,7 +284,7 @@ test("SHF1 Reshuffle changes the plan's send times and Save stores a new seed th
     const saved = await getFeeder(id);
     assert.notEqual(saved.seed, seedBefore);
     const plan = await planFor(id);
-    assert.equal(plan.sample.length, 12);
+    assert.equal(plan.sample.length, 15);
     await openSavedFeeder(browser, id, name);
     assert.equal(await times(), shown, "the reopened page shows the plan that was on screen when saved");
   });
@@ -289,7 +292,7 @@ test("SHF1 Reshuffle changes the plan's send times and Save stores a new seed th
 
 test("SHF2 saving without Reshuffle keeps the seed and the plan, even when other settings change", async (t) => {
   await gui("shf2", t, async (sess: any, fx: any) => {
-    const f = await makeFeeder(fx.a.id, { messageCount: 12, seed: 4242 });
+    const f = await makeFeeder(fx.a.id, { repeatCount: 3, seed: 4242 });
     const planBefore = await planFor(f.id);
     await openSavedFeeder(browser, f.id, f.name);
     await typeInto(sess, "#df-description", "edited, not reshuffled");
@@ -302,7 +305,7 @@ test("SHF2 saving without Reshuffle keeps the seed and the plan, even when other
 
 test("SHF3 one seed always gives one plan, another seed another; seeds 0 and 4294967295 are kept, an invalid seed is replaced", async (t) => {
   await gui("shf3", t, async (_sess: any, fx: any) => {
-    const base = feederBody(fx.a.id, { messageCount: 30, seed: 1 });
+    const base = feederBody(fx.a.id, { repeatCount: 6, seed: 1 });
     const plan = async (seed: number) => JSON.stringify((await previewPlan({ ...base, seed })).body.plan.sample);
     assert.equal(await plan(1), await plan(1));
     assert.notEqual(await plan(1), await plan(2));
@@ -333,7 +336,8 @@ test("SHF4 Duplicate gets a fresh seed unless keepSeed is asked for", async (t) 
 test("PLN1 'First messages' has one row per message (30), columns # / Send time / Gap / Dataset / Record, and the first gap is a dash", async (t) => {
   await gui("pln1", t, async (sess: any, fx: any) => {
     await openNewFeeder(browser);
-    await fillBasic(sess, fx.a, { count: 30 });
+    // 6 repeats of the 5-record dataset are 30 messages.
+    await fillBasic(sess, fx.a, { count: 6 });
     await planMessages(sess, 30);
     await waitFor(async () => (await sampleTable(sess)).length === 30, { message: "30 rows" });
     assert.deepEqual(await sampleHeaders(sess), ["#", "Send time", "Gap", "Dataset", "Record"]);
@@ -347,7 +351,8 @@ test("PLN1 'First messages' has one row per message (30), columns # / Send time 
 test("PLN2 with 500 messages the table shows the first 200 and says so; only after Save does it point at the CSV download", async (t) => {
   await gui("pln2", t, async (sess: any, fx: any) => {
     await openNewFeeder(browser);
-    const name = await fillBasic(sess, fx.a, { count: 500 });
+    // 100 repeats of the 5-record dataset are 500 messages.
+    const name = await fillBasic(sess, fx.a, { count: 100 });
     await planMessages(sess, 500);
     await waitFor(async () => (await sampleTable(sess)).length === 200, { message: "200 rows" });
     assert.equal(await text(sess, "#df-sample p"), "Showing the first 200 of 500. Save the feeder to download the full plan as CSV.");
@@ -361,7 +366,7 @@ test("PLN2 with 500 messages the table shows the first 200 and says so; only aft
 test("PLN3 the plan tiles report the messages, the window and a busiest minute, and the status line names the window", async (t) => {
   await gui("pln3", t, async (sess: any, fx: any) => {
     await openNewFeeder(browser);
-    await fillBasic(sess, fx.a, { count: 50 });
+    await fillBasic(sess, fx.a, { count: 10 });
     await planMessages(sess, 50);
     assert.equal(await tileValue(sess, "Window"), "1h");
     assert.match(await tileValue(sess, "Busiest minute") ?? "", /^\d+ msgs$/);
@@ -372,24 +377,28 @@ test("PLN3 the plan tiles report the messages, the window and a busiest minute, 
 test("PLN4 editing the count redraws the plan at once: tile, table rows and status follow", async (t) => {
   await gui("pln4", t, async (sess: any, fx: any) => {
     await openNewFeeder(browser);
-    await fillBasic(sess, fx.a, { count: 10 });
+    // The count is repeats of the 5-record dataset: 4 repeats plan 20 messages, 2 repeats plan 10.
+    await fillBasic(sess, fx.a, { count: 4 });
+    await planMessages(sess, 20);
+    await setCount(sess, 2);
     await planMessages(sess, 10);
-    await setCount(sess, 4);
-    await planMessages(sess, 4);
-    await waitFor(async () => (await sampleTable(sess)).length === 4, { message: "4 rows" });
-    assert.match(await text(sess, "#df-plan-status"), /^4 messages from/);
+    await waitFor(async () => (await sampleTable(sess)).length === 10, { message: "10 rows" });
+    assert.match(await text(sess, "#df-plan-status"), /^10 messages from/);
   });
 });
 
 test("PLN5 a single message plan works: one row, gap and average shown as a dash, and it saves", async (t) => {
   await gui("pln5", t, async (sess: any, fx: any) => {
+    // One repeat of a one-record dataset is a one-message plan (the form counts repeats of the chosen records).
+    const single = await createDataset("DfxOne", 1);
     await openNewFeeder(browser);
-    await fillBasic(sess, fx.a, { count: 1 });
+    await fillBasic(sess, single, { count: 1 });
     await planMessages(sess, 1);
     await waitFor(async () => (await sampleTable(sess)).length === 1, { message: "one row" });
     assert.equal((await sampleTable(sess))[0][2], "—");
     assert.equal(await tileValue(sess, "Average gap"), "—");
     const id = await saveNew(sess);
+    assert.equal((await getFeeder(id)).repeatCount, 1);
     assert.equal((await getFeeder(id)).messageCount, 1);
     assert.equal((await planFor(id)).sample[0].at, (await getFeeder(id)).windowStart);
   });
@@ -398,7 +407,8 @@ test("PLN5 a single message plan works: one row, gap and average shown as a dash
 test("PLN6 when the settings are invalid the plan says 'Fix the highlighted settings to see the plan.'", async (t) => {
   await gui("pln6", t, async (sess: any, fx: any) => {
     await openNewFeeder(browser);
-    await fillBasic(sess, fx.a, { start: "2031-01-01T10:00", end: "2031-01-01T09:00" });
+    // 4 repeats of the 5-record dataset are 20 messages.
+    await fillBasic(sess, fx.a, { count: 4, start: "2031-01-01T10:00", end: "2031-01-01T09:00" });
     await waitFor(async () => (await text(sess, "#df-plan-status")) === "Fix the highlighted settings to see the plan.", { message: "the plan hint" });
     await setValue(sess, "#df-end", "2031-01-01T11:00");
     await waitFor(async () => /^20 messages from/.test(await text(sess, "#df-plan-status")), { message: "the plan to come back" });
@@ -409,7 +419,8 @@ test("CSV1 the CSV link is absent on a new feeder; on a saved one it downloads <
   await gui("csv1", t, async (sess: any, fx: any) => {
     await openNewFeeder(browser);
     assert.equal(await sess.exec("return document.getElementById('df-csv').hidden;"), true);
-    const name = await fillBasic(sess, fx.a, { count: 25 });
+    // 5 repeats of the 5-record dataset are 25 messages.
+    const name = await fillBasic(sess, fx.a, { count: 5 });
     const id = await saveNew(sess);
     await openSavedFeeder(browser, id, name);
     await captureDownloads(sess);
@@ -429,11 +440,12 @@ test("CSV1 the CSV link is absent on a new feeder; on a saved one it downloads <
 
 test("CSV2 the plan.csv API is text/csv with an attachment name, needs a session (401 without), and matches the plan's send times", async (t) => {
   await gui("csv2", t, async (_sess: any, fx: any) => {
-    const f = await makeFeeder(fx.a.id, { messageCount: 15, sendOrder: "sequential", name: "Csv two.feeder" });
+    const f = await makeFeeder(fx.a.id, { repeatCount: 3, sendOrder: "sequential", name: "Csv two.feeder" });
     const csv = await downloadCsvText(f.id);
     assert.equal(csv.status, 200);
     assert.match(csv.type ?? "", /^text\/csv/);
-    assert.equal(csv.disposition, 'attachment; filename="Csv-two.feeder-plan.csv"');
+    // Both forms of the name are sent: the quoted ASCII token and the RFC 5987 filename* (contentDisposition.ts).
+    assert.equal(csv.disposition, `attachment; filename="Csv-two.feeder-plan.csv"; filename*=UTF-8''Csv-two.feeder-plan.csv`);
     const plan = await planFor(f.id);
     const lines = csv.text.trim().split("\n").slice(1).map((l: string) => l.split(","));
     assert.equal(lines.length, 15);
@@ -466,7 +478,7 @@ test("CSV4 a dataset whose name starts with = is written to the CSV with a leadi
     assert.equal(made.status, 200);
     const id = (made.body as any).id;
     await apiJson(`/api/v1/datasets/${id}/messages`, { method: "POST", body: JSON.stringify({ messages: [{ name: "one", format: "json", content: "{}" }] }) });
-    const f = await makeFeeder(id, { messageCount: 2 });
+    const f = await makeFeeder(id, { repeatCount: 2 });
     const csv = await downloadCsvText(f.id);
     const row = csv.text.trim().split("\n")[1];
     assert.match(row, /,'=SUM\(A1\)/);

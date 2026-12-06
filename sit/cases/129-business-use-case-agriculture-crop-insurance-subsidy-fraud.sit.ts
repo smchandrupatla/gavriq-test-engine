@@ -25,7 +25,7 @@ import {
 } from "../lib/selenium/flow.mjs";
 import { storedImports } from "../lib/selenium/flows.mjs";
 import {
-  makeDataset, makeTestCase, screenFill, screenReady, screenSave, waitByName, waitStatus,
+  createRuleViaWizard, makeDataset, makeTestCase, screenFill, screenReady, screenSave, waitStatus,
 } from "../lib/selenium/work-items.mjs";
 
 const browser = sharedBrowser({ prompts: true });
@@ -67,24 +67,6 @@ async function journey(name: string, body: (step: <T>(label: string, fn: () => P
   };
   try { await body(step); }
   catch (error) { if (!/\[step:/.test((error as Error)?.message || "")) throw new Error(`[step: ${current}] ${(error as Error).message}`, { cause: error }); throw error; }
-}
-
-function classicCondition(spec: { field: string; operator: string; value: unknown }) {
-  if (spec.operator === "equals") return { kind: "field_equals", field: spec.field, value: spec.value };
-  if (spec.operator === "gte") return { kind: "amount_gte", field: spec.field, value: spec.value };
-  throw new Error(`classicCondition: unsupported operator ${spec.operator}`);
-}
-async function createRuleViaRuleBench(sess: any, browser: any, o: { name: string; category: string; severity: string; condition: { field: string; operator: string; value: unknown } }) {
-  await browser.open("/rule-bench-create.html");
-  await screenReady(sess);
-  await screenFill(sess, "name", o.name);
-  await screenFill(sess, "category", o.category);
-  await screenFill(sess, "severity", o.severity);
-  await screenFill(sess, "condition", JSON.stringify(classicCondition(o.condition)));
-  await screenSave(sess);
-  const status = await waitStatus(sess, /.+/, 15000);
-  if (/saved/i.test(status)) return { status, row: await waitByName("/api/v1/rules", o.name) };
-  return { status };
 }
 
 /** A claim/parcel XSD: PolicyId, ParcelId, PlantedAcreage, ClaimedYieldLossPct and a repeating
@@ -153,9 +135,9 @@ test("BUC77 crop insurance/subsidy fraud: build the claims/parcel scheme, encode
     const outlierName = uniqueNameSafe("AgriYieldOutlierRule");
     const acreageName = uniqueNameSafe("AgriPhantomAcreageRule");
     const outlierRule = await step("encode the yield-outlier rule (amount_gte) via Rule Bench -- not a Rule Canvas, confirmed non-interactive (IMP-BUC056)", async () => {
-      const { status, row } = await createRuleViaRuleBench(sess, browser, {
+      const { status, row } = await createRuleViaWizard(sess, browser, {
         name: outlierName, category: "fraud", severity: "high",
-        condition: { field: "instdAmt", operator: "gte", value: 40 },
+        condition: { field: "amount", operator: "gte", value: 40 },
       });
       assert.match(status, /saved/i, status);
       assert.equal(row.condition_json.kind, "amount_gte");
@@ -163,9 +145,9 @@ test("BUC77 crop insurance/subsidy fraud: build the claims/parcel scheme, encode
       return row;
     });
     await step("encode the phantom-acreage overlap rule (field_equals) via Rule Bench", async () => {
-      const { status, row } = await createRuleViaRuleBench(sess, browser, {
+      const { status, row } = await createRuleViaWizard(sess, browser, {
         name: acreageName, category: "fraud", severity: "critical",
-        condition: { field: "purp", operator: "equals", value: "overlap" },
+        condition: { field: "status", operator: "equals", value: "overlap" },
       });
       assert.match(status, /saved/i, status);
       assert.equal(row.condition_json.kind, "field_equals");
@@ -209,9 +191,9 @@ test("BUC77-A edge case: a yield-loss claim exactly at the configured deviation 
     const sess = await browser.signedIn();
     const boundaryName = uniqueNameSafe("AgriBoundaryRule");
     await step("encode a yield-outlier rule with a known gte threshold", async () => {
-      const { status, row } = await createRuleViaRuleBench(sess, browser, {
+      const { status, row } = await createRuleViaWizard(sess, browser, {
         name: boundaryName, category: "fraud", severity: "medium",
-        condition: { field: "instdAmt", operator: "gte", value: 25 },
+        condition: { field: "amount", operator: "gte", value: 25 },
       });
       assert.match(status, /saved/i, status);
       assert.equal(row.condition_json.value, 25, "the boundary value itself must round-trip exactly -- amount_gte is inclusive, so a claim at exactly 25 is expected to be caught, not treated as just-under");

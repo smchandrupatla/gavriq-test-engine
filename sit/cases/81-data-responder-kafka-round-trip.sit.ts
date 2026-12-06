@@ -1,7 +1,12 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { apiJson, correlationId, expectedDeliveryStatus } from "../lib/client.ts";
+import { apiJson, expectedDeliveryStatus } from "../lib/client.ts";
+import { createStubCleanup } from "../lib/stub-cleanup.ts";
 import { ENV } from "../lib/env.ts";
+
+// Archive every stub this file created, so a run leaves no SIT-DR-* stub behind (KAN-2416).
+const stubs = createStubCleanup();
+after(() => stubs.run());
 
 // IMP-DR004: the live Kafka consumer. Confirmed limitation, stated plainly rather than silently
 // worked around: this SIT harness has no configured network access to the Redpanda REST Proxy
@@ -61,7 +66,7 @@ async function kafkaDestination(): Promise<{ externalSystemId: string; topic: st
 async function publishedKafkaStub(): Promise<{ stub: ResponderStub; revision: StubRevision; field: { id: string; xpath: string } }> {
   const field = await seededField();
   const destination = await kafkaDestination();
-  const name = correlationId("SIT-DR-kafka");
+  const name = stubs.name("SIT-DR-kafka");
   const stub = (await apiJson<ResponderStub>("/api/v1/data-responders", { method: "POST", body: JSON.stringify({ name, topic: "screening.request.test" }) })).body;
   const draft = (await apiJson<StubRevision>(`/api/v1/data-responders/${stub.id}/revisions`, { method: "POST", body: "{}" })).body;
   const matchRule = { name: "Field present", condition: { kind: "compare", path: { xpath: field.xpath, fieldId: field.id }, operator: "exists" }, messageTypeCode: ENV.messageTypeCode };

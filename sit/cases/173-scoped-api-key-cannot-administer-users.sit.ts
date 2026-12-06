@@ -1,3 +1,4 @@
+import { must } from "../lib/must.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { apiJson } from "../lib/client.ts";
@@ -12,12 +13,15 @@ import { ENV } from "../lib/env.ts";
 const suffix = Math.random().toString(16).slice(2, 8);
 const attemptUser = `escalated-kan-2356-${suffix}`;
 
+type AuditEvent = { eventCode?: string; payload?: { apiKeyId?: string; scopes?: unknown; status?: unknown; method?: unknown } };
+type ErrorBody = { error?: { code?: string; message?: string } };
+
 async function withKey(key: string, method: string, path: string, body?: unknown) {
   const res = await fetch(`${ENV.apiBase}${path}`, {
     method, headers: { "content-type": "application/json", "x-api-key": key },
     body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(15000),
   });
-  return { status: res.status, body: (await res.json().catch(() => ({}))) as any };
+  return { status: res.status, body: (await res.json().catch(() => ({}))) as ErrorBody };
 }
 
 async function makeKey(scopes: string[]) {
@@ -76,7 +80,7 @@ test("KAN-2356 a users:read key lists users but cannot create one", async () => 
 test("KAN-2356 on a master tenant a narrow key cannot reach another tenant", async () => {
   const tenant = await ownTenantId();
   if (!tenant.platform || !tenant.others.length) return; // single-tenant or non-master target: nothing to cross
-  const other = tenant.others[0]!;
+  const other = must(tenant.others[0], "tenant.others[0]");
   const key = await makeKey(["results:read"]);
   const usersOnly = await makeKey(["users:read"]);
   try {
@@ -104,17 +108,18 @@ test("KAN-2356 a refused scoped key leaves a biz.apikey.request.denied audit eve
   const key = await makeKey(["results:read"]);
   try {
     assert.equal((await withKey(key.secret, "GET", `/api/v1/admin/tenants/${tenant.id}/users`)).status, 403);
-    let found: any;
+    let found: AuditEvent | undefined;
     for (let attempt = 0; attempt < 10 && !found; attempt++) {
-      const events = await apiJson<{ data: Array<any> }>("/api/v1/events?limit=500");
+      const events = await apiJson<{ data: AuditEvent[] }>("/api/v1/events?limit=500");
       assert.equal(events.status, 200);
       found = events.body.data.find((e) => e.eventCode === "biz.apikey.request.denied" && e.payload?.apiKeyId === key.id);
       if (!found) await new Promise((r) => setTimeout(r, 500));
     }
     assert.ok(found, "the denial was audited with the key id");
-    assert.deepEqual(found.payload.scopes, ["results:read"]);
-    assert.equal(found.payload.status, 403);
-    assert.equal(found.payload.method, "GET");
+    const payload = must(found.payload, "the denial event payload");
+    assert.deepEqual(payload.scopes, ["results:read"]);
+    assert.equal(payload.status, 403);
+    assert.equal(payload.method, "GET");
     assert.ok(!JSON.stringify(found).includes(key.secret), "the key secret is never recorded");
   } finally {
     await removeKey(key.id);

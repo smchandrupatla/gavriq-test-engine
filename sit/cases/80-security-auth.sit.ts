@@ -183,14 +183,17 @@ test("ASVS V5.3 login rejects script-tag-shaped credentials without reflecting t
   assert.ok(!JSON.stringify(json).includes("<script>"), "XSS payload reflected unescaped in the login error body");
 });
 
-test("the TOTP authenticator login path stays fail-closed on this deployment", async () => {
+test("the retired TOTP authenticator login path stays closed: a code alone never signs anyone in", async () => {
   const res = await fetch(AUTHENTICATOR_LOGIN, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ code: "123456" }),
     signal: AbortSignal.timeout(ENV.requestTimeoutMs),
   });
-  // Disabled by default (DEFAULT_AUTHENTICATOR.enabled=false): routes are not even
-  // registered, so this is a 404, never a successful sign-in.
-  assert.notEqual(res.status, 200, "the default admin code must never sign anyone in");
+  // KAN-2451: the route was removed (the authenticator code is now checked beside the username and password at
+  // /session/login), so this is a 404 or 401, never a successful sign-in. 123456 is the built-in administrator's
+  // standing backup code and works only together with that account's password.
+  assert.notEqual(res.status, 200, "a code on its own must never sign anyone in");
+  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  assert.equal(body.token, undefined);
 });
