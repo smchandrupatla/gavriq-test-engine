@@ -5,10 +5,19 @@
  * UC-eventFramework, UC-externalSystems, UC-features, UC-security.
  *
  * Policy for mutating settings endpoints, confirmed live before encoding:
- *  - PATCH /settings/use-cases, PUT /settings/logging, PUT /settings/eventing,
- *    PATCH /events/framework, PUT /external-systems/:id: each is written back
- *    with the EXACT current value read moments before (an idempotent echo),
- *    so the real write path is exercised with zero effective change.
+ *  - PATCH /settings/use-cases, PUT /settings/eventing, PATCH /events/framework,
+ *    PUT /external-systems/:id: each is written back with the EXACT current
+ *    value read moments before (an idempotent echo), so the real write path is
+ *    exercised with zero effective change. A captured boolean or number goes
+ *    out through `body_json` with an unquoted placeholder, because a `body`
+ *    object has its substituted values turned into text (KAN-2552).
+ *  - PUT /settings/logging is the exception: forward and retainDays are
+ *    environment-only (Sand Bench KAN-2039/KAN-2046), so the application
+ *    refuses any save carrying either with 422. The cases assert that
+ *    refusal and read the values back unchanged (KAN-2552).
+ *  - SB-UC-externalSystems-MAIN and SB-UC-configurationEventing-MAIN need the
+ *    Test Hub, which the owner has suspended on the free host, so they sit in
+ *    the sb-smoke-suspended-services suite (KAN-2552, as KAN-2391 did).
  *  - POST /settings/eventing/test, /settings/eventing/dummy and
  *    /external-systems/:id/dummy are explicitly designed as repeatable
  *    test/dummy actions — fired for real.
@@ -140,8 +149,8 @@ C.push(
   {
     key: 'SB-UC-configurationAppConfigs-MAIN',
     name: 'UC-configurationAppConfigs main flow: App configs',
-    objective: 'Walk through the "App configs" screen the way its main use case describes it: administrator mounts logging/event panels, reviews current values, and saves the logging panel back unchanged (idempotent echo), with the server-confirmed result reported.',
-    description: 'Main flow of UC-configurationAppConfigs (App configs): administrator mounts logging/event panels, reviews current values, and saves the logging panel back unchanged (idempotent echo), with the server-confirmed result reported. Touches GET/PUT /api/v1/settings/logging and GET /api/v1/events/catalog.',
+    objective: 'Walk through the "App configs" screen the way its main use case describes it: administrator mounts the logging panel, reviews its current values, and finds them read-only. The log destination and retention are set by the deployment (environment), so a save that carries either is deliberately refused as invalid and the stored values stay as they were.',
+    description: 'Main flow of UC-configurationAppConfigs (App configs): administrator mounts the logging panel and reviews the current forward/retainDays values. Since Sand Bench KAN-2039/KAN-2046 both are environment-only: PUT /api/v1/settings/logging with either field answers 422 "Logging settings are set by the deployment and cannot be changed here", and a follow-up GET shows the same values. Touches GET/PUT /api/v1/settings/logging.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'high', priority: 'p1',
     preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
@@ -149,11 +158,12 @@ C.push(
       API_LOGIN,
       { action: 'request', method: 'GET', url: '{{api}}/api/v1/settings/logging', headers: BEARER, expected_status: 200, expect_json: [{ path: 'data.forward', exists: true }, { path: 'data.retainDays', exists: true }], save: { fwd: 'data.forward', retain: 'data.retainDays' }, description: 'load current logging panel' },
       ADMIN_LOGIN,
-      { action: 'request', method: 'PUT', url: '{{api}}/api/v1/settings/logging', headers: ADMIN_BEARER, body: { forward: '{{fwd}}', retainDays: '{{retain}}' }, expected_status: 200, expect_json: [{ path: 'data.forward', equals: '{{fwd}}' }, { path: 'data.updatedAt', exists: true }], description: 'save (idempotent echo); server confirms with updatedAt' },
+      { action: 'request', method: 'PUT', url: '{{api}}/api/v1/settings/logging', headers: ADMIN_BEARER, body_json: '{"forward":"{{fwd}}","retainDays":{{retain}}}', expected_status: 422, expect_json: [{ path: 'error.code', equals: 'validation_failed' }, { path: 'error.message', contains: 'cannot be changed here' }, { path: 'error.details.forward', contains: 'cannot be changed here' }, { path: 'error.details.retainDays', contains: 'cannot be changed here' }], description: 'a save carrying the current forward/retainDays is refused: both are set by the deployment' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/settings/logging', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'data.forward', equals: '{{fwd}}' }, { path: 'data.retainDays', equals: '{{retain}}' }], description: 'the stored values are exactly what they were before the refused save' },
     ],
     tags: ['usecase', 'sand-bench', 'main-flow', 'configurationAppConfigs'],
-    dataProfile: { profile: 'idempotent-echo', data: 'The logging panel written back as its own current forward/retainDays values.', source: 'Read live, then echoed.' },
-    expected: 'The save is server-confirmed with a fresh updatedAt, the forward/retainDays unchanged.',
+    dataProfile: { profile: 'refused-write', data: 'The current forward/retainDays values sent back in a save that the application deliberately refuses.', source: 'Read live, then sent back.' },
+    expected: 'The save is refused with 422 "cannot be changed here" naming forward and retainDays, and a re-read shows forward/retainDays unchanged.',
   },
   {
     key: 'SB-UC-configurationAppConfigs-ALT-1',
@@ -174,38 +184,39 @@ C.push(
   {
     key: 'SB-UC-configurationAppConfigs-ALT-2',
     name: 'UC-configurationAppConfigs alt flow 2: Logging forward destination can be changed independently from other panels.',
-    objective: 'Check an alternative path of "App configs": logging forward destination can be changed independently from other panels. Saving the logging panel (echoed) never touches the eventing panel\'s own stored value, confirmed by reading eventing unchanged immediately after.',
-    description: 'Alternate flow 2 of UC-configurationAppConfigs (App configs): "Logging forward destination can be changed independently from other panels." Saving the logging panel (echoed) never touches the eventing panel\'s own stored value, confirmed by reading eventing unchanged immediately after.',
+    objective: 'Check an alternative path of "App configs": the logging panel is independent of the other panels. The log destination is environment-only, so a logging save is refused as invalid, and neither the logging values nor the eventing panel\'s stored channel change, confirmed by reading both unchanged immediately after.',
+    description: 'Alternate flow 2 of UC-configurationAppConfigs (App configs): the logging panel is independent of the other panels. PUT /api/v1/settings/logging is refused with 422 because forward and retainDays are set by the deployment (Sand Bench KAN-2039/KAN-2046); a follow-up GET shows the logging values unchanged, and GET /api/v1/settings/eventing shows the eventing channel unchanged.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
       ADMIN_LOGIN,
       { action: 'request', method: 'GET', url: '{{api}}/api/v1/settings/eventing', headers: ADMIN_BEARER, expected_status: 200, save: { channel_before: 'channel' }, description: 'eventing channel before' },
       { action: 'request', method: 'GET', url: '{{api}}/api/v1/settings/logging', headers: ADMIN_BEARER, expected_status: 200, save: { fwd: 'data.forward', retain: 'data.retainDays' }, description: 'read logging' },
-      { action: 'request', method: 'PUT', url: '{{api}}/api/v1/settings/logging', headers: ADMIN_BEARER, body: { forward: '{{fwd}}', retainDays: '{{retain}}' }, expected_status: 200, description: 'save logging (echo)' },
+      { action: 'request', method: 'PUT', url: '{{api}}/api/v1/settings/logging', headers: ADMIN_BEARER, body_json: '{"forward":"{{fwd}}","retainDays":{{retain}}}', expected_status: 422, expect_json: [{ path: 'error.code', equals: 'validation_failed' }, { path: 'error.message', contains: 'cannot be changed here' }, { path: 'error.details.forward', contains: 'cannot be changed here' }, { path: 'error.details.retainDays', contains: 'cannot be changed here' }], description: 'the logging save is refused: both values are set by the deployment' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/settings/logging', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'data.forward', equals: '{{fwd}}' }, { path: 'data.retainDays', equals: '{{retain}}' }], description: 'logging values unchanged after the refused save' },
       { action: 'request', method: 'GET', url: '{{api}}/api/v1/settings/eventing', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'channel', equals: '{{channel_before}}' }], description: 'eventing channel unaffected' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'configurationAppConfigs'],
-    dataProfile: { profile: 'idempotent-echo', data: 'A logging-panel-only save, checked against an unrelated eventing read.', source: 'Read live, then echoed.' },
-    expected: 'Eventing\'s channel is identical before and after the logging save.',
+    dataProfile: { profile: 'refused-write', data: 'A logging-panel save that the application refuses, checked against an unrelated eventing read.', source: 'Read live, then sent back.' },
+    expected: 'The logging save is refused with 422; logging values and the eventing channel are identical before and after.',
   },
   {
     key: 'SB-UC-configurationAppConfigs-EXC-1',
     name: 'UC-configurationAppConfigs exc flow 1: Timeout save failure may leave a local-only value; it is not a tenant-persisted success.',
-    objective: 'Check that "App configs" fails safely: timeout save failure may leave a local-only value; it is not a tenant-persisted success.',
-    description: 'Exception flow 1 of UC-configurationAppConfigs (App configs): "Timeout save failure may leave a local-only value; it is not a tenant-persisted success." Verified live: an unrecognized forward destination is not rejected — it is silently sanitized to "off" server-side (never saved as the bogus value, and never left claiming an unsupported destination is active). Immediately restored to the real original value afterward.',
+    objective: 'Check that "App configs" fails safely: a failed save is not a tenant-persisted success. A save of the logging panel with a different destination and retention is refused as invalid because both are set by the deployment, and the stored values are unchanged.',
+    description: 'Exception flow 1 of UC-configurationAppConfigs (App configs): "Timeout save failure may leave a local-only value; it is not a tenant-persisted success." Since Sand Bench KAN-2039/KAN-2046 logging forward and retainDays are environment-only: PUT /api/v1/settings/logging with an unrecognized destination and a new retention answers 422 "Logging settings are set by the deployment and cannot be changed here" (the bogus value is never stored), and a follow-up GET shows the values from before the attempt.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/settings/logging', headers: BEARER, expected_status: 200, save: { fwd_before: 'data.forward', retain_before: 'data.retainDays' }, description: 'value before' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/settings/logging', headers: BEARER, expected_status: 200, save: { fwd: 'data.forward', retain: 'data.retainDays' }, description: 'value before' },
       ADMIN_LOGIN,
-      { action: 'request', method: 'PUT', url: '{{api}}/api/v1/settings/logging', headers: ADMIN_BEARER, body: { forward: 'not-a-real-destination', retainDays: 7 }, expected_status: 200, expect_json: [{ path: 'data.forward', equals: 'off' }], description: 'an unrecognized destination is sanitized to "off", not rejected and not saved as given' },
-      { action: 'request', method: 'PUT', url: '{{api}}/api/v1/settings/logging', headers: ADMIN_BEARER, body: { forward: '{{fwd_before}}', retainDays: '{{retain_before}}' }, expected_status: 200, description: 'restore the real original value' },
+      { action: 'request', method: 'PUT', url: '{{api}}/api/v1/settings/logging', headers: ADMIN_BEARER, body: { forward: 'not-a-real-destination', retainDays: 7 }, expected_status: 422, expect_json: [{ path: 'error.code', equals: 'validation_failed' }, { path: 'error.message', contains: 'cannot be changed here' }, { path: 'error.details.forward', contains: 'cannot be changed here' }, { path: 'error.details.retainDays', contains: 'cannot be changed here' }], description: 'a save with a different destination and retention is refused: both are set by the deployment' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/settings/logging', headers: BEARER, expected_status: 200, expect_json: [{ path: 'data.forward', equals: '{{fwd}}' }, { path: 'data.retainDays', equals: '{{retain}}' }], description: 'value after: the refused save changed nothing' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'configurationAppConfigs'],
-    dataProfile: { profile: 'idempotent-echo', data: 'An unrecognized forward destination, immediately restored to the real original.', source: 'n/a' },
-    expected: 'Sanitized to "off", never saved verbatim; restored to the real original value immediately after.',
+    dataProfile: { profile: 'refused-write', data: 'A save with an unrecognized forward destination and retainDays 7, which the application refuses; nothing is stored, so nothing needs restoring.', source: 'n/a' },
+    expected: 'The save is refused with 422 "cannot be changed here"; forward and retainDays read back exactly as before.',
   },
   {
     key: 'SB-UC-configurationAppConfigs-EXC-2',
@@ -234,8 +245,8 @@ C.push(
     name: 'UC-configurationEventing main flow: Eventing',
     objective: 'Walk through the "Eventing" screen the way its main use case describes it: administrator loads current delivery settings, saves them back unchanged (idempotent echo), then explicitly tests connectivity — connectivity and configuration are reported as separate, distinct outcomes.',
     description: 'Main flow of UC-configurationEventing (Eventing): administrator loads current delivery settings, saves them back unchanged (idempotent echo), then explicitly tests connectivity — connectivity and configuration are reported as separate, distinct outcomes. Touches GET/PUT /api/v1/settings/eventing and POST /api/v1/settings/eventing/test.',
-    suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'high', priority: 'p1',
-    preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
+    suiteKey: 'sb-smoke-suspended-services', testType: 'acceptance', method: 'http', severity: 'high', priority: 'p1',
+    preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled; the Test Hub running (the connectivity test targets it, and answers 503 while the owner has it suspended on the free Render host).',
     steps: [
       { action: 'request', method: 'GET', url: '{{web}}/configuration-eventing.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationEventing"', description: 'load screen' },
       ADMIN_LOGIN,
@@ -329,7 +340,7 @@ C.push(
       { action: 'request', method: 'GET', url: '{{web}}/event-framework.html', expected_status: 200, expected_body_contains: 'data-sbe-page="eventFramework"', description: 'load screen' },
       ADMIN_LOGIN,
       { action: 'request', method: 'GET', url: '{{api}}/api/v1/events/framework', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'enabled', exists: true }, { path: 'events', exists: true }], save: { fw_enabled: 'enabled' }, description: 'load current framework settings' },
-      { action: 'request', method: 'PATCH', url: '{{api}}/api/v1/events/framework', headers: ADMIN_BEARER, body: { enabled: '{{fw_enabled}}' }, expected_status: 200, expect_json: [{ path: 'enabled', equals: '{{fw_enabled}}' }], description: 'save (idempotent echo)' },
+      { action: 'request', method: 'PATCH', url: '{{api}}/api/v1/events/framework', headers: ADMIN_BEARER, body_json: '{"enabled":{{fw_enabled}}}', expected_status: 200, expect_json: [{ path: 'enabled', equals: '{{fw_enabled}}' }], description: 'save (idempotent echo); the flag goes out as a JSON boolean, not the text "true"' },
       { action: 'request', method: 'GET', url: '{{api}}/api/v1/events/headers', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'fields', min_length: 2 }], description: 'origin-header contract, a distinct setting' },
     ],
     tags: ['usecase', 'sand-bench', 'main-flow', 'eventFramework'],
@@ -391,7 +402,7 @@ C.push(
     steps: [
       ADMIN_LOGIN,
       { action: 'request', method: 'GET', url: '{{api}}/api/v1/events/framework', headers: ADMIN_BEARER, expected_status: 200, save: { fw_enabled: 'enabled' }, description: 'load current' },
-      { action: 'request', method: 'PATCH', url: '{{api}}/api/v1/events/framework', headers: ADMIN_BEARER, body: { enabled: '{{fw_enabled}}' }, expected_status: 200, description: 'save (echo)' },
+      { action: 'request', method: 'PATCH', url: '{{api}}/api/v1/events/framework', headers: ADMIN_BEARER, body_json: '{"enabled":{{fw_enabled}}}', expected_status: 200, description: 'save (echo); the flag goes out as a JSON boolean, not the text "true"' },
       { action: 'request', method: 'GET', url: '{{api}}/api/v1/events/framework', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'enabled', equals: '{{fw_enabled}}' }], description: 'independently re-read, not just trusted from the PATCH response' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'eventFramework'],
@@ -410,8 +421,8 @@ C.push(
     name: 'UC-externalSystems main flow: External systems',
     objective: 'Walk through the "External systems" screen the way its main use case describes it: administrator lists registered external systems, saves one back unchanged (idempotent echo), and sends it a dummy event.',
     description: 'Main flow of UC-externalSystems (External systems): administrator lists registered external systems, saves one back unchanged (idempotent echo), and sends it a dummy event. Touches GET /api/v1/external-systems, PUT /api/v1/external-systems/:id and POST /api/v1/external-systems/:id/dummy.',
-    suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'high', priority: 'p1',
-    preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled; external systems seeded.',
+    suiteKey: 'sb-smoke-suspended-services', testType: 'acceptance', method: 'http', severity: 'high', priority: 'p1',
+    preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled; external systems seeded; the Test Hub running (the dummy send goes to it, and answers 503 while the owner has it suspended on the free Render host).',
     steps: [
       { action: 'request', method: 'GET', url: '{{web}}/external-systems.html', expected_status: 200, expected_body_contains: 'data-sbe-page="externalSystems"', description: 'load the External systems screen (its own page, which now hands over to Connections in the browser; the web tier redirects to its /v/<id> address, which is followed)' },
       API_LOGIN,
