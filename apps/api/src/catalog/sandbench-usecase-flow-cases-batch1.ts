@@ -556,11 +556,11 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
     objective: 'Walk through the "Application Events" screen the way its main use case describes it: operator opens Application Events. System requests the latest event collection. Operator filters by event, outcome or available screen/action context. System shows matching rows with time, actor and request identifiers where present.',
     description: "Main flow of UC-applicationEvents (Application Events): Operator opens Application Events. System requests the latest event collection. Operator filters by event, outcome or available screen/action context. System shows matching rows with time, actor and request identifiers where present. Touches the screen's real route and its registered API(s): GET /api/v1/events.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "high", priority: "p1",
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
+    preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
       { action: 'request', method: 'GET', url: '{{web}}/application-events.html', expected_status: 200, expected_body_contains: 'data-sbe-page="applicationEvents"', description: 'load screen' },
-      API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/events', headers: BEARER, expected_status: 200, expect_json: [{ path: 'data', exists: true }], description: "/api/v1/events" }
+      ADMIN_LOGIN,
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/events', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'data', exists: true }], description: "/api/v1/events" }
     ],
     tags: ["usecase","sand-bench","main-flow","applicationEvents"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
@@ -572,11 +572,11 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
     objective: 'Check an alternative path of "Application Events": no matches is distinct from no captured events.',
     description: "Alternate flow 1 of UC-applicationEvents (Application Events): \"No matches is distinct from no captured events.\" Closest executable proxy: the same read must keep returning a well-formed 200 response shape, the structural half of \"empty is distinct from failure\".",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
+    preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
       { action: 'request', method: 'GET', url: '{{web}}/application-events.html', expected_status: 200, expected_body_contains: 'data-sbe-page="applicationEvents"', description: 'load screen' },
-      API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/events', headers: BEARER, expected_status: 200, expect_json: [{ path: 'data', exists: true }], description: "/api/v1/events" }
+      ADMIN_LOGIN,
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/events', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'data', exists: true }], description: "/api/v1/events" }
     ],
     tags: ["usecase","sand-bench","alternate-flow","applicationEvents"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
@@ -620,11 +620,11 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
     objective: 'Check that "Application Events" fails safely: the memory fallback must not be assumed equivalent to tenant-filtered database results.',
     description: "Exception flow 2 of UC-applicationEvents (Application Events): \"The memory fallback must not be assumed equivalent to tenant-filtered database results.\" Re-verifies the screen route and its backing read on this flow.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
+    preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
       { action: 'request', method: 'GET', url: '{{web}}/application-events.html', expected_status: 200, expected_body_contains: 'data-sbe-page="applicationEvents"', description: 'load screen' },
-      API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/events', headers: BEARER, expected_status: 200, expect_json: [{ path: 'data', exists: true }], description: "/api/v1/events" }
+      ADMIN_LOGIN,
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/events', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'data', exists: true }], description: "/api/v1/events" }
     ],
     tags: ["usecase","sand-bench","exception-flow","applicationEvents"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },

@@ -20,6 +20,16 @@ const API_LOGIN = {
 };
 const BEARER = { authorization: 'Bearer {{token}}' };
 
+// KAN-2439 / KAN-2548: Naming conventions is an administrators-only Application Configuration screen, so its
+// calls sign in as the administrator (the sign-in is shared per worker, sandbench-identity.ts).
+const ADMIN_LOGIN = {
+  action: 'request', method: 'POST', url: '{{api}}/api/v1/session/login',
+  body: { username: '{{admin_username}}', password: '{{admin_password}}' },
+  expected_status: 200, save: { adminToken: 'token' },
+  description: 'tenant admin login',
+};
+const ADMIN_BEARER = { authorization: 'Bearer {{adminToken}}' };
+
 const C: CaseDef[] = [];
 
 /* ------------------------------------------------------------------------ */
@@ -33,12 +43,12 @@ C.push(
     objective: 'Walk through the "Naming conventions" screen the way its main use case describes it: operator loads the available patterns, edits one and previews its token expansion without running arbitrary expressions.',
     description: 'Main flow of UC-naming (Naming conventions): operator loads the available patterns, edits one and previews its token expansion without running arbitrary expressions. Touches GET /api/v1/naming, GET /api/v1/naming-conventions and POST /api/v1/naming/preview.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'high', priority: 'p1',
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
+    preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
       { action: 'request', method: 'GET', url: '{{web}}/naming.html', expected_status: 200, expected_body_contains: 'data-sbe-page="naming"', description: 'load screen' },
-      API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/naming', headers: BEARER, expected_status: 200, expect_json: [{ path: 'patterns', exists: true }, { path: 'tokens', exists: true }], description: 'load patterns/tokens' },
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/naming/preview', headers: BEARER, body: { pattern: 'tc-{msgType}-{seq}', context: { msgType: 'pacs008', seq: '001' } }, expected_status: 200, expect_json: [{ path: 'name', equals: 'tc-pacs008-001' }], description: 'preview token expansion' },
+      ADMIN_LOGIN,
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/naming', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'patterns', exists: true }, { path: 'tokens', exists: true }], description: 'load patterns/tokens' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/naming/preview', headers: ADMIN_BEARER, body: { pattern: 'tc-{msgType}-{seq}', context: { msgType: 'pacs008', seq: '001' } }, expected_status: 200, expect_json: [{ path: 'name', equals: 'tc-pacs008-001' }], description: 'preview token expansion' },
     ],
     tags: ['usecase', 'sand-bench', 'main-flow', 'naming'],
     dataProfile: { profile: 'none (read-only)', data: 'A fixed sample pattern with a fully supplied context — no stored state changes.', source: 'n/a' },
@@ -50,10 +60,10 @@ C.push(
     objective: 'Check an alternative path of "Naming conventions": unknown tokens remain visible for correction. A pattern referencing a token with no supplied context value is listed in unknownTokens, not silently dropped.',
     description: 'Alternate flow 1 of UC-naming (Naming conventions): "Unknown tokens remain visible for correction." A pattern referencing a token with no supplied context value is listed in unknownTokens, not silently dropped.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
+    preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
-      API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/naming/preview', headers: BEARER, body: { pattern: 'tc-{msgType}-{notSupplied}' }, expected_status: 200, expect_json: [{ path: 'unknownTokens', min_length: 1 }], description: 'preview with an unresolved token' },
+      ADMIN_LOGIN,
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/naming/preview', headers: ADMIN_BEARER, body: { pattern: 'tc-{msgType}-{notSupplied}' }, expected_status: 200, expect_json: [{ path: 'unknownTokens', min_length: 1 }], description: 'preview with an unresolved token' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'naming'],
     dataProfile: { profile: 'none (read-only)', data: 'A pattern with an unresolved token.', source: 'n/a' },
@@ -65,10 +75,10 @@ C.push(
     objective: 'Check an alternative path of "Naming conventions": the operator may keep the existing default. Requesting a preview by kind="test_case" (the stored default) without an explicit pattern override succeeds using the current stored pattern.',
     description: 'Alternate flow 2 of UC-naming (Naming conventions): "The operator may keep the existing default." Requesting a preview by kind="test_case" (the stored default) without an explicit pattern override succeeds using the current stored pattern.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
+    preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
-      API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/naming/preview', headers: BEARER, body: { kind: 'test_case' }, expected_status: 200, expect_json: [{ path: 'name', exists: true }], description: 'preview the current default for test_case' },
+      ADMIN_LOGIN,
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/naming/preview', headers: ADMIN_BEARER, body: { kind: 'test_case' }, expected_status: 200, expect_json: [{ path: 'name', exists: true }], description: 'preview the current default for test_case' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'naming'],
     dataProfile: { profile: 'none (read-only)', data: 'No pattern override; uses the stored default.', source: 'n/a' },
@@ -80,10 +90,10 @@ C.push(
     objective: 'Check that "Naming conventions" fails safely: an unsupported token must not execute code. A pattern containing a code-injection-shaped token is treated as plain text/an unknown token, never evaluated — the application service answers a successful answer with the literal token reported, not a server error or evaluated expression.',
     description: 'Exception flow 1 of UC-naming (Naming conventions): "An unsupported token must not execute code." A pattern containing a code-injection-shaped token is treated as plain text/an unknown token, never evaluated — the API answers 200 with the literal token reported, not a server error or evaluated expression.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'high', priority: 'p1',
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
+    preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
-      API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/naming/preview', headers: BEARER, body: { pattern: 'tc-{__proto__}-{1+1}' }, expected_status: 200, expect_json: [{ path: 'name', exists: true }], description: 'adversarial token pattern is not executed' },
+      ADMIN_LOGIN,
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/naming/preview', headers: ADMIN_BEARER, body: { pattern: 'tc-{__proto__}-{1+1}' }, expected_status: 200, expect_json: [{ path: 'name', exists: true }], description: 'adversarial token pattern is not executed' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'naming'],
     dataProfile: { profile: 'negative', data: 'A pattern with code-injection-shaped token names ("__proto__", "1+1").', source: 'n/a' },
@@ -95,11 +105,11 @@ C.push(
     objective: 'Check that "Naming conventions" fails safely: a preview does not reserve a unique name. Requesting the identical preview twice returns the identical name both times — nothing is incremented or reserved by the read-only preview call.',
     description: 'Exception flow 2 of UC-naming (Naming conventions): "A preview does not reserve a unique name." Requesting the identical preview twice returns the identical name both times — nothing is incremented or reserved by the read-only preview call.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'medium', priority: 'p2',
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
+    preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
-      API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/naming/preview', headers: BEARER, body: { pattern: 'tc-{msgType}-{seq}', context: { msgType: 'pacs008', seq: '001' } }, expected_status: 200, expect_json: [{ path: 'name', equals: 'tc-pacs008-001' }], save: { name_1: 'name' }, description: 'first preview' },
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/naming/preview', headers: BEARER, body: { pattern: 'tc-{msgType}-{seq}', context: { msgType: 'pacs008', seq: '001' } }, expected_status: 200, expect_json: [{ path: 'name', equals: '{{name_1}}' }], description: 'identical repeat preview' },
+      ADMIN_LOGIN,
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/naming/preview', headers: ADMIN_BEARER, body: { pattern: 'tc-{msgType}-{seq}', context: { msgType: 'pacs008', seq: '001' } }, expected_status: 200, expect_json: [{ path: 'name', equals: 'tc-pacs008-001' }], save: { name_1: 'name' }, description: 'first preview' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/naming/preview', headers: ADMIN_BEARER, body: { pattern: 'tc-{msgType}-{seq}', context: { msgType: 'pacs008', seq: '001' } }, expected_status: 200, expect_json: [{ path: 'name', equals: '{{name_1}}' }], description: 'identical repeat preview' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'naming'],
     dataProfile: { profile: 'none (read-only)', data: 'The same pattern/context previewed twice.', source: 'n/a' },
