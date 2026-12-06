@@ -291,11 +291,13 @@ test("UC-sessionLogin alternate flow 7, walked by click: Forgot password? resets
       await page.goto(`${ENV.webBase}/`, { waitUntil: "networkidle", timeout: 30000 });
       await page.locator("#forgot-password-link").click();
       await page.waitForSelector("#reset-card:not(.hidden)", { timeout: 5000 });
-      await page.locator("#reset-username").fill(username);
-      await page.locator("#reset-load-question").click();
-      await page.waitForSelector("#reset-step-2:not(.hidden)", { timeout: 5000 });
+      // KAN-2467: one page, four boxes. The question is the same for every account (a deliberate no-enumeration choice,
+      // KAN-2430), so the label must show exactly what GET /session/security-question answers.
+      const apiQuestion = (await (await fetch(`${ENV.webBase}/api/v1/session/security-question`)).json()).question;
       const shownQuestion = ((await page.locator("#reset-question-text").textContent()) || "").trim();
-      assert.equal(shownQuestion, question, "the reset card must show this account's real security question, not a placeholder");
+      assert.equal(shownQuestion, apiQuestion, "the reset card shows the question the API gives");
+      assert.ok(await page.locator("#reset-code").isVisible(), "the code box is always shown, for every username");
+      await page.locator("#reset-username").fill(username);
 
       // A wrong answer must be refused and keep the customer on the reset card.
       await page.locator("#reset-answer").fill("definitely-the-wrong-answer");

@@ -56,8 +56,9 @@ export async function openConsole(page: Page): Promise<void> {
 // IMP-NAV135 split the single "Configuration" master menu into six independent ones;
 // Eventing now lives under "Application Configuration".
 export async function openConfigurationPage(page: Page): Promise<void> {
-  await page.locator(".opsc-navitem", { hasText: "Application Configuration" }).first().click();
-  await page.locator('.opsc-subitem', { hasText: /^Eventing$/ }).click();
+  // KAN-2406: Eventing is a tab of the Events screen, rendered in an iframe; the same screen opens
+  // un-framed through its embed address, which is what these cases drive.
+  await page.goto(`${ENV.webBase}/?page=configurationEventing&embed=1`, { waitUntil: "networkidle", timeout: 30000 });
   await page.waitForSelector("#sbe-eventing-dummy", { timeout: 10000 });
 }
 

@@ -54,8 +54,7 @@ import { apiJson } from "../lib/client.ts";
 import { makeJourney } from "../lib/selenium/buc-journey.mjs";
 import { addField, createSchema, designerTypeDetailFromApi, fillField, nextStep, openCreateSchema, setupSchema } from "../lib/selenium/create-schema-page.mjs";
 import {
-  apiRule, field, makeDataset, makeSuite, makeTestCase, screenFill, screenReady, screenSave, screenStatus,
-  selectOptionContaining, uniqueName as uniqueName2, waitByName,
+  createRuleViaWizard, apiRule, field, makeDataset, makeSuite, makeTestCase, screenFill, screenReady, screenSave, selectOptionContaining, uniqueName as uniqueName2,
 } from "../lib/selenium/work-items.mjs";
 import { createExternalSystem, externalSystem, feederFromApi } from "../lib/selenium/flows.mjs";
 import { chartRendered, fillFeederWizard, localInputValue, openNewFeeder, saveFeederWizard } from "../lib/selenium/buc-feeder.mjs";
@@ -111,27 +110,18 @@ test("BUC15 a PSP reliability lead builds the payment-initiation contract scheme
 
     // 2. Rule Bench: contract-conformance rules (see header note on the deployed form's reality).
     const rules: Array<{ name: string; row: any }> = [];
-    const stageRule = async (label: string, condition: Record<string, unknown>) => {
+    const stageRule = async (label: string, condition: { field: string; operator: string; value: unknown }) => {
       return step(label, async () => {
         const name = uniqueName(`SitPspRule${label.replace(/\W+/g, "")}`);
-        await browser.open("/rule-bench-create.html");
-        await screenReady(sess);
-        await screenFill(sess, "name", name);
-        await screenFill(sess, "category", "fraud");
-        await screenFill(sess, "severity", "medium");
-        await screenFill(sess, "condition", JSON.stringify(condition));
-        await screenSave(sess);
-        await waitFor(async () => (await screenStatus(sess)).length > 0, { timeout: 15000, message: "a save outcome" });
-        const status = await screenStatus(sess);
-        assert.doesNotMatch(status, /error|fail|required/i, `rule "${name}" should save: ${status}`);
-        const row = await waitByName("/api/v1/rules", name);
+        const { status, row } = await createRuleViaWizard(sess, browser, { name, category: "fraud", severity: "medium", condition });
+        assert.match(status, /saved/i, `rule "${name}" should save: ${status}`);
         assert.ok(row, `rule "${name}" must exist via the API`);
         rules.push({ name, row });
         return row;
       });
     };
-    await stageRule("StatusConformance", { kind: "field_equals", field: "cdtrNm", value: "DECLINED" });
-    await stageRule("SettlementSanityCeiling", { kind: "amount_gte", field: "instdAmt", value: 1000000 });
+    await stageRule("StatusConformance", { field: "status", operator: "equals", value: "DECLINED" });
+    await stageRule("SettlementSanityCeiling", { field: "amount", operator: "gte", value: 1000000 });
     await step("the API holds both contract rules with the condition kinds the case names", async () => {
       assert.equal(rules.length, 2);
       const kinds = await Promise.all(rules.map(async (r) => (await apiRule(r.row.id)).condition_json?.kind));
@@ -164,9 +154,10 @@ test("BUC15 a PSP reliability lead builds the payment-initiation contract scheme
     });
 
     // 5. Target + a sustained-plus-spike peak-event rehearsal against the API channel.
-    const targetId = `sit_${root.toLowerCase()}`;
+    // The Connections form assigns the connection id itself; createExternalSystem returns it.
+    let targetId = "";
     await step("create the API-channel target for the staging payment-initiation endpoint", async () => {
-      await createExternalSystem(sess, browser, { id: targetId, name: `PSP API ${root}`, channel: "api" });
+      targetId = await createExternalSystem(sess, browser, { name: `PSP API ${root}`, channel: "api" });
       const target = await externalSystem(targetId);
       assert.ok(target, "the API target must exist");
       assert.equal(target.channel, "api");

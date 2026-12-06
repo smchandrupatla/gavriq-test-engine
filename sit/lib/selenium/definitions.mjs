@@ -149,7 +149,8 @@ export async function chipTexts(sess) {
   return sess.exec("return [...document.querySelectorAll('#mdl-show [data-show]')].map(e=>e.textContent.trim());");
 }
 export async function chipCount(sess, which) {
-  const t = (await chipTexts(sess)).find((c) => c.toLowerCase().startsWith(which));
+  // Found by its data-show key (all, draft, active), not by its words: the "active" chip reads "Saved (N)".
+  const t = await sess.exec("const e=document.querySelector(\"#mdl-show [data-show='\"+arguments[0]+\"']\");return e?e.textContent.trim():'';", [which]);
   return Number(/\((\d+)\)/.exec(t || "")?.[1] ?? NaN);
 }
 export async function showChip(sess, which) {
@@ -326,7 +327,9 @@ export async function waitPublished(sess, defName) {
   // either keeps whatever still produces the older, more specific phrase working unchanged.
   const line = await waitFor(async () => {
     const t = await pageText(sess);
-    return new RegExp(`Dataset .${esc(defName)} v\\d+. holds (\\d+) messages?`).exec(t) || /Saved\. Test cases and test runs can use it\./.test(t);
+    // KAN-2480: the studio's save toast is now "Saved. Version <n>." (saveVersion() in preview-parts/part-05.js); the
+    // older wording stays accepted for the saved-state help text that still carries it.
+    return new RegExp(`Dataset .${esc(defName)} v\\d+. holds (\\d+) messages?`).exec(t) || /Saved\. (?:Test cases and test runs can use it|Version \d+)\./.test(t);
   }, { timeout: 90000, message: "the published-dataset notice" });
   if (line === true) return { datasetName: defName, held: null };
   return { datasetName: /Dataset .([^”"]+)./.exec(line[0])?.[1], held: Number(line[1]) };

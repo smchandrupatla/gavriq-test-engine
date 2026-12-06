@@ -8,7 +8,7 @@
 import { ENV } from "../env.ts";
 import { apiJson } from "../client.ts";
 import {
-  click, clickText, count, exists, pageText, rowsOf, setValue, sleep, text, uniqueName, value, waitFor, waitVisible,
+  click, clickText, count, exists, localInputValue, pageText, rowsOf, setValue, sleep, text, typeInto as typeKeys, uniqueName, value, visible, waitFor, waitVisible,
 } from "./flow.mjs";
 import { selectOptionContaining } from "./flows.mjs";
 import { closeSession, seleniumReady, seleniumUrl, session } from "./webdriver.mjs";
@@ -36,7 +36,7 @@ export async function plusHours(sess, local, hours) {
     [local, hours]);
 }
 
-/** Makes a dataset of `rows` messages through the API. Returns { id, name, rows }. */
+/** Makes a dataset of `rows` messages through the API. Returns { id, name, rows, messageTypeCode }. */
 export async function createDataset(prefix, rows = 5) {
   const name = uniqueName(prefix);
   const made = await apiJson("/api/v1/datasets", { method: "POST", body: JSON.stringify({ name, messageTypeCode: "pain.001.001.09" }) });
@@ -48,7 +48,7 @@ export async function createDataset(prefix, rows = 5) {
     const put = await apiJson(`/api/v1/datasets/${id}/messages`, { method: "POST", body: JSON.stringify({ messages: batch }) });
     if (put.status !== 200) throw new Error(`could not fill dataset ${name}: ${put.status} ${JSON.stringify(put.body)}`);
   }
-  return { id, name, rows };
+  return { id, name, rows, messageTypeCode: "pain.001.001.09" };
 }
 
 /** A complete valid feeder body; `over` replaces any part. */
@@ -169,9 +169,68 @@ export async function setWindow(sess, start, end) {
   if (end !== undefined) await setValue(sess, "#df-end", end);
 }
 
+/**
+ * Sets "Number of times to repeat". The feeder form asks for repeat cycles, not a raw message count:
+ * the plan holds (records in the chosen datasets x their percentage) x repeats messages, so a 5-record
+ * dataset repeated 6 times plans 30 messages.
+ */
 export async function setCount(sess, n) {
-  // The feeder form now asks for repeat cycles, not a raw message count.
   await setValue(sess, "#df-repeat", String(n));
+}
+
+/**
+ * Opens one step of the five-step feeder wizard (1 Basics, 2 Data, 3 Target, 4 Delivery, 5 Review) the way a
+ * person does, by its tab, and waits until that step's panel is showing. Only the current step's panel is
+ * visible, so anything that needs a real click or real keystrokes (typeCustomGap, the quick-length chips'
+ * focus) has to be on the right step first. Moving forward runs the wizard's own checks on the steps it
+ * passes (a name, a dataset, a repeat count in range), so this throws when the form is not valid yet.
+ */
+export async function openWizardStep(sess, n) {
+  if (await visible(sess, `#df-step-${n}`)) return;
+  await click(sess, `#df-wizard-tab-${n}`);
+  await waitVisible(sess, `#df-step-${n}`, { timeout: 10000 });
+}
+
+/**
+ * How many repeats of one dataset (100% share) send `messages` messages: the plan holds records x repeats, and
+ * the dataset option reads "name · type · N records" (N with thousands separators). Throws when `messages`
+ * is not a whole number of cycles, because the form can only repeat a dataset a whole number of times.
+ */
+export function repeatsForMessages(optionText, messages) {
+  const m = /([\d,]+) records?\s*$/.exec(String(optionText).trim());
+  if (!m) throw new Error(`cannot read the record count from the dataset option "${optionText}"`);
+  const records = Number(m[1].replace(/,/g, ""));
+  if (!(records > 0) || messages % records !== 0) {
+    throw new Error(`${messages} messages is not a whole number of repeats of a ${records}-record dataset`);
+  }
+  return messages / records;
+}
+
+/**
+ * Fills the New feeder form the way the five-step wizard is used, for the journeys that build a feeder as one
+ * step of a longer story (72-*, and `fillFeeder` in flows.mjs). `f`: { name, description, dataset (name
+ * fragment), repeat (cycles of the dataset) or messages (the total to send from the one dataset at a 100%
+ * share, converted to repeats from the record count in the option text), order ("random" | "in-order"), system (name fragment), start, end (Dates), gaps (["10 s", ...]
+ * chips to switch on), interval (seconds; switches to fixed pacing) }. The name goes in first: typing a name
+ * stops the form from regenerating it whenever the dataset, target or repeat count changes.
+ */
+export async function fillFeederForm(sess, f) {
+  await typeKeys(sess, "#df-name", f.name);
+  if (f.description !== undefined) await typeKeys(sess, "#df-description", f.description);
+  // The page seeds its first dataset row only after it has loaded the catalogues.
+  await waitFor(async () => (await count(sess, "#df-datasets select")) >= 1, { message: "the first dataset row" });
+  const chosen = await selectOptionContaining(sess, "#df-datasets select", f.dataset);
+  const repeat = f.repeat !== undefined ? f.repeat : f.messages === undefined ? undefined : repeatsForMessages(chosen.text, f.messages);
+  if (repeat !== undefined) await setCount(sess, repeat);
+  if (f.order) await setOrder(sess, f.order === "random" ? "random" : "sequential");
+  if (f.system) await selectOptionContaining(sess, "#df-system", f.system);
+  if (f.start) await setValue(sess, "#df-start", localInputValue(f.start));
+  if (f.end) await setValue(sess, "#df-end", localInputValue(f.end));
+  for (const g of f.gaps || []) await toggleGap(sess, g);
+  if (f.interval !== undefined) {
+    await choosePacing(sess, "fixed");
+    await setValue(sess, "#df-interval", String(f.interval));
+  }
 }
 
 export async function pressed(sess, css) {
@@ -199,8 +258,9 @@ export async function setOnlyGaps(sess, labels) {
   }
 }
 
-/** Types a value into the "Other..." gap box with real keystrokes and presses Enter. */
+/** Types a value into the "Other..." gap box with real keystrokes and presses Enter (the box lives on the Delivery step). */
 export async function typeCustomGap(sess, textValue) {
+  await openWizardStep(sess, 4);
   const el = await waitFor(() => sess.find("css selector", "#df-gaps input.df-chip-add"), { message: "the custom gap box" });
   await sess.clear(el);
   await sess.type(el, textValue);
@@ -245,7 +305,7 @@ export async function formState(sess) {
       start:v('df-start'),end:v('df-end'),mode,interval:v('df-interval'),chips,title:document.getElementById('screen-title').textContent,docTitle:document.title};`);
 }
 
-/** The inline error texts by slot id (err-name, err-messageCount, ...), only non-empty ones. */
+/** The inline error texts by slot id (err-name, err-repeatCount, err-windowEnd, ...), only non-empty ones. */
 export async function fieldErrors(sess) {
   return sess.exec("const o={};document.querySelectorAll('.df-error').forEach(n=>{const t=(n.textContent||'').trim();if(t)o[n.id]=t;});return o;");
 }

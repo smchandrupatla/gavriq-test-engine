@@ -7,6 +7,8 @@ import { ENV } from "../lib/env.ts";
 // the dashboard tiles, the trend context on the KPI GET, and the filtered CSV export. Read-only:
 // nothing here creates data, so there is nothing to clean up.
 
+type Tile = { id: string; total: number; breakdown: Record<string, number>; actions: Array<{ id: string; kind: string; confirm?: boolean }> };
+
 const KPIS = "/api/v1/analytics/dashboard-kpis";
 
 test("ANL-DASH1 entity-metrics requires a session", async () => {
@@ -15,15 +17,15 @@ test("ANL-DASH1 entity-metrics requires a session", async () => {
 });
 
 test("ANL-DASH2 entity-metrics returns tenant-scoped tiles with real numbers and no delete action", async () => {
-  const res = await apiJson<{ data: { tiles: any[]; omitted: string[] }; meta: { tenantId: string } }>("/api/v1/analytics/entity-metrics");
+  const res = await apiJson<{ data: { tiles: Tile[]; omitted: string[] }; meta: { tenantId: string } }>("/api/v1/analytics/entity-metrics");
   assert.equal(res.status, 200);
   assert.ok(Array.isArray(res.body.data.tiles) && res.body.data.tiles.length > 0, "an administrator sees at least one tile");
   assert.ok(res.body.meta.tenantId, "the tenant comes from the session");
   for (const tile of res.body.data.tiles) {
     assert.equal(typeof tile.id, "string");
     assert.ok(Number.isFinite(tile.total) && tile.total >= 0, `${tile.id} total is a count`);
-    for (const v of Object.values(tile.breakdown as Record<string, number>)) assert.ok(Number.isFinite(v), `${tile.id} breakdown is numeric`);
-    for (const action of tile.actions as { id: string; kind: string; confirm?: boolean }[]) {
+    for (const v of Object.values(tile.breakdown)) assert.ok(Number.isFinite(v), `${tile.id} breakdown is numeric`);
+    for (const action of tile.actions) {
       assert.ok(!/delete/i.test(action.id), "the dashboard never offers a delete");
       if (action.kind === "post") assert.equal(action.confirm, true, "a state-changing action is confirmed");
     }

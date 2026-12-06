@@ -188,9 +188,10 @@ test("BUC10-6 a peak-season-volume Data Feeder is built against the partner's te
   await journey("edi-feeder", async (step, sess) => {
     const root = uniqueName("SitEdiF");
     const dataset = await step("generate a peak-season-volume dataset", async () => makeDataset(`${root} peak-season dataset`, 25, STD_TYPE));
-    const targetId = `sit_${root.toLowerCase()}`;
+    // The Connections form assigns the connection id itself; createExternalSystem returns it.
+    let targetId = "";
     await step("create the partner's test endpoint as an API-channel target system", async () => {
-      await createExternalSystem(sess, browser, { id: targetId, name: `Partner endpoint ${root}`, channel: "api", destination: "" });
+      targetId = await createExternalSystem(sess, browser, { name: `Partner endpoint ${root}`, channel: "api", destination: "" });
       const target = await externalSystem(targetId);
       assert.ok(target);
       assert.equal(target.channel, "api");
@@ -198,7 +199,7 @@ test("BUC10-6 a peak-season-volume Data Feeder is built against the partner's te
     const { start, end } = windowFromNow(1, 48);
     const feederId = await step("build a peak-season Data Feeder with random-gaps pacing over a 2-day window", async () => {
       await browser.open("/data-feeder-form.html");
-      await waitVisible(sess, "#df-count", { timeout: 20000 });
+      await waitVisible(sess, "#df-name", { timeout: 20000 });
       await fillFeeder(sess, { name: `Feeder ${root}`, description: "BUC-10 peak-season rehearsal", dataset: dataset.name, count: 25, system: `Partner endpoint ${root}`, start, end, gaps: ["10 s"] });
       return saveFeeder(sess);
     });

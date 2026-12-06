@@ -1,7 +1,12 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { apiJson, correlationId, expectedDeliveryStatus } from "../lib/client.ts";
+import { apiJson, expectedDeliveryStatus } from "../lib/client.ts";
+import { createStubCleanup } from "../lib/stub-cleanup.ts";
 import { ENV } from "../lib/env.ts";
+
+// Archive every stub this file created, so a run leaves no SIT-DR-* stub behind (KAN-2416).
+const stubs = createStubCleanup();
+after(() => stubs.run());
 
 // IMP-DR010: the live MQ consumer. Same confirmed, plainly-stated limitation as
 // sit/cases/81-data-responder-kafka-round-trip.sit.ts: this SIT harness has no configured network
@@ -52,7 +57,7 @@ async function mqDestination(): Promise<{ externalSystemId: string; topic: strin
 async function publishedMqStub(): Promise<{ stub: ResponderStub; revision: StubRevision; field: { id: string; xpath: string } }> {
   const field = await seededField();
   const destination = await mqDestination();
-  const name = correlationId("SIT-DR-mq");
+  const name = stubs.name("SIT-DR-mq");
   const stub = (await apiJson<ResponderStub>("/api/v1/data-responders", { method: "POST", body: JSON.stringify({ name, technology: "mq", topic: "IN.QUEUE.SIT" }) })).body;
   assert.equal(stub.technology, "mq");
   const draft = (await apiJson<StubRevision>(`/api/v1/data-responders/${stub.id}/revisions`, { method: "POST", body: "{}" })).body;

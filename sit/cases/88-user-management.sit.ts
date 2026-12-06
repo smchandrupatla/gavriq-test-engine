@@ -62,8 +62,11 @@ test("gui: user-management page is served", async () => {
   const res = await fetch(`${ENV.webBase}/user-management.html`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(res.status, 200);
   const html = await res.text();
-  assert.match(html, /User management/i);
-  assert.match(html, /200/);
+  assert.match(html, /User Management/i);
+  // KAN-2396: the user-limit figure (default 200) moved to the administrators-only User configuration screen.
+  const cfg = await fetch(`${ENV.webBase}/user-configuration.html`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
+  assert.equal(cfg.status, 200);
+  assert.match(await cfg.text(), /200/);
 
   const scriptRes = await fetch(`${ENV.webBase}/js/configuration-users.js`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(scriptRes.status, 200);

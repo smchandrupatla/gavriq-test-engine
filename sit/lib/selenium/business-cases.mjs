@@ -104,6 +104,10 @@ export async function secondActor(adminToken, tag) {
   if (created.status !== 201) throw new Error(`setup: second actor must be created (${created.status} ${JSON.stringify(created.body)})`);
   const signedIn = await loginAs(username, password);
   if (signedIn.status !== 200) throw new Error(`setup: second actor must sign in (${signedIn.status})`);
+  // KAN-2442: the admin-issued password is temporary; until it is changed the token reaches only session/me,
+  // change-password and logout, so finish the forced change before the actor approves anything.
+  const accepted = await apiAs(signedIn.token, "/api/v1/session/change-password", { method: "POST", body: JSON.stringify({ newPassword: `${password}-Chosen#7` }) });
+  if (accepted.status !== 200) throw new Error(`setup: second actor must change the temporary password (${accepted.status} ${JSON.stringify(accepted.body)})`);
   return {
     tenantId,
     userId: created.body.id,
@@ -138,23 +142,33 @@ export async function canvasSimulate(name, nodes, payload) {
 }
 
 /**
- * Stages a rule (as its author, the cached SIT-operator session) then promotes/activates it
- * as a distinct second actor with a reason comment -- the maker-checker gate
- * (ruleLifecycle.ts's assertLifecycle) refuses "activate" when the promoting actorUserId
- * equals the rule's own created_by, and refuses "activate" with no reason at all.
+ * Stages a rule (as its author, the cached SIT-operator session) unless it is already staged,
+ * then promotes/activates it as a distinct second actor with a reason comment -- the
+ * maker-checker gate (ruleLifecycle.ts's assertLifecycle) refuses "activate" when the
+ * promoting actorUserId equals the rule's own created_by, and refuses "activate" with no
+ * reason at all. A rule that is already staged is not staged again: the API answers 422
+ * "cannot move staged to staged", so a caller that staged it in an earlier step (the
+ * maker-checker negative cases do) goes straight to the second actor's activation.
+ * Response shapes: GET /api/v1/rules/:id wraps the rule as {data}, but
+ * POST /api/v1/rules/:id/transitions returns the rule row itself (transitionDetectionRule),
+ * so the staged etag is body.etag, not body.data.etag.
  */
 export async function stageAndPromote(ruleId, checkerToken, reason) {
   const before = await apiJson(`/api/v1/rules/${ruleId}`);
   if (before.status !== 200) throw new Error(`setup: rule ${ruleId} must exist to stage`);
-  const staged = await apiJson(`/api/v1/rules/${ruleId}/transitions`, {
-    method: "POST",
-    headers: { "if-match": before.body.data.etag },
-    body: JSON.stringify({ transition: "stage", environment: "lab" }),
-  });
-  if (staged.status !== 200) throw new Error(`stage failed: ${staged.status} ${JSON.stringify(staged.body)}`);
+  let etag = before.body.data.etag;
+  if (before.body.data.status !== "staged") {
+    const staged = await apiJson(`/api/v1/rules/${ruleId}/transitions`, {
+      method: "POST",
+      headers: { "if-match": etag },
+      body: JSON.stringify({ transition: "stage", environment: "lab" }),
+    });
+    if (staged.status !== 200) throw new Error(`stage failed: ${staged.status} ${JSON.stringify(staged.body)}`);
+    etag = staged.body.etag;
+  }
   return apiAs(checkerToken, `/api/v1/rules/${ruleId}/transitions`, {
     method: "POST",
-    headers: { "if-match": staged.body.data.etag },
+    headers: { "if-match": etag },
     body: JSON.stringify({ transition: "activate", environment: "lab", reason }),
   });
 }

@@ -76,7 +76,10 @@ nodeTest("Rule Bench detail: History collapses by default, Versions offers View/
     await must(sess, "[data-role='history-list']", { timeout: 15000 });
 
     // History: collapsed to 3 by default; "Show all" reveals every entry without a refetch.
-    await waitFor(async () => (await count(sess, "[data-role='history-list'] li")) === 3, { message: "History collapsed to 3 entries by default" });
+    // Counted as the list's own children ("> li"): an entry that carries field changes nests
+    // its own <ul class='sbe-aa-changes'><li> rows inside (KAN-2419, asset-activity-panel.js
+    // changesMarkup), and a plain descendant selector counted those diff rows as entries.
+    await waitFor(async () => (await count(sess, "[data-role='history-list'] > li")) === 3, { message: "History collapsed to 3 entries by default" });
     await click(sess, "[data-role='history-toggle']");
     // 11, confirmed live 2026-11-22 via this exact browser flow (count() on the real rendered
     // DOM, not a reconstructed API-only estimate): each action records 2 merged-timeline
@@ -85,7 +88,7 @@ nodeTest("Rule Bench detail: History collapses by default, Versions offers View/
     // plus one further entry this live run showed that a plain API script creating an
     // equivalent rule did not reproduce exactly -- not fully traced to its source line, but the
     // number itself is a direct, repeated measurement, not a guess.
-    await waitFor(async () => (await count(sess, "[data-role='history-list'] li")) === 11, { message: "History expanded to all 11 entries" });
+    await waitFor(async () => (await count(sess, "[data-role='history-list'] > li")) === 11, { message: "History expanded to all 11 entries" });
 
     // Versions: switch tabs, confirm line items with View/Restore/Delete.
     await click(sess, ".sbe-aa-tab[data-tab='versions']");

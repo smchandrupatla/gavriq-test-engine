@@ -67,8 +67,7 @@ import {
   addField, createSchema, designerTypeDetailFromApi, fillField, nextStep, openCreateSchema, setupSchema,
 } from "../lib/selenium/create-schema-page.mjs";
 import {
-  apiRule, field, makeDataset, makeSuite, makeTestCase, screenFill, screenReady, screenSave, screenStatus,
-  selectOptionContaining, uniqueName as uniqueName2, waitByName,
+  createRuleViaWizard, apiRule, field, makeDataset, makeSuite, makeTestCase, screenFill, screenReady, screenSave, selectOptionContaining, uniqueName as uniqueName2, waitByName,
 } from "../lib/selenium/work-items.mjs";
 import { createExternalSystem, externalSystem, feederFromApi, storedImports } from "../lib/selenium/flows.mjs";
 import { chartRendered, fillFeederWizard, localInputValue, openNewFeeder, saveFeederWizard } from "../lib/selenium/buc-feeder.mjs";
@@ -125,28 +124,19 @@ test("BUC11 a utility data-quality engineer authors a meter-telemetry scheme, st
 
     // 2. Rule Bench: three anomaly-style rules (see header note on the deployed form's reality).
     const rules: Array<{ name: string; row: any }> = [];
-    const stageRule = async (label: string, condition: Record<string, unknown>) => {
+    const stageRule = async (label: string, condition: { field: string; operator: string; value: unknown }) => {
       return step(label, async () => {
         const name = uniqueName(`SitMeterRule${label.replace(/\W+/g, "")}`);
-        await browser.open("/rule-bench-create.html");
-        await screenReady(sess);
-        await screenFill(sess, "name", name);
-        await screenFill(sess, "category", "fraud");
-        await screenFill(sess, "severity", "high");
-        await screenFill(sess, "condition", JSON.stringify(condition));
-        await screenSave(sess);
-        await waitFor(async () => (await screenStatus(sess)).length > 0, { timeout: 15000, message: "a save outcome" });
-        const status = await screenStatus(sess);
-        assert.doesNotMatch(status, /error|fail|required/i, `rule "${name}" should save: ${status}`);
-        const row = await waitByName("/api/v1/rules", name);
+        const { status, row } = await createRuleViaWizard(sess, browser, { name, category: "fraud", severity: "high", condition });
+        assert.match(status, /saved/i, `rule "${name}" should save: ${status}`);
         assert.ok(row, `rule "${name}" must exist via the API`);
         rules.push({ name, row });
         return row;
       });
     };
-    await stageRule("UsageCeiling", { kind: "amount_gte", field: "instdAmt", value: 50000 });
-    await stageRule("TamperStatus", { kind: "field_equals", field: "cdtrNm", value: "TAMPER_SUSPECTED" });
-    await stageRule("VoltageOutOfBand", { kind: "country_in", field: "cdtrCtry", values: ["ZZ", "XX"] });
+    await stageRule("UsageCeiling", { field: "amount", operator: "gte", value: 50000 });
+    await stageRule("TamperStatus", { field: "status", operator: "equals", value: "TAMPER_SUSPECTED" });
+    await stageRule("VoltageOutOfBand", { field: "cdtrCtry", operator: "in_list", value: ["ZZ", "XX"] });
     await step("the API holds all three rules, each with the condition kind the case describes", async () => {
       assert.equal(rules.length, 3);
       const kinds = await Promise.all(rules.map(async (r) => (await apiRule(r.row.id)).condition_json?.kind));
@@ -165,9 +155,10 @@ test("BUC11 a utility data-quality engineer authors a meter-telemetry scheme, st
     });
 
     // 4. The target: a File-channel ingestion path, standing in for the head-end system.
-    const targetId = `sit_${root.toLowerCase()}`;
+    // The Connections form assigns the connection id itself; createExternalSystem returns it.
+    let targetId = "";
     await step("create the File-channel target ingestion path", async () => {
-      await createExternalSystem(sess, browser, { id: targetId, name: `Head-end ${root}`, channel: "file", destination: `/inbox/${root}` });
+      targetId = await createExternalSystem(sess, browser, { name: `Head-end ${root}`, channel: "file", destination: `/inbox/${root}` });
       const target = await externalSystem(targetId);
       assert.ok(target, "the File target must exist");
       assert.equal(target.channel, "file");
@@ -220,7 +211,7 @@ test("BUC11 a utility data-quality engineer authors a meter-telemetry scheme, st
 
     // 7. Events & Audit: the trail of who ran what, when.
     await step("confirm the rule-creation events are visible in Application events (Events & Audit)", async () => {
-      await browser.open("/application-events.html");
+      await browser.open("/application-events.html?embed=1");
       await waitVisible(sess, "#screen-output");
       await waitFor(async () => /\d+ event|Loading/.test(await text(sess, "#screen-status")) || true, { timeout: 15000, message: "events to load" });
       const events = await apiJson("/api/v1/events?limit=200");

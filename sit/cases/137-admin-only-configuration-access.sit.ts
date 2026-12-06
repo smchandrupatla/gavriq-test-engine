@@ -24,6 +24,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { apiJson } from "../lib/client.ts";
 import { ENV } from "../lib/env.ts";
+import { acceptTemporaryPassword } from "../lib/forcedPasswordChange.ts";
 
 function jsonRequest(method: string, url: string, token: string | undefined, body?: unknown) {
   return fetch(url, {
@@ -60,7 +61,9 @@ test("admin-only Configuration: a non-admin is refused on every write (and the s
 
   const signedIn = await read(await jsonRequest("POST", `${ENV.apiBase}/api/v1/session/login`, undefined, { username, password }));
   assert.equal(signedIn.response.status, 200, `non-admin sign-in: ${JSON.stringify(signedIn.body)}`);
-  const nonAdminToken = signedIn.body.token;
+  // KAN-2442: the admin-issued password is temporary; until it is changed every route answers 403 password_change_required,
+  // which would make the "non-admin is refused" checks below pass for the wrong reason. Finish the forced change first.
+  const nonAdminToken = (await acceptTemporaryPassword({ token: signedIn.body.token, temporaryPassword: password })).token;
   evidence.push(`created and signed in non-admin user ${username}`);
 
   // --------------------------------------------------------------- consoleSettings.ts: the fix

@@ -14,9 +14,10 @@ import assert from "node:assert/strict";
 import { ORDER_XSD, CUSTOMER_JSD } from "../lib/selenium/converter-fixtures.mjs";
 import { apiJson, pageText, rowsOf, saveShot, sharedBrowser, text, uniqueName, value, waitFor } from "../lib/selenium/flow.mjs";
 import {
-  confirmImport, createExternalSystem, datasetByName, definitionByName, externalSystem, feederFromApi, fillFeeder,
+  confirmImport, createExternalSystem, datasetByName, definitionByName, externalSystem, feederFromApi,
   importOutcome, importSchema, publishDefinition, saveFeeder, storedImports,
 } from "../lib/selenium/flows.mjs";
+import { fillFeederForm, openWizardStep } from "../lib/selenium/feeder-nav.mjs";
 import { convertNow, loadSource, openConverter, setOptions } from "../lib/selenium/converter-page.mjs";
 import { click, clickText, count, selectOption, setValue as setValueLocal, sleep, typeInto, waitVisible } from "../lib/selenium/flow.mjs";
 
@@ -70,7 +71,8 @@ test("E2E-J1 import an XSD, define a message, publish a data set, build a feeder
     const sess = await browser.signedIn();
     const root = uniqueName("SitOrder");
     const definitionName = `Definition ${root}`;
-    const targetId = `sit_${root.toLowerCase()}`;
+    // The Connections form assigns the connection id itself; createExternalSystem returns it.
+    let targetId = "";
     const feederName = `Feeder ${root}`;
 
     // 1. Import the schema.
@@ -114,19 +116,18 @@ test("E2E-J1 import an XSD, define a message, publish a data set, build a feeder
 
     // 3. The target system.
     await step("create the target system (an MQ receiver)", async () => {
-      await createExternalSystem(sess, browser, { id: targetId, name: `Target ${root}`, channel: "mq", destination: `SIT.${root}` });
+      targetId = await createExternalSystem(sess, browser, { name: `Target ${root}`, channel: "mq", destination: `SIT.${root}` });
       const target = await externalSystem(targetId);
       assert.ok(target, "the external system must exist");
       assert.equal(target.channel, "mq");
       assert.equal(target.queue, `SIT.${root}`);
     });
 
-    // 4. The feeder: 40 messages drawn from the data set, sent to the target across a one-hour window.
+    // 4. The feeder: the 5-message data set repeated 8 times (40 messages), sent to the target across a one-hour window.
     const { start, end } = windowFromNow(1, 1);
     const feederId = await step("build the feeder from the data set and schedule it to the target", async () => {
       await browser.open("/data-feeder-form.html");
-      const { fillFeeder: fill } = await import("../lib/selenium/flows.mjs");
-      await fill(sess, { name: feederName, description: "journey J1", dataset: published.datasetName, count: 40, system: `Target ${root}`, start, end, gaps: ["10 s"] });
+      await fillFeederForm(sess, { name: feederName, description: "journey J1", dataset: published.datasetName, repeat: 8, system: `Target ${root}`, start, end, gaps: ["10 s"] });
       return saveFeeder(sess);
     });
     await step("the API holds the feeder with exactly what was chosen", async () => {
@@ -134,6 +135,7 @@ test("E2E-J1 import an XSD, define a message, publish a data set, build a feeder
       assert.ok(feeder, "the feeder must exist");
       assert.equal(feeder.name, feederName);
       assert.equal(feeder.description, "journey J1");
+      assert.equal(feeder.repeatCount, 8);
       assert.equal(feeder.messageCount, 40);
       assert.equal(feeder.externalSystemId, targetId);
       assert.deepEqual(feeder.datasets.map((d: { datasetId: string }) => d.datasetId), [dataset.id]);
@@ -150,6 +152,8 @@ test("E2E-J1 import an XSD, define a message, publish a data set, build a feeder
       assert.equal(summary.durationSeconds, 3600);
     });
     await step("the feeder page shows the plan for those 40 messages", async () => {
+      // The plan is the Review step of the wizard; only the step on show is part of the page's visible text.
+      await openWizardStep(sess, 5);
       await waitFor(async () => (await pageText(sess)).includes(published.datasetName), { message: "plan table naming the data set" });
       assert.match(await pageText(sess), /40/);
     });
@@ -234,7 +238,8 @@ test("E2E-J3 start from a standard ISO message type, publish ten messages and fe
     const feederId = await step("build the feeder against the Kafka system", async () => {
       await browser.open("/data-feeder-form.html");
       const { start, end } = windowFromNow(1, 24);
-      await fillFeeder(sess, { name: `Feeder ${token}`, dataset: published.datasetName, count: 100, system: "KAFKA", start, end, order: "in-order" });
+      // The 10-message data set repeated 10 times is 100 messages.
+      await fillFeederForm(sess, { name: `Feeder ${token}`, dataset: published.datasetName, repeat: 10, system: "KAFKA", start, end, order: "in-order" });
       return saveFeeder(sess);
     });
     await step("the API shows an in-order feeder to Kafka", async () => {
@@ -242,6 +247,7 @@ test("E2E-J3 start from a standard ISO message type, publish ten messages and fe
       assert.equal(feeder.externalSystemId, "ext_fraud");
       assert.equal(feeder.sendOrder, "sequential");
       assert.equal(feeder.datasets[0].datasetId, dataset.id);
+      assert.equal(feeder.messageCount, 100);
     });
   }, t);
 });
@@ -261,7 +267,8 @@ test("E2E-J4 publish one pacs.008 message and feed the existing API system at a 
     const feederId = await step("build the feeder with a fixed 30 s interval", async () => {
       await browser.open("/data-feeder-form.html");
       const { start, end } = windowFromNow(2, 2);
-      await fillFeeder(sess, { name: `Feeder ${token}`, dataset: published.datasetName, count: 12, system: "Dummy sanctions list", start, end, interval: 30 });
+      // The one-message data set repeated 12 times is 12 messages.
+      await fillFeederForm(sess, { name: `Feeder ${token}`, dataset: published.datasetName, repeat: 12, system: "Dummy sanctions list", start, end, interval: 30 });
       return saveFeeder(sess);
     });
     await step("the API shows fixed pacing to the existing system", async () => {
@@ -372,6 +379,8 @@ test("E2E-N4 a feeder cannot be saved without a name, or with a window that ends
     await step("Save with an empty form shows the missing name", async () => {
       await browser.open("/data-feeder-form.html");
       await waitVisible(sess, "#df-save");
+      // The form proposes a name from the chosen dataset and target, so an "empty form" is one whose name has been cleared.
+      await setValueLocal(sess, "#df-name", "");
       await click(sess, "#df-save");
       await waitFor(async () => (await pageText(sess)).includes("This is required."), { message: "the required-field message" });
     });
@@ -379,10 +388,11 @@ test("E2E-N4 a feeder cannot be saved without a name, or with a window that ends
       await typeInto(sess, "#df-name", "Should not save");
       await setValueLocal(sess, "#df-start", "2031-01-01T10:00");
       await setValueLocal(sess, "#df-end", "2031-01-01T09:00");
-      await waitFor(async () => (await pageText(sess)).includes("The end must be after the start."), { message: "the window message" });
+      // The message sits on the Delivery step, which is not on show, so read it from the page rather than from visible text.
+      await waitFor(async () => (await text(sess, "#err-windowEnd")).includes("The end must be after the start."), { message: "the window message" });
     });
-    await step("a message count of zero is refused by the API and the address bar stays on a new feeder", async () => {
-      await setValueLocal(sess, "#df-count", "0");
+    await step("a repeat count of zero is refused by the API and the address bar stays on a new feeder", async () => {
+      await setValueLocal(sess, "#df-repeat", "0");
       await click(sess, "#df-save");
       await sleep(1200);
       assert.doesNotMatch(String(await sess.url()), /[?&]id=dfd_/);
@@ -401,27 +411,28 @@ test("E2E-F1 reopen a saved feeder, change its count and target, and see the cha
     const sess = await browser.signedIn();
     const token = uniqueName("Edit");
     const published = await step("publish a data set", async () => (await publishDefinition(sess, browser, { tile: "pain.001.001.09", name: `Definition ${token}`, messages: 4 })));
-    const feederId = await step("save a feeder of 10 messages to Dummy core banking", async () => {
+    const feederId = await step("save a feeder that repeats the data set 10 times to Dummy core banking", async () => {
       await browser.open("/data-feeder-form.html");
       const { start, end } = windowFromNow(1, 1);
-      await fillFeeder(sess, { name: `Feeder ${token}`, dataset: published.datasetName, count: 10, system: "Dummy core banking", start, end });
+      await fillFeederForm(sess, { name: `Feeder ${token}`, dataset: published.datasetName, repeat: 10, system: "Dummy core banking", start, end });
       return saveFeeder(sess);
     });
     await step("reopen it: the fields hold what was saved", async () => {
       await browser.open(`/data-feeder-form.html?id=${feederId}`);
       await waitFor(async () => (await value(sess, "#df-name")) === `Feeder ${token}`, { message: "the saved name to load" });
-      assert.equal(await value(sess, "#df-count"), "10");
+      assert.equal(await value(sess, "#df-repeat"), "10");
       assert.equal(await value(sess, "#df-system"), "ext_core");
     });
-    await step("change the count and the target and save again", async () => {
-      await setValueLocal(sess, "#df-count", "25");
+    await step("change the repeat count and the target and save again", async () => {
+      await setValueLocal(sess, "#df-repeat", "25");
       await selectOption(sess, "#df-system", "ext_reporting");
       await click(sess, "#df-save");
-      await waitFor(async () => (await feederFromApi(feederId)).messageCount === 25, { message: "the API to hold the new count" });
+      await waitFor(async () => (await feederFromApi(feederId)).repeatCount === 25, { message: "the API to hold the new repeat count" });
     });
     await step("the API holds the change and it is still the same feeder", async () => {
       const feeder = await feederFromApi(feederId);
-      assert.equal(feeder.messageCount, 25);
+      assert.equal(feeder.repeatCount, 25);
+      assert.equal(feeder.messageCount, 100, "25 repeats of the 4-message data set");
       assert.equal(feeder.externalSystemId, "ext_reporting");
       assert.equal(feeder.name, `Feeder ${token}`);
     });
@@ -436,7 +447,7 @@ test("E2E-F2 All feeders filters, copies and archives a feeder, and Show archive
     const feederId = await step("save a feeder", async () => {
       await browser.open("/data-feeder-form.html");
       const { start, end } = windowFromNow(1, 1);
-      await fillFeeder(sess, { name: `Feeder ${token}`, dataset: published.datasetName, count: 5, system: "Dummy core banking", start, end });
+      await fillFeederForm(sess, { name: `Feeder ${token}`, dataset: published.datasetName, repeat: 5, system: "Dummy core banking", start, end });
       return saveFeeder(sess);
     });
     await step("All feeders lists it and the filter narrows to it", async () => {

@@ -19,7 +19,9 @@ test("APPASSIST1 the portal has an established service session with no browser l
   assert.equal(health.status, 200);
   const body = JSON.parse(health.text);
   assert.equal(body.role, "app-assist");
-  assert.equal(body.session, true, "app-assist must log in to the main API server-side on its own, without a human");
+  // KAN-2493: /health is bare liveness; the service-session detail is behind the access token. A proxied read that
+  // succeeds (APPASSIST2) is what proves the server-side session is established.
+  assert.equal(body.session, undefined, "an anonymous caller is not told whether a privileged session is live");
 });
 
 test("APPASSIST2 a proxied API call succeeds with no Authorization header supplied by the caller", async () => {
@@ -157,17 +159,11 @@ test("APPASSIST8 App Assist's nav carries the relocated AI Authoring screens, ea
   assert.ok((body.data || [])[0]?.id, "a real draft id must come back");
 });
 
-test("APPASSIST9 App Assist health reports degraded when no service session is established", async () => {
+test("APPASSIST9 App Assist health is bare liveness and the dashboard carries its service-session line", async () => {
   const response = await fetch(`${ENV.appAssistBase}/health`, { signal: AbortSignal.timeout(15000) });
   const health = await response.json();
-  assert.equal(health.role, "app-assist");
-  assert.equal(health.status, health.session ? "ok" : "degraded");
-  assert.equal(response.status, health.session ? 200 : 503);
-  assert.equal(typeof health.credentialsConfigured, "boolean");
-  if (!health.credentialsConfigured) {
-    assert.equal(health.session, false);
-    assert.match(health.sessionError, /APP_ASSIST_USERNAME and APP_ASSIST_PASSWORD/);
-  }
+  assert.equal(response.status, 200);
+  assert.deepEqual(health, { status: "ok", role: "app-assist" }, "KAN-2493: no credentialsConfigured, session or error detail");
 
   const dashboard = await get(`${ENV.appAssistBase}/index.html`);
   assert.match(dashboard.text, /id="aa-service-session"/);

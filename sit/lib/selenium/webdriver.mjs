@@ -1,5 +1,39 @@
+import { createHash } from "node:crypto";
+import { readdirSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// KAN-2480: the web server's route shield (scripts/build-route-shield.mjs, nginx maps) redirects every descriptive
+// screen path (/test-suites.html) to an opaque /v/<12 hex> address, so the browser's address bar never shows the
+// file name any more. SIT cases that check which screen they landed on by URL (".endsWith('/test-suites.html')")
+// would then wait forever. session.url() therefore reports the descriptive path for an opaque address: the id is
+// the same keyed hash of the file name the shield uses (the salt is the shield's own constant, which only changes
+// together with the generated nginx maps). Anything it cannot map is returned untouched.
+const ROUTE_SHIELD_SALT = "sbe-route-shield:v1";
+let shieldedScreens;
+function screenForOpaqueId(id) {
+  if (!shieldedScreens) {
+    shieldedScreens = new Map();
+    const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../apps/web/public");
+    try {
+      for (const file of readdirSync(dir)) {
+        if (/^[a-z0-9][a-z0-9-]*\.html$/.test(file) && file !== "index.html") {
+          shieldedScreens.set(createHash("sha256").update(`${ROUTE_SHIELD_SALT}:${file}`).digest("hex").slice(0, 12), file);
+        }
+      }
+    } catch { /* no web assets next to the SIT tree: leave opaque addresses as they are */ }
+  }
+  return shieldedScreens.get(id);
+}
+/** "http://web/v/7d9e0adabcc9?x=1" -> "http://web/test-suites.html?x=1"; any other value is returned unchanged. */
+export function unshieldUrl(value) {
+  if (typeof value !== "string") return value;
+  return value.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]+)\/v\/([0-9a-f]{12})(?=[/?#]|$)/i, (whole, origin, id) => {
+    const file = screenForOpaqueId(id);
+    return file ? `${origin}/${file}` : whole;
+  });
+}
 
 export function seleniumUrl() {
   return String(process.env.SIT_SELENIUM_URL || "http://127.0.0.1:4444").replace(/\/$/, "");
@@ -72,7 +106,7 @@ export function session(id) {
     async go(url) { await wd("POST", `${base}/url`, { url }); },
     async source() { return wd("GET", `${base}/source`); },
     async title() { return wd("GET", `${base}/title`); },
-    async url() { return wd("GET", `${base}/url`); },
+    async url() { return unshieldUrl(await wd("GET", `${base}/url`)); },
     async find(using, value) {
       try {
         const el = await wd("POST", `${base}/element`, { using, value });

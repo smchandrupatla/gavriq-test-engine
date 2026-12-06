@@ -68,7 +68,7 @@ test("SD1 the list shows every saved definition with its status, and the chip co
     const draft = rows.filter((r: { state: string }) => r.state === "draft").length;
     return (await chipCount(sess, "all")) === rows.length && (await chipCount(sess, "draft")) === draft && (await chipCount(sess, "active")) === rows.length - draft;
   }, { message: "chip counts to equal the API counts" });
-  assert.deepEqual((await chipTexts(sess)).map((c: string) => c.replace(/\d+/, "N")), ["All (N)", "Draft (N)", "Active (N)"]);
+  assert.deepEqual((await chipTexts(sess)).map((c: string) => c.replace(/\d+/, "N")), ["All (N)", "Draft (N)", "Saved (N)"]);
 });
 
 test("SD2 the Draft chip lists only drafts and the Active chip only published definitions", async (sess) => {
@@ -97,7 +97,8 @@ test("SD3 the Status column and row buttons say Draft with Continue, Active with
   await withSavedRow(sess, d);
   assert.deepEqual(await read(d), { status: "Draft", buttons: ["View", "Continue", "Export", "Delete"] });
   await withSavedRow(sess, a);
-  assert.deepEqual(await read(a), { status: "Active", buttons: ["View", "Edit", "Export", "Delete"] });
+  // The Status column calls a published definition "Saved" (STATE_LABELS in message-definitions.js).
+  assert.deepEqual(await read(a), { status: "Saved", buttons: ["View", "Edit", "Export", "Delete"] });
 });
 
 test("SD4 the search box filters by name and says when nothing matches", async (sess) => {
@@ -136,7 +137,7 @@ test("SD6 View opens the definition on a read-only page with its name, status an
   assert.equal(await text(sess, "[data-testid='saved-definition-mode']"), "Read only");
   const meta = await viewMeta(sess);
   assert.equal(meta["Message type"], "camt.053.001.08");
-  assert.equal(meta["Status"], "Active");
+  assert.equal(meta["Status"], "Saved");
   assert.match(meta["Fields"], new RegExp(`^${def.fieldCount} \\(\\d+ mandatory\\)$`));
   assert.equal(await count(sess, "#sbe-studio-name"), 0, "the read-only page has no editable name");
 });
@@ -426,7 +427,7 @@ test("SD25 Refresh reloads the list and a definition made elsewhere appears", as
 test("SD26 the Export template page opens with its Generate button", async (sess) => {
   await browser.open("/message-designer-export-template.html");
   await waitVisible(sess, "#screen-action");
-  assert.equal(await text(sess, "#screen-title"), "Export template");
+  assert.equal(await text(sess, "#screen-title"), "Export message definition");
   assert.equal(await text(sess, "#screen-action"), "Generate template");
   await waitFor(async () => (await text(sess, "#screen-output")) !== "Loading…", { message: "the output to load" });
 });

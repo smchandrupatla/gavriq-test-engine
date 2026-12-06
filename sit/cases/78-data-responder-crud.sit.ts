@@ -1,6 +1,11 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { apiJson, correlationId } from "../lib/client.ts";
+import { apiJson } from "../lib/client.ts";
+import { createStubCleanup } from "../lib/stub-cleanup.ts";
+
+// Archive every stub this file created, so a run leaves no SIT-DR-* stub behind (KAN-2416).
+const stubs = createStubCleanup();
+after(() => stubs.run());
 
 type ResponderStub = {
   id: string; name: string; description: string; technology: string; externalSystemId: string | null;
@@ -8,7 +13,7 @@ type ResponderStub = {
 };
 
 test("Data Responder stub: create, get, list, update, duplicate and archive round trip", async () => {
-  const name = correlationId("SIT-DR-stub");
+  const name = stubs.name("SIT-DR-stub");
 
   const created = await apiJson<ResponderStub>("/api/v1/data-responders", {
     method: "POST",
@@ -74,7 +79,7 @@ test("Data Responder stub: create, get, list, update, duplicate and archive roun
 });
 
 test("Data Responder stub: duplicating revalidates the source's connection", async () => {
-  const name = correlationId("SIT-DR-dup-revalidate");
+  const name = stubs.name("SIT-DR-dup-revalidate");
   const created = await apiJson<ResponderStub>("/api/v1/data-responders", {
     method: "POST",
     body: JSON.stringify({ name, topic: "screening.request.test" }),
@@ -98,7 +103,7 @@ test("Data Responder stub: rejects a non-Kafka connection and a missing name", a
   if (!nonKafka) return; // environment has no non-Kafka external system fixture to exercise this against
   const rejected = await apiJson<unknown>("/api/v1/data-responders", {
     method: "POST",
-    body: JSON.stringify({ name: correlationId("SIT-DR-reject"), externalSystemId: nonKafka.id }),
+    body: JSON.stringify({ name: stubs.name("SIT-DR-reject"), externalSystemId: nonKafka.id }),
   });
   assert.equal(rejected.status, 422, "a non-Kafka connection should be refused");
 });

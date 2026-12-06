@@ -54,7 +54,8 @@ export async function apiJson<T = unknown>(path: string, init: RequestInit = {})
  * unconfigured channel (simulated on development, demo and test; failed elsewhere). IMP-PM021.
  */
 export async function expectedDeliveryStatus(channel: string): Promise<"acknowledged" | "simulated" | "failed"> {
-  const res = await fetch(`${ENV.apiBase}/ready`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  // KAN-2450: the delivery detail in /ready is for a tenant administrator, so ask as the SIT operator.
+  const res = await apiFetch("/ready");
   const body = (await res.json().catch(() => ({}))) as { delivery?: { configured?: string[]; unconfiguredDeliveries?: "simulated" | "failed" } };
   if (body.delivery?.configured?.includes(channel)) return "acknowledged";
   return body.delivery?.unconfiguredDeliveries || "simulated";
@@ -71,7 +72,8 @@ export async function testhubJson<T = unknown>(path: string, init: RequestInit =
 }
 
 export async function dbviewerJson<T = unknown>(path: string): Promise<{ status: number; body: T }> {
-  const res = await fetch(`${ENV.dbviewerBase}${path}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  const headers: Record<string, string> = ENV.dbviewerToken ? { authorization: `Bearer ${ENV.dbviewerToken}` } : {};
+  const res = await fetch(`${ENV.dbviewerBase}${path}`, { headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   const body = (await res.json().catch(() => ({}))) as T;
   return { status: res.status, body };
 }

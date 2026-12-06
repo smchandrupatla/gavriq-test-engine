@@ -14,6 +14,7 @@ import { after, test as nodeTest, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { click, exists, pageText, saveShot, sharedBrowser, typeInto, waitFor as baseWaitFor } from "../lib/selenium/flow.mjs";
 import { ENV } from "../lib/env.ts";
+import { acceptTemporaryPassword } from "../lib/forcedPasswordChange.ts";
 
 const browser = sharedBrowser({ prompts: true });
 after(() => browser.close());
@@ -87,7 +88,8 @@ nodeTest("KAN-1963: in Manage access a member finds a colleague by searching, an
   }
   const owner = await raw("POST", "/api/v1/session/login", undefined, { username: `sel${nonce}.owner`, password: PASSWORD });
   assert.equal(owner.status, 200, JSON.stringify(owner.body));
-  ownerToken = owner.body.token as string;
+  // KAN-2442: finish the forced change of the admin-issued password, or every call below answers 403 password_change_required.
+  ownerToken = (await acceptTemporaryPassword({ token: owner.body.token as string, temporaryPassword: PASSWORD })).token;
   const datasetName = `Sel share ${nonce}`;
   const dataset = await raw("POST", "/api/v1/datasets", ownerToken, { name: datasetName });
   assert.equal(dataset.status, 200, JSON.stringify(dataset.body));

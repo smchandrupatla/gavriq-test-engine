@@ -1,7 +1,12 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { apiJson, correlationId } from "../lib/client.ts";
+import { apiJson } from "../lib/client.ts";
+import { createStubCleanup } from "../lib/stub-cleanup.ts";
 import { ENV } from "../lib/env.ts";
+
+// Archive every stub this file created, so a run leaves no SIT-DR-* stub behind (KAN-2416).
+const stubs = createStubCleanup();
+after(() => stubs.run());
 
 type ResponderStub = { id: string; name: string; status: string; etag: string };
 type MatchRule = {
@@ -25,7 +30,7 @@ async function seededField(): Promise<MessageField> {
 
 test("Data Responder revision: branch a draft, add a match rule, dry run both outcomes, publish, supersede on republish", async () => {
   const field = await seededField();
-  const name = correlationId("SIT-DR-rev");
+  const name = stubs.name("SIT-DR-rev");
   const stub = (await apiJson<ResponderStub>("/api/v1/data-responders", { method: "POST", body: JSON.stringify({ name, topic: "screening.request.test" }) })).body;
 
   const draft1 = (await apiJson<StubRevision>(`/api/v1/data-responders/${stub.id}/revisions`, { method: "POST", body: "{}" })).body;
@@ -99,7 +104,7 @@ test("Data Responder revision: branch a draft, add a match rule, dry run both ou
 });
 
 test("Data Responder revision: invalid condition and stale etag are rejected", async () => {
-  const name = correlationId("SIT-DR-rev-invalid");
+  const name = stubs.name("SIT-DR-rev-invalid");
   const stub = (await apiJson<ResponderStub>("/api/v1/data-responders", { method: "POST", body: JSON.stringify({ name }) })).body;
   const draft = (await apiJson<StubRevision>(`/api/v1/data-responders/${stub.id}/revisions`, { method: "POST", body: "{}" })).body;
 

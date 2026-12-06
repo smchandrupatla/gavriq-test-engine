@@ -19,8 +19,8 @@ const xmlName = `SIT format filter XML ${nonce}`;
 const created: string[] = [];
 after(async () => {
   for (const name of created) {
-    const list = (await apiJson("/api/v1/catalog/designer-types?view=summary")).body as { data?: Array<{ id: string; family: string }> };
-    const row = list.data?.find((r) => r.family === name);
+    const list = (await apiJson("/api/v1/catalog/designer-types?view=summary")).body as { data?: Array<{ id: string; family: string; name?: string; desc?: string }> };
+    const row = list.data?.find((r) => r.family === name || r.name === name || r.desc === name);
     if (row) await apiJson(`/api/v1/catalog/designer-types/${encodeURIComponent(row.id)}`, { method: "DELETE" });
   }
 });
@@ -41,7 +41,15 @@ nodeTest("Scheme Definitions' ?startFormat=json shows only JSON-format schemes, 
   assert.equal(xmlReg.status, 202, `XML scheme registration must succeed: ${JSON.stringify(xmlReg.body)}`);
   created.push(xmlName);
 
+  // The family grid names families, not schemes. A scheme's family is the part of its code before the first ".":
+  // the JSON scheme's code is its title, so its family is jsonName, while the XSD's code comes from the schema
+  // itself, so the XML scheme sits in whatever family the API reports for it.
+  const summary = (await apiJson("/api/v1/catalog/designer-types?view=summary")).body as { data?: Array<{ family?: string; name?: string; desc?: string }> };
+  const xmlFamily = summary.data?.find((r) => r.name === xmlName || r.desc === xmlName)?.family || "custom";
+  assert.notEqual(xmlFamily, jsonName, "the XML scheme must not share the JSON scheme's family");
+
   const sess = await browser.signedIn();
+  const familyNames = () => sess.exec("return [...document.querySelectorAll('.opsc-family-name')].map(e=>e.textContent.trim());") as Promise<string[]>;
   try {
     await browser.open("/?page=schemeDefinitions&startFormat=json");
     await waitFor(async () => (await count(sess, ".opsc-family-card")) > 0, { message: "the filtered family grid" });
@@ -49,15 +57,16 @@ nodeTest("Scheme Definitions' ?startFormat=json shows only JSON-format schemes, 
     assert.match(text, /Showing JSON schemes only/i, "the filter note must be visible");
     assert.match(text, /Show every format/i, "the clear-filter link must be visible");
     assert.ok(await exists(sess, `.opsc-family-name`), "at least one family tile renders");
-    assert.ok(text.includes(jsonName), `the JSON scheme (${jsonName}) must be in the filtered list`);
-    assert.ok(!text.includes(xmlName), `the XML scheme (${xmlName}) must NOT be in a JSON-only filtered list`);
+    const filtered = await familyNames();
+    assert.ok(filtered.includes(jsonName), `the JSON scheme's family (${jsonName}) must be in the filtered list: ${JSON.stringify(filtered)}`);
+    assert.ok(!filtered.includes(xmlFamily), `the XML scheme's family (${xmlFamily}) must NOT be in a JSON-only filtered list: ${JSON.stringify(filtered)}`);
 
     await waitFor(() => sess.exec(
       "const el=[...document.querySelectorAll('.opsc-cta-link')].find(e=>e.textContent.includes('every format'));if(!el)return false;el.click();return true;"
     ), { message: `the "Show every format" link` });
-    await waitFor(async () => (await pageText(sess)).includes(xmlName), { message: "the XML scheme to reappear once the filter is cleared" });
-    const clearedText = await pageText(sess);
-    assert.ok(clearedText.includes(jsonName) && clearedText.includes(xmlName), "both schemes must be visible once the filter is cleared");
+    await waitFor(async () => (await familyNames()).includes(xmlFamily), { message: "the XML scheme's family to reappear once the filter is cleared" });
+    const cleared = await familyNames();
+    assert.ok(cleared.includes(jsonName) && cleared.includes(xmlFamily), `both schemes' families must be visible once the filter is cleared: ${JSON.stringify(cleared)}`);
   } catch (error) {
     await saveShot(sess, "scheme-definitions-format-filter");
     throw error;

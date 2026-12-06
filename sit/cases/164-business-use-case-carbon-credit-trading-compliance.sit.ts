@@ -57,10 +57,12 @@ import { apiJson, correlationId } from "../lib/client.ts";
 type Rule = { id: string; condition_json: Record<string, unknown>; etag: string };
 type Dataset = { id: string; etag: string };
 
+// KAN-2480: the rule API accepts the categories sanctions, fraud and aml only (detectionRules.ts), so the duplicate-serial and
+// retirement-validation rules are filed under "aml"; the category is setup here, the behaviour under test is the condition.
 async function makeRule(name: string, condition: Record<string, unknown>) {
   const res = await apiJson<Rule>("/api/v1/rules", {
     method: "POST",
-    body: JSON.stringify({ name, category: "compliance", severity: "high", condition }),
+    body: JSON.stringify({ name, category: "aml", severity: "high", condition }),
   });
   assert.equal(res.status, 200, `rule "${name}" must be created: ${JSON.stringify(res.body)}`);
   return res.body;
@@ -160,7 +162,7 @@ test("BUC64-EDGE a rule condition referencing a field the registered message typ
     method: "POST",
     body: JSON.stringify({
       name: correlationId("SitCarbonBadField"),
-      category: "compliance",
+      category: "aml",
       severity: "high",
       condition: { kind: "field_equals", field: "registryCertSerialNumberXYZ", value: "anything" },
     }),

@@ -40,10 +40,12 @@ async function navSnapshot(sess: any) {
   `);
 }
 
+// The workspace groups of apps/web/public/js/sbe-nav.js. AI Authoring and Business Use Cases left this console for App Assist
+// (KAN-2215, IMP-ASSIST001 to IMP-ASSIST003), whose own, flat menu is covered by 76b-selenium-app-assist-navigation-health.sit.ts.
 const EXPECTED_WORKSPACE_HEADERS = [
   "Overview", "Patterns", "Rule Bench", "Message Designer", "Message Schemes", "Datasets",
-  "Data feeder", "Data Responder", "Test Cases", "Test Suites", "AI Authoring", "Test Runs",
-  "Schedules", "Reports", "Business Use Cases",
+  "Data feeder", "Test stubs", "Test Cases", "Test Suites", "Test Runs",
+  "Schedules", "Reports",
 ];
 
 async function assertFirstPaintComplete(t: any, sess: any, attempt: number) {

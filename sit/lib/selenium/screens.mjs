@@ -90,15 +90,17 @@ export const SCREEN_CONTRACTS = {
   useCaseReview: { family: "Configuration", texts: ["Use-case review"], controls: ["Review all use cases"] },
   applicationEvents: { family: "Configuration", texts: ["Application Events"], controls: ["Filter events"] },
   // Pages that open as standalone documents (app-nav.js DOCUMENTS) or native console pages; texts are the
-  // nav label and the page heading, controls are buttons the page itself renders.
+  // nav label and the page heading, controls are buttons the page itself renders. A family is the sidebar
+  // group's own label in apps/web/public/js/sbe-nav.js ("Data feeder", "Test stubs"): the part-00.js stub
+  // nav still says "Data Feeders" but is never used once the real console has loaded.
   msgSchemaConverter: { family: "Message Schemes", texts: ["Schema Converter", "Source definition"], controls: ["Inspect fields", "Convert"] },
-  dfNew: { family: "Data Feeders", texts: ["New feeder", "Save feeder"], controls: ["Save feeder", "Reshuffle"] },
-  dfAll: { family: "Data Feeders", texts: ["All feeders", "Data feeders"], controls: ["New feeder"] },
-  dfCurrentRuns: { family: "Data Feeders", texts: ["Current runs", "Monitor feeder runs"], controls: ["Past runs", "Refresh"] },
-  dfPastRuns: { family: "Data Feeders", texts: ["Past runs", "Review completed"], controls: ["Current runs", "Refresh"] },
-  drAll: { family: "Data Responders", texts: ["All stubs", "Data Responder"], controls: ["New stub"] },
-  drNew: { family: "Data Responders", texts: ["New stub", "New Data Responder stub"], controls: ["Save stub"] },
-  drAudit: { family: "Data Responders", texts: ["Audit", "Data Responder Audit"], controls: ["Apply filters"] },
+  dfNew: { family: "Data feeder", texts: ["New feeder", "Save feeder"], controls: ["Save feeder", "Reshuffle"] },
+  dfAll: { family: "Data feeder", texts: ["All feeders", "Data feeders"], controls: ["New feeder"] },
+  dfCurrentRuns: { family: "Data feeder", texts: ["Current runs", "Monitor feeder runs"], controls: ["Past runs", "Refresh"] },
+  dfPastRuns: { family: "Data feeder", texts: ["Past runs", "Review completed"], controls: ["Current runs", "Refresh"] },
+  drAll: { family: "Test stubs", texts: ["All stubs", "Test stubs"], controls: ["New stub"] },
+  drNew: { family: "Test stubs", texts: ["New stub", "New Data Responder stub"], controls: ["Save stub"] },
+  drAudit: { family: "Test stubs", texts: ["Audit", "Data Responder Audit"], controls: ["Apply filters"] },
   configurationListBoxes: { family: "Configuration", texts: ["List boxes"], controls: ["Add item"] },
   configurationImportSchemaLimits: { family: "Configuration", texts: ["Import schema limits"], controls: ["Save configuration"] },
   testCoverage: { family: "Configuration", texts: ["Test coverage"], controls: ["Choose what to show"] },

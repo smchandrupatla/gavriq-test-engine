@@ -25,11 +25,11 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { apiJson, pageText, sharedBrowser, uniqueName, waitFor, waitVisible } from "../lib/selenium/flow.mjs";
+import { signInAndAcceptTemporaryPassword } from "../lib/forcedPasswordChange.ts";
 import { makeJourney, openAs, signInAs } from "../lib/selenium/buc-journey.mjs";
 import { importOutcome, importSchema, storedImports } from "../lib/selenium/flows.mjs";
 import {
-  dsNewFill, dsNewSubmit, makeSuite, makeTestCase, screenFill, screenReady, screenSave, uniqueName as uniqueName2,
-  waitByName,
+  createRuleViaWizard, dsNewFill, dsNewSubmit, makeSuite, makeTestCase, screenFill, screenReady, screenSave, uniqueName as uniqueName2,
 } from "../lib/selenium/work-items.mjs";
 import { ENV } from "../lib/env.ts";
 
@@ -56,7 +56,9 @@ async function provisionBank(adminToken: string, tag: string) {
     body: JSON.stringify({ username, displayName: `SIT Bank ${tag} user`, email: `${username}@example.invalid`, password, securityQuestion: "SIT marker?", securityAnswer: tag }),
   });
   assert.equal(user.status, 201, JSON.stringify(user.body));
-  return { tenantId, username, password };
+  // KAN-2442: an admin-created user holds a temporary password and its token reaches nothing until it is changed.
+  const accepted = await signInAndAcceptTemporaryPassword({ username, temporaryPassword: password });
+  return { tenantId, username, password: accepted.password };
 }
 
 test("BUC14 a programme lead imports the scheme's XSD centrally, stages an MDR-derived rule, provisions two participant banks and proves row-level isolation live through the sign-in GUI, then exports an evidence pack", async (t) => {
@@ -95,14 +97,11 @@ test("BUC14 a programme lead imports the scheme's XSD centrally, stages an MDR-d
     // 2. An MDR-derived business rule in Rule Bench (see header note on GUI reality).
     const ruleName = uniqueName("SitMxRule");
     await step("stage an MDR-derived business rule in Rule Bench", async () => {
-      await browser.open("/rule-bench-create.html");
-      await screenReady(sess);
-      await screenFill(sess, "name", ruleName);
-      await screenFill(sess, "category", "sanctions");
-      await screenFill(sess, "severity", "medium");
-      await screenFill(sess, "condition", JSON.stringify({ kind: "field_equals", field: "cdtrNm", value: "BLOCKED PARTY SAMPLE" }));
-      await screenSave(sess);
-      const row = await waitByName("/api/v1/rules", ruleName);
+      const { status, row } = await createRuleViaWizard(sess, browser, {
+        name: ruleName, category: "sanctions", severity: "medium",
+        condition: { field: "status", operator: "equals", value: "BLOCKED PARTY SAMPLE" },
+      });
+      assert.match(status, /saved/i, `rule "${ruleName}" should save: ${status}`);
       assert.ok(row, `rule "${ruleName}" must exist via the API`);
     });
 
@@ -197,7 +196,7 @@ test("BUC14 a programme lead imports the scheme's XSD centrally, stages an MDR-d
       }, { timeout: 15000, message: "the evidence pack output" });
     });
     await step("confirm Application events (Events & Audit) recorded who submitted and tested what", async () => {
-      await browser.open("/application-events.html");
+      await browser.open("/application-events.html?embed=1");
       await waitVisible(sess, "#screen-output");
       const events = await apiJson("/api/v1/events?limit=200");
       assert.equal(events.status, 200);

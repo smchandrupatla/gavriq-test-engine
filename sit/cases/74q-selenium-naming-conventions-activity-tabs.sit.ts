@@ -29,7 +29,7 @@ nodeTest("naming conventions activity panel: saving a pattern shows in History, 
   const sess = await browser.signedIn();
   const pattern = `RUL-{category}-{date}-sit${Date.now().toString(36)}`;
   try {
-    await browser.open("/naming.html");
+    await browser.open("/naming.html?embed=1");
     await waitVisible(sess, "select[data-field='kind']");
     await selectOption(sess, "select[data-field='kind']", "Rule");
     await typeInto(sess, "#pattern-input", pattern);

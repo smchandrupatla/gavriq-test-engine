@@ -8,31 +8,69 @@
 //   3. checks the sidebar highlights the entry,
 //   4. checks the "Official console JS did not boot" text is absent, and
 //   5. reads the BROWSER CONSOLE LOG (goog:loggingPrefs) and fails on any uncaught error from the app's own scripts.
+// KAN-2484: the screens that moved to App Assist (Business Use Cases, the use-case catalogue and section pages, Feature IDs,
+// Agent Control Desk, Improvements Log, Attacks) are covered by 76b-selenium-app-assist-navigation-health.sit.ts, which targets the
+// App Assist origin. Titles, routes and labels below follow apps/web/public/js/sbe-nav.js and the page titles after the Application
+// Configuration consolidation (KAN-2406) and the User configuration merge (KAN-2396, KAN-2466).
 // Known noise on this local stack is ignored (unpkg.com CDN loads, /js/sync-button.js and /js/row-identity-bind.js
 // which index.html names but are absent); every other SEVERE console line is printed as a diagnostic.
 // Each screen is written out as its own case (the Test Engine catalogue lists cases by scanning for calls named test with a quoted name).
 import http from "node:http";
-import { after, test } from "node:test";
+import vm from "node:vm";
+import { after, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { ENV } from "../lib/env.ts";
-import { saveShot, waitFor } from "../lib/selenium/flow.mjs";
+import { saveShot, typeInto, waitFor, waitVisible } from "../lib/selenium/flow.mjs";
 import {
-  apiJson, click, clickSidebar, gateSignIn, loggedConsole, openConsoleHome, openLoggedSession, readBrowserLog, scriptErrors, sidebarLists,
-  sidebarState, sleep, storedTokens, text, titleInfo, visit, otherSevere,
+  click, clickSidebar, loggedConsole, openConsoleHome, openLoggedSession, readBrowserLog, scriptErrors, sidebarLists,
+  sidebarState, sleep, storedTokens, text, titleInfo, visit,
 } from "../lib/selenium/feeder-nav.mjs";
 import { enterConsole } from "../lib/selenium/console.mjs";
 
-let handlePromise: Promise<any> | null = null;
+type Handle = NonNullable<Awaited<ReturnType<typeof loggedConsole>>>;
+type Sess = Handle["sess"];
+type Visit = Awaited<ReturnType<typeof visit>>;
+/** What one navigation case expects: where it is opened from, where it lands and what the person sees. */
+interface Spec {
+  id: string; label?: string; url?: string; title?: string | RegExp; group?: string; navKey?: string;
+  clickTitle?: string; active?: string; clickActive?: string; docTitle?: string; finalUrl?: string; clickFinalUrl?: string;
+  header?: string[]; offered?: boolean; sidebar?: boolean; activeDirect?: boolean;
+}
+interface NavEntry { key?: string; label: string; children?: NavEntry[] }
+
+let handlePromise: Promise<Handle | null> | null = null;
 const handle = () => (handlePromise ||= loggedConsole());
 after(async () => { const h = await handlePromise?.catch(() => null); if (h) await h.close(); });
 
-const brief = (entries: any[]) => entries.map((e) => String(e.message).slice(0, 220));
+const brief = (entries: Array<{ message?: unknown }>) => entries.map((e) => String(e.message).slice(0, 220));
 
-function report(t: any, how: string, r: any) {
+// The labels a person sees come from the deployed nav definition (apps/web/public/js/sbe-nav.js), read from the web tier itself,
+// so a relabelled group (for example "Data feeder", not "Data Feeders") is followed rather than hard-coded here.
+let navPromise: Promise<{ workspace: NavEntry[]; configuration: NavEntry[]; myAccount?: NavEntry[] }> | null = null;
+async function deployedNav() {
+  navPromise ||= (async () => {
+    const res = await fetch(`${ENV.webBase}/js/sbe-nav.js`, { signal: AbortSignal.timeout(15000) });
+    assert.equal(res.status, 200, "the nav definition /js/sbe-nav.js is served");
+    const sandbox: { SBE_NAV?: { workspace: NavEntry[]; configuration: NavEntry[]; myAccount?: NavEntry[] } } = {};
+    vm.runInNewContext(await res.text(), sandbox);
+    assert.ok(sandbox.SBE_NAV, "sbe-nav.js defines SBE_NAV");
+    return sandbox.SBE_NAV;
+  })();
+  return navPromise;
+}
+/** The label of a top-level nav entry (workspace, configuration or myAccount) by its key. */
+async function navGroupLabel(key: string): Promise<string> {
+  const nav = await deployedNav();
+  const entry = [...nav.workspace, ...nav.configuration, ...(nav.myAccount || [])].find((e) => e.key === key);
+  assert.ok(entry, `sbe-nav.js has a top-level entry with key ${key}`);
+  return entry.label;
+}
+
+function report(t: TestContext, how: string, r: Visit) {
   for (const line of brief(r.otherSevere)) t.diagnostic(`other console SEVERE (${how}): ${line}`);
 }
 
-function check(t: any, how: string, spec: any, r: any, opts: { highlight: boolean }) {
+function check(t: TestContext, how: string, spec: Spec, r: Visit, opts: { highlight: boolean }) {
   assert.equal(r.boot, false, `${how}: the page shows "Official console JS did not boot"`);
   assert.deepEqual(brief(r.scriptErrors), [], `${how}: uncaught JavaScript errors while the page loaded`);
   if (spec.title instanceof RegExp) assert.match(r.title, spec.title, `${how}: title`);
@@ -41,31 +79,34 @@ function check(t: any, how: string, spec: any, r: any, opts: { highlight: boolea
   if (spec.finalUrl) assert.ok(r.url.includes(spec.finalUrl), `${how}: ends on ${spec.finalUrl}, was ${r.url}`);
   if (opts.highlight) {
     assert.ok(r.sidebar.present, `${how}: the page has no sidebar`);
-    assert.ok(r.sidebar.active.includes(spec.active || spec.label), `${how}: sidebar should highlight "${spec.active || spec.label}", highlighted: ${JSON.stringify(r.sidebar.active)}`);
+    const wanted = spec.active || spec.label || "";
+    assert.ok(r.sidebar.active.includes(wanted), `${how}: sidebar should highlight "${wanted}", highlighted: ${JSON.stringify(r.sidebar.active)}`);
   }
   report(t, how, r);
 }
 
 /** One sidebar screen: click path, then direct address. */
-async function screen(t: any, spec: any) {
+async function screen(t: TestContext, specIn: Spec) {
   const h = await handle();
   if (!h) { t.skip("Selenium not reachable"); return; }
+  const spec: Spec = { ...specIn, ...(specIn.navKey ? { group: await navGroupLabel(specIn.navKey) } : {}) };
   try {
     if (spec.offered === false) {
       await openConsoleHome(h.sess);
-      assert.equal(await sidebarLists(h.sess, spec.label), false, `${spec.label} must not be listed for an operator without that admin right`);
+      assert.equal(await sidebarLists(h.sess, spec.label as string), false, `${spec.label} must not be listed for an operator without that admin right`);
     } else if (spec.header) {
       await openConsoleHome(h.sess);
       await readBrowserLog(h);
       await clickSidebar(h.sess, spec.group, spec.label);
       await sleep(600);
       const s = await sidebarState(h.sess);
-      assert.ok(s.expanded.includes(spec.group), `clicking ${spec.group} opens the group: ${JSON.stringify(s.expanded)}`);
+      assert.ok(s.expanded.includes(spec.group as string), `clicking ${spec.group} opens the group: ${JSON.stringify(s.expanded)}`);
       for (const child of spec.header) assert.ok(s.items.includes(child), `${child} is listed under ${spec.group}`);
       assert.deepEqual(brief(scriptErrors(await readBrowserLog(h))), [], "uncaught errors after opening the group");
     } else {
       const r = await visit(h, { via: "click", group: spec.group, label: spec.label, url: spec.url, title: spec.clickTitle ?? spec.title });
-      check(t, "sidebar click", { ...spec, title: spec.clickTitle ?? spec.title, active: spec.clickActive ?? spec.active }, r, { highlight: spec.sidebar !== false });
+      // The menu entry of a tabbed Application Configuration screen opens its first tab; the old address (spec.url) opens the tab it names.
+      check(t, "sidebar click", { ...spec, title: spec.clickTitle ?? spec.title, active: spec.clickActive ?? spec.active, finalUrl: "clickFinalUrl" in spec ? spec.clickFinalUrl : spec.finalUrl }, r, { highlight: spec.sidebar !== false });
     }
     const d = await visit(h, { via: "url", group: spec.group, label: spec.label, url: spec.url, title: spec.title });
     check(t, "direct URL", spec, d, { highlight: spec.sidebar !== false && spec.activeDirect !== false });
@@ -73,7 +114,7 @@ async function screen(t: any, spec: any) {
 }
 
 /** A page with no menu entry: direct address only. */
-async function staticPage(t: any, spec: any) {
+async function staticPage(t: TestContext, spec: Spec) {
   const h = await handle();
   if (!h) { t.skip("Selenium not reachable"); return; }
   try {
@@ -109,8 +150,8 @@ test("NAV08 Message Designer -> Create message definition opens with its title, 
 test("NAV09 Message Designer -> View saved definitions opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
   await screen(t, { id: "nav09", group: "Message Designer", label: "View saved definitions", url: "/message-designer-saved.html", title: "Saved message definitions" });
 });
-test("NAV10 Message Designer -> Export template opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav10", group: "Message Designer", label: "Export template", url: "/message-designer-export-template.html", title: "Export template" });
+test("NAV10 Message Designer -> Export message definition opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav10", group: "Message Designer", label: "Export message definition", url: "/message-designer-export-template.html", title: "Export message definition" });
 });
 test("NAV11 Message Schemes -> Import Scheme opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
   await screen(t, { id: "nav11", group: "Message Schemes", label: "Import Scheme", url: "/?page=msgImportSchema", title: "Import schema" });
@@ -131,10 +172,10 @@ test("NAV16 Datasets -> Create new dataset opens with its title, highlights its 
   await screen(t, { id: "nav16", group: "Datasets", label: "Create new dataset", url: "/datasets-new.html", title: "Create new dataset" });
 });
 test("NAV17 Data Feeders -> New feeder opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav17", group: "Data Feeders", label: "New feeder", url: "/data-feeder-form.html", title: "New data feeder" });
+  await screen(t, { id: "nav17", navKey: "dataFeeders", label: "New feeder", url: "/data-feeder-form.html", title: "New data feeder" });
 });
 test("NAV18 Data Feeders -> All feeders opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav18", group: "Data Feeders", label: "All feeders", url: "/data-feeders.html", title: "All feeders" });
+  await screen(t, { id: "nav18", navKey: "dataFeeders", label: "All feeders", url: "/data-feeders.html", title: "All feeders" });
 });
 test("NAV19 Test Cases header opens its group, and its page opens with its title and no script errors", async (t) => {
   await screen(t, { id: "nav19", group: "Test Cases", label: "Test Cases", url: "/?page=testCases", title: "Test cases", header: ["Browse test cases", "New test case"], active: "Browse test cases", finalUrl: "/test-cases.html" });
@@ -202,103 +243,82 @@ test("NAV39 Reports -> Scheduled exports opens with its title, highlights its si
 // discoverable by searching "external systems" -- see the dedicated Connections NAV test
 // (ops-console-connections-nav.test.ts / connections-page.test.ts) for that item itself.
 test("NAV40 Application Configuration header opens its group, and its page opens with its title and no script errors", async (t) => {
-  await screen(t, { id: "nav40", group: "Application Configuration", label: "Application Configuration", url: "/?page=configuration", title: "Configuration", header: ["Environment defaults", "Notifications", "API access", "Naming conventions"], activeDirect: false });
+  await screen(t, { id: "nav40", group: "Application Configuration", label: "Application Configuration", url: "/app-config-defaults.html", title: "Defaults & limits", header: ["Defaults & limits", "Lists & naming", "Events", "Notifications", "Security & access"], activeDirect: false });
 });
-test("NAV40B User Management header opens its group and has no script errors", async (t) => {
-  // "User management" itself needs the "viewUsers" capability this SIT session's signed-in
-  // user (analyst.acme) does not have (see NAV45's own "not offered" case) -- the group still
-  // opens and lists its other, "any"-gated child.
-  await screen(t, { id: "nav40b", group: "User Management", label: "User Management", url: "/?page=functionalAccess", title: "Functional access", header: ["Functional access"], activeDirect: false });
+test("NAV40B The old Functional access address opens User configuration with no script errors", async (t) => {
+  // KAN-2466: Functional access is the third tab of User configuration; "/?page=functionalAccess" redirects there.
+  // This operator lacks "viewUsers", so the page is the same guarded User configuration page NAV46C opens.
+  await staticPage(t, { id: "nav40b", url: "/?page=functionalAccess", title: "User configuration" });
 });
 test("NAV40C Testing Configuration header opens its group and has no script errors", async (t) => {
-  await screen(t, { id: "nav40c", group: "Testing Configuration", label: "Testing Configuration", url: "/?page=testCoverage", title: "Test coverage", header: ["Test coverage"], activeDirect: false });
+  await screen(t, { id: "nav40c", group: "Testing Configuration", label: "Testing Configuration", url: "/test-coverage.html", title: "Test coverage", header: ["Test coverage"], activeDirect: false });
 });
-test("NAV40D Use Cases & Documentation header opens its group and has no script errors", async (t) => {
-  await screen(t, { id: "nav40d", group: "Use Cases & Documentation", label: "Use Cases & Documentation", url: "/?page=useCaseTemplates", title: "Use-case templates", header: ["Use-case templates", "Feature IDs", "Use-case review"], activeDirect: false });
-});
+// NAV40D (Use Cases & Documentation header) removed: that group is hidden in the console (consoleHidden in sbe-nav.js) and its use-case
+// screens live in App Assist, covered by 76b-selenium-app-assist-navigation-health.sit.ts (AANAV01 to AANAV08).
 test("NAV40E Administration header opens its group and has no script errors", async (t) => {
-  // "Onboarding Journey" needs the "admin:tenant" capability this SIT session's signed-in
-  // user (analyst.acme) does not have -- the group still opens and lists its other,
-  // "any"-gated children ("Administration" itself and "Attacks" are consoleHidden, so they
-  // never appear here even for a full admin).
-  await screen(t, { id: "nav40e", group: "Administration", label: "Administration", url: "/?page=agentControlDesk", title: "Agent Control Desk", header: ["Agent Control Desk", "Improvements Log"], activeDirect: false });
+  // The console's Administration group holds one entry, "Onboarding Journey", which needs the "admin:tenant" capability (the SIT
+  // sign-in is the built-in administrator). Agent Control Desk and Improvements Log moved to App Assist (KAN-2215): 76b covers them.
+  await screen(t, { id: "nav40e", group: "Administration", label: "Administration", url: "/configuration-onboarding-journey.html", title: "Onboarding Journey", header: ["Onboarding Journey"], activeDirect: false });
 });
 test("NAV41 Application Configuration -> Environment defaults opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav41", group: "Application Configuration", label: "Environment defaults", url: "/?page=configurationEnvironmentDefaults", title: "Environment defaults", activeDirect: false });
+  await screen(t, { id: "nav41", group: "Application Configuration", label: "Defaults & limits", url: "/app-config-defaults.html", title: "Defaults & limits" });
 });
 test("NAV42 Application Configuration -> Notifications opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
   await screen(t, { id: "nav42", group: "Application Configuration", label: "Notifications", url: "/?page=configurationNotifications", title: "Notifications", activeDirect: false });
 });
 test("NAV43 Application Configuration -> API access opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav43", group: "Application Configuration", label: "API access", url: "/?page=configurationApiAccess", title: "API access", activeDirect: false });
+  await screen(t, { id: "nav43", group: "Application Configuration", label: "Security & access", url: "/app-config-security.html", title: "Security & access" });
 });
 test("NAV44 Application Configuration -> Data retention opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav44", group: "Application Configuration", label: "Data retention", url: "/?page=configurationDataRetention", title: "Data retention", activeDirect: false });
+  await screen(t, { id: "nav44", group: "Application Configuration", label: "Defaults & limits", url: "/configuration-data-retention.html", title: "Defaults & limits", finalUrl: "#data-retention", clickFinalUrl: "/app-config-defaults.html" });
 });
-test("NAV45 User Management -> User management is not offered to this operator, and its direct URL opens with its title and no script errors", async (t) => {
-  // 2026-11-02 (IMP-QA054): Configuration > Users and Configuration > User roles merged into
-  // one tabbed screen, user-management.html (relabelled "User management" in the sidebar).
-  await screen(t, { id: "nav45", group: "User Management", label: "User management", url: "/user-management.html", title: "User management", offered: false, sidebar: false });
+test("NAV45 User Management -> Users is not offered to this operator, and its direct URL opens with its title and no script errors", async (t) => {
+  // KAN-2396 (2026-12-04): User management was split into separate screens (Users, User roles,
+  // Active connections, User configuration); "Users" needs the "viewUsers" capability.
+  await screen(t, { id: "nav45", group: "User Management", label: "Users", url: "/user-management.html", title: "Users", offered: false, sidebar: false });
 });
-test("NAV46 User management's #roles deep link opens the User roles tab with its title and no script errors", async (t) => {
-  // configuration-user-roles.html is now a thin redirect to /user-management.html#roles (same
-  // page, same title "User management" -- the Users/User roles split is now an in-page tab,
-  // not a separate screen or sidebar entry; "User roles" never had its own sidebar entry even
-  // before the merge).
-  await screen(t, { id: "nav46", group: "User Management", label: "User management", url: "/user-management.html#roles", title: "User management", offered: false, sidebar: false });
+test("NAV46 User Management -> User roles is not offered to this operator, and its direct URL opens with its title and no script errors", async (t) => {
+  // configuration-user-roles.html and user-management.html#roles both redirect to /user-roles.html.
+  await screen(t, { id: "nav46", group: "User Management", label: "User roles", url: "/user-roles.html", title: "User roles", offered: false, sidebar: false });
+});
+test("NAV46B User Management -> Active connections is not offered to this operator, and its direct URL opens with its title and no script errors", async (t) => {
+  await screen(t, { id: "nav46b", group: "User Management", label: "Active connections", url: "/active-connections.html", title: "Active connections", offered: false, sidebar: false });
+});
+test("NAV46C User Management -> User configuration (tabs Users, Roles, Functional access) is not offered to this operator, and its direct URL opens with its title and no script errors", async (t) => {
+  await screen(t, { id: "nav46c", group: "User Management", label: "User configuration", url: "/user-configuration.html", title: "User configuration", offered: false, sidebar: false });
 });
 test("NAV47 Application Configuration -> Eventing opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav47", group: "Application Configuration", label: "Eventing", url: "/?page=configurationEventing", title: "Eventing", activeDirect: false });
+  await screen(t, { id: "nav47", group: "Application Configuration", label: "Events", url: "/app-config-events.html", title: "Events" });
 });
 test("NAV48 Application Configuration -> App configs opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav48", group: "Application Configuration", label: "App configs", url: "/?page=configurationAppConfigs", title: "App configs", activeDirect: false });
+  await screen(t, { id: "nav48", group: "Application Configuration", label: "Lists & naming", url: "/app-config-lists.html", title: "Lists & naming" });
 });
 test("NAV49 Application Configuration -> List boxes opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav49", group: "Application Configuration", label: "List boxes", url: "/configuration-list-boxes.html", title: "List boxes" });
+  await screen(t, { id: "nav49", group: "Application Configuration", label: "Lists & naming", url: "/configuration-list-boxes.html", title: "Lists & naming", finalUrl: "#list-boxes", clickFinalUrl: "/app-config-lists.html" });
 });
-test("NAV50 Administration -> Improvements Log opens with its title and no script errors", async (t) => {
-  await screen(t, { id: "nav50", group: "Administration", label: "Improvements Log", url: "/improvements.html", title: "Improvements Log", sidebar: false });
-});
-test("NAV51 User Management -> Functional access opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav51", group: "User Management", label: "Functional access", url: "/?page=functionalAccess", title: "Functional access", activeDirect: false });
+// NAV50 (Administration -> Improvements Log) moved to App Assist: AANAV06 in 76b-selenium-app-assist-navigation-health.sit.ts.
+test("NAV51 User Management does not list Functional access (a tab of User configuration since KAN-2466), and the previous address user-roles.html#functional-access opens User configuration with no script errors", async (t) => {
+  await screen(t, { id: "nav51", group: "User Management", label: "Functional access", url: "/user-roles.html#functional-access", title: "User configuration", offered: false, sidebar: false });
 });
 test("NAV52 Application Configuration -> Naming conventions opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav52", group: "Application Configuration", label: "Naming conventions", url: "/?page=naming", title: "Naming conventions", activeDirect: false });
+  await screen(t, { id: "nav52", group: "Application Configuration", label: "Lists & naming", url: "/?page=naming", title: "Lists & naming", finalUrl: "#naming-conventions", clickFinalUrl: "/app-config-lists.html", activeDirect: false });
 });
-test("NAV53 Application Configuration -> External systems opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav53", group: "Application Configuration", label: "External systems", url: "/?page=externalSystems", title: "External systems", activeDirect: false });
+test("NAV53 Application Configuration -> Connections opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  // IMP-NAV137: the console nests the External Systems menu under Application Configuration as "Connections"; clicking it opens its first
+  // child, Connections > Kafka. The old "External systems" entry and its ?page=externalSystems address no longer exist.
+  await screen(t, { id: "nav53", group: "Application Configuration", label: "Connections", url: "/connections.html?tech=kafka", title: "Connections · Kafka", active: "Kafka", activeDirect: false });
 });
 test("NAV54 Application Configuration -> Event Catalog opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav54", group: "Application Configuration", label: "Event Catalog", url: "/?page=eventCatalog", title: "Event Catalog", activeDirect: false });
+  await screen(t, { id: "nav54", group: "Application Configuration", label: "Events", url: "/?page=eventCatalog", title: "Events", finalUrl: "#event-catalog", clickFinalUrl: "/app-config-events.html", activeDirect: false });
 });
 test("NAV55 Application Configuration -> Application events opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav55", group: "Application Configuration", label: "Application events", url: "/?page=applicationEvents", title: "Application Events", activeDirect: false });
+  await screen(t, { id: "nav55", group: "Application Configuration", label: "Events", url: "/?page=applicationEvents", title: "Events", finalUrl: "#application-events", clickFinalUrl: "/app-config-events.html", activeDirect: false });
 });
-test("NAV56 Use Cases & Documentation -> Use-case templates opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav56", group: "Use Cases & Documentation", label: "Use-case templates", url: "/?page=useCaseTemplates", title: "Use-case templates", activeDirect: false });
-});
-test("NAV57 Use Cases & Documentation -> Feature IDs opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav57", group: "Use Cases & Documentation", label: "Feature IDs", url: "/?page=featureIds", title: "Feature IDs", activeDirect: false });
-});
-test("NAV58 Use Cases & Documentation -> Use-case review opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav58", group: "Use Cases & Documentation", label: "Use-case review", url: "/?page=useCaseReview", title: "Use-case review", activeDirect: false });
-});
-test("NAV59 Business Use Cases header opens its group, and its page opens with its title and no script errors", async (t) => {
-  // IMP-BUC003: promoted out of the admin-only Configuration group into its own top-level
-  // entry with one child per industry (25) plus "All industries".
-  await screen(t, { id: "nav59", group: "Business Use Cases", label: "Business Use Cases", url: "/business-use-cases.html", title: "Sand Bench — Business Use Cases", header: ["All industries", "Agriculture", "Banking & Payments", "Government & Public Sector"], active: "All industries" });
-});
-test("NAV60 Business Use Cases -> All industries opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav60", group: "Business Use Cases", label: "All industries", url: "/business-use-cases.html", title: "Sand Bench — Business Use Cases" });
-});
-test("NAV61 Business Use Cases -> Government & Public Sector pre-filters by ?industry=government and highlights that industry, not \"All industries\"", async (t) => {
-  // IMP-BUC004: app-nav.js's findActive() used to match on location.pathname only, so every
-  // industry link (sharing /business-use-cases.html with "All industries") always highlighted
-  // "All industries" instead of the real one. This case is exactly the regression guard for that.
-  await screen(t, { id: "nav61", group: "Business Use Cases", label: "Government & Public Sector", url: "/business-use-cases.html?industry=government", title: "Sand Bench — Business Use Cases" });
-});
+// NAV56 to NAV61 (Use Cases & Documentation and Business Use Cases menus) moved to App Assist: AANAV01 to AANAV08 in
+// 76b-selenium-app-assist-navigation-health.sit.ts. App Assist's own menu is flat (no industry sub-menu), so the industry pre-filter
+// (NAV61, IMP-BUC004) is now checked there as the page's own Industry filter (AANAV08).
 test("PG01 about.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg01", url: "/about.html", title: "Good rules survive bad data.", docTitle: "About — GARVIQ Labs" });
+  await staticPage(t, { id: "pg01", url: "/about.html", title: "Good rules survive bad data.", docTitle: "About — GAVRIQ Labs Global" });
 });
 test("PG03 analytics-coverage-drift.html opens with its title and no script errors", async (t) => {
   await staticPage(t, { id: "pg03", url: "/analytics-coverage-drift.html", title: "Coverage drift" });
@@ -312,29 +332,27 @@ test("PG05 analytics-suite-compare.html opens with its title and no script error
 test("PG06 analytics-suite-health.html opens with its title and no script errors", async (t) => {
   await staticPage(t, { id: "pg06", url: "/analytics-suite-health.html", title: "Suite health" });
 });
-test("PG07 attacks.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg07", url: "/attacks.html", title: "Attack history" });
-});
+// PG07 (attacks.html) moved to App Assist: AAPG07 in 76b-selenium-app-assist-navigation-health.sit.ts.
 test("PG08 authenticator.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg08", url: "/authenticator.html", title: "Authenticator login" });
+  await staticPage(t, { id: "pg08", url: "/authenticator.html", title: "Security & access" });
 });
 test("PG09 bring-your-own-xsd.html opens with its title and no script errors", async (t) => {
   await staticPage(t, { id: "pg09", url: "/bring-your-own-xsd.html", title: "Bring your own XSD" });
 });
 test("PG10 configuration-api-access.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg10", url: "/configuration-api-access.html", title: "API access" });
+  await staticPage(t, { id: "pg10", url: "/configuration-api-access.html", title: "Security & access" });
 });
 test("PG11 configuration-app-configs.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg11", url: "/configuration-app-configs.html", title: "Application configuration" });
+  await staticPage(t, { id: "pg11", url: "/configuration-app-configs.html", title: "Lists & naming" });
 });
 test("PG12 configuration-data-retention.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg12", url: "/configuration-data-retention.html", title: "Data retention" });
+  await staticPage(t, { id: "pg12", url: "/configuration-data-retention.html", title: "Defaults & limits" });
 });
 test("PG13 configuration-environment-defaults.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg13", url: "/configuration-environment-defaults.html", title: "Environment defaults" });
+  await staticPage(t, { id: "pg13", url: "/configuration-environment-defaults.html", title: "Defaults & limits" });
 });
 test("PG14 configuration-eventing.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg14", url: "/configuration-eventing.html", title: "Eventing" });
+  await staticPage(t, { id: "pg14", url: "/configuration-eventing.html", title: "Events" });
 });
 test("PG15 configuration-notifications.html opens with its title and no script errors", async (t) => {
   await staticPage(t, { id: "pg15", url: "/configuration-notifications.html", title: "Notifications" });
@@ -346,14 +364,12 @@ test("PG17 demo.html opens with its title and no script errors", async (t) => {
   await staticPage(t, { id: "pg17", url: "/demo.html", title: "Good rules survive bad data.", docTitle: "90-second demo — Sand Bench" });
 });
 test("PG18 event-framework.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg18", url: "/event-framework.html", title: "Event framework" });
+  await staticPage(t, { id: "pg18", url: "/event-framework.html", title: "Events" });
 });
 test("PG19 external-systems.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg19", url: "/external-systems.html", title: "External systems" });
+  await staticPage(t, { id: "pg19", url: "/external-systems.html", title: "Connections · Kafka" });
 });
-test("PG20 feature-ids.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg20", url: "/feature-ids.html", title: "Feature IDs" });
-});
+// PG20 (feature-ids.html) moved to App Assist: AAPG20 in 76b-selenium-app-assist-navigation-health.sit.ts.
 test("PG21 field-rules.html opens with its title and no script errors", async (t) => {
   await staticPage(t, { id: "pg21", url: "/field-rules.html", title: "Field rules" });
 });
@@ -376,7 +392,7 @@ test("PG27 message-designer-schema-register.html opens with its title and no scr
   await staticPage(t, { id: "pg27", url: "/message-designer-schema-register.html", title: "Schema register" });
 });
 test("PG28 naming.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg28", url: "/naming.html", title: "Naming conventions" });
+  await staticPage(t, { id: "pg28", url: "/naming.html", title: "Lists & naming" });
 });
 test("PG29 not-production.html opens with its title and no script errors", async (t) => {
   await staticPage(t, { id: "pg29", url: "/not-production.html", title: "Sand Bench is the bench" });
@@ -406,7 +422,7 @@ test("PG37 schema-tree.html opens with its title and no script errors", async (t
   await staticPage(t, { id: "pg37", url: "/schema-tree.html", title: "Import schema" });
 });
 test("PG38 security.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg38", url: "/security.html", title: "Security & cryptography" });
+  await staticPage(t, { id: "pg38", url: "/security.html", title: "Security & access" });
 });
 test("PG39 suite-evidence.html opens with its title and no script errors", async (t) => {
   await staticPage(t, { id: "pg39", url: "/suite-evidence.html", title: "Suite evidence pack" });
@@ -414,56 +430,13 @@ test("PG39 suite-evidence.html opens with its title and no script errors", async
 test("PG40 test-suite-new.html opens with its title and no script errors", async (t) => {
   await staticPage(t, { id: "pg40", url: "/test-suite-new.html", title: "New test suite" });
 });
-test("PG41 use-case.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg41", url: "/use-case.html", title: "Use case" });
+// PG41 to PG55 (use-case.html and the use-case-*.html section pages) moved to App Assist: AAPG41 to AAPG55 in
+// 76b-selenium-app-assist-navigation-health.sit.ts.
+test("PG56 application-events.html hands over to the Application events tab of the Events screen with its title and no script errors", async (t) => {
+  await staticPage(t, { id: "pg56", url: "/application-events.html", title: "Events", finalUrl: "/app-config-events.html#application-events" });
 });
-test("PG42 use-case-acceptance.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg42", url: "/use-case-acceptance.html", title: "Use case", docTitle: "Use case — Acceptance criteria" });
-});
-test("PG43 use-case-contract.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg43", url: "/use-case-contract.html", title: "Use case", docTitle: "Use case — Action contract" });
-});
-test("PG44 use-case-coverage.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg44", url: "/use-case-coverage.html", title: "Use case", docTitle: "Use case — Coverage" });
-});
-test("PG45 use-case-diagram.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg45", url: "/use-case-diagram.html", title: "Use case", docTitle: "Use case — Diagram" });
-});
-test("PG46 use-case-flow.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg46", url: "/use-case-flow.html", title: "Use case", docTitle: "Use case — Cockburn flow" });
-});
-test("PG47 use-case-history.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg47", url: "/use-case-history.html", title: "Use case", docTitle: "Use case — History" });
-});
-test("PG48 use-case-identity.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg48", url: "/use-case-identity.html", title: "Use case", docTitle: "Use case — Identity" });
-});
-test("PG49 use-case-issues.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg49", url: "/use-case-issues.html", title: "Use case", docTitle: "Use case — Issue log" });
-});
-test("PG50 use-case-markdown.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg50", url: "/use-case-markdown.html", title: "Use case", docTitle: "Use case — Markdown" });
-});
-test("PG51 use-case-notes.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg51", url: "/use-case-notes.html", title: "Use case", docTitle: "Use case — Additional notes" });
-});
-test("PG52 use-case-review.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg52", url: "/use-case-review.html", title: "Use case review" });
-});
-test("PG53 use-case-steps.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg53", url: "/use-case-steps.html", title: "Use case", docTitle: "Use case — Steps" });
-});
-test("PG54 use-case-tables.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg54", url: "/use-case-tables.html", title: "Use case", docTitle: "Use case — Structured tables" });
-});
-test("PG55 use-case-templates.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg55", url: "/use-case-templates.html", title: "Use-case templates" });
-});
-test("PG56 application-events.html hands over to the console screen /?page=applicationEvents with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg56", url: "/application-events.html", title: "Application Events", finalUrl: "/?page=applicationEvents" });
-});
-test("PG57 configuration.html hands over to the console screen /?page=configuration with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg57", url: "/configuration.html", title: "Configuration", finalUrl: "/?page=configuration" });
+test("PG57 configuration.html hands over to the Tenant quotas tab of the Defaults & limits screen with its title and no script errors", async (t) => {
+  await staticPage(t, { id: "pg57", url: "/configuration.html", title: "Defaults & limits", finalUrl: "/app-config-defaults.html#tenant-quotas" });
 });
 test("PG58 imported-schemes.html hands over to the console screen /?page=schemeDefinitions with its title and no script errors", async (t) => {
   await staticPage(t, { id: "pg58", url: "/imported-schemes.html", title: "Scheme definitions", finalUrl: "/?page=schemeDefinitions" });
@@ -498,17 +471,19 @@ async function withProxy(mutate: (path: string, body: string) => string, fn: (ba
   finally { await new Promise((resolve) => server.close(resolve)); }
 }
 
-test("NAVX1 the error check bites: external-systems.html with its old `.replace(/\"/g, \"\"\")` bug is reported as an uncaught SyntaxError, the fixed page is not", async (t) => {
+test("NAVX1 the error check bites: a page whose script has the old `.replace(/\"/g, \"\"\")` bug is reported as an uncaught SyntaxError, the unmodified page is not", async (t) => {
+  // The page this case was first written against, external-systems.html, no longer holds that script (it only redirects to Connections,
+  // KAN-2406 and ADR-0009), so the same unparseable line is injected into a public page that runs no sign-in-only code.
   const h = await handle();
   if (!h) { t.skip("Selenium not reachable"); return; }
-  const broken = (path: string, body: string) => (path === "/external-systems.html" ? body.replace('.replace(/"/g, "&quot;")', '.replace(/"/g, """)') : body);
+  const broken = (path: string, body: string) => (path === "/about.html" ? body.replace("</body>", '<script>var s = "x".replace(/"/g, """);</script></body>') : body);
   await withProxy(broken, async (base) => {
-    const bad = await visit(h, { via: "url", url: `${base}/external-systems.html`, title: "External systems" });
-    assert.equal(bad.title, "External systems", "the broken page still shows its heading, which is why 'page opens' cases missed it");
-    assert.ok(bad.scriptErrors.some((e: any) => /SyntaxError/.test(e.message)), `the console log must show the SyntaxError, got ${JSON.stringify(brief(bad.otherSevere))}`);
+    const bad = await visit(h, { via: "url", url: `${base}/about.html`, title: "Good rules survive bad data." });
+    assert.equal(bad.title, "Good rules survive bad data.", "the broken page still shows its heading, which is why 'page opens' cases missed it");
+    assert.ok(bad.scriptErrors.some((e: { message: string }) => /SyntaxError/.test(e.message)), `the console log must show the SyntaxError, got ${JSON.stringify(brief(bad.otherSevere))}`);
   });
   await withProxy((_p, body) => body, async (base) => {
-    const good = await visit(h, { via: "url", url: `${base}/external-systems.html`, title: "External systems" });
+    const good = await visit(h, { via: "url", url: `${base}/about.html`, title: "Good rules survive bad data." });
     assert.deepEqual(brief(good.scriptErrors), [], "the unmodified page through the same proxy has no script error");
   });
 });
@@ -543,22 +518,57 @@ async function freshSession() {
   if (!(await seleniumReady())) return null;
   return openLoggedSession();
 }
-const gateShown = (sess: any) => sess.exec("const g=document.getElementById('gate'),r=document.getElementById('console-root');return !!g&&!g.classList.contains('hidden')&&(!r||r.classList.contains('hidden'));");
+const gateShown = (sess: Sess) => sess.exec("const g=document.getElementById('gate'),r=document.getElementById('console-root');return !!g&&!g.classList.contains('hidden')&&(!r||r.classList.contains('hidden'));");
 
-test("AUTH1 Sign out returns to the sign-in gate, removes the token from sessionStorage and localStorage, and the API rejects the old token with 401", async (t) => {
+// Since KAN-2451 the gate is one page with three stacked fields (Username, Password, Authentication code) and no tenant field, and the
+// real session is an HttpOnly cookie (sbe_sid, path /api): what the browser's scripts and storage hold is a display token the API ignores
+// (apps/api/src/modules/sessionCookie.ts). So these cases type into the current fields, call the API the way the page does (with the
+// cookie, from inside the browser) and replay the real session cookie from this process to prove the server ended the session.
+async function gateSignIn(sess: Sess, { user = ENV.username, password = ENV.password }: { user?: string; password?: string } = {}) {
+  await waitVisible(sess, "#gate:not(.hidden) #login", { timeout: 30000 });
+  await waitFor(async () => !(await sess.exec("return document.getElementById('login').disabled;")), { message: "the Sign in button to be enabled" });
+  await typeInto(sess, "#username", user);
+  await typeInto(sess, "#password", password);
+  await click(sess, "#login");
+}
+const GENERIC_SIGN_IN_ERROR = "Username, password or code is incorrect.";
+const signInError = async (sess: Sess) => {
+  await waitFor(async () => (await text(sess, "#login-err")) === GENERIC_SIGN_IN_ERROR, { message: "the sign-in error" });
+  return text(sess, "#login-err");
+};
+/** The status the API gives a call the page itself would make (cookie session, same origin), or -1 when the call could not be made. */
+const browserApiStatus = (sess: Sess, path: string) => sess.execAsync(
+  "const done=arguments[arguments.length-1];fetch(arguments[0],{credentials:'include',headers:{'x-sbe-client':'browser'}}).then((r)=>done(r.status)).catch(()=>done(-1));", [path]);
+/** The value of the HttpOnly session cookie. WebDriver lists a cookie only for an address inside its path (/api), so it opens one first. */
+async function realSessionCookie(h: Handle): Promise<string> {
+  await h.sess.go(`${ENV.webBase}/api/v1/session/me`);
+  const cookies: Array<{ name: string; value: string; httpOnly?: boolean }> = await h.wd("GET", "/cookie");
+  const sid = cookies.find((c) => c.name === "sbe_sid");
+  assert.ok(sid && sid.value, `the browser holds the HttpOnly session cookie sbe_sid, got ${JSON.stringify(cookies.map((c) => c.name))}`);
+  assert.equal(sid.httpOnly, true, "sbe_sid is HttpOnly, so scripts cannot read it");
+  return sid.value;
+}
+const replayStatus = async (cookie: string, path: string) => (await fetch(`${ENV.webBase}${path}`, { headers: { cookie: `sbe_sid=${cookie}`, "x-sbe-client": "browser" } })).status;
+
+test("AUTH1 Sign out returns to the sign-in gate, removes the session from the browser, and the API rejects the old session with 401", async (t) => {
   const s = await freshSession();
   if (!s) { t.skip("Selenium not reachable"); return; }
   try {
     await enterConsole(s.sess);
-    const token = (await storedTokens(s.sess)).session;
-    assert.ok(token, "signed in: a token is held");
-    assert.equal((await fetch(`${ENV.apiBase}/api/v1/datasets`, { headers: { authorization: `Bearer ${token}` } })).status, 200, "the token works before sign-out");
+    const display = (await storedTokens(s.sess)).session;
+    assert.ok(display, "signed in: the browser holds the display token");
+    assert.equal(await browserApiStatus(s.sess, "/api/v1/datasets"), 200, "the session works before sign-out");
+    const cookie = await realSessionCookie(s);
+    assert.equal(await replayStatus(cookie, "/api/v1/datasets"), 200, "the real session cookie works before sign-out");
+    await enterConsole(s.sess);
     await click(s.sess, "button.opsc-signout");
     await waitFor(() => gateShown(s.sess), { timeout: 20000, message: "the sign-in gate" });
     assert.deepEqual(await storedTokens(s.sess), { session: null, local: null });
     assert.equal(await s.sess.exec("return !document.getElementById('signed-out-note').classList.contains('hidden');"), true, "the 'You have been signed out' note is shown");
+    assert.equal(await browserApiStatus(s.sess, "/api/v1/datasets"), 401, "the browser's own API call after sign-out");
     for (const path of ["/api/v1/datasets", "/api/v1/session/me"]) {
-      assert.equal((await fetch(`${ENV.apiBase}${path}`, { headers: { authorization: `Bearer ${token}` } })).status, 401, `${path} with the old token`);
+      assert.equal(await replayStatus(cookie, path), 401, `${path} with the old session cookie`);
+      assert.equal((await fetch(`${ENV.apiBase}${path}`, { headers: { authorization: `Bearer ${display}` } })).status, 401, `${path} with the old display token`);
     }
     await s.sess.go(`${ENV.webBase}/?page=msgImportSchema`);
     await sleep(1500);
@@ -581,14 +591,13 @@ test("AUTH2 Sign out on a standalone page (All feeders) also ends the session an
   } catch (error) { await saveShot(s.sess, "auth2"); throw error; } finally { await s.close(); }
 });
 
-test("AUTH3 a wrong password shows 'Sign-in failed', stays on the gate with no token, and the right password then signs in", async (t) => {
+test("AUTH3 a wrong password shows the generic sign-in message, stays on the gate with no session, and the right password then signs in", async (t) => {
   const s = await freshSession();
   if (!s) { t.skip("Selenium not reachable"); return; }
   try {
     await s.sess.go(`${ENV.webBase}/`);
     await gateSignIn(s.sess, { password: "not-the-password" });
-    await waitFor(async () => /Sign-in failed/.test(await text(s.sess, "#login-err")), { message: "the sign-in error" });
-    assert.equal(await text(s.sess, "#login-err"), "Sign-in failed. Check the tenant, username and password.");
+    assert.equal(await signInError(s.sess), GENERIC_SIGN_IN_ERROR);
     assert.equal(await gateShown(s.sess), true);
     assert.deepEqual(await storedTokens(s.sess), { session: null, local: null });
     await gateSignIn(s.sess);
@@ -597,21 +606,21 @@ test("AUTH3 a wrong password shows 'Sign-in failed', stays on the gate with no t
   } catch (error) { await saveShot(s.sess, "auth3"); throw error; } finally { await s.close(); }
 });
 
-test("AUTH4 an unknown tenant and an unknown user get the same error as a wrong password (nothing tells which part was wrong)", async (t) => {
+test("AUTH4 an unknown user gets the same error as a wrong password (nothing tells which part was wrong)", async (t) => {
+  // There is no tenant field any more (one hidden tenant since 2026-10-02), so the unknown tenant of the old case has nothing to type into.
   const s = await freshSession();
   if (!s) { t.skip("Selenium not reachable"); return; }
   try {
     await s.sess.go(`${ENV.webBase}/`);
     const messages: string[] = [];
-    for (const who of [{ tenant: "no-such-tenant" }, { user: "no.such.user" }, { password: "wrong" }]) {
+    for (const who of [{ user: "no.such.user" }, { password: "wrong" }]) {
       await s.sess.exec("document.getElementById('login-err').textContent='';");
       await gateSignIn(s.sess, who);
-      await waitFor(async () => /Sign-in failed/.test(await text(s.sess, "#login-err")), { message: "the sign-in error" });
-      messages.push(await text(s.sess, "#login-err"));
+      messages.push(await signInError(s.sess));
     }
-    assert.deepEqual([...new Set(messages)], ["Sign-in failed. Check the tenant, username and password."]);
+    assert.deepEqual([...new Set(messages)], [GENERIC_SIGN_IN_ERROR]);
     assert.deepEqual(await storedTokens(s.sess), { session: null, local: null });
-    const api = await fetch(`${ENV.apiBase}/api/v1/session/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tenantSlug: ENV.tenantSlug, username: ENV.username, password: "wrong" }) });
+    const api = await fetch(`${ENV.apiBase}/api/v1/session/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: ENV.username, password: "wrong" }) });
     assert.equal(api.status, 401);
   } catch (error) { await saveShot(s.sess, "auth4"); throw error; } finally { await s.close(); }
 });
@@ -648,7 +657,9 @@ test("AUTH7 signing in on a deep link (/?page=msgImportSchema) lands on that scr
 // ------------------------------------------------------------------------------------------
 // Deep links: /?page=<id> reloads into the right screen
 // ------------------------------------------------------------------------------------------
-async function deepLink(t: any, id: string, title: string) {
+// `keeps` is what the address holds after the screen opens and again after a reload: "?page=<id>" for a console screen, or the tab address
+// ("/app-config-events.html#eventing") for a former Application Configuration page key, which opens its tab (KAN-2406).
+async function deepLink(t: any, id: string, title: string, keeps = `page=${id}`) {
   const h = await handle();
   if (!h) { t.skip("Selenium not reachable"); return; }
   try {
@@ -657,7 +668,7 @@ async function deepLink(t: any, id: string, title: string) {
     await readBrowserLog(h);
     await h.sess.refresh();
     await waitFor(async () => (await titleInfo(h.sess)).text === title, { timeout: 20000, message: `${title} after a reload` });
-    assert.ok(String(await h.sess.url()).includes(`page=${id}`), "the address keeps ?page=");
+    assert.ok(String(await h.sess.url()).includes(keeps), `the address keeps ${keeps}`);
     await sleep(1000);
     assert.deepEqual(brief(scriptErrors(await readBrowserLog(h))), [], "uncaught errors after the reload");
   } catch (error) { await saveShot(h.sess, `deep-${id}`); throw error; }
@@ -666,8 +677,10 @@ async function deepLink(t: any, id: string, title: string) {
 test("DEEP1 /?page=msgImportSchema opens Import schema and a reload stays there", async (t) => { await deepLink(t, "msgImportSchema", "Import schema"); });
 test("DEEP2 /?page=schemeDefinitions opens Scheme definitions and a reload stays there", async (t) => { await deepLink(t, "schemeDefinitions", "Scheme definitions"); });
 test("DEEP3 /?page=trHistory opens Run history and a reload stays there", async (t) => { await deepLink(t, "trHistory", "Run history"); });
-test("DEEP4 /?page=configurationEventing opens Eventing and a reload stays there", async (t) => { await deepLink(t, "configurationEventing", "Eventing"); });
-test("DEEP5 /?page=externalSystems opens External systems and a reload stays there", async (t) => { await deepLink(t, "externalSystems", "External systems"); });
+test("DEEP4 /?page=configurationEventing opens the Eventing tab of the Events screen and a reload stays there", async (t) => { await deepLink(t, "configurationEventing", "Events", "/app-config-events.html#eventing"); });
+// /?page=externalSystems (the old DEEP5 subject) is a retired page id: Connections replaced External systems (ADR-0009) and the console no longer
+// opens anything for it, so the Configuration-family deep link checked here is Notifications.
+test("DEEP5 /?page=configurationNotifications opens Notifications and a reload stays there", async (t) => { await deepLink(t, "configurationNotifications", "Notifications"); });
 test("DEEP6 /?page=patterns opens Patterns and a reload stays there", async (t) => { await deepLink(t, "patterns", "Patterns"); });
 
 test("DEEP7 a sidebar click puts ?page=<id> in the address, and reloading reopens that screen instead of Overview", async (t) => {
@@ -701,22 +714,12 @@ test("DEEP8 an unknown page id (/?page=doesNotExist) does not break the console:
 // Known gaps, kept truthful (todo: they run, show in the engine, and do not fail the gate)
 // ------------------------------------------------------------------------------------------
 // IMP-NAV135 split the single "Configuration" master menu into six independent ones, each
-// now carrying only the item(s) that moved to it. "configuration" and "externalSystems" (dead
+// now carrying only the item(s) that moved to it. KAN-2406: the Application Configuration screens that
+// became tabs (Environment defaults ... Application events) redirect to their tab from a deep link, so they
+// are covered by NAV41 to NAV55 above and tests/app-config-tabs.test.ts, not by this sidebar-position list. "configuration" and "externalSystems" (dead
 // page ids with no sidebar entry of their own even before the split) are dropped.
 const CONFIG_CONSOLE_PAGES: Array<[string, string, string]> = [
-  ["configurationEnvironmentDefaults", "Application Configuration", "Environment defaults"],
   ["configurationNotifications", "Application Configuration", "Notifications"],
-  ["configurationApiAccess", "Application Configuration", "API access"],
-  ["configurationDataRetention", "Application Configuration", "Data retention"],
-  ["configurationEventing", "Application Configuration", "Eventing"],
-  ["configurationAppConfigs", "Application Configuration", "App configs"],
-  ["functionalAccess", "User Management", "Functional access"],
-  ["naming", "Application Configuration", "Naming conventions"],
-  ["eventCatalog", "Application Configuration", "Event Catalog"],
-  ["applicationEvents", "Application Configuration", "Application events"],
-  ["useCaseTemplates", "Use Cases & Documentation", "Use-case templates"],
-  ["featureIds", "Use Cases & Documentation", "Feature IDs"],
-  ["useCaseReview", "Use Cases & Documentation", "Use-case review"],
 ];
 
 test("NAVH1 a deep link or reload on any Configuration-family screen keeps its master menu open and its entry highlighted", { todo: "part-02.js Sidebar.findParentKey() only searches CONFIG.nav.workspace, so /?page=<configuration-family page> loads with nothing expanded or highlighted (clicking the entry does highlight it)" }, async (t) => {
@@ -733,18 +736,6 @@ test("NAVH1 a deep link or reload on any Configuration-family screen keeps its m
   assert.deepEqual(lost, [], "these Configuration-family screens lose their sidebar position on a deep link");
 });
 
-// The ai-authoring-*.html entries this test used to check moved apps/web -> apps/app-assist
-// (KAN-2215, 2026-11-25) and no longer exist on this console at all, so they are removed from
-// the list below rather than exercised against a 404. /improvements.html's own staleness here
-// predates this change (it moved under IMP-ASSIST001, 2026-11-24) and is left as-is.
-test("NAVH2 the Improvements Log keeps the console sidebar so the person can see where they are", { todo: "improvements.html is a bare document with no sidebar: after one sidebar click the menu is gone" }, async (t) => {
-  const h = await handle();
-  if (!h) { t.skip("Selenium not reachable"); return; }
-  const bare: string[] = [];
-  for (const url of ["/improvements.html"]) {
-    await h.sess.go(`${ENV.webBase}${url}`);
-    await sleep(1500);
-    if (!(await sidebarState(h.sess)).present) bare.push(url);
-  }
-  assert.deepEqual(bare, []);
-});
+// NAVH2 (the Improvements Log keeps the sidebar) moved to App Assist, where improvements.html now lives: AANAV09 in
+// 76b-selenium-app-assist-navigation-health.sit.ts. The ai-authoring-*.html entries this test used to check moved with it
+// (KAN-2215, 2026-11-25).

@@ -1,12 +1,17 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { apiJson, correlationId } from "../lib/client.ts";
+import { apiJson } from "../lib/client.ts";
+import { createStubCleanup } from "../lib/stub-cleanup.ts";
+
+// Archive every stub this file created, so a run leaves no SIT-DR-* stub behind (KAN-2416).
+const stubs = createStubCleanup();
+after(() => stubs.run());
 
 type ResponderStub = { id: string; status: string; etag: string };
 type Attachment = { id: string; stubId: string; serviceType: string; serviceId: string; serviceName: string };
 
 test("Data Responder attachments: attach to a Test Suite, reject a duplicate, block delete while attached, then delete cleanly once detached", async () => {
-  const name = correlationId("SIT-DR-attach");
+  const name = stubs.name("SIT-DR-attach");
 
   const stub = await apiJson<ResponderStub>("/api/v1/data-responders", {
     method: "POST",
@@ -32,7 +37,7 @@ test("Data Responder attachments: attach to a Test Suite, reject a duplicate, bl
 
   const suite = await apiJson<{ id: string }>("/api/v1/test-suites", {
     method: "POST",
-    body: JSON.stringify({ name: correlationId("SIT-DR-attach-suite") }),
+    body: JSON.stringify({ name: stubs.name("SIT-DR-attach-suite") }),
   });
   assert.equal(suite.status, 201);
 
@@ -77,7 +82,7 @@ test("Data Responder attachments: attach to a Test Suite, reject a duplicate, bl
 });
 
 test("Data Responder deliveries: GET returns an empty, well-shaped list for a stub with no inbound traffic yet", async () => {
-  const name = correlationId("SIT-DR-deliveries");
+  const name = stubs.name("SIT-DR-deliveries");
   const stub = await apiJson<ResponderStub>("/api/v1/data-responders", { method: "POST", body: JSON.stringify({ name, topic: "screening.request.test" }) });
   assert.equal(stub.status, 201);
   const deliveries = await apiJson<{ data: unknown[] }>(`/api/v1/data-responders/${encodeURIComponent(stub.body.id)}/deliveries`);
@@ -86,7 +91,7 @@ test("Data Responder deliveries: GET returns an empty, well-shaped list for a st
 });
 
 test("Data Responder attachments: an unsupported service type and a service id that doesn't exist are both rejected before any row is written", async () => {
-  const name = correlationId("SIT-DR-attach-invalid");
+  const name = stubs.name("SIT-DR-attach-invalid");
   const stub = await apiJson<ResponderStub>("/api/v1/data-responders", { method: "POST", body: JSON.stringify({ name, topic: "t" }) });
   assert.equal(stub.status, 201);
 

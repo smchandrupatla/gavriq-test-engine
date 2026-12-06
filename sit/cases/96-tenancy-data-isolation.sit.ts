@@ -25,6 +25,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ENV } from "../lib/env.ts";
+import { acceptTemporaryPassword } from "../lib/forcedPasswordChange.ts";
 
 const LOGIN = `${ENV.apiBase}/api/v1/session/login`;
 const USER_COUNT = 5;
@@ -87,7 +88,8 @@ test("tenancy data isolation: five users each own a full dataset->definition->ca
       assert.equal(created.response.status, 201, `create user ${i}: ${JSON.stringify(created.body)}`);
       const signedIn = await login(username, PASSWORD);
       assert.equal(signedIn.response.status, 200, `sign in user ${i}: ${JSON.stringify(signedIn.body)}`);
-      users.push({ id: created.body.id, username, token: signedIn.body.token, assets: {} as Record<ResourceType, string>, etags: {} as IsolationUser["etags"] });
+      // KAN-2442: finish the forced change of the admin-issued password, or every call below answers 403 password_change_required.
+      users.push({ id: created.body.id, username, token: (await acceptTemporaryPassword({ token: signedIn.body.token, temporaryPassword: PASSWORD })).token, assets: {} as Record<ResourceType, string>, etags: {} as IsolationUser["etags"] });
     }
     evidence.push(`created and signed in ${users.length} independent users: ${users.map((u) => u.username).join(", ")}`);
 
@@ -189,8 +191,7 @@ test("tenancy data isolation: five users each own a full dataset->definition->ca
     assert.ok(!("owner_username" in (selfRuns.body.data?.[0] || {})), "a non-admin's own run list must never carry owner_username (there is nothing to disambiguate for them)");
     evidence.push(`owner attribution: ${attributed}/${users.length} runs show the correct owner_username to the administrator; a non-admin's own list never carries that field`);
 
-    // eslint-disable-next-line no-console
-    console.log(`TENANCY ISOLATION EVIDENCE (${tag}):\n  - ${evidence.join("\n  - ")}`);
+    process.stdout.write(`TENANCY ISOLATION EVIDENCE (${tag}):\n  - ${evidence.join("\n  - ")}\n`);
   } finally {
     // --------------------------------------------------------------------------- cleanup
     for (const u of users) {

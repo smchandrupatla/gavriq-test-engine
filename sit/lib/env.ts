@@ -11,6 +11,12 @@ export const ENV = {
   // the existing console's webBase if this is ever left unset.
   auroraBase: trimSlash(process.env.SIT_AURORA_BASE || "http://web-aurora:80"),
   dbviewerBase: trimSlash(process.env.SIT_DBVIEWER_BASE || "http://dbviewer:8090"),
+  // KAN-2422: every DB viewer route except /health needs its shared secret. SIT_DBVIEWER_TOKEN, or DBVIEWER_TOKEN so a
+  // hosted service in the same env group needs no second variable. Empty sends no credential (the viewer then answers 401/503).
+  dbviewerToken: process.env.SIT_DBVIEWER_TOKEN || process.env.DBVIEWER_TOKEN || "",
+  // KAN-2423: the SIT console's own shared secret, used by the cases that call the console itself.
+  consoleBase: trimSlash(process.env.SIT_CONSOLE_BASE || "http://sit-console:8098"),
+  consoleToken: process.env.SIT_CONSOLE_TOKEN || "",
   // App Assist: the independently deployable, login-free dev-tooling portal (AGENTS.md "App
   // Assist" / IMP-ASSIST001). Dev-only -- never part of a client release -- but still SIT-covered
   // like every other service here.

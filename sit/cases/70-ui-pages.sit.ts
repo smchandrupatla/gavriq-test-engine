@@ -80,7 +80,8 @@ test("the Message Designer → Import schema page renders its own real page head
 });
 
 test("the Message Designer → Export template page renders its own real page header", async () => {
-  await assertPage("Message Designer", "Export template", "Export template");
+  // The entry is labelled "Export message definition" in sbe-nav.js (apps/web/public/js/sbe-nav.js), and so is the page.
+  await assertPage("Message Designer", "Export message definition", "Export message definition");
 });
 
 test("the Datasets page renders its own real page header", async () => {
@@ -143,11 +144,10 @@ test("the Reports → Scheduled exports page renders its own real page header", 
 test("the Configuration page renders its own real page header", async () => {
   // Configuration is a group: its parent only expands, so open its first page.
   // IMP-NAV135 split the single "Configuration" master menu into six independent
-  // ones; Environment defaults and Naming conventions now live under
-  // "Application Configuration".
-  await assertPage("Application Configuration", "Environment defaults", "Environment defaults");
+  // ones; KAN-2406 then folded Environment defaults into the tabbed "Defaults & limits" screen.
+  await assertPage("Application Configuration", "Defaults & limits", "Defaults & limits");
 });
 
-test("the Naming conventions page renders its own real page header", async () => {
-  await assertPage("Application Configuration", "Naming conventions", "Naming conventions");
+test("the Lists & naming page (Naming conventions is a tab of it) renders its own real page header", async () => {
+  await assertPage("Application Configuration", "Lists & naming", "Lists & naming");
 });

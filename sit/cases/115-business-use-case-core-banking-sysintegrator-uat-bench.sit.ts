@@ -24,9 +24,9 @@ import {
   apiJson, captureDownloads, click, clickText, count, pageText, rowsOf, saveShot, selectOption, setValue,
   sharedBrowser, sleep, text, typeInto, uniqueName, uploadText, value, visible, waitDownload, waitFor, waitVisible,
 } from "../lib/selenium/flow.mjs";
-import { storedImports } from "../lib/selenium/flows.mjs";
+import { createExternalSystem, feederFromApi, fillFeeder, saveFeeder, storedImports } from "../lib/selenium/flows.mjs";
 import {
-  dsListSearch, dsNewFill, dsNewPick, dsNewSubmit, dsOpenList, dsVisibleIds,
+  createRuleViaWizard, dsListSearch, dsNewFill, dsNewPick, dsNewSubmit, dsOpenList, dsVisibleIds,
   makeDataset, makeTestCase, screenFill, screenReady, screenSave, waitByName, waitStatus,
 } from "../lib/selenium/work-items.mjs";
 
@@ -89,42 +89,6 @@ const HOUR = 3600 * 1000;
 function windowFromNow(startInHours = 1, lengthHours = 1) {
   const start = new Date(Math.ceil((Date.now() + startInHours * HOUR) / 60000) * 60000);
   return { start, end: new Date(start.getTime() + lengthHours * HOUR) };
-}
-
-/**
- * Confirmed build/deploy mismatch, not a scheme/rule defect: sit/lib/selenium/work-items.mjs's
- * current createRuleViaWizard()/rwOpen() drive a multi-step "Details -> Schema -> Conditions
- * -> Test -> Review" Rule wizard (#rw-next, #rw-save-rule, ...) that the IMP-RBW* commits
- * already landed in this source tree -- but the live deployed web image still serves the
- * PRE-wizard classic one-page "Create new rule" form at the very same /rule-bench-create.html
- * (Rule name / Category / Severity / Data source / Description / Condition, confirmed by
- * screenshot), so #rw-next never exists and every createRuleViaWizard() call here timed out
- * waiting for it. This local helper drives the classic form that is actually live, using the
- * same generic screenFill()/screenSave() ([data-field]) convention every other classic form
- * page in this app already uses (test-runs-new.html, schedules-new.html, datasets-new.html),
- * and translates the wizard-shaped {field, operator, value} spec this file's own rule
- * definitions already use into the classic form's condition JSON (field_equals / amount_gte /
- * country_in), the same mapping apps/web/public/js/rule-condition-legacy-map.js itself uses.
- * Not fixed here: the deployed image needs a rebuild/redeploy from current main to pick up the
- * Rule wizard, which is an operator/release-gate action, not something client-agent does.
- */
-function classicCondition(spec: { field: string; operator: string; value: unknown }) {
-  if (spec.operator === "equals") return { kind: "field_equals", field: spec.field, value: spec.value };
-  if (spec.operator === "gte") return { kind: "amount_gte", field: spec.field, value: spec.value };
-  if (spec.operator === "in_list") return { kind: "country_in", field: spec.field, values: spec.value };
-  throw new Error(`classicCondition: unsupported operator ${spec.operator}`);
-}
-async function createRuleViaWizard(sess: any, browser: any, o: { name: string; category: string; severity: string; condition: { field: string; operator: string; value: unknown } }) {
-  await browser.open("/rule-bench-create.html");
-  await screenReady(sess);
-  await screenFill(sess, "name", o.name);
-  await screenFill(sess, "category", o.category);
-  await screenFill(sess, "severity", o.severity);
-  await screenFill(sess, "condition", JSON.stringify(classicCondition(o.condition)));
-  await screenSave(sess);
-  const status = await waitStatus(sess, /.+/, 15000);
-  if (/saved/i.test(status)) return { status, row: await waitByName("/api/v1/rules", o.name) };
-  return { status };
 }
 
 /** Every asset this run creates, so the report can name them (uniqueName()-style per-run
@@ -275,7 +239,7 @@ test("BUC16 core banking UAT bench: import a payment scheme, encode its rules, r
     const settlementRule = await step("encode the settlement-method routing rule (field_equals) in Rule Bench", async () => {
       const { status, row } = await createRuleViaWizard(sess, browser, {
         name: settlementRuleName, category: "aml", severity: "medium",
-        condition: { field: "purp", operator: "equals", value: "blocked" },
+        condition: { field: "status", operator: "equals", value: "blocked" },
       });
       assert.match(status, /saved/i, status);
       assert.ok(row, "the rule must be registered");
@@ -286,7 +250,7 @@ test("BUC16 core banking UAT bench: import a payment scheme, encode its rules, r
     const thresholdRule = await step("encode the large-value escalation threshold rule (amount_gte)", async () => {
       const { status, row } = await createRuleViaWizard(sess, browser, {
         name: thresholdRuleName, category: "fraud", severity: "high",
-        condition: { field: "instdAmt", operator: "gte", value: 10000 },
+        condition: { field: "amount", operator: "gte", value: 10000 },
       });
       assert.match(status, /saved/i, status);
       assert.ok(row);
@@ -366,16 +330,29 @@ test("BUC16 core banking UAT bench: import a payment scheme, encode its rules, r
     await step("run the regression over the MQ channel (queue-based settlement feed)", async () => { await channelRun(sess, "mq", 2); });
 
     // 7. Data Feeders: case 16's own getting-started checklist step 7 calls for "a first
-    //    rehearsal at a modest volume" of a month-end-style trickle feed. CONFIRMED DEFECT,
-    //    not attempted via the GUI here: apps/web/public/data-feeder-form.html has become a
-    //    multi-step wizard (df-step-2..5 panels) since sit/lib/selenium/flows.mjs's
-    //    fillFeeder() was written -- its "Number of times to repeat" field is now
-    //    #df-repeat, not the #df-count fillFeeder() still sets, so fillFeeder() throws
-    //    immediately ("setValue: no element #df-count") on this build. Confirmed live,
-    //    commit 77cb0a0f. A third, independent shared-selenium-helper break from the same
-    //    family as the Import Scheme and Message Designer ones above and the External
-    //    systems redirect noted below -- not fixed here; reported to the defect loop.
-    createdAssets.feeder = "not attempted (see BUC16-DEFECT-PUBLISH's sibling note on Data Feeders above)";
+    //    rehearsal at a modest volume" of a month-end-style trickle feed, built in the
+    //    five-step wizard through fillFeeder() (which now drives the wizard, KAN-2484).
+    createdAssets.feeder = `Feeder ${root}`;
+    const rehearsalTargetId = await step("create the rehearsal's target as an API-channel connection", async () => createExternalSystem(sess, browser, { name: `Rehearsal intake ${root}`, channel: "api", destination: "" }));
+    const rehearsalFeederId = await step("build the modest-volume month-end rehearsal Data Feeder from the 5-message dataset in the five-step wizard and save it", async () => {
+      const { start, end } = windowFromNow(1, 1);
+      await browser.open("/data-feeder-form.html");
+      await waitVisible(sess, "#df-name", { timeout: 20000 });
+      // The form asks for repeats, not a message count: 5 messages x 4 repeats = 20.
+      await fillFeeder(sess, { name: `Feeder ${root}`, description: "BUC16 modest-volume month-end rehearsal", dataset: published.datasetName, repeat: 4, system: `Rehearsal intake ${root}`, start, end });
+      return saveFeeder(sess);
+    });
+    await step("the API holds the feeder against the rehearsal target and its plan sends 20 messages", async () => {
+      const feeder = await feederFromApi(rehearsalFeederId);
+      assert.ok(feeder, "the feeder must exist");
+      assert.equal(feeder.externalSystemId, rehearsalTargetId);
+      assert.equal(feeder.repeatCount, 4);
+      assert.equal(feeder.messageCount, 20);
+      const plan = await apiJson(`/api/v1/data-feeders/${rehearsalFeederId}/plan`);
+      assert.equal(plan.status, 200);
+      const summary = (plan.body.data?.plan || plan.body.plan || plan.body.data || plan.body).summary;
+      assert.equal(summary.messageCount, 20);
+    });
 
     // 8. Same-day re-run: the whole point of a versioned, reusable suite over manual scripts.
     await step("re-run the full regression suite from All test suites, a same-day activity", async () => {
