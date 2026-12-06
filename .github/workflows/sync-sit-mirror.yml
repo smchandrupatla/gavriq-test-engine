@@ -31,9 +31,13 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.SANDBENCH_SYNC_TOKEN }}
-      SANDBENCH_REPO_DIR: ${{ runner.temp }}/sand-bench-enterprise
       BRANCH: chore/sync-sit-mirror
     steps:
+      # The runner context is not available in job-level env (it made GitHub reject the whole
+      # workflow file), so the checkout path is set in a step.
+      - name: Set the Sand Bench checkout path
+        run: echo "SANDBENCH_REPO_DIR=${RUNNER_TEMP}/sand-bench-enterprise" >> "$GITHUB_ENV"
+
       - name: Token present
         run: |
           if [ -z "$GH_TOKEN" ]; then
