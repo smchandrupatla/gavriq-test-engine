@@ -113,6 +113,10 @@ const API_LOGIN = {
   description: 'operator login',
 };
 const BEARER = { authorization: 'Bearer {{token}}' };
+// KAN-2439: the Event catalogue and Naming conventions are administrators-only screens, so the cases that read them
+// sign in as the administrator (an anonymous call or an ordinary operator gets 401/403 by design).
+const ADMIN_READ_LOGIN = { action: 'request', method: 'POST', url: '{{api}}/api/v1/session/login', body: { username: '{{admin_username}}', password: '{{admin_password}}' }, expected_status: 200, save: { adminToken: 'token' }, description: 'administrator login' };
+const ADMIN_READ_BEARER = { authorization: 'Bearer {{adminToken}}' };
 
 /* ------------------------------------------------------------------------ */
 /* smoke                                                                     */
@@ -246,7 +250,7 @@ C.push(
     description: 'GET {{api}}/api/v1/events/catalog must publish the domain event taxonomy (>= 10 event codes at last verification, including biz.session.login.success) — the console\'s eventing configuration screen and this suite\'s audit checks both depend on it existing.',
     suiteKey: 'sb-smoke', testType: 'smoke', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'API container up.',
-    steps: [{ action: 'request', method: 'GET', url: '{{api}}/api/v1/events/catalog', expected_status: 200, expect_json: [{ path: 'data', min_length: 10 }], expected_body_contains: 'biz.session.login.success', description: 'event catalogue' }],
+    steps: [ADMIN_READ_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/events/catalog', headers: ADMIN_READ_BEARER, expected_status: 200, expect_json: [{ path: 'data', min_length: 10 }], expected_body_contains: 'biz.session.login.success', description: 'event catalogue' }],
     tags: ['smoke', 'sand-bench', 'events'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload.', source: 'n/a' },
     expected: '200 with >= 10 event codes including biz.session.login.success.',
@@ -306,7 +310,7 @@ C.push(
     description: 'GET {{api}}/api/v1/naming-conventions must publish the artefact naming patterns (rule/dataset/test_case/…) the console\'s create-forms suggest from. Verified live: includes a "rule" pattern entry.',
     suiteKey: 'sb-smoke', testType: 'smoke', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Demo operator identity enabled.',
-    steps: [API_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/naming-conventions', headers: BEARER, expected_status: 200, expect_json: [{ path: 'data', min_length: 1 }], description: 'naming conventions' }],
+    steps: [ADMIN_READ_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/naming-conventions', headers: ADMIN_READ_BEARER, expected_status: 200, expect_json: [{ path: 'data', min_length: 1 }], description: 'naming conventions' }],
     tags: ['smoke', 'sand-bench', 'auth-required'],
     dataProfile: { profile: 'demo-identity', data: 'Sign-in as the documented demo operator ({{username}} / {{password}}, no tenant field — the product is single-tenant).', source: 'dev/demo-seed/sand-bench-demo-tenants-users.json (fictional dev-only identity).' },
     expected: '200 with >= 1 naming-convention entry.',
@@ -1197,7 +1201,7 @@ C.push(
     description: 'Each entry in /api/v1/events/catalog must keep code, class, action, entity and title — the eventing configuration screen renders directly from these fields.',
     suiteKey: 'sb-regression', testType: 'regression', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'API up.',
-    steps: [{ action: 'request', method: 'GET', url: '{{api}}/api/v1/events/catalog', expected_status: 200, expect_json: [{ path: 'data.0.code', exists: true }, { path: 'data.0.class', exists: true }, { path: 'data.0.action', exists: true }, { path: 'data.0.entity', exists: true }, { path: 'data.0.title', exists: true }], description: 'event catalog entry shape' }],
+    steps: [ADMIN_READ_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/events/catalog', headers: ADMIN_READ_BEARER, expected_status: 200, expect_json: [{ path: 'data.0.code', exists: true }, { path: 'data.0.class', exists: true }, { path: 'data.0.action', exists: true }, { path: 'data.0.entity', exists: true }, { path: 'data.0.title', exists: true }], description: 'event catalog entry shape' }],
     tags: ['regression', 'sand-bench', 'contract', 'events'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload.', source: 'n/a' },
     expected: 'First event-catalog entry exposes all five fields.',
@@ -2068,7 +2072,7 @@ C.push(
     description: 'The naming-conventions entry for artefact "rule" must still be pattern "RUL-{family}-{purpose}-{seq}" — client-side ID generators and any external system that pre-validates rule IDs depend on this exact pattern string.',
     suiteKey: 'sb-rolling-upgrade', testType: 'deployment', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Demo operator identity enabled.',
-    steps: [API_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/naming-conventions', headers: BEARER, expected_status: 200, expected_body_contains: 'RUL-{family}-{purpose}-{seq}', description: 'rule naming pattern' }],
+    steps: [ADMIN_READ_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/naming-conventions', headers: ADMIN_READ_BEARER, expected_status: 200, expected_body_contains: 'RUL-{family}-{purpose}-{seq}', description: 'rule naming pattern' }],
     tags: ['rolling-upgrade', 'sand-bench', 'contract'],
     dataProfile: SIGNIN_DATA,
     expected: 'naming-conventions still publishes the rule pattern verbatim.',
@@ -2080,7 +2084,7 @@ C.push(
     description: 'events/catalog must keep the code "biz.session.login.success" — any external SIEM/eventing integration configured against this literal code would silently stop matching if it were renamed.',
     suiteKey: 'sb-rolling-upgrade', testType: 'deployment', method: 'http', severity: 'high', priority: 'p1',
     preconditions: 'API up.',
-    steps: [{ action: 'request', method: 'GET', url: '{{api}}/api/v1/events/catalog', expected_status: 200, expected_body_contains: 'biz.session.login.success', description: 'login event code' }],
+    steps: [ADMIN_READ_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/events/catalog', headers: ADMIN_READ_BEARER, expected_status: 200, expected_body_contains: 'biz.session.login.success', description: 'login event code' }],
     tags: ['rolling-upgrade', 'sand-bench', 'contract', 'events'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload.', source: 'n/a' },
     expected: 'events/catalog still publishes biz.session.login.success.',
@@ -3477,7 +3481,7 @@ C.push(
     description: 'GET /api/v1/naming-conventions must publish the naming patterns every artefact (rule, dataset, test_case, …) is expected to follow — governance evidence that artefact identifiers are standardised, not ad hoc, across the tenant.',
     suiteKey: 'sb-compliance', testType: 'other', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Demo operator identity enabled.',
-    steps: [API_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/naming-conventions', headers: BEARER, expected_status: 200, expect_json: [{ path: 'data', min_length: 1 }], description: 'naming governance' }],
+    steps: [ADMIN_READ_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/naming-conventions', headers: ADMIN_READ_BEARER, expected_status: 200, expect_json: [{ path: 'data', min_length: 1 }], description: 'naming governance' }],
     tags: ['compliance', 'sand-bench', 'governance'],
     dataProfile: SIGNIN_DATA,
     expected: '>= 1 published naming convention.',
