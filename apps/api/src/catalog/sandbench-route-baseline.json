@@ -655,27 +655,27 @@
   {
    "method": "GET",
    "path": "/api/v1/events",
-   "access": "operator"
+   "access": "admin"
   },
   {
    "method": "GET",
    "path": "/api/v1/events/catalog",
-   "access": "public"
+   "access": "admin"
   },
   {
    "method": "GET",
    "path": "/api/v1/events/export",
-   "access": "operator"
+   "access": "admin"
   },
   {
    "method": "GET",
    "path": "/api/v1/events/framework",
-   "access": "operator"
+   "access": "admin"
   },
   {
    "method": "GET",
    "path": "/api/v1/events/headers",
-   "access": "operator"
+   "access": "admin"
   },
   {
    "method": "GET",
@@ -805,7 +805,7 @@
   {
    "method": "GET",
    "path": "/api/v1/list-boxes",
-   "access": "operator"
+   "access": "admin"
   },
   {
    "method": "GET",
@@ -840,12 +840,12 @@
   {
    "method": "GET",
    "path": "/api/v1/naming",
-   "access": "operator"
+   "access": "admin"
   },
   {
    "method": "GET",
    "path": "/api/v1/naming-conventions",
-   "access": "operator"
+   "access": "admin"
   },
   {
    "method": "GET",
@@ -1025,7 +1025,7 @@
   {
    "method": "GET",
    "path": "/api/v1/settings/eventing",
-   "access": "operator"
+   "access": "admin"
   },
   {
    "method": "GET",

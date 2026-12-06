@@ -64,6 +64,21 @@ export const SANDBENCH_EVENT_RT_SUITES: SuiteDef[] = [
 
 const BEARER = { authorization: 'Bearer {{token}}' };
 
+// KAN-2548 / KAN-2439: the event log, the eventing settings and the connection save / send / delete are
+// administrators-only. Those steps sign in as the administrator and send this token; everything else the cases do
+// (runs, uploads, reads of their own records) stays on the operator lane.
+const ADMIN_BEARER = { authorization: 'Bearer {{adminToken}}' };
+
+const ADMIN_LOGIN = {
+  action: 'request', method: 'POST', url: '{{api}}/api/v1/session/login',
+  body: { username: '{{admin_username}}', password: '{{admin_password}}' },
+  expected_status: 200,
+  save: { adminToken: 'token' },
+  description: 'administrator login',
+  text: 'Sign in as the administrator, for the steps only an administrator may take',
+  expected: 'The sign-in is accepted.',
+} as const;
+
 const API_LOGIN = {
   action: 'request', method: 'POST', url: '{{api}}/api/v1/session/login',
   body: { username: '{{username}}', password: '{{password}}' },
@@ -142,7 +157,7 @@ const HISTORY_STAYS: NonNullable<CaseDef['atomicityNote']> = {
 
 function connectionCleanup(idVar: string) {
   return [
-    { action: 'request', method: 'DELETE', url: `{{api}}/api/v1/external-systems/{{${idVar}}}`, headers: BEARER,
+    { action: 'request', method: 'DELETE', url: `{{api}}/api/v1/external-systems/{{${idVar}}}`, headers: ADMIN_BEARER,
       skip_if_missing: [idVar], expected_status: 200,
       description: 'delete the case-owned connection',
       text: 'Remove the connection this test saved', expected: 'The connection is removed.' },
@@ -155,7 +170,7 @@ function connectionCleanup(idVar: string) {
 }
 
 const runCompletedEvent = (ch: Channel, totals: Record<string, unknown>) => ({
-  action: 'request', method: 'GET', url: '{{api}}/api/v1/events?class=business&screenId=trNew&limit=500', headers: BEARER,
+  action: 'request', method: 'GET', url: '{{api}}/api/v1/events?class=business&screenId=trNew&limit=500', headers: ADMIN_BEARER,
   expected_status: 200,
   expect_json: [{ path: 'data', some: {
     eventCode: 'biz.run.completed',
@@ -184,6 +199,7 @@ const API_ROUND_TRIP: CaseDef = {
   preconditions: `The application and the API portal are running; the operator can sign in and may save connections. The baseline message type ${MESSAGE_TYPE} is installed.`,
   steps: [
     API_LOGIN,
+    ADMIN_LOGIN,
     READ_CLOCK,
     { action: 'request', method: 'GET', url: '{{api}}/api/v1/channel-targets', headers: BEARER,
       expected_status: 200,
@@ -192,7 +208,7 @@ const API_ROUND_TRIP: CaseDef = {
       description: 'read the address at which the application reaches the API portal',
       text: 'Ask the application where it reaches the API portal',
       expected: 'The application names the API portal\'s address.' },
-    { action: 'request', method: 'PUT', url: '{{api}}/api/v1/external-systems/ext_te_rt_api_{{rand}}{{ts}}', headers: BEARER,
+    { action: 'request', method: 'PUT', url: '{{api}}/api/v1/external-systems/ext_te_rt_api_{{rand}}{{ts}}', headers: ADMIN_BEARER,
       body: { name: 'TE round trip api {{rand}}-{{ts}}', kind: 'desk', channel: 'api', family: 'api', endpoint: '{{rt_portal_address}}/inbound/te-rt-{{rand}}-{{ts}}', headers: {}, enabled: true },
       expected_status: 200,
       expect_json: [{ path: 'id', equals: 'ext_te_rt_api_{{rand}}{{ts}}' }, { path: 'channel', equals: 'api' }, { path: 'enabled', equals: true }],
@@ -273,7 +289,8 @@ function sendRoundTripCase(ch: 'mq' | 'kafka'): CaseDef {
     preconditions: `The application, the test hub and the ${words} portal are running; the operator can sign in and may save connections.`,
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'PUT', url: `{{api}}/api/v1/external-systems/${id}`, headers: BEARER,
+      ADMIN_LOGIN,
+      { action: 'request', method: 'PUT', url: `{{api}}/api/v1/external-systems/${id}`, headers: ADMIN_BEARER,
         body: { name: `TE round trip ${ch} {{rand}}-{{ts}}`, kind: 'desk', channel: ch, family: ch, endpoint: '', ...where, headers: {}, enabled: true },
         expected_status: 200,
         expect_json: [{ path: 'id', equals: id }, { path: 'channel', equals: ch }, { path: 'family', equals: ch }, { path: 'enabled', equals: true }],
@@ -282,7 +299,7 @@ function sendRoundTripCase(ch: 'mq' | 'kafka'): CaseDef {
         text: `Save a ${words} connection for this test only`,
         expected: 'The connection is saved.',
         testData: 'A connection whose name is unique to this run.' },
-      { action: 'request', method: 'POST', url: `{{api}}/api/v1/external-systems/${id}/send`, headers: BEARER,
+      { action: 'request', method: 'POST', url: `{{api}}/api/v1/external-systems/${id}/send`, headers: ADMIN_BEARER,
         body: { payload: { tag, note: 'portal round trip' } },
         expected_status: 200,
         expect_json: [
@@ -348,6 +365,7 @@ const FTP_ROUND_TRIP: CaseDef = {
   preconditions: `The application and the FTP portal are running and the operator can sign in. The environment has no file-transfer server configured for the application. The baseline message type ${MESSAGE_TYPE} is installed.`,
   steps: [
     API_LOGIN,
+    ADMIN_LOGIN,
     READ_CLOCK,
     { action: 'request', method: 'POST', url: '{{api}}/api/v1/runs', headers: BEARER,
       body: { messageTypeCode: MESSAGE_TYPE, count: 1, channel: 'ftp', seed: 'SBE-RT-FTP-{{rand}}-{{ts}}' },
@@ -409,7 +427,7 @@ function eventRecorded(code: string, klass: EventClass, match: Record<string, un
   return {
     action: 'request', method: 'GET',
     url: `{{api}}/api/v1/events?class=${klass}${query}&limit=500`,
-    headers: BEARER,
+    headers: ADMIN_BEARER,
     expected_status: 200,
     expect_json: [{ path: 'data', some: { eventCode: code, ...match, occurredAt: { at_or_after: '{{event_since}}' } } }],
     poll: { timeout_ms: 4000, interval_ms: 500 },
@@ -744,15 +762,19 @@ const EVENT_CASES: EventCase[] = [
     name: 'eventing settings save produces event biz.eventing.configured',
     objective: 'Confirm that saving the settings for outgoing events is recorded in the application\'s event log, with the person who saved them (currently a known defect: the save is accepted but no such event is written).',
     description: 'GET /api/v1/settings/eventing reads the settings in effect; PATCH /api/v1/settings/eventing {value:<the same settings>} answers 200 with saved:true and key eventing — a real save that changes nothing. GET /api/v1/events?class=business must then hold biz.eventing.configured for this user. Catalogued in eventCatalog.ts ("PATCH /api/v1/settings/eventing") and named by the eventing use case (useCaseReviewConfiguration.ts); no emitDomainEvent call for it exists.',
+    // The settings are saved by the administrator (KAN-2439), so the person the entry must name — {{event_actor_id}} —
+    // is the administrator here: this sign-in keeps the administrator's user id under that name (it replaces the
+    // operator's, which the default opening saved first).
+    opening: [API_LOGIN, { ...ADMIN_LOGIN, save: { adminToken: 'token', event_actor_id: 'user.id' } }, READ_CLOCK],
     steps: [
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/settings/eventing', headers: BEARER,
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/settings/eventing', headers: ADMIN_BEARER,
         expected_status: 200,
         expect_json: [{ path: 'enabled', exists: true }, { path: 'channel', exists: true }, { path: 'queue', exists: true }, { path: 'topic', exists: true }, { path: 'headers', exists: true }],
         save: { ev_enabled: 'enabled', ev_channel: 'channel', ev_queue: 'queue', ev_topic: 'topic', ev_headers: 'headers' },
         description: 'read the eventing settings in effect',
         text: 'Read the current settings for outgoing events',
         expected: 'The application returns the settings in effect.' },
-      { action: 'request', method: 'PATCH', url: '{{api}}/api/v1/settings/eventing', headers: BEARER,
+      { action: 'request', method: 'PATCH', url: '{{api}}/api/v1/settings/eventing', headers: ADMIN_BEARER,
         body_json: '{"value":{"enabled":{{ev_enabled}},"channel":"{{ev_channel}}","queue":"{{ev_queue}}","topic":"{{ev_topic}}","headers":{{ev_headers}}}}',
         expected_status: 200,
         expect_json: [{ path: 'saved', equals: true }, { path: 'key', equals: 'eventing' }, { path: 'value.channel', equals: '{{ev_channel}}' }, { path: 'value.queue', equals: '{{ev_queue}}' }],
@@ -761,7 +783,7 @@ const EVENT_CASES: EventCase[] = [
         expected: 'The application confirms the save.',
         testData: 'The settings already in effect, sent back unchanged.' },
       eventRecorded('biz.eventing.configured', 'business', BY_ME,
-        { text: 'Search the application\'s event log for the "eventing settings saved" entry of this operator', expected: 'The entry is there, made after the save above.' }),
+        { text: 'Search the application\'s event log for the "eventing settings saved" entry of the administrator who saved them', expected: 'The entry is there, made after the save above.' }),
     ],
     defect: 'not-emitted',
     atomicityNote: {
@@ -769,7 +791,7 @@ const EVENT_CASES: EventCase[] = [
       detail: 'A saved setting can only be overwritten, not removed. The case saves exactly the values already in effect, so the settings every other case reads are unchanged.',
     },
     data: 'The eventing settings already in effect, saved back unchanged.',
-    expected: 'biz.eventing.configured for this operator is in /api/v1/events.',
+    expected: 'biz.eventing.configured for the administrator who saved the settings is in /api/v1/events.',
   },
   {
     code: 'tec.inbound.accepted',
@@ -816,7 +838,7 @@ const EVENT_CASES: EventCase[] = [
         description: 'read the address at which the application reaches the API portal',
         text: 'Ask the application where it reaches the API portal',
         expected: 'The application names the API portal\'s address.' },
-      { action: 'request', method: 'PUT', url: '{{api}}/api/v1/external-systems/ext_te_ev_{{rand}}{{ts}}', headers: BEARER,
+      { action: 'request', method: 'PUT', url: '{{api}}/api/v1/external-systems/ext_te_ev_{{rand}}{{ts}}', headers: ADMIN_BEARER,
         body: { name: 'TE event case {{rand}}-{{ts}}', kind: 'desk', channel: 'api', family: 'api', endpoint: '{{event_api_portal}}/inbound/te-ev-{{rand}}-{{ts}}', headers: {}, enabled: true },
         expected_status: 200,
         expect_json: [{ path: 'id', equals: 'ext_te_ev_{{rand}}{{ts}}' }, { path: 'channel', equals: 'api' }, { path: 'enabled', equals: true }],
@@ -863,7 +885,7 @@ const EVENT_CASES: EventCase[] = [
     ],
     cleanupSteps: [
       ...cleanupRunFixture('event_run_id'),
-      { action: 'request', method: 'DELETE', url: '{{api}}/api/v1/external-systems/{{event_connection_id}}', headers: BEARER,
+      { action: 'request', method: 'DELETE', url: '{{api}}/api/v1/external-systems/{{event_connection_id}}', headers: ADMIN_BEARER,
         skip_if_missing: ['event_connection_id'], expected_status: 200,
         description: 'delete the case-owned connection',
         text: 'Remove the connection this test saved', expected: 'The connection is removed.' },
@@ -925,7 +947,7 @@ function eventEmissionCase(ev: EventCase): CaseDef {
     severity: ev.severity ?? 'high',
     priority: ev.priority ?? 'p1',
     preconditions: ev.preconditions ?? 'The application is running and the operator can sign in.',
-    steps: [...(ev.opening ?? [API_LOGIN, READ_CLOCK]), ...ev.steps],
+    steps: [...(ev.opening ?? [API_LOGIN, ADMIN_LOGIN, READ_CLOCK]), ...ev.steps],
     ...(ev.cleanupSteps?.length ? { cleanupSteps: ev.cleanupSteps } : {}),
     ...(ev.atomicityNote ? { atomicityNote: ev.atomicityNote } : {}),
     tags: ['integration', 'event-emission', ev.code.split('.')[0]!, ...(ev.defect ? ['known-defect'] : [])],
