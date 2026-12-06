@@ -54,6 +54,18 @@ const API_LOGIN = {
   expected: 'The sign-in is accepted.',
 } as const;
 const BEARER = { authorization: 'Bearer {{token}}' };
+// KAN-2548 / KAN-2439: saving and deleting a connection and reading the event log are administrators-only; those steps
+// sign in as the administrator. Starting and reading the run stays on the operator lane.
+const ADMIN_LOGIN = {
+  action: 'request', method: 'POST', url: '{{api}}/api/v1/session/login',
+  body: { username: '{{admin_username}}', password: '{{admin_password}}' },
+  expected_status: 200,
+  save: { adminToken: 'token' },
+  description: 'administrator login',
+  text: 'Sign in as the administrator, for the steps only an administrator may take',
+  expected: 'The sign-in is accepted.',
+} as const;
+const ADMIN_BEARER = { authorization: 'Bearer {{adminToken}}' };
 const MESSAGE_TYPE = 'pacs.008.001.08';
 
 const C: CaseDef[] = [];
@@ -140,6 +152,7 @@ C.push({
   preconditions: `The application and the API portal are running; the operator can sign in and may save connections. The baseline message type ${MESSAGE_TYPE} is installed.`,
   steps: [
     API_LOGIN,
+    ADMIN_LOGIN,
     { action: 'request', method: 'GET', url: '{{api}}/api/v1/ux/clock', headers: BEARER,
       expected_status: 200, expect_json: [{ path: 'epochMs', min: 1 }], save: { res_since: 'epochMs' },
       description: 'read the application clock (lower time bound for the event search)',
@@ -152,7 +165,7 @@ C.push({
       description: 'read the address at which the application reaches the API portal',
       text: 'Ask the application where it reaches the API portal',
       expected: 'The application names the API portal\'s address.' },
-    { action: 'request', method: 'PUT', url: '{{api}}/api/v1/external-systems/ext_te_res_{{rand}}{{ts}}', headers: BEARER,
+    { action: 'request', method: 'PUT', url: '{{api}}/api/v1/external-systems/ext_te_res_{{rand}}{{ts}}', headers: ADMIN_BEARER,
       body: { name: 'TE refused delivery {{rand}}-{{ts}}', kind: 'desk', channel: 'api', family: 'api', endpoint: '{{res_portal_address}}/no-such-door/te-res-{{rand}}-{{ts}}', headers: {}, enabled: true },
       expected_status: 200,
       expect_json: [{ path: 'id', equals: 'ext_te_res_{{rand}}{{ts}}' }, { path: 'channel', equals: 'api' }, { path: 'enabled', equals: true }],
@@ -199,7 +212,7 @@ C.push({
       description: 'the delivery record is failed and keeps the portal\'s refusal',
       text: 'Open the run\'s delivery record',
       expected: 'One delivery is listed, marked failed, with the destination\'s answer kept.' },
-    { action: 'request', method: 'GET', url: '{{api}}/api/v1/events?class=business&screenId=trNew&limit=500', headers: BEARER,
+    { action: 'request', method: 'GET', url: '{{api}}/api/v1/events?class=business&screenId=trNew&limit=500', headers: ADMIN_BEARER,
       expected_status: 200,
       expect_json: [{ path: 'data', some: {
         eventCode: 'biz.run.completed',
@@ -223,7 +236,7 @@ C.push({
   ],
   cleanupSteps: [
     ...cleanupRunFixture('res_run_id'),
-    { action: 'request', method: 'DELETE', url: '{{api}}/api/v1/external-systems/{{res_connection_id}}', headers: BEARER,
+    { action: 'request', method: 'DELETE', url: '{{api}}/api/v1/external-systems/{{res_connection_id}}', headers: ADMIN_BEARER,
       skip_if_missing: ['res_connection_id'], expected_status: 200,
       description: 'delete the case-owned connection',
       text: 'Remove the connection this test saved', expected: 'The connection is removed.' },

@@ -114,8 +114,9 @@ const API_LOGIN = {
   description: 'operator login',
 };
 const BEARER = { authorization: 'Bearer {{token}}' };
-// KAN-2439: the Event catalogue and Naming conventions are administrators-only screens, so the cases that read them
-// sign in as the administrator (an anonymous call or an ordinary operator gets 401/403 by design).
+// KAN-2439: the Event catalogue, Event framework, Naming conventions, List boxes and the connection checks (dummy send,
+// Kafka connectivity check) are administrators-only, so the cases that call them sign in as the administrator (an
+// anonymous call or an ordinary operator gets 401/403 by design). KAN-2548.
 const ADMIN_READ_LOGIN = { action: 'request', method: 'POST', url: '{{api}}/api/v1/session/login', body: { username: '{{admin_username}}', password: '{{admin_password}}' }, expected_status: 200, save: { adminToken: 'token' }, description: 'administrator login' };
 const ADMIN_READ_BEARER = { authorization: 'Bearer {{adminToken}}' };
 
@@ -669,7 +670,7 @@ C.push(
     description: 'POST /api/v1/external-systems/kafka/connectivity-check must answer 200 with a correlationId and a "produced" boolean, even when SBE_REDPANDA_PROXY is not configured (verified live: produced=false, reason="SBE_REDPANDA_PROXY is not configured -- no broker to check connectivity against"). It must never hang, time out with a 5xx, or crash the request.',
     suiteKey: 'sb-integration', testType: 'integration', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Demo operator identity enabled.',
-    steps: [API_LOGIN, { action: 'request', method: 'POST', url: '{{api}}/api/v1/external-systems/kafka/connectivity-check', headers: BEARER, expected_status: 200, expect_json: [{ path: 'correlationId', exists: true }, { path: 'produced', exists: true }], description: 'kafka connectivity check' }],
+    steps: [ADMIN_READ_LOGIN, { action: 'request', method: 'POST', url: '{{api}}/api/v1/external-systems/kafka/connectivity-check', headers: ADMIN_READ_BEARER, expected_status: 200, expect_json: [{ path: 'correlationId', exists: true }, { path: 'produced', exists: true }], description: 'kafka connectivity check' }],
     tags: ['integration', 'sand-bench', 'kafka', 'degradation'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload.', source: 'n/a' },
     expected: '200 with correlationId and a boolean produced field, regardless of broker availability.',
@@ -681,7 +682,7 @@ C.push(
     description: 'POST /api/v1/external-systems/ext_sanctions/dummy must forward a synthetic payload to the testhub\'s matching stub and report ok:true — the console\'s "Test connection" button path for the seeded sanctions-list system.',
     suiteKey: 'sb-integration', testType: 'integration', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Testhub reachable from the API container; ext_sanctions seeded.',
-    steps: [API_LOGIN, { action: 'request', method: 'POST', url: '{{api}}/api/v1/external-systems/ext_sanctions/dummy', headers: BEARER, expected_status: 200, expect_json: [{ path: 'ok', equals: true }, { path: 'system', equals: 'ext_sanctions' }], description: 'dummy ping' }],
+    steps: [ADMIN_READ_LOGIN, { action: 'request', method: 'POST', url: '{{api}}/api/v1/external-systems/ext_sanctions/dummy', headers: ADMIN_READ_BEARER, expected_status: 200, expect_json: [{ path: 'ok', equals: true }, { path: 'system', equals: 'ext_sanctions' }], description: 'dummy ping' }],
     tags: ['integration', 'sand-bench', 'external-systems'],
     dataProfile: { profile: 'synthetic', data: 'One dummy eventing payload targeted at the seeded ext_sanctions stub.', source: 'Application-generated dummy payload.' },
     expected: '200 with ok:true, system="ext_sanctions".',
@@ -2109,7 +2110,7 @@ C.push(
     description: 'list-boxes must keep a "sourceFormat" entry — the Import Schema screen\'s format dropdown (and this engine\'s upload suite) both depend on this exact key.',
     suiteKey: 'sb-rolling-upgrade', testType: 'deployment', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Demo operator identity enabled.',
-    steps: [API_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/list-boxes', headers: BEARER, expected_status: 200, expected_body_contains: '"key":"sourceFormat"', description: 'sourceFormat list-box key' }],
+    steps: [ADMIN_READ_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/list-boxes', headers: ADMIN_READ_BEARER, expected_status: 200, expected_body_contains: '"key":"sourceFormat"', description: 'sourceFormat list-box key' }],
     tags: ['rolling-upgrade', 'sand-bench', 'contract'],
     dataProfile: SIGNIN_DATA,
     expected: 'list-boxes still publishes the "sourceFormat" key.',
@@ -3470,7 +3471,7 @@ C.push(
     description: 'GET /api/v1/events/framework must show biz.session.login.success with enabled:true and emitJson:true (verified live) — compliance requires authentication events to actually be captured, not merely cataloged as possible.',
     suiteKey: 'sb-compliance', testType: 'other', method: 'http', severity: 'high', priority: 'p1',
     preconditions: 'Demo operator identity enabled.',
-    steps: [API_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/events/framework', headers: BEARER, expected_status: 200, expected_body_contains: '"biz.session.login.success":{"enabled":true', description: 'login event enabled' }],
+    steps: [ADMIN_READ_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/events/framework', headers: ADMIN_READ_BEARER, expected_status: 200, expected_body_contains: '"biz.session.login.success":{"enabled":true', description: 'login event enabled' }],
     tags: ['compliance', 'sand-bench', 'events', 'audit'],
     dataProfile: SIGNIN_DATA,
     expected: 'biz.session.login.success is enabled in the framework.',
@@ -3715,8 +3716,8 @@ C.push(
     suiteKey: 'sb-dr', testType: 'resilience', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Demo operator identity enabled.',
     steps: [
-      API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/external-systems/kafka/connectivity-check', headers: BEARER, expected_status: 200, description: 'kafka check (may report unconfigured)' },
+      ADMIN_READ_LOGIN,
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/external-systems/kafka/connectivity-check', headers: ADMIN_READ_BEARER, expected_status: 200, description: 'kafka check (may report unconfigured)' },
       { action: 'request', method: 'GET', url: '{{api}}/health', expected_status: 200, expect_json: [{ path: 'status', equals: 'ok' }], description: 'core health unaffected' },
     ],
     timeoutSeconds: 20,
