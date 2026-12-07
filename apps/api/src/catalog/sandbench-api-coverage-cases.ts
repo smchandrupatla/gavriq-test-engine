@@ -84,7 +84,7 @@ export const SANDBENCH_ROUTE_BASELINE_COMMIT = BASELINE.source_commit || '';
 // An empty request is rejected before a password or inbound record can change.
 // Keep this method-specific: GET /inbound/events still needs a live session.
 const PUBLIC_INVALID_WRITES: Record<string, string> = {
-  'POST /api/v1/session/password-reset': 'username, securityAnswer and newPassword are required',
+  'POST /api/v1/session/password-reset': 'username, securityAnswer and newPassword are required; code and backupCode must be text',
   'POST /api/v1/inbound/events': 'channel is required',
 };
 

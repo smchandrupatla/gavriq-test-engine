@@ -1431,34 +1431,9 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
   /* Documents and signed-in deep links                                     */
   /* ---------------------------------------------------------------------- */
 
-  {
-    key: 'SB-E2E-GUI-HELP-MANUAL-PDF-REACHABLE',
-    name: 'The Sand Bench Help Manual PDF is downloadable',
-    objective:
-      'Fetch the Sand Bench Help Manual PDF the public pages link to and confirm it is served as a PDF — a visitor can download the full help document without signing in.',
-    description:
-      'GET {{web}}/Sand-Bench-Help-Manual.pdf must return 200 with a Content-Type of application/pdf — the handout document the About and Help pages link to is actually available.',
-    suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
-    testType: 'ui',
-    method: 'http',
-    severity: 'medium',
-    priority: 'p2',
-    preconditions: 'Sand Bench web container up and serving its static assets.',
-    steps: [
-      {
-        action: 'request',
-        method: 'GET',
-        url: '{{web}}/Sand-Bench-Help-Manual.pdf',
-        expected_status: 200,
-        expect_headers: [{ name: 'content-type', contains: 'application/pdf' }],
-        description: 'fetch the help manual PDF',
-      },
-    ],
-    timeoutSeconds: 30,
-    tags: ['e2e-gui', 'sand-bench', 'http', 'public', 'document', 'pdf'],
-    dataProfile: PUBLIC_READ,
-    expected: 'The PDF comes back with Content-Type application/pdf.',
-  },
+  // SB-E2E-GUI-HELP-MANUAL-PDF-REACHABLE was retired 2026-12-07 (KAN-2391): Sand Bench removed the stub help PDFs on
+  // purpose (KAN-2469) and its own SIT case 199 now asserts /Sand-Bench-Help-Manual.pdf is NOT served as a PDF, so this
+  // case asked for something the product no longer ships. The seeder archives a case that leaves the catalog.
   {
     key: 'SB-E2E-GUI-SIGNED-IN-OVERVIEW-RENDERS',
     name: 'After signing in, the Overview page renders instead of the gate',
