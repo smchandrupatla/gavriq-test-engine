@@ -22,11 +22,12 @@ export interface PerfRunInput {
   headers?: Record<string, string>;
   body?: unknown;
   /**
-   * Sign in once before the load starts (POST {{api}}/api/v1/session/login with vars.username / vars.password) and send the
+   * Sign in once before the load starts (POST {{api}}/api/v1/session/login with vars.username / vars.password, or with
+   * vars.admin_username / vars.admin_password for 'admin') and send the
    * session as `Authorization: Bearer <token>` on every request. For routes that need a signed-in caller; the sign-in itself
    * is not part of the measurement.
    */
-  signIn?: boolean;
+  signIn?: boolean | 'admin';
   /**
    * Status code (or list of codes) that count as "the responder answered
    * correctly" for THIS benchmark. Defaults to 2xx. A perf engineer
@@ -140,7 +141,9 @@ export async function runPerformance(input: PerfRunInput): Promise<PerfRunResult
       const res = await fetch(`${api}/api/v1/session/login`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ username: vars.username, password: vars.password }),
+        body: JSON.stringify(input.signIn === 'admin'
+          ? { username: vars.admin_username || 'admin', password: vars.admin_password || 'password' }
+          : { username: vars.username, password: vars.password }),
         signal: AbortSignal.timeout(Math.max(timeout, 15_000)),
       });
       const body: any = await res.json().catch(() => ({}));

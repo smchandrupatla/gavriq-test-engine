@@ -1616,7 +1616,7 @@ function perfCase(opts: {
   //   dataNote         override the auto-worded "N GET requests" blurb
   httpMethod?: string; httpBody?: unknown; httpHeaders?: Record<string, string>;
   // signIn: the route needs a signed-in caller; the runner signs in once with the lane operator before the load starts.
-  signIn?: boolean;
+  signIn?: boolean | 'admin';
   // expectStatus: which HTTP status(es) count as "the responder answered"
   // for this benchmark. Reject-path cases (login 401, 404 responder, authz
   // guard) set this so the SLA can be scored on latency alone even when the
@@ -1641,7 +1641,7 @@ function perfCase(opts: {
     description: `${opts.description} Profile: ${opts.durationSeconds ? `${opts.durationSeconds} s of ${method} requests` : `${opts.requests} ${method} requests`} at concurrency ${opts.concurrency} against ${opts.urlVar}. SLA: p95 <= ${opts.p95}ms, error rate <= ${opts.errPct}%${opts.minRps ? `, min ${opts.minRps} rps` : ''}. The runner records min/avg/p50/p95/p99 latency, throughput and error rate as metrics on the result.`,
     suiteKey: opts.suite || 'sb-performance', testType: 'performance', method: 'performance',
     severity: opts.severity || 'high', priority: 'p1',
-    preconditions: opts.signIn ? 'Target surface deployed; worker has network path to it. The route needs a signed-in caller: the operator signs in once before the load starts, and that sign-in is not measured.' : 'Target surface deployed; worker has network path to it.',
+    preconditions: opts.signIn ? 'Target surface deployed; worker has network path to it. The route needs a signed-in caller: ' + (opts.signIn === 'admin' ? 'the administrator' : 'the operator') + ' signs in once before the load starts, and that sign-in is not measured.' : 'Target surface deployed; worker has network path to it.',
     validationRules: {
       url: opts.urlVar, method,
       requests: opts.durationSeconds ? undefined : opts.requests, concurrency: opts.concurrency,
@@ -1692,7 +1692,7 @@ C.push(
   perfCase({ key: 'SB-PERF-RESILIENCE', name: 'Resilience posture latency benchmark', urlVar: '{{api}}/api/v1/resilience', requests: 30, concurrency: 5, p95: 3000, errPct: 2, severity: 'medium', description: 'Benchmark of the resilience-posture endpoint. p95 baselined to the deployed app on 2026-10-12 (observed ~2250ms + 25% headroom = 3000ms).' }),
   perfCase({ key: 'SB-PERF-SECURITY-HEALTH', name: 'Security/encryption health latency benchmark', urlVar: '{{api}}/api/v1/security/health', requests: 30, concurrency: 5, p95: 1000, errPct: 2, description: 'Benchmark of the vault-backed encryption health check.' }),
   perfCase({ key: 'SB-PERF-EXTERNAL-SYSTEMS-PUBLIC', name: 'Public external-systems latency benchmark', urlVar: '{{api}}/api/v1/external-systems/public', requests: 30, concurrency: 5, p95: 1600, errPct: 2, severity: 'medium', description: 'Benchmark of the public integration catalogue. p95 baselined to the deployed app on 2026-10-12 (observed ~1225ms + 25% headroom = 1600ms).' }),
-  perfCase({ key: 'SB-PERF-EVENTS-CATALOG', name: 'Event catalogue latency benchmark', urlVar: '{{api}}/api/v1/events/catalog', signIn: true, requests: 30, concurrency: 5, p95: 2500, errPct: 2, severity: 'medium', description: 'Benchmark of the domain-event catalogue endpoint. p95 baselined to the deployed app on 2026-10-12 (observed ~1975ms + 25% headroom = 2500ms).' }),
+  perfCase({ key: 'SB-PERF-EVENTS-CATALOG', name: 'Event catalogue latency benchmark', urlVar: '{{api}}/api/v1/events/catalog', signIn: 'admin', requests: 30, concurrency: 5, p95: 2500, errPct: 2, severity: 'medium', description: 'Benchmark of the domain-event catalogue endpoint. p95 baselined to the deployed app on 2026-10-12 (observed ~1975ms + 25% headroom = 2500ms).' }),
   perfCase({ key: 'SB-PERF-WEB-ABOUT', name: 'About page delivery benchmark', urlVar: '{{web}}/about.html', requests: 30, concurrency: 5, p95: 1500, errPct: 2, severity: 'medium', description: 'Benchmark of a secondary static page (follows the redirect to its versioned asset).' }),
   perfCase({ key: 'SB-PERF-WEB-SECURITY', name: 'Security page delivery benchmark', urlVar: '{{web}}/security.html', requests: 30, concurrency: 5, p95: 1500, errPct: 2, severity: 'medium', description: 'Benchmark of the security/cryptography static page.' }),
   perfCase({ key: 'SB-PERF-DBVIEWER-TABLES', name: 'DB viewer table-catalogue latency benchmark', urlVar: '{{dbviewer}}/api/tables', requests: 30, concurrency: 5, p95: 1200, errPct: 2, description: 'Benchmark of the schema-introspection endpoint every data-quality case depends on.' }),
@@ -1704,7 +1704,7 @@ C.push(
   perfCase({ key: 'SB-END-EXTERNAL-SYSTEMS-SOAK', name: 'External systems soak: 200 requests sustained', urlVar: '{{api}}/api/v1/external-systems/public', requests: 200, concurrency: 3, p95: 1500, errPct: 2, suite: 'sb-endurance', timeout: 300, severity: 'medium', description: 'Bounded soak of the public integration catalogue.' }),
   perfCase({ key: 'SB-END-WEB-ABOUT-SOAK', name: 'About page soak: 150 fetches sustained', urlVar: '{{web}}/about.html', requests: 150, concurrency: 2, p95: 2500, errPct: 2, suite: 'sb-endurance', timeout: 240, severity: 'medium', description: 'Bounded soak of a secondary static page.' }),
   perfCase({ key: 'SB-END-RESILIENCE-SOAK', name: 'Resilience posture soak: 150 requests sustained', urlVar: '{{api}}/api/v1/resilience', requests: 150, concurrency: 2, p95: 1500, errPct: 2, suite: 'sb-endurance', timeout: 240, severity: 'medium', description: 'Bounded soak of the resilience-posture endpoint.' }),
-  perfCase({ key: 'SB-END-EVENTS-CATALOG-SOAK', name: 'Events catalogue soak: 150 requests sustained', urlVar: '{{api}}/api/v1/events/catalog', signIn: true, requests: 150, concurrency: 2, p95: 1500, errPct: 2, suite: 'sb-endurance', timeout: 240, severity: 'medium', description: 'Bounded soak of the domain-event catalogue.' }),
+  perfCase({ key: 'SB-END-EVENTS-CATALOG-SOAK', name: 'Events catalogue soak: 150 requests sustained', urlVar: '{{api}}/api/v1/events/catalog', signIn: 'admin', requests: 150, concurrency: 2, p95: 1500, errPct: 2, suite: 'sb-endurance', timeout: 240, severity: 'medium', description: 'Bounded soak of the domain-event catalogue.' }),
   perfCase({ key: 'SB-END-TESTHUB-SOAK-EXTENDED', name: 'Testhub extended soak: 200 requests sustained', urlVar: '{{testhub}}/health', requests: 200, concurrency: 3, p95: 1200, errPct: 2, suite: 'sb-endurance', timeout: 300, description: 'A longer soak of the simulator than the short performance-suite benchmark — the round-trip suite depends on this staying up throughout a real test session.' }),
   perfCase({ key: 'SB-END-WEB-SECURITY-SOAK', name: 'Security page soak: 150 fetches sustained', urlVar: '{{web}}/security.html', requests: 150, concurrency: 2, p95: 2500, errPct: 2, suite: 'sb-endurance', timeout: 240, severity: 'medium', description: 'Bounded soak of the security/cryptography static page.' }),
   {
@@ -1802,7 +1802,7 @@ C.push(
   // keeps the benchmark honest).
   perfCase({
     key: 'SB-PERF-EVENTS-CATALOG-BIG-PAYLOAD', name: 'Events catalogue big-payload benchmark (15× concurrent)',
-    urlVar: '{{api}}/api/v1/events/catalog', signIn: true, requests: 60, concurrency: 15, p95: 2500, errPct: 2,
+    urlVar: '{{api}}/api/v1/events/catalog', signIn: 'admin', requests: 60, concurrency: 15, p95: 2500, errPct: 2,
     description: 'Benchmark of the 200 KB+ events-catalogue payload under 15× concurrency. Catches regressions in JSON serialisation, Content-Encoding, or buffer-pool exhaustion when a growing payload meets growing concurrency.',
   }),
 
@@ -1931,7 +1931,7 @@ C.push(
   // ----- Big-payload soak: events catalogue under sustained concurrency ---
   perfCase({
     key: 'SB-END-EVENTS-CATALOG-BIG-SOAK', name: 'Events catalogue big-payload soak: 150 fetches at concurrency 4',
-    urlVar: '{{api}}/api/v1/events/catalog', signIn: true, requests: 150, concurrency: 4, p95: 2500, errPct: 2,
+    urlVar: '{{api}}/api/v1/events/catalog', signIn: 'admin', requests: 150, concurrency: 4, p95: 2500, errPct: 2,
     suite: 'sb-endurance', timeout: 300, severity: 'medium',
     description: 'Bounded soak of the 200 KB+ events-catalogue payload at concurrency 4. A regression that only shows under memory pressure (buffer reallocation on every call, GC pauses) surfaces here before it does under a short burst.',
   }),

@@ -486,7 +486,7 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
         // in the url already — body + headers are value-objects so callers
         // can set them literally.
         headers: rules.headers || undefined,
-        signIn: rules.sign_in === true,
+        signIn: rules.sign_in === 'admin' ? 'admin' : rules.sign_in === true,
         body: rules.body !== undefined ? rules.body : undefined,
         // Status that counts as "the responder answered correctly" — perf
         // engineer's hook for benchmarking the 401/404 responders where

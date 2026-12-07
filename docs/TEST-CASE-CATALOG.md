@@ -1,6 +1,6 @@
 # Test Case Catalog
 
-> Generated from the live test repository at `http://127.0.0.1:8797` on 2026-12-07T05:07:53.521Z.
+> Generated from the live test repository at `http://127.0.0.1:8797` on 2026-12-07T05:11:13.847Z.
 > Regenerate with `npm run docs:catalog`. Every case listed here is registered,
 > executable by the engine's workers, and documented with the data it uses.
 
@@ -22751,7 +22751,7 @@ Inbound and outbound message flows across api/mq/kafka channels, confirmed on th
 |---|---|
 | **Test ID** | `SB-INT-EVENTS-EMIT-DIRECT` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Failed (last run 2026-12-07T05:03:36.788Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:09:51.658Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -23384,7 +23384,7 @@ The single-tenant, admin-managed username/password login: sign-in, admin-created
 |---|---|
 | **Test ID** | `SB-ID-ADMIN-CREATE-USER` |
 | **Priority / severity** | Critical (p0) / critical |
-| **Status** | Failed (last run 2026-12-07T05:03:24.977Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:09:39.853Z) · definition active |
 | **Owner / component** | Quality assurance team / Login & identity |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -23578,7 +23578,7 @@ The single-tenant, admin-managed username/password login: sign-in, admin-created
 |---|---|
 | **Test ID** | `SB-ID-OLD-PASSWORD-REJECTED-AFTER-RESET` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Passed (last run 2026-12-07T05:03:32.863Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:09:48.298Z) · definition active |
 | **Owner / component** | Quality assurance team / Login & identity |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -23654,7 +23654,7 @@ The single-tenant, admin-managed username/password login: sign-in, admin-created
 |---|---|
 | **Test ID** | `SB-ID-PASSWORD-RESET-HAPPY-PATH` |
 | **Priority / severity** | Critical (p0) / critical |
-| **Status** | Failed (last run 2026-12-07T05:03:28.321Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:09:44.150Z) · definition active |
 | **Owner / component** | Quality assurance team / Login & identity |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -69269,7 +69269,7 @@ Short concurrent benchmarks with explicit p95 / error-rate SLAs.
 |---|---|
 | **Test ID** | `SB-PERF-EVENTS-CATALOG` |
 | **Priority / severity** | High (p1) / medium |
-| **Status** | Failed (last run 2026-12-07T05:03:49.529Z) · definition active |
+| **Status** | Failed (last run 2026-12-07T05:10:04.582Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -69283,7 +69283,7 @@ Short concurrent benchmarks with explicit p95 / error-rate SLAs.
 
 **What it does (technical).** Benchmark of the domain-event catalogue endpoint. p95 baselined to the deployed app on 2026-10-12 (observed ~1975ms + 25% headroom = 2500ms). Profile: 30 GET requests at concurrency 5 against {{api}}/api/v1/events/catalog. SLA: p95 <= 2500ms, error rate <= 2%. The runner records min/avg/p50/p95/p99 latency, throughput and error rate as metrics on the result.
 
-**Preconditions.** Target surface deployed; worker has network path to it. The route needs a signed-in caller: the operator signs in once before the load starts, and that sign-in is not measured.
+**Preconditions.** Target surface deployed; worker has network path to it. The route needs a signed-in caller: the administrator signs in once before the load starts, and that sign-in is not measured.
 
 **Steps.**
 
@@ -69321,7 +69321,7 @@ Short concurrent benchmarks with explicit p95 / error-rate SLAs.
 |---|---|
 | **Test ID** | `SB-PERF-EVENTS-CATALOG-BIG-PAYLOAD` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Failed (last run 2026-12-07T05:03:57.699Z) · definition active |
+| **Status** | Failed (last run 2026-12-07T05:10:13.627Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -69335,7 +69335,7 @@ Short concurrent benchmarks with explicit p95 / error-rate SLAs.
 
 **What it does (technical).** Benchmark of the 200 KB+ events-catalogue payload under 15× concurrency. Catches regressions in JSON serialisation, Content-Encoding, or buffer-pool exhaustion when a growing payload meets growing concurrency. Profile: 60 GET requests at concurrency 15 against {{api}}/api/v1/events/catalog. SLA: p95 <= 2500ms, error rate <= 2%. The runner records min/avg/p50/p95/p99 latency, throughput and error rate as metrics on the result.
 
-**Preconditions.** Target surface deployed; worker has network path to it. The route needs a signed-in caller: the operator signs in once before the load starts, and that sign-in is not measured.
+**Preconditions.** Target surface deployed; worker has network path to it. The route needs a signed-in caller: the administrator signs in once before the load starts, and that sign-in is not measured.
 
 **Steps.**
 
@@ -69703,7 +69703,7 @@ Short concurrent benchmarks with explicit p95 / error-rate SLAs.
 |---|---|
 | **Test ID** | `SB-PERF-SESSION-LOGIN-REJECT` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Failed (last run 2026-12-07T05:03:56.487Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:10:09.401Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -70541,7 +70541,7 @@ Sustained request streams; deployment must stay healthy throughout.
 |---|---|
 | **Test ID** | `SB-END-CAPABILITIES-RPS-60S` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Failed (last run 2026-12-07T05:03:23.184Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:09:36.212Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / 1-5m |
 | **Visibility** | Team |
@@ -70749,7 +70749,7 @@ Sustained request streams; deployment must stay healthy throughout.
 |---|---|
 | **Test ID** | `SB-END-EVENTS-CATALOG-BIG-SOAK` |
 | **Priority / severity** | High (p1) / medium |
-| **Status** | Failed (last run 2026-12-07T05:02:53.155Z) · definition active |
+| **Status** | Failed (last run 2026-12-07T05:08:35.962Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -70763,7 +70763,7 @@ Sustained request streams; deployment must stay healthy throughout.
 
 **What it does (technical).** Bounded soak of the 200 KB+ events-catalogue payload at concurrency 4. A regression that only shows under memory pressure (buffer reallocation on every call, GC pauses) surfaces here before it does under a short burst. Profile: 150 GET requests at concurrency 4 against {{api}}/api/v1/events/catalog. SLA: p95 <= 2500ms, error rate <= 2%. The runner records min/avg/p50/p95/p99 latency, throughput and error rate as metrics on the result.
 
-**Preconditions.** Target surface deployed; worker has network path to it. The route needs a signed-in caller: the operator signs in once before the load starts, and that sign-in is not measured.
+**Preconditions.** Target surface deployed; worker has network path to it. The route needs a signed-in caller: the administrator signs in once before the load starts, and that sign-in is not measured.
 
 **Steps.**
 
@@ -70801,7 +70801,7 @@ Sustained request streams; deployment must stay healthy throughout.
 |---|---|
 | **Test ID** | `SB-END-EVENTS-CATALOG-SOAK` |
 | **Priority / severity** | High (p1) / medium |
-| **Status** | Failed (last run 2026-12-07T05:02:42.479Z) · definition active |
+| **Status** | Failed (last run 2026-12-07T05:08:22.694Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -70815,7 +70815,7 @@ Sustained request streams; deployment must stay healthy throughout.
 
 **What it does (technical).** Bounded soak of the domain-event catalogue. Profile: 150 GET requests at concurrency 2 against {{api}}/api/v1/events/catalog. SLA: p95 <= 1500ms, error rate <= 2%. The runner records min/avg/p50/p95/p99 latency, throughput and error rate as metrics on the result.
 
-**Preconditions.** Target surface deployed; worker has network path to it. The route needs a signed-in caller: the operator signs in once before the load starts, and that sign-in is not measured.
+**Preconditions.** Target surface deployed; worker has network path to it. The route needs a signed-in caller: the administrator signs in once before the load starts, and that sign-in is not measured.
 
 **Steps.**
 
@@ -70853,7 +70853,7 @@ Sustained request streams; deployment must stay healthy throughout.
 |---|---|
 | **Test ID** | `SB-END-EXTENDED-SURFACES-HEALTHY` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Passed (last run 2026-12-07T05:02:43.355Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:08:23.565Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -71557,7 +71557,7 @@ Contracts an N-2 client depends on remain intact.
 |---|---|
 | **Test ID** | `SB-RU-EXTERNAL-SYSTEMS-PUBLIC-SHAPE-STABLE` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Failed (last run 2026-12-07T05:04:00.749Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:10:14.651Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -72027,7 +72027,7 @@ Contracts an N-2 client depends on remain intact.
 |---|---|
 | **Test ID** | `SB-RU-SENSITIVE-DATA-POLICY-NAME-STABLE` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Failed (last run 2026-12-07T05:04:00.480Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:10:14.346Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -74344,7 +74344,7 @@ Negative authentication tests: every unauthenticated or malformed attempt is rej
 |---|---|
 | **Test ID** | `SB-PT-LOGIN-INJECTION` |
 | **Priority / severity** | Critical (p0) / critical |
-| **Status** | Passed (last run 2026-12-07T05:03:40.053Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:09:54.453Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -74631,7 +74631,7 @@ Negative authentication tests: every unauthenticated or malformed attempt is rej
 |---|---|
 | **Test ID** | `SB-PT-PASSWORD-RESET-UNKNOWN-USERNAME-NO-ORACLE` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Passed (last run 2026-12-07T05:03:44.355Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:09:58.559Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -74685,7 +74685,7 @@ Negative authentication tests: every unauthenticated or malformed attempt is rej
 |---|---|
 | **Test ID** | `SB-PT-PASSWORD-RESET-WRONG-ANSWER` |
 | **Priority / severity** | Critical (p0) / critical |
-| **Status** | Passed (last run 2026-12-07T05:03:43.533Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:09:57.878Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -76924,7 +76924,7 @@ Unexpected input and error floods do not destabilise the deployment.
 |---|---|
 | **Test ID** | `SB-CH-GHOST-TENANT` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Passed (last run 2026-12-07T05:02:19.850Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:07:58.052Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -151777,7 +151777,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | **Automation link** | apps/api/src/catalog/sandbench-e2e-gui-cases.ts#SB-E2E-GUI-NAV-404-ON-UNKNOWN-PATH (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** GET {{web}}/this-page-does-not-exist-1796620046592.html must return 404 — unknown paths get an error status, not a 200.
+**What it does (technical).** GET {{web}}/this-page-does-not-exist-1796620248323.html must return 404 — unknown paths get an error status, not a 200.
 
 **Preconditions.** Sand Bench web container up.
 

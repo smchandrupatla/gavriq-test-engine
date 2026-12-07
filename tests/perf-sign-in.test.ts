@@ -49,6 +49,13 @@ describe('performance runner sign-in', () => {
     assert.equal(r.metrics.success, 6);
   });
 
+  it("can sign in as the administrator when the case asks for 'admin'", async () => {
+    logins = 0;
+    const r = await runPerformance({ ...input({ signIn: 'admin' }), vars: { api: base, username: 'u', password: 'wrong', admin_username: 'a', admin_password: 'right' } });
+    assert.equal(r.status, 'passed');
+    assert.equal(logins, 1);
+  });
+
   it('without sign-in the protected route refuses every request', async () => {
     const r = await runPerformance(input({}));
     assert.notEqual(r.status, 'passed');
