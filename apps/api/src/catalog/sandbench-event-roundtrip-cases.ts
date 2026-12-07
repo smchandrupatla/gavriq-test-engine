@@ -346,7 +346,8 @@ function sendRoundTripCase(ch: 'mq' | 'kafka'): CaseDef {
     ],
     cleanupSteps: connectionCleanup('rt_connection_id'),
     atomicityNote: HISTORY_STAYS,
-    tags: ['integration', 'round-trip', 'portal', ch],
+    // KAN-2554 (operator decision 2026-12-05): the send needs a real MQ / Kafka broker the free environment does not have.
+    tags: ['integration', 'round-trip', 'portal', ch, 'needs-broker'],
     dataProfile: { profile: 'synthetic', data: 'One small message carrying a tag unique to this run.', source: 'generated at run time' },
     expected: `Send accepted by testhub and the ${ch} portal; the tagged message is on testhub (from Sand Bench and from the portal) and recorded once in the portal; the connection is removed.`,
     commonFailureCauses: `The ${words} portal or the test hub is not running, or the application cannot reach the portal at its configured address.`,
@@ -456,6 +457,8 @@ interface EventCase {
   data: string;
   expected: string;
   preconditions?: string;
+  /** Overrides the default sb-event-emission suite. */
+  suiteKey?: string;
   severity?: CaseDef['severity'];
   priority?: CaseDef['priority'];
 }
@@ -829,7 +832,10 @@ const EVENT_CASES: EventCase[] = [
     name: 'delivery success produces event tec.delivery.succeeded',
     objective: 'Confirm that a message really delivered to an outside system is recorded in the application\'s event log as a successful delivery (currently a known defect: the message is delivered and the run says so, but the event never reaches the log).',
     description: `The case saves its own connection (PUT /api/v1/external-systems/{id}, channel api) whose endpoint is the API portal as the application reaches it (GET /api/v1/channel-targets, api entry) plus a per-run path, then POST /api/v1/runs {messageTypeCode:${MESSAGE_TYPE}, count:1, connectionId} answers 202 with delivery.sent 1 and result status acknowledged — a real HTTP delivery. {{apiPortal}}/app/ledger?q=<per-run path> holds exactly that message. GET /api/v1/events?class=technical must then hold tec.delivery.succeeded with entity.type delivery, entity.name api and payload.uetr = the delivered message's reference. delivery.ts (deliverEligible) emits the event in memory only: it is never stored and carries no tenant, so neither /api/v1/events nor /api/v1/events/export can return it. Cleanup deletes the run and the connection.`,
-    preconditions: 'The application and the API portal are running; the operator can sign in and may save connections.',
+    // KAN-2554: the delivery goes to the API portal through the Test Hub services, which the owner suspended on the
+    // free Render host (the run's delivery status is then "failed"), so the case lives with the other suspended-service cases.
+    suiteKey: 'sb-smoke-suspended-services',
+    preconditions: 'The application and the API portal are running; the operator can sign in and may save connections; the Test Hub running and the API portal running (the delivery goes to the portal, and its status is "failed" while the owner has them suspended on the free Render host).',
     steps: [
       { action: 'request', method: 'GET', url: '{{api}}/api/v1/channel-targets', headers: BEARER,
         expected_status: 200,
@@ -941,7 +947,7 @@ function eventEmissionCase(ev: EventCase): CaseDef {
     name: ev.name,
     objective: ev.objective,
     description: ev.description,
-    suiteKey: 'sb-event-emission',
+    suiteKey: ev.suiteKey ?? 'sb-event-emission',
     testType: 'integration',
     method: 'http',
     severity: ev.severity ?? 'high',
