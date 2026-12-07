@@ -80,6 +80,11 @@ function isDeliberateFailure(step: any): boolean {
   return isLoginRequest(step) && !expectedStatuses(step).every((s) => s === 200);
 }
 
+/** A request step the case expects the application to refuse with 401 (alone or among other accepted answers). */
+function expectsUnauthorised(step: any): boolean {
+  return !!step && step.action === 'request' && expectedStatuses(step).includes(401);
+}
+
 function hasHeader(headers: Record<string, unknown> | undefined, name: string): boolean {
   return !!headers && Object.keys(headers).some((k) => k.toLowerCase() === name);
 }
@@ -148,7 +153,15 @@ export function applySandbenchIdentityRules<T extends CaseDef>(cases: T[]): T[] 
           }
           continue;
         }
-        if (!isLoginRequest(s)) continue;
+        // Any other request that is meant to be answered "401 unauthorised" (no token, a bad token) is counted against the
+        // caller's address too, and a few hundred of them in a run block the address every other case signs in from.
+        if (!isLoginRequest(s)) {
+          if (expectsUnauthorised(s) && !hasHeader(s.headers, 'x-forwarded-for')) {
+            list[i] = { ...s, headers: { ...(s.headers || {}), 'x-forwarded-for': address } };
+            touched = true;
+          }
+          continue;
+        }
         const url = String(s.url || '');
         if (isDeliberateFailure(s)) {
           if (!hasHeader(s.headers, 'x-forwarded-for')) {
