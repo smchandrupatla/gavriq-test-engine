@@ -16,6 +16,7 @@ import { runE2E } from './runners/e2e.js';
 import { waitCredit } from './runners/rate-limit.js';
 import { createCaseDeadline } from './case-deadline.js';
 import { caseLimitMs } from './case-limit.js';
+import { failedJobCompletion } from './job-failure.js';
 import { closeBrowserPool } from './runners/playwright.js';
 import { ensureEvidence, evidencePreflight, publishEvidence, secretValues } from './evidence.js';
 
@@ -793,7 +794,14 @@ async function pollLoop() {
           claimedSomething = true;
           inFlight++;
           runJob(claimed.data)
-            .catch((err) => console.warn(`[runJob] ${claimed.data?.key || '?'}`, (err as Error).message))
+            .catch(async (err) => {
+              console.warn(`[runJob] ${claimed.data?.key || '?'}`, (err as Error).message);
+              // Close the execution so it does not stay "running" and block the serial SIT queue.
+              await apiDurable(`/api/v1/executions/${claimed.data.id}/complete`, {
+                method: 'POST',
+                body: JSON.stringify(failedJobCompletion(err)),
+              }).catch(() => undefined);
+            })
             .finally(() => { inFlight--; });
         }
       }
