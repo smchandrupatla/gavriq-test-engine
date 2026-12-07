@@ -95,6 +95,19 @@ describe('sign-in rules applied to cases', () => {
     assert.ok(restore.text && restore.expected, 'the cleanup step is written out in plain words');
   });
 
+  it('sends a load case whose requests are meant to be answered 401 from the case\'s own made-up address', () => {
+    const [c] = applySandbenchIdentityRules([caseOf({
+      key: 'SB-T-PERF-NO-TOKEN', method: 'performance',
+      validationRules: { url: '{{api}}/api/v1/events/emit', expect_status: 401 },
+    })]);
+    assert.equal((c!.validationRules as any).headers['x-forwarded-for'], syntheticClientAddress('SB-T-PERF-NO-TOKEN'));
+    const [ok] = applySandbenchIdentityRules([caseOf({
+      key: 'SB-T-PERF-OK', method: 'performance',
+      validationRules: { url: '{{api}}/health', expect_status: 200 },
+    })]);
+    assert.equal((ok!.validationRules as any).headers, undefined);
+  });
+
   it('does the same for a load case that hammers the sign-in with bad credentials', () => {
     const [c] = applySandbenchIdentityRules([caseOf({
       key: 'SB-T-PERF-REJECT', method: 'performance',

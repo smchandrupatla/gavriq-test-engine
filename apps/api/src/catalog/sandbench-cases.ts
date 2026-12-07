@@ -1669,8 +1669,8 @@ C.push(
   perfCase({ key: 'SB-PERF-WEB-INDEX', name: 'Portal login page delivery benchmark', urlVar: '{{web}}/index.html', requests: 30, concurrency: 5, p95: 1500, errPct: 2, description: 'Delivery benchmark for the portal login page document.' }),
   perfCase({ key: 'SB-PERF-TESTHUB', name: 'Testhub health latency benchmark', urlVar: '{{testhub}}/health', requests: 30, concurrency: 5, p95: 800, errPct: 2, severity: 'medium', description: 'The simulator must not be the bottleneck in round-trip tests.' }),
   perfCase({ key: 'SB-PERF-DBVIEWER', name: 'DB viewer health latency benchmark', urlVar: '{{dbviewer}}/health', requests: 30, concurrency: 5, p95: 1000, errPct: 2, severity: 'medium', description: 'The independent read path must answer promptly.' }),
-  perfCase({ key: 'SB-END-API-SOAK', name: 'API soak: 300 requests sustained', urlVar: '{{api}}/ready', requests: 300, concurrency: 3, p95: 2000, errPct: 2, suite: 'sb-endurance', timeout: 300, description: 'Bounded soak: a sustained low-concurrency stream the deployment must absorb without error-rate drift.' }),
-  perfCase({ key: 'SB-END-WEB-SOAK', name: 'Web tier soak: 200 login page fetches', urlVar: '{{web}}/index.html', requests: 200, concurrency: 2, p95: 2500, errPct: 2, suite: 'sb-endurance', timeout: 300, severity: 'medium', description: 'Bounded soak of the portal login page document.' }),
+  perfCase({ key: 'SB-END-API-SOAK', name: 'API soak: 60 seconds sustained', urlVar: '{{api}}/ready', requests: 300, durationSeconds: 60, concurrency: 3, p95: 2000, errPct: 2, suite: 'sb-endurance', timeout: 300, description: 'Bounded soak: a sustained low-concurrency stream the deployment must absorb without error-rate drift.' }),
+  perfCase({ key: 'SB-END-WEB-SOAK', name: 'Web tier soak: 60 seconds of login page fetches', urlVar: '{{web}}/index.html', requests: 200, durationSeconds: 60, concurrency: 2, p95: 2500, errPct: 2, suite: 'sb-endurance', timeout: 300, severity: 'medium', description: 'Bounded soak of the portal login page document.' }),
   {
     key: 'SB-END-POST-SOAK-HEALTH',
     name: 'Deployment health and portal availability',
