@@ -133,7 +133,9 @@ describe('complete Sand Bench catalog', () => {
       'tec.delivery.succeeded': ['entity.name', 'payload.uetr'],
       'tec.delivery.simulated': ['entity.name', 'payload.uetr'],
     };
-    const cases = SANDBENCH_EVENT_RT_CASES.filter(c => c.suiteKey === 'sb-event-emission');
+    // KAN-2554: tec.delivery.succeeded needs the suspended Test Hub / API portal, so it now sits in
+    // sb-smoke-suspended-services; it is still an event-emission case and is checked here all the same.
+    const cases = SANDBENCH_EVENT_RT_CASES.filter(c => c.suiteKey === 'sb-event-emission' || c.key === 'SBE-EV-TEC-DELIVERY-SUCCEEDED');
     const codeOf = (key: string) => key.replace(/^SBE-EV-/, '').toLowerCase().replace(/-/g, '.');
     assert.deepEqual(cases.map(c => codeOf(c.key)).sort(), Object.keys(tiedTo).sort(), 'every event case is pinned here, and nothing else');
 
