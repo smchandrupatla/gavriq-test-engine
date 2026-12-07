@@ -41,7 +41,9 @@
 import type { CaseDef } from './types.js';
 
 const LOGIN_PATH = /\/api\/v1\/session\/login(?:[?#]|$)/;
-const SIGNUP_PATH = /\/api\/v1\/session\/signup(?:[?#]|$)/;
+// Self-registration (signup, signup/confirm, signup/invite) and the sign-in enrolment steps (login/enrol/start, /confirm, /finish)
+// are public and count every attempt against the client address, so their probes go out from a made-up address too.
+const SIGNUP_PATH = /\/api\/v1\/session\/(?:signup(?:\/[\w-]+)*|login\/enrol(?:\/[\w-]+)*)(?:[?#]|$)/;
 const TEMPLATE = /\{\{\s*[\w.-]+\s*\}\}/;
 
 /**
