@@ -690,13 +690,13 @@ C.push(
   {
     key: 'SB-INT-EVENTS-EMIT-DIRECT',
     name: 'Direct event emission produces a full domain event envelope',
-    objective: 'Check that sending a test event by its catalogue code produces a complete event record with an id, class, time and actor.',
-    description: 'POST /api/v1/events/emit with a known catalogue code (biz.session.login.success) must synthesize and accept a full domain event with eventId, class, occurredAt and actor populated — used by the eventing configuration screen\'s "send test event" action.',
+    objective: 'Check that sending a test event by a screen event code produces a complete event record with an id, class, time and actor.',
+    description: 'POST /api/v1/events/emit (browser events only: the route refuses any code that does not start with gui., so business and audit events cannot be forged — a business code answers 422) with a screen event code (gui.open.configuration) must synthesize and accept a full domain event with eventId, class, occurredAt and actor populated — used by the eventing configuration screen\'s "send test event" action.',
     suiteKey: 'sb-integration', testType: 'integration', method: 'http', severity: 'low', priority: 'p3',
-    preconditions: 'Demo operator identity enabled; event code published in the catalogue.',
-    steps: [API_LOGIN, { action: 'request', method: 'POST', url: '{{api}}/api/v1/events/emit', headers: BEARER, body: { code: 'biz.session.login.success' }, expected_status: 202, expect_json: [{ path: 'accepted', equals: true }, { path: 'event.eventId', exists: true }, { path: 'event.eventCode', equals: 'biz.session.login.success' }], description: 'emit event' }],
+    preconditions: 'Demo operator identity enabled; a screen event code (gui.*) published in the catalogue.',
+    steps: [API_LOGIN, { action: 'request', method: 'POST', url: '{{api}}/api/v1/events/emit', headers: BEARER, body: { code: 'gui.open.configuration' }, expected_status: 202, expect_json: [{ path: 'accepted', equals: true }, { path: 'event.eventId', exists: true }, { path: 'event.eventCode', equals: 'gui.open.configuration' }], description: 'emit event' }],
     tags: ['integration', 'sand-bench', 'events'],
-    dataProfile: { profile: 'synthetic', data: 'One event-emit request for code biz.session.login.success.', source: 'n/a' },
+    dataProfile: { profile: 'synthetic', data: 'One event-emit request for code gui.open.configuration.', source: 'n/a' },
     expected: '202 with accepted:true and a full event envelope.',
   },
   {
@@ -1615,6 +1615,8 @@ function perfCase(opts: {
   //                    the floor (catches a tier that is up but too slow)
   //   dataNote         override the auto-worded "N GET requests" blurb
   httpMethod?: string; httpBody?: unknown; httpHeaders?: Record<string, string>;
+  // signIn: the route needs a signed-in caller; the runner signs in once with the lane operator before the load starts.
+  signIn?: boolean;
   // expectStatus: which HTTP status(es) count as "the responder answered"
   // for this benchmark. Reject-path cases (login 401, 404 responder, authz
   // guard) set this so the SLA can be scored on latency alone even when the
@@ -1639,12 +1641,13 @@ function perfCase(opts: {
     description: `${opts.description} Profile: ${opts.durationSeconds ? `${opts.durationSeconds} s of ${method} requests` : `${opts.requests} ${method} requests`} at concurrency ${opts.concurrency} against ${opts.urlVar}. SLA: p95 <= ${opts.p95}ms, error rate <= ${opts.errPct}%${opts.minRps ? `, min ${opts.minRps} rps` : ''}. The runner records min/avg/p50/p95/p99 latency, throughput and error rate as metrics on the result.`,
     suiteKey: opts.suite || 'sb-performance', testType: 'performance', method: 'performance',
     severity: opts.severity || 'high', priority: 'p1',
-    preconditions: 'Target surface deployed; worker has network path to it.',
+    preconditions: opts.signIn ? 'Target surface deployed; worker has network path to it. The route needs a signed-in caller: the operator signs in once before the load starts, and that sign-in is not measured.' : 'Target surface deployed; worker has network path to it.',
     validationRules: {
       url: opts.urlVar, method,
       requests: opts.durationSeconds ? undefined : opts.requests, concurrency: opts.concurrency,
       duration_seconds: opts.durationSeconds,
       headers: opts.httpHeaders,
+      sign_in: opts.signIn || undefined,
       body: opts.httpBody,
       expect_status: opts.expectStatus,
       sla,
@@ -1689,7 +1692,7 @@ C.push(
   perfCase({ key: 'SB-PERF-RESILIENCE', name: 'Resilience posture latency benchmark', urlVar: '{{api}}/api/v1/resilience', requests: 30, concurrency: 5, p95: 3000, errPct: 2, severity: 'medium', description: 'Benchmark of the resilience-posture endpoint. p95 baselined to the deployed app on 2026-10-12 (observed ~2250ms + 25% headroom = 3000ms).' }),
   perfCase({ key: 'SB-PERF-SECURITY-HEALTH', name: 'Security/encryption health latency benchmark', urlVar: '{{api}}/api/v1/security/health', requests: 30, concurrency: 5, p95: 1000, errPct: 2, description: 'Benchmark of the vault-backed encryption health check.' }),
   perfCase({ key: 'SB-PERF-EXTERNAL-SYSTEMS-PUBLIC', name: 'Public external-systems latency benchmark', urlVar: '{{api}}/api/v1/external-systems/public', requests: 30, concurrency: 5, p95: 1600, errPct: 2, severity: 'medium', description: 'Benchmark of the public integration catalogue. p95 baselined to the deployed app on 2026-10-12 (observed ~1225ms + 25% headroom = 1600ms).' }),
-  perfCase({ key: 'SB-PERF-EVENTS-CATALOG', name: 'Event catalogue latency benchmark', urlVar: '{{api}}/api/v1/events/catalog', requests: 30, concurrency: 5, p95: 2500, errPct: 2, severity: 'medium', description: 'Benchmark of the domain-event catalogue endpoint. p95 baselined to the deployed app on 2026-10-12 (observed ~1975ms + 25% headroom = 2500ms).' }),
+  perfCase({ key: 'SB-PERF-EVENTS-CATALOG', name: 'Event catalogue latency benchmark', urlVar: '{{api}}/api/v1/events/catalog', signIn: true, requests: 30, concurrency: 5, p95: 2500, errPct: 2, severity: 'medium', description: 'Benchmark of the domain-event catalogue endpoint. p95 baselined to the deployed app on 2026-10-12 (observed ~1975ms + 25% headroom = 2500ms).' }),
   perfCase({ key: 'SB-PERF-WEB-ABOUT', name: 'About page delivery benchmark', urlVar: '{{web}}/about.html', requests: 30, concurrency: 5, p95: 1500, errPct: 2, severity: 'medium', description: 'Benchmark of a secondary static page (follows the redirect to its versioned asset).' }),
   perfCase({ key: 'SB-PERF-WEB-SECURITY', name: 'Security page delivery benchmark', urlVar: '{{web}}/security.html', requests: 30, concurrency: 5, p95: 1500, errPct: 2, severity: 'medium', description: 'Benchmark of the security/cryptography static page.' }),
   perfCase({ key: 'SB-PERF-DBVIEWER-TABLES', name: 'DB viewer table-catalogue latency benchmark', urlVar: '{{dbviewer}}/api/tables', requests: 30, concurrency: 5, p95: 1200, errPct: 2, description: 'Benchmark of the schema-introspection endpoint every data-quality case depends on.' }),
@@ -1701,7 +1704,7 @@ C.push(
   perfCase({ key: 'SB-END-EXTERNAL-SYSTEMS-SOAK', name: 'External systems soak: 200 requests sustained', urlVar: '{{api}}/api/v1/external-systems/public', requests: 200, concurrency: 3, p95: 1500, errPct: 2, suite: 'sb-endurance', timeout: 300, severity: 'medium', description: 'Bounded soak of the public integration catalogue.' }),
   perfCase({ key: 'SB-END-WEB-ABOUT-SOAK', name: 'About page soak: 150 fetches sustained', urlVar: '{{web}}/about.html', requests: 150, concurrency: 2, p95: 2500, errPct: 2, suite: 'sb-endurance', timeout: 240, severity: 'medium', description: 'Bounded soak of a secondary static page.' }),
   perfCase({ key: 'SB-END-RESILIENCE-SOAK', name: 'Resilience posture soak: 150 requests sustained', urlVar: '{{api}}/api/v1/resilience', requests: 150, concurrency: 2, p95: 1500, errPct: 2, suite: 'sb-endurance', timeout: 240, severity: 'medium', description: 'Bounded soak of the resilience-posture endpoint.' }),
-  perfCase({ key: 'SB-END-EVENTS-CATALOG-SOAK', name: 'Events catalogue soak: 150 requests sustained', urlVar: '{{api}}/api/v1/events/catalog', requests: 150, concurrency: 2, p95: 1500, errPct: 2, suite: 'sb-endurance', timeout: 240, severity: 'medium', description: 'Bounded soak of the domain-event catalogue.' }),
+  perfCase({ key: 'SB-END-EVENTS-CATALOG-SOAK', name: 'Events catalogue soak: 150 requests sustained', urlVar: '{{api}}/api/v1/events/catalog', signIn: true, requests: 150, concurrency: 2, p95: 1500, errPct: 2, suite: 'sb-endurance', timeout: 240, severity: 'medium', description: 'Bounded soak of the domain-event catalogue.' }),
   perfCase({ key: 'SB-END-TESTHUB-SOAK-EXTENDED', name: 'Testhub extended soak: 200 requests sustained', urlVar: '{{testhub}}/health', requests: 200, concurrency: 3, p95: 1200, errPct: 2, suite: 'sb-endurance', timeout: 300, description: 'A longer soak of the simulator than the short performance-suite benchmark — the round-trip suite depends on this staying up throughout a real test session.' }),
   perfCase({ key: 'SB-END-WEB-SECURITY-SOAK', name: 'Security page soak: 150 fetches sustained', urlVar: '{{web}}/security.html', requests: 150, concurrency: 2, p95: 2500, errPct: 2, suite: 'sb-endurance', timeout: 240, severity: 'medium', description: 'Bounded soak of the security/cryptography static page.' }),
   {
@@ -1799,7 +1802,7 @@ C.push(
   // keeps the benchmark honest).
   perfCase({
     key: 'SB-PERF-EVENTS-CATALOG-BIG-PAYLOAD', name: 'Events catalogue big-payload benchmark (15× concurrent)',
-    urlVar: '{{api}}/api/v1/events/catalog', requests: 60, concurrency: 15, p95: 2500, errPct: 2,
+    urlVar: '{{api}}/api/v1/events/catalog', signIn: true, requests: 60, concurrency: 15, p95: 2500, errPct: 2,
     description: 'Benchmark of the 200 KB+ events-catalogue payload under 15× concurrency. Catches regressions in JSON serialisation, Content-Encoding, or buffer-pool exhaustion when a growing payload meets growing concurrency.',
   }),
 
@@ -1928,7 +1931,7 @@ C.push(
   // ----- Big-payload soak: events catalogue under sustained concurrency ---
   perfCase({
     key: 'SB-END-EVENTS-CATALOG-BIG-SOAK', name: 'Events catalogue big-payload soak: 150 fetches at concurrency 4',
-    urlVar: '{{api}}/api/v1/events/catalog', requests: 150, concurrency: 4, p95: 2500, errPct: 2,
+    urlVar: '{{api}}/api/v1/events/catalog', signIn: true, requests: 150, concurrency: 4, p95: 2500, errPct: 2,
     suite: 'sb-endurance', timeout: 300, severity: 'medium',
     description: 'Bounded soak of the 200 KB+ events-catalogue payload at concurrency 4. A regression that only shows under memory pressure (buffer reallocation on every call, GC pauses) surfaces here before it does under a short burst.',
   }),
@@ -2097,8 +2100,8 @@ C.push(
     objective: 'Guard that the sensitive-data masking policy keeps its name, which compliance tooling references.',
     description: 'security/policies must keep the policy named "SAND_BENCH_SENSITIVE_DATA" — compliance tooling and this engine\'s own masking-evidence case reference it by exact name.',
     suiteKey: 'sb-rolling-upgrade', testType: 'deployment', method: 'http', severity: 'high', priority: 'p1',
-    preconditions: 'Demo operator identity enabled.',
-    steps: [API_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/security/policies', headers: BEARER, expected_status: 200, expected_body_contains: 'SAND_BENCH_SENSITIVE_DATA', description: 'sensitive-data policy name' }],
+    preconditions: 'Demo administrator identity enabled (the policy list needs the security-management permission).',
+    steps: [ADMIN_READ_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/security/policies', headers: ADMIN_READ_BEARER, expected_status: 200, expected_body_contains: 'SAND_BENCH_SENSITIVE_DATA', description: 'sensitive-data policy name' }],
     tags: ['rolling-upgrade', 'sand-bench', 'contract', 'security'],
     dataProfile: SIGNIN_DATA,
     expected: 'security/policies still names SAND_BENCH_SENSITIVE_DATA.',
@@ -2118,14 +2121,14 @@ C.push(
   {
     key: 'SB-RU-EXTERNAL-SYSTEMS-PUBLIC-SHAPE-STABLE',
     name: 'Public external-systems row shape is unchanged',
-    objective: 'Guard that each public external-system row keeps its id, name and channel, which older integration clients parse.',
-    description: 'Each external-systems/public row must keep id, name and channel — an N-2 integration client parses exactly these three fields to route dummy connectivity tests.',
+    objective: 'Guard that each public external-system row keeps its id, channel and family, and that an anonymous caller is not shown the name.',
+    description: 'Each external-systems/public row must keep id, channel and family — an N-2 integration client parses exactly these fields to route dummy connectivity tests. Since KAN-2450 a caller with no session and no inbound key gets no name, headers, queue, topic or endpoint, so the row must NOT carry a name.',
     suiteKey: 'sb-rolling-upgrade', testType: 'deployment', method: 'http', severity: 'high', priority: 'p1',
     preconditions: 'API up.',
-    steps: [{ action: 'request', method: 'GET', url: '{{api}}/api/v1/external-systems/public', expected_status: 200, expect_json: [{ path: 'data.0.id', exists: true }, { path: 'data.0.name', exists: true }, { path: 'data.0.channel', exists: true }], description: 'external-systems row shape' }],
+    steps: [{ action: 'request', method: 'GET', url: '{{api}}/api/v1/external-systems/public', expected_status: 200, expect_json: [{ path: 'data.0.id', exists: true }, { path: 'data.0.channel', exists: true }, { path: 'data.0.family', exists: true }, { path: 'data.0.name', exists: false }], description: 'external-systems row shape' }],
     tags: ['rolling-upgrade', 'sand-bench', 'contract'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload.', source: 'n/a' },
-    expected: 'First row exposes id/name/channel.',
+    expected: 'First row exposes id, channel and family, and no name.',
   },
   {
     key: 'SB-RU-MESSAGE-TYPE-FIELDS-ENDPOINT-STABLE',
@@ -2831,18 +2834,18 @@ C.push(
   },
   {
     key: 'SB-ID-ADMIN-CREATE-USER',
-    name: 'Admin creates a user with a short password and a security question',
-    objective: 'As the administrator, create a user with a short password and a security question, and confirm the user is created with a password set.',
-    description: 'POST {{api}}/api/v1/admin/tenants/tenant_default/users as the admin, with a password under the product\'s old 14-character minimum (removed 2026-10-02) plus securityQuestion/securityAnswer, must return 201 with the created user\'s id and hasPassword=true — proving there is no minimum length any more and the security Q&A is accepted at creation.',
+    name: 'Admin creates a user with a password and a security question',
+    objective: 'As the administrator, create a user with a password and a security question, and confirm the user is created with a password set.',
+    description: 'POST {{api}}/api/v1/admin/tenants/tenant_default/users as the admin, with a password that meets the product\'s 12-character minimum plus securityQuestion/securityAnswer, must return 201 with the created user\'s id and hasPassword=true — proving the security Q&A is accepted at creation. (The minimum length was removed on 2026-10-02 and came back later: a 5-character password is now refused with 422 minLength, which this case no longer relies on.)',
     suiteKey: 'sb-identity', testType: 'integration', method: 'http', severity: 'critical', priority: 'p0',
     preconditions: 'Demo admin identity enabled.',
     steps: [
       ADMIN_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/admin/tenants/tenant_default/users', headers: ADMIN_BEARER, body: { username: 'te-newuser-{{rand}}', displayName: 'TE identity case {{rand}}', email: 'te-newuser-{{rand}}@example.invalid', password: 'short', securityQuestion: 'What is the test engine called?', securityAnswer: 'gavriq' }, expected_status: 201, expect_json: [{ path: 'id', exists: true }, { path: 'username', equals: 'te-newuser-{{rand}}' }, { path: 'status', equals: 'active' }, { path: 'hasPassword', equals: true }, { path: 'passwordSetBy', equals: 'admin' }, { path: 'etag', exists: true }], save: { newUserId: 'id', newUsername: 'username', newUserEtag: 'etag' }, description: 'create user with short password + security Q&A' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/admin/tenants/tenant_default/users', headers: ADMIN_BEARER, body: { username: 'te-newuser-{{rand}}', displayName: 'TE identity case {{rand}}', email: 'te-newuser-{{rand}}@example.invalid', password: 'te-newpw-{{rand}}', securityQuestion: 'What is the test engine called?', securityAnswer: 'gavriq' }, expected_status: 201, expect_json: [{ path: 'id', exists: true }, { path: 'username', equals: 'te-newuser-{{rand}}' }, { path: 'status', equals: 'active' }, { path: 'hasPassword', equals: true }, { path: 'passwordSetBy', equals: 'admin' }, { path: 'etag', exists: true }], save: { newUserId: 'id', newUsername: 'username', newUserEtag: 'etag' }, description: 'create user with a password + security Q&A' },
     ],
     cleanupSteps: cleanupThrowawayUser('newUserId', 'newUserEtag'),
     tags: ['identity', 'sand-bench', 'admin', 'positive'],
-    dataProfile: { profile: 'synthetic', data: 'One admin-created user per run, unique username, 5-character password, a security question/answer.', source: 'Generated per run.' },
+    dataProfile: { profile: 'synthetic', data: 'One admin-created user per run, unique username, a password of at least 12 characters, a security question/answer.', source: 'Generated per run.' },
     expected: '201; hasPassword=true, passwordSetBy="admin".',
   },
   {
@@ -2866,13 +2869,13 @@ C.push(
     key: 'SB-ID-PASSWORD-RESET-HAPPY-PATH',
     name: 'Self-service reset: load the question, answer it, sign in with the new password',
     objective: 'Walk the self-service password reset: look up the user\'s security question, answer it with a new password, then sign in with the new password.',
-    description: 'For an admin-created user, GET {{api}}/api/v1/session/security-question?username=<u> must return the exact question set at creation; POST {{api}}/api/v1/session/password-reset with the correct answer and a new password must return 200; and the user must then be able to sign in with that new password — the full self-service reset loop, verified live end to end on 2026-10-02.',
+    description: 'For an admin-created user, GET {{api}}/api/v1/session/security-question?username=<u> must return the product\'s one stock question (the same for every account, so the page never reveals whether an account exists — KAN-2467); POST {{api}}/api/v1/session/password-reset with the correct answer and a new password must return 200; and the user must then be able to sign in with that new password — the full self-service reset loop, verified live end to end on 2026-10-02.',
     suiteKey: 'sb-identity', testType: 'integration', method: 'http', severity: 'critical', priority: 'p0',
     preconditions: 'Demo admin identity enabled.',
     steps: [
       ADMIN_LOGIN,
       { action: 'request', method: 'POST', url: '{{api}}/api/v1/admin/tenants/tenant_default/users', headers: ADMIN_BEARER, body: { username: 'te-reset-{{rand}}', displayName: 'TE reset case {{rand}}', email: 'te-reset-{{rand}}@example.invalid', password: 'te-old-{{rand}}', securityQuestion: 'What is the test engine called?', securityAnswer: 'gavriq' }, expected_status: 201, save: { resetUsername: 'username', resetUserId: 'id', resetUserEtag: 'etag' }, description: 'create user' },
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/session/security-question?username={{resetUsername}}', expected_status: 200, expect_json: [{ path: 'question', equals: 'What is the test engine called?' }], description: 'load the exact question set at creation' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/session/security-question?username={{resetUsername}}', expected_status: 200, expect_json: [{ path: 'question', equals: 'What is the name of your first pet?' }], description: 'load the stock question' },
       { action: 'request', method: 'POST', url: '{{api}}/api/v1/session/password-reset', body: { username: '{{resetUsername}}', securityAnswer: 'gavriq', newPassword: 'te-new-{{rand}}' }, expected_status: 200, expect_json: [{ path: 'username', equals: '{{resetUsername}}' }], description: 'reset with the correct answer' },
       { action: 'request', method: 'POST', url: '{{api}}/api/v1/session/login', body: { username: '{{resetUsername}}', password: 'te-new-{{rand}}' }, expected_status: 200, expect_json: [{ path: 'token', exists: true }, { path: 'user.username', equals: '{{resetUsername}}' }], description: 'sign in with the new password' },
     ],
@@ -2880,7 +2883,7 @@ C.push(
     timeoutSeconds: 30,
     tags: ['identity', 'sand-bench', 'password-reset', 'positive'],
     dataProfile: { profile: 'synthetic', data: 'One admin-created user, reset via its own security answer.', source: 'Generated per run.' },
-    expected: 'Exact question returned; reset 200; sign-in with the new password 200.',
+    expected: 'The stock question is returned; reset 200; sign-in with the new password 200.',
   },
   {
     key: 'SB-ID-OLD-PASSWORD-REJECTED-AFTER-RESET',

@@ -22,6 +22,12 @@ export interface PerfRunInput {
   headers?: Record<string, string>;
   body?: unknown;
   /**
+   * Sign in once before the load starts (POST {{api}}/api/v1/session/login with vars.username / vars.password) and send the
+   * session as `Authorization: Bearer <token>` on every request. For routes that need a signed-in caller; the sign-in itself
+   * is not part of the measurement.
+   */
+  signIn?: boolean;
+  /**
    * Status code (or list of codes) that count as "the responder answered
    * correctly" for THIS benchmark. Defaults to 2xx. A perf engineer
    * benchmarking the 401 responder (login reject, authz guard) sets this
@@ -127,6 +133,30 @@ export async function runPerformance(input: PerfRunInput): Promise<PerfRunResult
     : `${vars.base}${path}`;
   const timeout = (input.timeoutSeconds || 10) * 1000;
 
+  let headers = input.headers;
+  if (input.signIn) {
+    const api = (vars.api || vars.base || '').replace(/\/$/, '');
+    try {
+      const res = await fetch(`${api}/api/v1/session/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username: vars.username, password: vars.password }),
+        signal: AbortSignal.timeout(Math.max(timeout, 15_000)),
+      });
+      const body: any = await res.json().catch(() => ({}));
+      if (!res.ok || !body?.token) throw new Error(`sign-in answered HTTP ${res.status}`);
+      headers = { ...(input.headers || {}), authorization: `Bearer ${body.token}` };
+    } catch (err) {
+      const message = `Could not sign in before the load started: ${(err as Error).message}`;
+      return {
+        status: 'error', message, duration_ms: Date.now() - start, classification: 'authentication_problem',
+        remarks: [message],
+        metrics: { total_requests: 0, success: 0, failed: 0, error_rate_pct: 0, rps: 0, latency_min_ms: 0, latency_max_ms: 0, latency_avg_ms: 0, latency_p50_ms: 0, latency_p95_ms: 0, latency_p99_ms: 0 },
+        timeseries: [], samples: [],
+      };
+    }
+  }
+
   const latencies: number[] = [];
   const samples: Sample[] = [];
   let success = 0;
@@ -157,7 +187,7 @@ export async function runPerformance(input: PerfRunInput): Promise<PerfRunResult
         const signal = input.signal ? AbortSignal.any([AbortSignal.timeout(timeout), input.signal]) : AbortSignal.timeout(timeout);
         const res = await fetch(url, {
           method,
-          headers: { 'content-type': 'application/json', ...(input.headers || {}) },
+          headers: { 'content-type': 'application/json', ...(headers || {}) },
           body: input.body !== undefined ? JSON.stringify(input.body) : undefined,
           signal,
         });

@@ -15,6 +15,7 @@ import { runSit, runSitGroup, isSitScript, sitSourceRoot, sitTestOf, browsersOff
 import { runE2E } from './runners/e2e.js';
 import { waitCredit } from './runners/rate-limit.js';
 import { createCaseDeadline } from './case-deadline.js';
+import { caseLimitMs } from './case-limit.js';
 import { closeBrowserPool } from './runners/playwright.js';
 import { ensureEvidence, evidencePreflight, publishEvidence, secretValues } from './evidence.js';
 
@@ -159,10 +160,6 @@ type EngineSettings = {
   test_type_timeout_minutes?: Record<string, number>;
   consecutive_failure_limit?: number;
 };
-// The engine's blanket default when the settings API has not published a
-// per-type override. Each test case gets 30 s before the per-case abort
-// signal cuts the runner off and the result is recorded as timed out.
-const DEFAULT_CASE_TIMEOUT_MS = 30_000;
 const DEFAULT_FAILURE_LIMIT = 20;
 
 async function fetchSettings(): Promise<EngineSettings> {
@@ -184,29 +181,6 @@ export function spanText(ms: number): string {
   const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
   const part = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
   return [h ? part(h, 'hour') : '', m ? part(m, 'minute') : '', s ? part(s, 'second') : ''].filter(Boolean).join(' ');
-}
-
-/** The configured per-test-type timeout, in ms — 30 s (DEFAULT_CASE_TIMEOUT_MS) for any type without an override. */
-function caseTimeoutMs(settings: EngineSettings, testType: string | undefined): number {
-  const key = String(testType || 'other');
-  const seconds = settings.test_type_timeout_seconds?.[key];
-  if (Number.isFinite(seconds) && (seconds as number) > 0) return (seconds as number) * 1000;
-  const minutes = settings.test_type_timeout_minutes?.[key];
-  if (Number.isFinite(minutes) && (minutes as number) > 0) return (minutes as number) * 60_000;
-  return DEFAULT_CASE_TIMEOUT_MS;
-}
-
-/**
- * The time limit of one case. The per-type limits are set for catalogue cases —
- * a handful of requests, one screen. A case of the application team's SIT suite
- * carries its own budget (set at import from what kind of test it is: a whole
- * business journey takes many minutes), and that budget applies when it is the
- * longer one; otherwise every journey would be cut off at the limit of its type.
- */
-function caseLimitMs(settings: EngineSettings, tc: any): number {
-  const byType = caseTimeoutMs(settings, tc?.test_type || 'other');
-  const own = Number(tc?.timeout_seconds) > 0 ? Number(tc.timeout_seconds) * 1000 : 0;
-  return isSitScript(tc?.script) ? Math.max(byType, own) : byType;
 }
 
 function failureLimitOf(settings: EngineSettings): number {
@@ -512,6 +486,7 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
         // in the url already — body + headers are value-objects so callers
         // can set them literally.
         headers: rules.headers || undefined,
+        signIn: rules.sign_in === true,
         body: rules.body !== undefined ? rules.body : undefined,
         // Status that counts as "the responder answered correctly" — perf
         // engineer's hook for benchmarking the 401/404 responders where

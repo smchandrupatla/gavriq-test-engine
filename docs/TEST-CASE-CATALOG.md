@@ -1,6 +1,6 @@
 # Test Case Catalog
 
-> Generated from the live test repository at `http://127.0.0.1:8797` on 2026-12-07T04:59:44.239Z.
+> Generated from the live test repository at `http://127.0.0.1:8797` on 2026-12-07T05:07:53.521Z.
 > Regenerate with `npm run docs:catalog`. Every case listed here is registered,
 > executable by the engine's workers, and documented with the data it uses.
 
@@ -19942,7 +19942,7 @@ _Screen flows captured in a real browser and replayed step by step._
 
 Sand Bench enterprise deployment under test (web console, API, testhub, DB viewer).
 
-9265 test cases across 312 suites.
+9294 test cases across 312 suites.
 
 ### Category: Smoke tests (Quality assurance)
 
@@ -22745,13 +22745,13 @@ Inbound and outbound message flows across api/mq/kafka channels, confirmed on th
 
 #### SB-INT-EVENTS-EMIT-DIRECT — Direct event emission produces a full domain event envelope
 
-**Objective.** Check that sending a test event by its catalogue code produces a complete event record with an id, class, time and actor.
+**Objective.** Check that sending a test event by a screen event code produces a complete event record with an id, class, time and actor.
 
 | | |
 |---|---|
 | **Test ID** | `SB-INT-EVENTS-EMIT-DIRECT` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:03:36.788Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -22763,16 +22763,16 @@ Inbound and outbound message flows across api/mq/kafka channels, confirmed on th
 | **Automation link** | apps/api/src/catalog/sandbench-cases.ts#SB-INT-EVENTS-EMIT-DIRECT (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** POST /api/v1/events/emit with a known catalogue code (biz.session.login.success) must synthesize and accept a full domain event with eventId, class, occurredAt and actor populated — used by the eventing configuration screen's "send test event" action.
+**What it does (technical).** POST /api/v1/events/emit (browser events only: the route refuses any code that does not start with gui., so business and audit events cannot be forged — a business code answers 422) with a screen event code (gui.open.configuration) must synthesize and accept a full domain event with eventId, class, occurredAt and actor populated — used by the eventing configuration screen's "send test event" action.
 
-**Preconditions.** Demo operator identity enabled; event code published in the catalogue.
+**Preconditions.** Demo operator identity enabled; a screen event code (gui.*) published in the catalogue.
 
 **Steps.**
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 2 | Send a test event to the API — emit event (POST /api/v1/events/emit). | It accepts it for processing (202) and "accepted" is true; "event.eventId" is present; "event.eventCode" is "biz.session.login.success". | Code = "biz.session.login.success". Signed in (token from the sign-in step) |
+| 2 | Send a test event to the API — emit event (POST /api/v1/events/emit). | It accepts it for processing (202) and "accepted" is true; "event.eventId" is present; "event.eventCode" is "gui.open.configuration". | Code = "gui.open.configuration". Signed in (token from the sign-in step) |
 
 <details><summary>Executable detail</summary>
 
@@ -22780,12 +22780,12 @@ Inbound and outbound message flows across api/mq/kafka channels, confirmed on th
       - expect: status 200
       - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
    2. **POST** `{{api}}/api/v1/events/emit` — emit event
-      - expect: status 202; `accepted` = true, `event.eventId` exists, `event.eventCode` = "biz.session.login.success"
-      - body: `{"code":"biz.session.login.success"}`
+      - expect: status 202; `accepted` = true, `event.eventId` exists, `event.eventCode` = "gui.open.configuration"
+      - body: `{"code":"gui.open.configuration"}`
 
 </details>
 
-**Overall test data.** One event-emit request for code biz.session.login.success.
+**Overall test data.** One event-emit request for code gui.open.configuration.
 
 **Data profile.** `synthetic` — n/a
 
@@ -23376,15 +23376,15 @@ Inbound and outbound message flows across api/mq/kafka channels, confirmed on th
 
 The single-tenant, admin-managed username/password login: sign-in, admin-created users with a security question, and self-service password reset (2026-10-02 rewrite).
 
-#### SB-ID-ADMIN-CREATE-USER — Admin creates a user with a short password and a security question
+#### SB-ID-ADMIN-CREATE-USER — Admin creates a user with a password and a security question
 
-**Objective.** As the administrator, create a user with a short password and a security question, and confirm the user is created with a password set.
+**Objective.** As the administrator, create a user with a password and a security question, and confirm the user is created with a password set.
 
 | | |
 |---|---|
 | **Test ID** | `SB-ID-ADMIN-CREATE-USER` |
 | **Priority / severity** | Critical (p0) / critical |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:03:24.977Z) · definition active |
 | **Owner / component** | Quality assurance team / Login & identity |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -23396,7 +23396,7 @@ The single-tenant, admin-managed username/password login: sign-in, admin-created
 | **Automation link** | apps/api/src/catalog/sandbench-cases.ts#SB-ID-ADMIN-CREATE-USER (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** POST {{api}}/api/v1/admin/tenants/tenant_default/users as the admin, with a password under the product's old 14-character minimum (removed 2026-10-02) plus securityQuestion/securityAnswer, must return 201 with the created user's id and hasPassword=true — proving there is no minimum length any more and the security Q&A is accepted at creation.
+**What it does (technical).** POST {{api}}/api/v1/admin/tenants/tenant_default/users as the admin, with a password that meets the product's 12-character minimum plus securityQuestion/securityAnswer, must return 201 with the created user's id and hasPassword=true — proving the security Q&A is accepted at creation. (The minimum length was removed on 2026-10-02 and came back later: a 5-character password is now refused with 422 minLength, which this case no longer relies on.)
 
 **Preconditions.** Demo admin identity enabled.
 
@@ -23405,16 +23405,16 @@ The single-tenant, admin-managed username/password login: sign-in, admin-created
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
-| 2 | Send a new user account to the API — create user with short password + security Q&A (POST /api/v1/admin/tenants/tenant_default/users). | It confirms it was created (201) and "id" is present; "username" is "te-newuser-<stamp>"; "status" is "active"; "hasPassword" is true; "passwordSetBy" is "admin"; "etag" is present. | Username = "te-newuser-<stamp>", displayName = "TE identity case <stamp>", email = "te-newuser-<stamp>@example.invalid", password = "short", securityQuestion = "What is the test engine called?", securityAnswer = "gavriq". Signed in as the tenant administrator |
+| 2 | Send a new user account to the API — create user with a password + security Q&A (POST /api/v1/admin/tenants/tenant_default/users). | It confirms it was created (201) and "id" is present; "username" is "te-newuser-<stamp>"; "status" is "active"; "hasPassword" is true; "passwordSetBy" is "admin"; "etag" is present. | Username = "te-newuser-<stamp>", displayName = "TE identity case <stamp>", email = "te-newuser-<stamp>@example.invalid", password = "te-newpw-<stamp>", securityQuestion = "What is the test engine called?", securityAnswer = "gavriq". Signed in as the tenant administrator |
 
 <details><summary>Executable detail</summary>
 
    1. **POST** `{{api}}/api/v1/session/login` — admin login
       - expect: status 200
       - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
-   2. **POST** `{{api}}/api/v1/admin/tenants/tenant_default/users` — create user with short password + security Q&A
+   2. **POST** `{{api}}/api/v1/admin/tenants/tenant_default/users` — create user with a password + security Q&A
       - expect: status 201; `id` exists, `username` = "te-newuser-{{rand}}", `status` = "active", `hasPassword` = true, `passwordSetBy` = "admin", `etag` exists
-      - capture `newUserId` ← `id`, `newUserEtag` ← `etag`, `newUsername` ← `username`; body: `{"email":"te-newuser-{{rand}}@example.invalid","password":"short","username":"te-newuser-{{rand}}","displayName":"TE identity case {{rand}}","securityAnswer":"gavriq","securityQuestion":"What is the test engine called?"}`
+      - capture `newUserId` ← `id`, `newUserEtag` ← `etag`, `newUsername` ← `username`; body: `{"email":"te-newuser-{{rand}}@example.invalid","password":"te-newpw-{{rand}}","username":"te-newuser-{{rand}}","displayName":"TE identity case {{rand}}","securityAnswer":"gavriq","securityQuestion":"What is the test engi`
 
 </details>
 
@@ -23428,7 +23428,7 @@ The single-tenant, admin-managed username/password login: sign-in, admin-created
    3. **GET** `{{api}}/api/v1/admin/tenants/tenant_default/users` — verify the case-owned user is gone
       - expect: status 200; body must NOT contain "{{newUserId}}"
 
-**Overall test data.** One admin-created user per run, unique username, 5-character password, a security question/answer.
+**Overall test data.** One admin-created user per run, unique username, a password of at least 12 characters, a security question/answer.
 
 **Data profile.** `synthetic` — Generated per run.
 
@@ -23578,7 +23578,7 @@ The single-tenant, admin-managed username/password login: sign-in, admin-created
 |---|---|
 | **Test ID** | `SB-ID-OLD-PASSWORD-REJECTED-AFTER-RESET` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:03:32.863Z) · definition active |
 | **Owner / component** | Quality assurance team / Login & identity |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -23601,7 +23601,7 @@ The single-tenant, admin-managed username/password login: sign-in, admin-created
 | 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
 | 2 | Send a new user account to the API — create user (POST /api/v1/admin/tenants/tenant_default/users). | It confirms it was created (201). | Username = "te-oldpw-<stamp>", displayName = "TE old-password case <stamp>", email = "te-oldpw-<stamp>@example.invalid", password = "te-will-be-old-<stamp>", securityQuestion = "q", securityAnswer = "a". Signed in as the tenant administrator |
 | 3 | Send a password reset request to the API — reset the password (POST /api/v1/session/password-reset). | It answers OK (200) and "username" is the oldPwUsername captured earlier. | Username = the oldPwUsername captured earlier, securityAnswer = "a", newPassword = "te-fresh-<stamp>" |
-| 4 | Try to sign in to the API with the pre-reset password is now refused (POST /api/v1/session/login). | It refuses — sign-in required (401) and "error.code" is "unauthorized"; "error.message" is "Invalid credentials"; "token" is absent. | Username = the oldPwUsername captured earlier, password = "te-will-be-old-<stamp>". Header x-forwarded-for: "198.18.121.226" |
+| 4 | Try to sign in to the API with the pre-reset password is now refused (POST /api/v1/session/login). | It refuses — sign-in required (401) and "error.code" is "unauthorized"; "error.message" is "Username, password or code is incorrect."; "token" is absent. | Username = the oldPwUsername captured earlier, password = "te-will-be-old-<stamp>". Header x-forwarded-for: "198.18.121.226" |
 
 <details><summary>Executable detail</summary>
 
@@ -23615,7 +23615,7 @@ The single-tenant, admin-managed username/password login: sign-in, admin-created
       - expect: status 200; `username` = "{{oldPwUsername}}"
       - body: `{"username":"{{oldPwUsername}}","newPassword":"te-fresh-{{rand}}","securityAnswer":"a"}`
    4. **POST** `{{api}}/api/v1/session/login` — the pre-reset password is now refused
-      - expect: status 401; `error.code` = "unauthorized", `error.message` = "Invalid credentials", `token` absent
+      - expect: status 401; `error.code` = "unauthorized", `error.message` = "Username, password or code is incorrect.", `token` absent
       - body: `{"password":"te-will-be-old-{{rand}}","username":"{{oldPwUsername}}"}`
 
 </details>
@@ -23654,7 +23654,7 @@ The single-tenant, admin-managed username/password login: sign-in, admin-created
 |---|---|
 | **Test ID** | `SB-ID-PASSWORD-RESET-HAPPY-PATH` |
 | **Priority / severity** | Critical (p0) / critical |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:03:28.321Z) · definition active |
 | **Owner / component** | Quality assurance team / Login & identity |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -23666,7 +23666,7 @@ The single-tenant, admin-managed username/password login: sign-in, admin-created
 | **Automation link** | apps/api/src/catalog/sandbench-cases.ts#SB-ID-PASSWORD-RESET-HAPPY-PATH (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** For an admin-created user, GET {{api}}/api/v1/session/security-question?username=<u> must return the exact question set at creation; POST {{api}}/api/v1/session/password-reset with the correct answer and a new password must return 200; and the user must then be able to sign in with that new password — the full self-service reset loop, verified live end to end on 2026-10-02.
+**What it does (technical).** For an admin-created user, GET {{api}}/api/v1/session/security-question?username=<u> must return the product's one stock question (the same for every account, so the page never reveals whether an account exists — KAN-2467); POST {{api}}/api/v1/session/password-reset with the correct answer and a new password must return 200; and the user must then be able to sign in with that new password — the full self-service reset loop, verified live end to end on 2026-10-02.
 
 **Preconditions.** Demo admin identity enabled.
 
@@ -23676,7 +23676,7 @@ The single-tenant, admin-managed username/password login: sign-in, admin-created
 |---|---|---|---|
 | 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
 | 2 | Send a new user account to the API — create user (POST /api/v1/admin/tenants/tenant_default/users). | It confirms it was created (201). | Username = "te-reset-<stamp>", displayName = "TE reset case <stamp>", email = "te-reset-<stamp>@example.invalid", password = "te-old-<stamp>", securityQuestion = "What is the test engine called?", securityAnswer = "gavriq". Signed in as the tenant administrator |
-| 3 | Ask the application's API for the security question of an account — load the exact question set at creation (GET /api/v1/session/security-question). | It answers OK (200) and "question" is "What is the test engine called?". | Query: username={{resetUsername}} |
+| 3 | Ask the application's API for the security question of an account — load the stock question (GET /api/v1/session/security-question). | It answers OK (200) and "question" is "What is the name of your first pet?". | Query: username={{resetUsername}} |
 | 4 | Send a password reset request to the API — reset with the correct answer (POST /api/v1/session/password-reset). | It answers OK (200) and "username" is the resetUsername captured earlier. | Username = the resetUsername captured earlier, securityAnswer = "gavriq", newPassword = "te-new-<stamp>" |
 | 5 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200) and "token" is present; "user.username" is the resetUsername captured earlier. | Username = the resetUsername captured earlier, password = "te-new-<stamp>" |
 
@@ -23688,8 +23688,8 @@ The single-tenant, admin-managed username/password login: sign-in, admin-created
    2. **POST** `{{api}}/api/v1/admin/tenants/tenant_default/users` — create user
       - expect: status 201
       - capture `resetUserId` ← `id`, `resetUserEtag` ← `etag`, `resetUsername` ← `username`; body: `{"email":"te-reset-{{rand}}@example.invalid","password":"te-old-{{rand}}","username":"te-reset-{{rand}}","displayName":"TE reset case {{rand}}","securityAnswer":"gavriq","securityQuestion":"What is the test engine called`
-   3. **GET** `{{api}}/api/v1/session/security-question?username={{resetUsername}}` — load the exact question set at creation
-      - expect: status 200; `question` = "What is the test engine called?"
+   3. **GET** `{{api}}/api/v1/session/security-question?username={{resetUsername}}` — load the stock question
+      - expect: status 200; `question` = "What is the name of your first pet?"
    4. **POST** `{{api}}/api/v1/session/password-reset` — reset with the correct answer
       - expect: status 200; `username` = "{{resetUsername}}"
       - body: `{"username":"{{resetUsername}}","newPassword":"te-new-{{rand}}","securityAnswer":"gavriq"}`
@@ -23713,7 +23713,7 @@ The single-tenant, admin-managed username/password login: sign-in, admin-created
 
 **Data profile.** `synthetic` — Generated per run.
 
-**Expected result.** Exact question returned; reset 200; sign-in with the new password 200.
+**Expected result.** The stock question is returned; reset 200; sign-in with the new password 200.
 
 <details><summary>Triage notes</summary>
 
@@ -69269,7 +69269,7 @@ Short concurrent benchmarks with explicit p95 / error-rate SLAs.
 |---|---|
 | **Test ID** | `SB-PERF-EVENTS-CATALOG` |
 | **Priority / severity** | High (p1) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:03:49.529Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -69283,7 +69283,7 @@ Short concurrent benchmarks with explicit p95 / error-rate SLAs.
 
 **What it does (technical).** Benchmark of the domain-event catalogue endpoint. p95 baselined to the deployed app on 2026-10-12 (observed ~1975ms + 25% headroom = 2500ms). Profile: 30 GET requests at concurrency 5 against {{api}}/api/v1/events/catalog. SLA: p95 <= 2500ms, error rate <= 2%. The runner records min/avg/p50/p95/p99 latency, throughput and error rate as metrics on the result.
 
-**Preconditions.** Target surface deployed; worker has network path to it.
+**Preconditions.** Target surface deployed; worker has network path to it. The route needs a signed-in caller: the operator signs in once before the load starts, and that sign-in is not measured.
 
 **Steps.**
 
@@ -69321,7 +69321,7 @@ Short concurrent benchmarks with explicit p95 / error-rate SLAs.
 |---|---|
 | **Test ID** | `SB-PERF-EVENTS-CATALOG-BIG-PAYLOAD` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:03:57.699Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -69335,7 +69335,7 @@ Short concurrent benchmarks with explicit p95 / error-rate SLAs.
 
 **What it does (technical).** Benchmark of the 200 KB+ events-catalogue payload under 15× concurrency. Catches regressions in JSON serialisation, Content-Encoding, or buffer-pool exhaustion when a growing payload meets growing concurrency. Profile: 60 GET requests at concurrency 15 against {{api}}/api/v1/events/catalog. SLA: p95 <= 2500ms, error rate <= 2%. The runner records min/avg/p50/p95/p99 latency, throughput and error rate as metrics on the result.
 
-**Preconditions.** Target surface deployed; worker has network path to it.
+**Preconditions.** Target surface deployed; worker has network path to it. The route needs a signed-in caller: the operator signs in once before the load starts, and that sign-in is not measured.
 
 **Steps.**
 
@@ -69703,7 +69703,7 @@ Short concurrent benchmarks with explicit p95 / error-rate SLAs.
 |---|---|
 | **Test ID** | `SB-PERF-SESSION-LOGIN-REJECT` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:03:56.487Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -70541,7 +70541,7 @@ Sustained request streams; deployment must stay healthy throughout.
 |---|---|
 | **Test ID** | `SB-END-CAPABILITIES-RPS-60S` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:03:23.184Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / 1-5m |
 | **Visibility** | Team |
@@ -70749,7 +70749,7 @@ Sustained request streams; deployment must stay healthy throughout.
 |---|---|
 | **Test ID** | `SB-END-EVENTS-CATALOG-BIG-SOAK` |
 | **Priority / severity** | High (p1) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:02:53.155Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -70763,7 +70763,7 @@ Sustained request streams; deployment must stay healthy throughout.
 
 **What it does (technical).** Bounded soak of the 200 KB+ events-catalogue payload at concurrency 4. A regression that only shows under memory pressure (buffer reallocation on every call, GC pauses) surfaces here before it does under a short burst. Profile: 150 GET requests at concurrency 4 against {{api}}/api/v1/events/catalog. SLA: p95 <= 2500ms, error rate <= 2%. The runner records min/avg/p50/p95/p99 latency, throughput and error rate as metrics on the result.
 
-**Preconditions.** Target surface deployed; worker has network path to it.
+**Preconditions.** Target surface deployed; worker has network path to it. The route needs a signed-in caller: the operator signs in once before the load starts, and that sign-in is not measured.
 
 **Steps.**
 
@@ -70801,7 +70801,7 @@ Sustained request streams; deployment must stay healthy throughout.
 |---|---|
 | **Test ID** | `SB-END-EVENTS-CATALOG-SOAK` |
 | **Priority / severity** | High (p1) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:02:42.479Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -70815,7 +70815,7 @@ Sustained request streams; deployment must stay healthy throughout.
 
 **What it does (technical).** Bounded soak of the domain-event catalogue. Profile: 150 GET requests at concurrency 2 against {{api}}/api/v1/events/catalog. SLA: p95 <= 1500ms, error rate <= 2%. The runner records min/avg/p50/p95/p99 latency, throughput and error rate as metrics on the result.
 
-**Preconditions.** Target surface deployed; worker has network path to it.
+**Preconditions.** Target surface deployed; worker has network path to it. The route needs a signed-in caller: the operator signs in once before the load starts, and that sign-in is not measured.
 
 **Steps.**
 
@@ -70853,7 +70853,7 @@ Sustained request streams; deployment must stay healthy throughout.
 |---|---|
 | **Test ID** | `SB-END-EXTENDED-SURFACES-HEALTHY` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:02:43.355Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -71551,13 +71551,13 @@ Contracts an N-2 client depends on remain intact.
 
 #### SB-RU-EXTERNAL-SYSTEMS-PUBLIC-SHAPE-STABLE — Public external-systems row shape is unchanged
 
-**Objective.** Guard that each public external-system row keeps its id, name and channel, which older integration clients parse.
+**Objective.** Guard that each public external-system row keeps its id, channel and family, and that an anonymous caller is not shown the name.
 
 | | |
 |---|---|
 | **Test ID** | `SB-RU-EXTERNAL-SYSTEMS-PUBLIC-SHAPE-STABLE` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:04:00.749Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -71569,7 +71569,7 @@ Contracts an N-2 client depends on remain intact.
 | **Automation link** | apps/api/src/catalog/sandbench-cases.ts#SB-RU-EXTERNAL-SYSTEMS-PUBLIC-SHAPE-STABLE (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** Each external-systems/public row must keep id, name and channel — an N-2 integration client parses exactly these three fields to route dummy connectivity tests.
+**What it does (technical).** Each external-systems/public row must keep id, channel and family — an N-2 integration client parses exactly these fields to route dummy connectivity tests. Since KAN-2450 a caller with no session and no inbound key gets no name, headers, queue, topic or endpoint, so the row must NOT carry a name.
 
 **Preconditions.** API up.
 
@@ -71577,12 +71577,12 @@ Contracts an N-2 client depends on remain intact.
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Ask the application's API for the public list of external systems — external-systems row shape (GET /api/v1/external-systems/public). | It answers OK (200) and "0.id" is present; "0.name" is present; "0.channel" is present. | — |
+| 1 | Ask the application's API for the public list of external systems — external-systems row shape (GET /api/v1/external-systems/public). | It answers OK (200) and "0.id" is present; "0.channel" is present; "0.family" is present; "0.name" is absent. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **GET** `{{api}}/api/v1/external-systems/public` — external-systems row shape
-      - expect: status 200; `data.0.id` exists, `data.0.name` exists, `data.0.channel` exists
+      - expect: status 200; `data.0.id` exists, `data.0.channel` exists, `data.0.family` exists, `data.0.name` absent
 
 </details>
 
@@ -71590,7 +71590,7 @@ Contracts an N-2 client depends on remain intact.
 
 **Data profile.** `none (read-only)` — n/a
 
-**Expected result.** First row exposes id/name/channel.
+**Expected result.** First row exposes id, channel and family, and no name.
 
 <details><summary>Triage notes</summary>
 
@@ -72027,7 +72027,7 @@ Contracts an N-2 client depends on remain intact.
 |---|---|
 | **Test ID** | `SB-RU-SENSITIVE-DATA-POLICY-NAME-STABLE` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:04:00.480Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -72041,20 +72041,20 @@ Contracts an N-2 client depends on remain intact.
 
 **What it does (technical).** security/policies must keep the policy named "SAND_BENCH_SENSITIVE_DATA" — compliance tooling and this engine's own masking-evidence case reference it by exact name.
 
-**Preconditions.** Demo operator identity enabled.
+**Preconditions.** Demo administrator identity enabled (the policy list needs the security-management permission).
 
 **Steps.**
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 2 | Ask the application's API for its security policies — sensitive-data policy name (GET /api/v1/security/policies). | It answers OK (200) and the reply contains "SAND_BENCH_SENSITIVE_DATA". | Signed in (token from the sign-in step) |
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Ask the application's API for its security policies — sensitive-data policy name (GET /api/v1/security/policies). | It answers OK (200) and the reply contains "SAND_BENCH_SENSITIVE_DATA". | Signed in as the tenant administrator |
 
 <details><summary>Executable detail</summary>
 
-   1. **POST** `{{api}}/api/v1/session/login` — operator login
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
       - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
    2. **GET** `{{api}}/api/v1/security/policies` — sensitive-data policy name
       - expect: status 200; body contains "SAND_BENCH_SENSITIVE_DATA"
 
@@ -74344,7 +74344,7 @@ Negative authentication tests: every unauthenticated or malformed attempt is rej
 |---|---|
 | **Test ID** | `SB-PT-LOGIN-INJECTION` |
 | **Priority / severity** | Critical (p0) / critical |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:03:40.053Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -74356,7 +74356,7 @@ Negative authentication tests: every unauthenticated or malformed attempt is rej
 | **Automation link** | apps/api/src/catalog/sandbench-cases.ts#SB-PT-LOGIN-INJECTION (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** ASVS V1/V5: a username shaped like a SQL injection probe ("' OR 1=1 --") must be treated as an ordinary unknown username and refused exactly like any wrong credential — 401 with error.code "unauthorized", message "Invalid credentials" and the request id under error.details.requestId. A 200 would mean the tautology matched a row; a 500 would mean the text reached an interpreter. The login body is {username, password} only (the tenant field was removed 2026-10-02). Verified live 2026-11-13 on a8d72039ae8e.
+**What it does (technical).** ASVS V1/V5: a username shaped like a SQL injection probe ("' OR 1=1 --") must be treated as an ordinary unknown username and refused exactly like any wrong credential — 401 with error.code "unauthorized", message "Username, password or code is incorrect." and the request id under error.details.requestId. A 200 would mean the tautology matched a row; a 500 would mean the text reached an interpreter. The login body is {username, password} only (the tenant field was removed 2026-10-02). Verified live 2026-11-13 on a8d72039ae8e.
 
 **Preconditions.** API up.
 
@@ -74364,12 +74364,12 @@ Negative authentication tests: every unauthenticated or malformed attempt is rej
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Try to sign in to the API with injection-shaped username (POST /api/v1/session/login). | It refuses — sign-in required (401) and "error.code" is "unauthorized"; "error.message" is "Invalid credentials"; "error.details.requestId" has the expected format; "token" is absent. | Username = "' OR 1=1 --", password = "x". Header x-forwarded-for: "198.19.208.223" |
+| 1 | Try to sign in to the API with injection-shaped username (POST /api/v1/session/login). | It refuses — sign-in required (401) and "error.code" is "unauthorized"; "error.message" is "Username, password or code is incorrect."; "error.details.requestId" has the expected format; "token" is absent. | Username = "' OR 1=1 --", password = "x". Header x-forwarded-for: "198.19.208.223" |
 
 <details><summary>Executable detail</summary>
 
    1. **POST** `{{api}}/api/v1/session/login` — injection-shaped username
-      - expect: status 401; `error.code` = "unauthorized", `error.message` = "Invalid credentials", `error.details.requestId` , `token` absent
+      - expect: status 401; `error.code` = "unauthorized", `error.message` = "Username, password or code is incorrect.", `error.details.requestId` , `token` absent
       - body: `{"password":"x","username":"' OR 1=1 --"}`
 
 </details>
@@ -74631,7 +74631,7 @@ Negative authentication tests: every unauthenticated or malformed attempt is rej
 |---|---|
 | **Test ID** | `SB-PT-PASSWORD-RESET-UNKNOWN-USERNAME-NO-ORACLE` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:03:44.355Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -74643,7 +74643,7 @@ Negative authentication tests: every unauthenticated or malformed attempt is rej
 | **Automation link** | apps/api/src/catalog/sandbench-cases.ts#SB-PT-PASSWORD-RESET-UNKNOWN-USERNAME-NO-ORACLE (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** ASVS V6 (no enumeration oracle): POST {{api}}/api/v1/session/password-reset for a username that does not exist must return the generic 401 {"error":{"code":"unauthorized","message":"Invalid credentials"}} envelope, so callers cannot learn whether an account exists by probing the reset endpoint.
+**What it does (technical).** ASVS V6 (no enumeration oracle): POST {{api}}/api/v1/session/password-reset for a username that does not exist must return the generic 401 {"error":{"code":"unauthorized","message":"Username, security answer or code is incorrect."}} envelope, so callers cannot learn whether an account exists by probing the reset endpoint.
 
 **Preconditions.** API up.
 
@@ -74651,12 +74651,12 @@ Negative authentication tests: every unauthenticated or malformed attempt is rej
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Send a password reset request to the API — unknown username on reset (POST /api/v1/session/password-reset). | It refuses — sign-in required (401) and "error.code" is "unauthorized"; "error.message" is "Invalid credentials". | Username = "nobody-<stamp>", securityAnswer = "anything", newPassword = "irrelevant-<stamp>" |
+| 1 | Send a password reset request to the API — unknown username on reset (POST /api/v1/session/password-reset). | It refuses — sign-in required (401) and "error.code" is "unauthorized"; "error.message" is "Username, security answer or code is incorrect.". | Username = "nobody-<stamp>", securityAnswer = "anything", newPassword = "irrelevant-<stamp>" |
 
 <details><summary>Executable detail</summary>
 
    1. **POST** `{{api}}/api/v1/session/password-reset` — unknown username on reset
-      - expect: status 401; `error.code` = "unauthorized", `error.message` = "Invalid credentials"
+      - expect: status 401; `error.code` = "unauthorized", `error.message` = "Username, security answer or code is incorrect."
       - body: `{"username":"nobody-{{rand}}","newPassword":"irrelevant-{{rand}}","securityAnswer":"anything"}`
 
 </details>
@@ -74685,7 +74685,7 @@ Negative authentication tests: every unauthenticated or malformed attempt is rej
 |---|---|
 | **Test ID** | `SB-PT-PASSWORD-RESET-WRONG-ANSWER` |
 | **Priority / severity** | Critical (p0) / critical |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:03:43.533Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -74697,7 +74697,7 @@ Negative authentication tests: every unauthenticated or malformed attempt is rej
 | **Automation link** | apps/api/src/catalog/sandbench-cases.ts#SB-PT-PASSWORD-RESET-WRONG-ANSWER (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** POST {{api}}/api/v1/session/password-reset for a real, admin-created user but with the wrong security answer must return 401 {"error":{"code":"unauthorized","message":"Invalid credentials"}} — verified live on 2026-10-02 — and the password must be unchanged (sign-in with the original password still works).
+**What it does (technical).** POST {{api}}/api/v1/session/password-reset for a real, admin-created user but with the wrong security answer must return 401 {"error":{"code":"unauthorized","message":"Username, security answer or code is incorrect."}} — verified live on 2026-10-02 — and the password must be unchanged (sign-in with the original password still works).
 
 **Preconditions.** API up; admin identity enabled.
 
@@ -74707,7 +74707,7 @@ Negative authentication tests: every unauthenticated or malformed attempt is rej
 |---|---|---|---|
 | 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
 | 2 | Send a new user account to the API — create user (POST /api/v1/admin/tenants/tenant_default/users). | It confirms it was created (201). | Username = "te-wronga-<stamp>", displayName = "TE wrong-answer case <stamp>", email = "te-wronga-<stamp>@example.invalid", password = "te-unchanged-<stamp>", securityQuestion = "q", securityAnswer = "the-real-answer". Signed in as the tenant administrator |
-| 3 | Send a password reset request to the API — wrong security answer (POST /api/v1/session/password-reset). | It refuses — sign-in required (401) and "error.code" is "unauthorized"; "error.message" is "Invalid credentials". | Username = the wrongAnswerUsername captured earlier, securityAnswer = "definitely-not-it-<stamp>", newPassword = "te-should-not-apply-<stamp>" |
+| 3 | Send a password reset request to the API — wrong security answer (POST /api/v1/session/password-reset). | It refuses — sign-in required (401) and "error.code" is "unauthorized"; "error.message" is "Username, security answer or code is incorrect.". | Username = the wrongAnswerUsername captured earlier, securityAnswer = "definitely-not-it-<stamp>", newPassword = "te-should-not-apply-<stamp>" |
 | 4 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200) and "token" is present; "user.username" is the wrongAnswerUsername captured earlier. | Username = the wrongAnswerUsername captured earlier, password = "te-unchanged-<stamp>" |
 
 <details><summary>Executable detail</summary>
@@ -74719,7 +74719,7 @@ Negative authentication tests: every unauthenticated or malformed attempt is rej
       - expect: status 201
       - capture `wrongAnswerUserId` ← `id`, `wrongAnswerUserEtag` ← `etag`, `wrongAnswerUsername` ← `username`; body: `{"email":"te-wronga-{{rand}}@example.invalid","password":"te-unchanged-{{rand}}","username":"te-wronga-{{rand}}","displayName":"TE wrong-answer case {{rand}}","securityAnswer":"the-real-answer","securityQuestion":"q"}`
    3. **POST** `{{api}}/api/v1/session/password-reset` — wrong security answer
-      - expect: status 401; `error.code` = "unauthorized", `error.message` = "Invalid credentials"
+      - expect: status 401; `error.code` = "unauthorized", `error.message` = "Username, security answer or code is incorrect."
       - body: `{"username":"{{wrongAnswerUsername}}","newPassword":"te-should-not-apply-{{rand}}","securityAnswer":"definitely-not-it-{{rand}}"}`
    4. **POST** `{{api}}/api/v1/session/login` — the original password still works — nothing changed
       - expect: status 200; `token` exists, `user.username` = "{{wrongAnswerUsername}}"
@@ -74986,7 +74986,7 @@ Negative authentication tests: every unauthenticated or malformed attempt is rej
 | **Automation link** | apps/api/src/catalog/sandbench-cases.ts#SB-PT-UNKNOWN-USERNAME-NO-ORACLE (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** ASVS V6 (no username enumeration oracle): logging in with a syntactically valid tenant but a username that does not exist must return the identical generic envelope (401 unauthorized, "Invalid credentials") as a wrong-password attempt on a real user — verified live — so an attacker cannot distinguish "wrong password" from "no such user".
+**What it does (technical).** ASVS V6 (no username enumeration oracle): logging in with a syntactically valid tenant but a username that does not exist must return the identical generic envelope (401 unauthorized, "Username, password or code is incorrect.") as a wrong-password attempt on a real user — verified live — so an attacker cannot distinguish "wrong password" from "no such user".
 
 **Preconditions.** API up.
 
@@ -76924,7 +76924,7 @@ Unexpected input and error floods do not destabilise the deployment.
 |---|---|
 | **Test ID** | `SB-CH-GHOST-TENANT` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:02:19.850Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -76936,7 +76936,7 @@ Unexpected input and error floods do not destabilise the deployment.
 | **Automation link** | apps/api/src/catalog/sandbench-cases.ts#SB-CH-GHOST-TENANT (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** A login that names tenant "ghost-tenant-{{rand}}" and user "ghost-user-{{rand}}" must be rejected with the generic 401 envelope (error.code "unauthorized", message "Invalid credentials", request id under error.details.requestId) — the product has one hidden tenant since 2026-10-02 and ignores a tenant field in the login body, so the unknown user decides the answer; the lookup degrades to a clean rejection, not a 500 from a missing row. Verified live 2026-11-13 on a8d72039ae8e.
+**What it does (technical).** A login that names tenant "ghost-tenant-{{rand}}" and user "ghost-user-{{rand}}" must be rejected with the generic 401 envelope (error.code "unauthorized", message "Username, password or code is incorrect.", request id under error.details.requestId) — the product has one hidden tenant since 2026-10-02 and ignores a tenant field in the login body, so the unknown user decides the answer; the lookup degrades to a clean rejection, not a 500 from a missing row. Verified live 2026-11-13 on a8d72039ae8e.
 
 **Preconditions.** API up.
 
@@ -76944,12 +76944,12 @@ Unexpected input and error floods do not destabilise the deployment.
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Try to sign in to the API with ghost tenant (POST /api/v1/session/login). | It refuses — sign-in required (401) and "error.code" is "unauthorized"; "error.message" is "Invalid credentials"; "error.details.requestId" has the expected format. | TenantSlug = "ghost-tenant-<stamp>", username = "ghost-user-<stamp>", password = "irrelevant". Header x-forwarded-for: "198.19.4.143" |
+| 1 | Try to sign in to the API with ghost tenant (POST /api/v1/session/login). | It refuses — sign-in required (401) and "error.code" is "unauthorized"; "error.message" is "Username, password or code is incorrect."; "error.details.requestId" has the expected format. | TenantSlug = "ghost-tenant-<stamp>", username = "ghost-user-<stamp>", password = "irrelevant". Header x-forwarded-for: "198.19.4.143" |
 
 <details><summary>Executable detail</summary>
 
    1. **POST** `{{api}}/api/v1/session/login` — ghost tenant
-      - expect: status 401; `error.code` = "unauthorized", `error.message` = "Invalid credentials", `error.details.requestId` 
+      - expect: status 401; `error.code` = "unauthorized", `error.message` = "Username, password or code is incorrect.", `error.details.requestId` 
       - body: `{"password":"irrelevant","username":"ghost-user-{{rand}}","tenantSlug":"ghost-tenant-{{rand}}"}`
 
 </details>
@@ -81003,7 +81003,7 @@ The standalone API portal (gavriq-api-desk) answers its own health, reaches Sand
 |---|---|
 | **Test ID** | `SB-API-PORTAL-HEALTH` |
 | **Priority / severity** | Critical (p0) / critical |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:07:53.745Z) · definition active |
 | **Owner / component** | Quality assurance team / API portal integration |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -81462,7 +81462,7 @@ The standalone API portal (gavriq-api-desk) answers its own health, reaches Sand
 |---|---|
 | **Test ID** | `SB-API-PORTAL-READY` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:07:54.010Z) · definition active |
 | **Owner / component** | Quality assurance team / API portal integration |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -81515,7 +81515,7 @@ The standalone API portal (gavriq-api-desk) answers its own health, reaches Sand
 |---|---|
 | **Test ID** | `SB-API-PORTAL-SBE-APP-REACHABLE` |
 | **Priority / severity** | Critical (p0) / critical |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:07:54.365Z) · definition active |
 | **Owner / component** | Quality assurance team / API portal integration |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -82073,7 +82073,7 @@ What Sand Bench does when a delivery is asked for twice or is refused by the des
 
 ---
 
-#### Suite: Sand Bench API surface coverage (`sb-api-coverage`) — 482 cases
+#### Suite: Sand Bench API surface coverage (`sb-api-coverage`) — 512 cases
 
 One proof-of-life case per Sand Bench REST endpoint, built from the route table of the deployed build — a shallow sweep that catches route-level regressions.
 
@@ -83103,6 +83103,60 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 ---
 
+#### SB-API-DELETE-ME-AUTHENTICATOR — Sign-in is required to remove a record from the API's me authenticator
+
+**Objective.** Confirm a visitor must sign in before being allowed to remove a record from the API's me authenticator, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-DELETE-ME-AUTHENTICATOR` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-DELETE-ME-AUTHENTICATOR (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue DELETE {{api}}/api/v1/me/authenticator without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Delete the me authenticator on the API (DELETE /api/v1/me/authenticator). | It refuses — sign-in required (401). | An empty request (no fields) |
+
+<details><summary>Executable detail</summary>
+
+   1. **DELETE** `{{api}}/api/v1/me/authenticator` — DELETE /api/v1/me/authenticator
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
 #### SB-API-DELETE-MESSAGE-TYPES-CODE — Sign-in is required to remove a record from the API's message types does not exist
 
 **Objective.** Confirm a visitor must sign in before being allowed to remove a record from the API's message types does not exist, so an anonymous request cannot change application data.
@@ -83784,6 +83838,114 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 <details><summary>Executable detail</summary>
 
    1. **DELETE** `{{api}}/api/v1/test-suites/00000000-0000-0000-0000-000000000000` — DELETE /api/v1/test-suites/00000000-0000-0000-0000-000000000000
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
+#### SB-API-DELETE-USER-PREFS-LISTS-LISTKEY — Sign-in is required to remove a record from the API's user prefs lists does not exist
+
+**Objective.** Confirm a visitor must sign in before being allowed to remove a record from the API's user prefs lists does not exist, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-DELETE-USER-PREFS-LISTS-LISTKEY` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-DELETE-USER-PREFS-LISTS-LISTKEY (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue DELETE {{api}}/api/v1/user-prefs/lists/does-not-exist without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Delete the user prefs lists does not exist on the API (DELETE /api/v1/user-prefs/lists/does-not-exist). | It refuses — sign-in required (401). | An empty request (no fields) |
+
+<details><summary>Executable detail</summary>
+
+   1. **DELETE** `{{api}}/api/v1/user-prefs/lists/does-not-exist` — DELETE /api/v1/user-prefs/lists/does-not-exist
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
+#### SB-API-DELETE-USER-PREFS-LISTS-LISTKEY-VIEWS-VIEWID — Sign-in is required to remove a record from the API's user prefs lists does not exist views does not exist
+
+**Objective.** Confirm a visitor must sign in before being allowed to remove a record from the API's user prefs lists does not exist views does not exist, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-DELETE-USER-PREFS-LISTS-LISTKEY-VIEWS-VIEWID` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-DELETE-USER-PREFS-LISTS-LISTKEY-VIEWS-VIEWID (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue DELETE {{api}}/api/v1/user-prefs/lists/does-not-exist/views/does-not-exist without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Delete the user prefs lists does not exist views does not exist on the API (DELETE /api/v1/user-prefs/lists/does-not-exist/views/does-not-exist). | It refuses — sign-in required (401). | An empty request (no fields) |
+
+<details><summary>Executable detail</summary>
+
+   1. **DELETE** `{{api}}/api/v1/user-prefs/lists/does-not-exist/views/does-not-exist` — DELETE /api/v1/user-prefs/lists/does-not-exist/views/does-not-exist
       - expect: status 401
       - body: `{}`
 
@@ -84811,6 +84973,120 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
       - expect: status 200
       - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
    2. **GET** `{{api}}/api/v1/admin/tenants/00000000-0000-0000-0000-000000000000/users` — GET /api/v1/admin/tenants/00000000-0000-0000-0000-000000000000/users
+      - expect: status 200/400/404/422
+
+</details>
+
+**Overall test data.** A single HTTP call.
+
+**Data profile.** `none (read-only)` — n/a
+
+**Expected result.** Response status is one of 200/400/404/422; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
+
+</details>
+
+---
+
+#### SB-API-GET-ADMIN-TENANTS-TENANTID-USERS-USERID-HISTORY — GET /api/v1/admin/tenants/:tenantId/users/:userId/history
+
+**Objective.** Check the documented response when the administrator asks to read the API's history of the selected tenant using a reference that does not exist, so broken requests are detected.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-GET-ADMIN-TENANTS-TENANTID-USERS-USERID-HISTORY` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `administrator` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-ADMIN-TENANTS-TENANTID-USERS-USERID-HISTORY (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue GET {{api}}/api/v1/admin/tenants/00000000-0000-0000-0000-000000000000/users/00000000-0000-0000-0000-000000000000/history with the administrator's Bearer token; expect 200/400/404/422. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API; the administrator can sign in. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Ask the application's API for the history of the selected tenant (GET /api/v1/admin/tenants/00000000-0000-0000-0000-000000000000/users/00000000-0000-0000-0000-000000000000/history). | It answers with one of: answers OK (200) / rejects the request as invalid (400) / reports there is nothing there (404) / rejects the content as unprocessable (422). | Signed in as the tenant administrator |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
+      - expect: status 200
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
+   2. **GET** `{{api}}/api/v1/admin/tenants/00000000-0000-0000-0000-000000000000/users/00000000-0000-0000-0000-000000000000/history` — GET /api/v1/admin/tenants/00000000-0000-0000-0000-000000000000/users/00000000-0000-0000-0000-000000000000/history
+      - expect: status 200/400/404/422
+
+</details>
+
+**Overall test data.** A single HTTP call.
+
+**Data profile.** `none (read-only)` — n/a
+
+**Expected result.** Response status is one of 200/400/404/422; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
+
+</details>
+
+---
+
+#### SB-API-GET-ADMIN-TENANTS-TENANTID-USERS-USERID-VERSIONS — GET /api/v1/admin/tenants/:tenantId/users/:userId/versions
+
+**Objective.** Check the documented response when the administrator asks to read the API's versions of the selected tenant using a reference that does not exist, so broken requests are detected.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-GET-ADMIN-TENANTS-TENANTID-USERS-USERID-VERSIONS` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `administrator` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-ADMIN-TENANTS-TENANTID-USERS-USERID-VERSIONS (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue GET {{api}}/api/v1/admin/tenants/00000000-0000-0000-0000-000000000000/users/00000000-0000-0000-0000-000000000000/versions with the administrator's Bearer token; expect 200/400/404/422. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API; the administrator can sign in. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Ask the application's API for the versions of the selected tenant (GET /api/v1/admin/tenants/00000000-0000-0000-0000-000000000000/users/00000000-0000-0000-0000-000000000000/versions). | It answers with one of: answers OK (200) / rejects the request as invalid (400) / reports there is nothing there (404) / rejects the content as unprocessable (422). | Signed in as the tenant administrator |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
+      - expect: status 200
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
+   2. **GET** `{{api}}/api/v1/admin/tenants/00000000-0000-0000-0000-000000000000/users/00000000-0000-0000-0000-000000000000/versions` — GET /api/v1/admin/tenants/00000000-0000-0000-0000-000000000000/users/00000000-0000-0000-0000-000000000000/versions
       - expect: status 200/400/404/422
 
 </details>
@@ -86188,6 +86464,63 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 **Data profile.** `none (read-only)` — n/a
 
 **Expected result.** Response status is one of 200; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
+
+</details>
+
+---
+
+#### SB-API-GET-API-KEYS-ID-HISTORY — GET /api/v1/api-keys/:id/history
+
+**Objective.** Check the documented response when a caller asks to read the API's history of the selected api key using a reference that does not exist, so broken requests are detected.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-GET-API-KEYS-ID-HISTORY` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-API-KEYS-ID-HISTORY (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue GET {{api}}/api/v1/api-keys/00000000-0000-0000-0000-000000000000/history with an operator Bearer token; expect 200/400/404/422. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API; an operator can sign in. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
+| 2 | Ask the application's API for the history of the selected api key (GET /api/v1/api-keys/00000000-0000-0000-0000-000000000000/history). | It answers with one of: answers OK (200) / rejects the request as invalid (400) / reports there is nothing there (404) / rejects the content as unprocessable (422). | Signed in (token from the sign-in step) |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/session/login` — operator login
+      - expect: status 200
+      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+   2. **GET** `{{api}}/api/v1/api-keys/00000000-0000-0000-0000-000000000000/history` — GET /api/v1/api-keys/00000000-0000-0000-0000-000000000000/history
+      - expect: status 200/400/404/422
+
+</details>
+
+**Overall test data.** A single HTTP call.
+
+**Data profile.** `none (read-only)` — n/a
+
+**Expected result.** Response status is one of 200/400/404/422; server errors fail.
 
 <details><summary>Triage notes</summary>
 
@@ -88406,6 +88739,63 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 ---
 
+#### SB-API-GET-DATA-RESPONDERS-ACTIVITY — GET /api/v1/data-responders/activity
+
+**Objective.** Check the documented response when a caller asks to read the API's data responders activity, so broken requests are detected.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-GET-DATA-RESPONDERS-ACTIVITY` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-DATA-RESPONDERS-ACTIVITY (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue GET {{api}}/api/v1/data-responders/activity with an operator Bearer token; expect 200. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API; an operator can sign in. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
+| 2 | Ask the application's API for the data responders activity (GET /api/v1/data-responders/activity). | It answers OK (200). | Signed in (token from the sign-in step) |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/session/login` — operator login
+      - expect: status 200
+      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+   2. **GET** `{{api}}/api/v1/data-responders/activity` — GET /api/v1/data-responders/activity
+      - expect: status 200
+
+</details>
+
+**Overall test data.** A single HTTP call.
+
+**Data profile.** `none (read-only)` — n/a
+
+**Expected result.** Response status is one of 200; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
+
+</details>
+
+---
+
 #### SB-API-GET-DATA-RESPONDERS-ID — GET /api/v1/data-responders/:id
 
 **Objective.** Check the documented response when a caller asks to read the API's selected data responder using a reference that does not exist, so broken requests are detected.
@@ -88585,7 +88975,7 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 |---|---|
 | **Test ID** | `SB-API-GET-DATA-RESPONDERS-ID-DELIVERIES` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:07:46.902Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -89719,13 +90109,13 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 #### SB-API-GET-EXTERNAL-SYSTEMS-GROUPED — GET /api/v1/external-systems/grouped
 
-**Objective.** Check the documented response when a caller asks to read the API's external systems grouped, so broken requests are detected.
+**Objective.** Check the documented response when the administrator asks to read the API's external systems grouped, so broken requests are detected.
 
 | | |
 |---|---|
 | **Test ID** | `SB-API-GET-EXTERNAL-SYSTEMS-GROUPED` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:07:48.339Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -89733,26 +90123,26 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 | **Type / level** | integration / system |
 | **Lifecycle** | active (automated) |
 | **Timeout** | 60s |
-| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `administrator` |
 | **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-EXTERNAL-SYSTEMS-GROUPED (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** Issue GET {{api}}/api/v1/external-systems/grouped with an operator Bearer token; expect 200. Feature cases cover successful writes with case-owned setup and cleanup.
+**What it does (technical).** Issue GET {{api}}/api/v1/external-systems/grouped with the administrator's Bearer token; expect 200. Feature cases cover successful writes with case-owned setup and cleanup.
 
-**Preconditions.** Sand Bench API reachable at the API; an operator can sign in. This surface probe is read-only with respect to business data.
+**Preconditions.** Sand Bench API reachable at the API; the administrator can sign in. This surface probe is read-only with respect to business data.
 
 **Steps.**
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 2 | Ask the application's API for the external systems grouped (GET /api/v1/external-systems/grouped). | It answers OK (200). | Signed in (token from the sign-in step) |
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Ask the application's API for the external systems grouped (GET /api/v1/external-systems/grouped). | It answers OK (200). | Signed in as the tenant administrator |
 
 <details><summary>Executable detail</summary>
 
-   1. **POST** `{{api}}/api/v1/session/login` — operator login
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
       - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
    2. **GET** `{{api}}/api/v1/external-systems/grouped` — GET /api/v1/external-systems/grouped
       - expect: status 200
 
@@ -89776,13 +90166,13 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 #### SB-API-GET-EXTERNAL-SYSTEMS-ID-SAMPLE — GET /api/v1/external-systems/:id/sample
 
-**Objective.** Check the documented response when a caller asks to read the API's sample of the selected external system using a reference that does not exist, so broken requests are detected.
+**Objective.** Check the documented response when the administrator asks to read the API's sample of the selected external system using a reference that does not exist, so broken requests are detected.
 
 | | |
 |---|---|
 | **Test ID** | `SB-API-GET-EXTERNAL-SYSTEMS-ID-SAMPLE` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:07:47.824Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -89790,26 +90180,26 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 | **Type / level** | integration / system |
 | **Lifecycle** | active (automated) |
 | **Timeout** | 60s |
-| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `administrator` |
 | **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-EXTERNAL-SYSTEMS-ID-SAMPLE (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** Issue GET {{api}}/api/v1/external-systems/00000000-0000-0000-0000-000000000000/sample with an operator Bearer token; expect 200/400/404/422. Feature cases cover successful writes with case-owned setup and cleanup.
+**What it does (technical).** Issue GET {{api}}/api/v1/external-systems/00000000-0000-0000-0000-000000000000/sample with the administrator's Bearer token; expect 200/400/404/422. Feature cases cover successful writes with case-owned setup and cleanup.
 
-**Preconditions.** Sand Bench API reachable at the API; an operator can sign in. This surface probe is read-only with respect to business data.
+**Preconditions.** Sand Bench API reachable at the API; the administrator can sign in. This surface probe is read-only with respect to business data.
 
 **Steps.**
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 2 | Ask the application's API for the sample of the selected external system (GET /api/v1/external-systems/00000000-0000-0000-0000-000000000000/sample). | It answers with one of: answers OK (200) / rejects the request as invalid (400) / reports there is nothing there (404) / rejects the content as unprocessable (422). | Signed in (token from the sign-in step) |
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Ask the application's API for the sample of the selected external system (GET /api/v1/external-systems/00000000-0000-0000-0000-000000000000/sample). | It answers with one of: answers OK (200) / rejects the request as invalid (400) / reports there is nothing there (404) / rejects the content as unprocessable (422). | Signed in as the tenant administrator |
 
 <details><summary>Executable detail</summary>
 
-   1. **POST** `{{api}}/api/v1/session/login` — operator login
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
       - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
    2. **GET** `{{api}}/api/v1/external-systems/00000000-0000-0000-0000-000000000000/sample` — GET /api/v1/external-systems/00000000-0000-0000-0000-000000000000/sample
       - expect: status 200/400/404/422
 
@@ -89833,13 +90223,13 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 #### SB-API-GET-EXTERNAL-SYSTEMS-KAFKA-CONNECTIVITY-CHECK-CORRELATIONID — GET /api/v1/external-systems/kafka/connectivity-check/:correlationId
 
-**Objective.** Check the documented response when a caller asks to read the API's external systems kafka connectivity check does not exist using a reference that does not exist, so broken requests are detected.
+**Objective.** Check the documented response when the administrator asks to read the API's external systems kafka connectivity check does not exist using a reference that does not exist, so broken requests are detected.
 
 | | |
 |---|---|
 | **Test ID** | `SB-API-GET-EXTERNAL-SYSTEMS-KAFKA-CONNECTIVITY-CHECK-CORRELATIONID` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:07:49.740Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -89847,26 +90237,26 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 | **Type / level** | integration / system |
 | **Lifecycle** | active (automated) |
 | **Timeout** | 60s |
-| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `administrator` |
 | **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-EXTERNAL-SYSTEMS-KAFKA-CONNECTIVITY-CHECK-CORRELATIONID (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** Issue GET {{api}}/api/v1/external-systems/kafka/connectivity-check/does-not-exist with an operator Bearer token; expect 200/400/404/422. Feature cases cover successful writes with case-owned setup and cleanup.
+**What it does (technical).** Issue GET {{api}}/api/v1/external-systems/kafka/connectivity-check/does-not-exist with the administrator's Bearer token; expect 200/400/404/422. Feature cases cover successful writes with case-owned setup and cleanup.
 
-**Preconditions.** Sand Bench API reachable at the API; an operator can sign in. This surface probe is read-only with respect to business data.
+**Preconditions.** Sand Bench API reachable at the API; the administrator can sign in. This surface probe is read-only with respect to business data.
 
 **Steps.**
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 2 | Ask the application's API for the external systems kafka connectivity check does not exist (GET /api/v1/external-systems/kafka/connectivity-check/does-not-exist). | It answers with one of: answers OK (200) / rejects the request as invalid (400) / reports there is nothing there (404) / rejects the content as unprocessable (422). | Signed in (token from the sign-in step) |
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Ask the application's API for the external systems kafka connectivity check does not exist (GET /api/v1/external-systems/kafka/connectivity-check/does-not-exist). | It answers with one of: answers OK (200) / rejects the request as invalid (400) / reports there is nothing there (404) / rejects the content as unprocessable (422). | Signed in as the tenant administrator |
 
 <details><summary>Executable detail</summary>
 
-   1. **POST** `{{api}}/api/v1/session/login` — operator login
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
       - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
    2. **GET** `{{api}}/api/v1/external-systems/kafka/connectivity-check/does-not-exist` — GET /api/v1/external-systems/kafka/connectivity-check/does-not-exist
       - expect: status 200/400/404/422
 
@@ -89877,6 +90267,63 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 **Data profile.** `none (read-only)` — n/a
 
 **Expected result.** Response status is one of 200/400/404/422; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
+
+</details>
+
+---
+
+#### SB-API-GET-EXTERNAL-SYSTEMS-KAFKA-CONSOLE-STATUS — GET /api/v1/external-systems/kafka/console-status
+
+**Objective.** Check the documented response when the administrator asks to read the API's external systems kafka console status, so broken requests are detected.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-GET-EXTERNAL-SYSTEMS-KAFKA-CONSOLE-STATUS` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `administrator` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-EXTERNAL-SYSTEMS-KAFKA-CONSOLE-STATUS (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue GET {{api}}/api/v1/external-systems/kafka/console-status with the administrator's Bearer token; expect 200. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API; the administrator can sign in. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Ask the application's API for the external systems kafka console status (GET /api/v1/external-systems/kafka/console-status). | It answers OK (200). | Signed in as the tenant administrator |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
+      - expect: status 200
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
+   2. **GET** `{{api}}/api/v1/external-systems/kafka/console-status` — GET /api/v1/external-systems/kafka/console-status
+      - expect: status 200
+
+</details>
+
+**Overall test data.** A single HTTP call.
+
+**Data profile.** `none (read-only)` — n/a
+
+**Expected result.** Response status is one of 200; server errors fail.
 
 <details><summary>Triage notes</summary>
 
@@ -91233,6 +91680,63 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 **Data profile.** `none (read-only)` — n/a
 
 **Expected result.** Response status is one of 200/400/404/422; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
+
+</details>
+
+---
+
+#### SB-API-GET-ME-AUTHENTICATOR — GET /api/v1/me/authenticator
+
+**Objective.** Check the documented response when a caller asks to read the API's me authenticator, so broken requests are detected.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-GET-ME-AUTHENTICATOR` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-ME-AUTHENTICATOR (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue GET {{api}}/api/v1/me/authenticator with an operator Bearer token; expect 200. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API; an operator can sign in. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
+| 2 | Ask the application's API for the me authenticator (GET /api/v1/me/authenticator). | It answers OK (200). | Signed in (token from the sign-in step) |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/session/login` — operator login
+      - expect: status 200
+      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+   2. **GET** `{{api}}/api/v1/me/authenticator` — GET /api/v1/me/authenticator
+      - expect: status 200
+
+</details>
+
+**Overall test data.** A single HTTP call.
+
+**Data profile.** `none (read-only)` — n/a
+
+**Expected result.** Response status is one of 200; server errors fail.
 
 <details><summary>Triage notes</summary>
 
@@ -92940,13 +93444,13 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 #### SB-API-GET-SECURITY-POLICIES — GET /api/v1/security/policies
 
-**Objective.** Check the documented response when a caller asks to read the API's security policies, so broken requests are detected.
+**Objective.** Check the documented response when the administrator asks to read the API's security policies, so broken requests are detected.
 
 | | |
 |---|---|
 | **Test ID** | `SB-API-GET-SECURITY-POLICIES` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:07:50.272Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -92954,26 +93458,26 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 | **Type / level** | integration / system |
 | **Lifecycle** | active (automated) |
 | **Timeout** | 60s |
-| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `administrator` |
 | **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-SECURITY-POLICIES (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** Issue GET {{api}}/api/v1/security/policies with an operator Bearer token; expect 200. Feature cases cover successful writes with case-owned setup and cleanup.
+**What it does (technical).** Issue GET {{api}}/api/v1/security/policies with the administrator's Bearer token; expect 200. Feature cases cover successful writes with case-owned setup and cleanup.
 
-**Preconditions.** Sand Bench API reachable at the API; an operator can sign in. This surface probe is read-only with respect to business data.
+**Preconditions.** Sand Bench API reachable at the API; the administrator can sign in. This surface probe is read-only with respect to business data.
 
 **Steps.**
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 2 | Ask the application's API for its security policies (GET /api/v1/security/policies). | It answers OK (200). | Signed in (token from the sign-in step) |
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Ask the application's API for its security policies (GET /api/v1/security/policies). | It answers OK (200). | Signed in as the tenant administrator |
 
 <details><summary>Executable detail</summary>
 
-   1. **POST** `{{api}}/api/v1/session/login` — operator login
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
       - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
    2. **GET** `{{api}}/api/v1/security/policies` — GET /api/v1/security/policies
       - expect: status 200
 
@@ -92997,13 +93501,13 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 #### SB-API-GET-SECURITY-RECORDS — GET /api/v1/security/records
 
-**Objective.** Check the documented response when a caller asks to read the API's security records, so broken requests are detected.
+**Objective.** Check the documented response when the administrator asks to read the API's security records, so broken requests are detected.
 
 | | |
 |---|---|
 | **Test ID** | `SB-API-GET-SECURITY-RECORDS` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:07:50.797Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -93011,26 +93515,26 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 | **Type / level** | integration / system |
 | **Lifecycle** | active (automated) |
 | **Timeout** | 60s |
-| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `administrator` |
 | **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-SECURITY-RECORDS (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** Issue GET {{api}}/api/v1/security/records with an operator Bearer token; expect 200. Feature cases cover successful writes with case-owned setup and cleanup.
+**What it does (technical).** Issue GET {{api}}/api/v1/security/records with the administrator's Bearer token; expect 200. Feature cases cover successful writes with case-owned setup and cleanup.
 
-**Preconditions.** Sand Bench API reachable at the API; an operator can sign in. This surface probe is read-only with respect to business data.
+**Preconditions.** Sand Bench API reachable at the API; the administrator can sign in. This surface probe is read-only with respect to business data.
 
 **Steps.**
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 2 | Ask the application's API for its security records (GET /api/v1/security/records). | It answers OK (200). | Signed in (token from the sign-in step) |
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Ask the application's API for its security records (GET /api/v1/security/records). | It answers OK (200). | Signed in as the tenant administrator |
 
 <details><summary>Executable detail</summary>
 
-   1. **POST** `{{api}}/api/v1/session/login` — operator login
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
       - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
    2. **GET** `{{api}}/api/v1/security/records` — GET /api/v1/security/records
       - expect: status 200
 
@@ -93168,13 +93672,13 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 #### SB-API-GET-SECURITY-STATUS — GET /api/v1/security/status
 
-**Objective.** Check the documented response when a caller asks to read the API's security status, so broken requests are detected.
+**Objective.** Check the documented response when the administrator asks to read the API's security status, so broken requests are detected.
 
 | | |
 |---|---|
 | **Test ID** | `SB-API-GET-SECURITY-STATUS` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:07:51.350Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -93182,26 +93686,26 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 | **Type / level** | integration / system |
 | **Lifecycle** | active (automated) |
 | **Timeout** | 60s |
-| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `administrator` |
 | **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-SECURITY-STATUS (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** Issue GET {{api}}/api/v1/security/status with an operator Bearer token; expect 200. Feature cases cover successful writes with case-owned setup and cleanup.
+**What it does (technical).** Issue GET {{api}}/api/v1/security/status with the administrator's Bearer token; expect 200. Feature cases cover successful writes with case-owned setup and cleanup.
 
-**Preconditions.** Sand Bench API reachable at the API; an operator can sign in. This surface probe is read-only with respect to business data.
+**Preconditions.** Sand Bench API reachable at the API; the administrator can sign in. This surface probe is read-only with respect to business data.
 
 **Steps.**
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 2 | Ask the application's API for the security status (GET /api/v1/security/status). | It answers OK (200). | Signed in (token from the sign-in step) |
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Ask the application's API for the security status (GET /api/v1/security/status). | It answers OK (200). | Signed in as the tenant administrator |
 
 <details><summary>Executable detail</summary>
 
-   1. **POST** `{{api}}/api/v1/session/login` — operator login
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
       - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
    2. **GET** `{{api}}/api/v1/security/status` — GET /api/v1/security/status
       - expect: status 200
 
@@ -93563,13 +94067,13 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 #### SB-API-GET-SETTINGS-AUTHENTICATOR — GET /api/v1/settings/authenticator
 
-**Objective.** Check the documented response when a caller asks to read the API's settings authenticator, so broken requests are detected.
+**Objective.** Check the documented response when the administrator asks to read the API's settings authenticator, so broken requests are detected.
 
 | | |
 |---|---|
 | **Test ID** | `SB-API-GET-SETTINGS-AUTHENTICATOR` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:07:51.889Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -93577,26 +94081,26 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 | **Type / level** | integration / system |
 | **Lifecycle** | active (automated) |
 | **Timeout** | 60s |
-| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `administrator` |
 | **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-SETTINGS-AUTHENTICATOR (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** Issue GET {{api}}/api/v1/settings/authenticator with an operator Bearer token; expect 200. Feature cases cover successful writes with case-owned setup and cleanup.
+**What it does (technical).** Issue GET {{api}}/api/v1/settings/authenticator with the administrator's Bearer token; expect 200. Feature cases cover successful writes with case-owned setup and cleanup.
 
-**Preconditions.** Sand Bench API reachable at the API; an operator can sign in. This surface probe is read-only with respect to business data.
+**Preconditions.** Sand Bench API reachable at the API; the administrator can sign in. This surface probe is read-only with respect to business data.
 
 **Steps.**
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 2 | Ask the application's API for the settings authenticator (GET /api/v1/settings/authenticator). | It answers OK (200). | Signed in (token from the sign-in step) |
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Ask the application's API for the settings authenticator (GET /api/v1/settings/authenticator). | It answers OK (200). | Signed in as the tenant administrator |
 
 <details><summary>Executable detail</summary>
 
-   1. **POST** `{{api}}/api/v1/session/login` — operator login
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
       - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
    2. **GET** `{{api}}/api/v1/settings/authenticator` — GET /api/v1/settings/authenticator
       - expect: status 200
 
@@ -93905,13 +94409,13 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 #### SB-API-GET-TENANT-QUOTAS — GET /api/v1/tenant/quotas
 
-**Objective.** Check the documented response when a caller asks to read the API's tenant quotas, so broken requests are detected.
+**Objective.** Check the documented response when the administrator asks to read the API's tenant quotas, so broken requests are detected.
 
 | | |
 |---|---|
 | **Test ID** | `SB-API-GET-TENANT-QUOTAS` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:07:52.394Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -93919,26 +94423,26 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 | **Type / level** | integration / system |
 | **Lifecycle** | active (automated) |
 | **Timeout** | 60s |
-| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `administrator` |
 | **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-TENANT-QUOTAS (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** Issue GET {{api}}/api/v1/tenant/quotas with an operator Bearer token; expect 200. Feature cases cover successful writes with case-owned setup and cleanup.
+**What it does (technical).** Issue GET {{api}}/api/v1/tenant/quotas with the administrator's Bearer token; expect 200. Feature cases cover successful writes with case-owned setup and cleanup.
 
-**Preconditions.** Sand Bench API reachable at the API; an operator can sign in. This surface probe is read-only with respect to business data.
+**Preconditions.** Sand Bench API reachable at the API; the administrator can sign in. This surface probe is read-only with respect to business data.
 
 **Steps.**
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 2 | Ask the application's API for the tenant quotas (GET /api/v1/tenant/quotas). | It answers OK (200). | Signed in (token from the sign-in step) |
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Ask the application's API for the tenant quotas (GET /api/v1/tenant/quotas). | It answers OK (200). | Signed in as the tenant administrator |
 
 <details><summary>Executable detail</summary>
 
-   1. **POST** `{{api}}/api/v1/session/login` — operator login
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
       - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
    2. **GET** `{{api}}/api/v1/tenant/quotas` — GET /api/v1/tenant/quotas
       - expect: status 200
 
@@ -95650,6 +96154,291 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
       - expect: status 200
       - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
    2. **GET** `{{api}}/api/v1/use-cases/does-not-exist/revisions/00000000-0000-0000-0000-000000000000.md` — GET /api/v1/use-cases/does-not-exist/revisions/00000000-0000-0000-0000-000000000000.md
+      - expect: status 200/400/404/422
+
+</details>
+
+**Overall test data.** A single HTTP call.
+
+**Data profile.** `none (read-only)` — n/a
+
+**Expected result.** Response status is one of 200/400/404/422; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
+
+</details>
+
+---
+
+#### SB-API-GET-USER-PREFS-LISTS — GET /api/v1/user-prefs/lists
+
+**Objective.** Check the documented response when a caller asks to read the API's user prefs lists, so broken requests are detected.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-GET-USER-PREFS-LISTS` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-USER-PREFS-LISTS (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue GET {{api}}/api/v1/user-prefs/lists with an operator Bearer token; expect 200. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API; an operator can sign in. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
+| 2 | Ask the application's API for the user prefs lists (GET /api/v1/user-prefs/lists). | It answers OK (200). | Signed in (token from the sign-in step) |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/session/login` — operator login
+      - expect: status 200
+      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+   2. **GET** `{{api}}/api/v1/user-prefs/lists` — GET /api/v1/user-prefs/lists
+      - expect: status 200
+
+</details>
+
+**Overall test data.** A single HTTP call.
+
+**Data profile.** `none (read-only)` — n/a
+
+**Expected result.** Response status is one of 200; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
+
+</details>
+
+---
+
+#### SB-API-GET-USER-PREFS-LISTS-LISTKEY — GET /api/v1/user-prefs/lists/:listKey
+
+**Objective.** Check the documented response when a caller asks to read the API's user prefs lists does not exist using a reference that does not exist, so broken requests are detected.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-GET-USER-PREFS-LISTS-LISTKEY` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-USER-PREFS-LISTS-LISTKEY (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue GET {{api}}/api/v1/user-prefs/lists/does-not-exist with an operator Bearer token; expect 200/400/404/422. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API; an operator can sign in. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
+| 2 | Ask the application's API for the user prefs lists does not exist (GET /api/v1/user-prefs/lists/does-not-exist). | It answers with one of: answers OK (200) / rejects the request as invalid (400) / reports there is nothing there (404) / rejects the content as unprocessable (422). | Signed in (token from the sign-in step) |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/session/login` — operator login
+      - expect: status 200
+      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+   2. **GET** `{{api}}/api/v1/user-prefs/lists/does-not-exist` — GET /api/v1/user-prefs/lists/does-not-exist
+      - expect: status 200/400/404/422
+
+</details>
+
+**Overall test data.** A single HTTP call.
+
+**Data profile.** `none (read-only)` — n/a
+
+**Expected result.** Response status is one of 200/400/404/422; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
+
+</details>
+
+---
+
+#### SB-API-GET-USER-PREFS-LISTS-LISTKEY-VIEWS — GET /api/v1/user-prefs/lists/:listKey/views
+
+**Objective.** Check the documented response when a caller asks to read the API's user prefs lists does not exist views using a reference that does not exist, so broken requests are detected.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-GET-USER-PREFS-LISTS-LISTKEY-VIEWS` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-USER-PREFS-LISTS-LISTKEY-VIEWS (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue GET {{api}}/api/v1/user-prefs/lists/does-not-exist/views with an operator Bearer token; expect 200/400/404/422. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API; an operator can sign in. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
+| 2 | Ask the application's API for the user prefs lists does not exist views (GET /api/v1/user-prefs/lists/does-not-exist/views). | It answers with one of: answers OK (200) / rejects the request as invalid (400) / reports there is nothing there (404) / rejects the content as unprocessable (422). | Signed in (token from the sign-in step) |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/session/login` — operator login
+      - expect: status 200
+      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+   2. **GET** `{{api}}/api/v1/user-prefs/lists/does-not-exist/views` — GET /api/v1/user-prefs/lists/does-not-exist/views
+      - expect: status 200/400/404/422
+
+</details>
+
+**Overall test data.** A single HTTP call.
+
+**Data profile.** `none (read-only)` — n/a
+
+**Expected result.** Response status is one of 200/400/404/422; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
+
+</details>
+
+---
+
+#### SB-API-GET-USER-PREFS-LISTS-LISTKEY-VIEWS-VIEWID — GET /api/v1/user-prefs/lists/:listKey/views/:viewId
+
+**Objective.** Check the documented response when a caller asks to read the API's user prefs lists does not exist views does not exist using a reference that does not exist, so broken requests are detected.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-GET-USER-PREFS-LISTS-LISTKEY-VIEWS-VIEWID` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-USER-PREFS-LISTS-LISTKEY-VIEWS-VIEWID (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue GET {{api}}/api/v1/user-prefs/lists/does-not-exist/views/does-not-exist with an operator Bearer token; expect 200/400/404/422. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API; an operator can sign in. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
+| 2 | Ask the application's API for the user prefs lists does not exist views does not exist (GET /api/v1/user-prefs/lists/does-not-exist/views/does-not-exist). | It answers with one of: answers OK (200) / rejects the request as invalid (400) / reports there is nothing there (404) / rejects the content as unprocessable (422). | Signed in (token from the sign-in step) |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/session/login` — operator login
+      - expect: status 200
+      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+   2. **GET** `{{api}}/api/v1/user-prefs/lists/does-not-exist/views/does-not-exist` — GET /api/v1/user-prefs/lists/does-not-exist/views/does-not-exist
+      - expect: status 200/400/404/422
+
+</details>
+
+**Overall test data.** A single HTTP call.
+
+**Data profile.** `none (read-only)` — n/a
+
+**Expected result.** Response status is one of 200/400/404/422; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
+
+</details>
+
+---
+
+#### SB-API-GET-USERS-ID-AUTHENTICATOR — GET /api/v1/users/:id/authenticator
+
+**Objective.** Check the documented response when the administrator asks to read the API's authenticator of the selected user using a reference that does not exist, so broken requests are detected.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-GET-USERS-ID-AUTHENTICATOR` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `administrator` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-GET-USERS-ID-AUTHENTICATOR (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue GET {{api}}/api/v1/users/00000000-0000-0000-0000-000000000000/authenticator with the administrator's Bearer token; expect 200/400/404/422. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API; the administrator can sign in. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Ask the application's API for the authenticator of the selected user (GET /api/v1/users/00000000-0000-0000-0000-000000000000/authenticator). | It answers with one of: answers OK (200) / rejects the request as invalid (400) / reports there is nothing there (404) / rejects the content as unprocessable (422). | Signed in as the tenant administrator |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
+      - expect: status 200
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
+   2. **GET** `{{api}}/api/v1/users/00000000-0000-0000-0000-000000000000/authenticator` — GET /api/v1/users/00000000-0000-0000-0000-000000000000/authenticator
       - expect: status 200/400/404/422
 
 </details>
@@ -97551,6 +98340,60 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 <details><summary>Executable detail</summary>
 
    1. **PATCH** `{{api}}/api/v1/test-cases/00000000-0000-0000-0000-000000000000/triage` — PATCH /api/v1/test-cases/00000000-0000-0000-0000-000000000000/triage
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
+#### SB-API-PATCH-USER-PREFS-LISTS-LISTKEY-VIEWS-VIEWID — Sign-in is required to update the API's user prefs lists does not exist views does not exist
+
+**Objective.** Confirm a visitor must sign in before being allowed to update the API's user prefs lists does not exist views does not exist, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-PATCH-USER-PREFS-LISTS-LISTKEY-VIEWS-VIEWID` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-PATCH-USER-PREFS-LISTS-LISTKEY-VIEWS-VIEWID (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue PATCH {{api}}/api/v1/user-prefs/lists/does-not-exist/views/does-not-exist without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Update the user prefs lists does not exist views does not exist on the API (PATCH /api/v1/user-prefs/lists/does-not-exist/views/does-not-exist). | It refuses — sign-in required (401). | An empty request (no fields) |
+
+<details><summary>Executable detail</summary>
+
+   1. **PATCH** `{{api}}/api/v1/user-prefs/lists/does-not-exist/views/does-not-exist` — PATCH /api/v1/user-prefs/lists/does-not-exist/views/does-not-exist
       - expect: status 401
       - body: `{}`
 
@@ -99678,114 +100521,6 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 ---
 
-#### SB-API-POST-AUTH-LOGIN — POST /api/v1/auth/login
-
-**Objective.** Check the documented response when a caller asks to send a request to the API's auth login, so broken requests are detected.
-
-| | |
-|---|---|
-| **Test ID** | `SB-API-POST-AUTH-LOGIN` |
-| **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
-| **Owner / component** | Quality assurance team / API |
-| **Environment / duration** | sand-bench-local / Under 1m |
-| **Visibility** | Team |
-| **Runner** | `http` |
-| **Type / level** | integration / system |
-| **Lifecycle** | active (automated) |
-| **Timeout** | 60s |
-| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
-| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-POST-AUTH-LOGIN (http runner) |
-| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
-
-**What it does (technical).** Issue POST {{api}}/api/v1/auth/login; expect 400/401/403/404/409/412/422/429/503. Feature cases cover successful writes with case-owned setup and cleanup.
-
-**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
-
-**Steps.**
-
-| # | Step | Expected result | Test data |
-|---|---|---|---|
-| 1 | Send a request about the auth login to the API (POST /api/v1/auth/login). | It answers with one of: rejects the request as invalid (400) / refuses — sign-in required (401) / refuses — not allowed (403) / reports there is nothing there (404) / reports a conflict with the current state (409) / refuses — the precondition failed (412) / rejects the content as unprocessable (422) / asks the caller to slow down (429) / reports it is unavailable (503). | An empty request (no fields) |
-
-<details><summary>Executable detail</summary>
-
-   1. **POST** `{{api}}/api/v1/auth/login` — POST /api/v1/auth/login
-      - expect: status 400/401/403/404/409/412/422/429/503
-      - body: `{}`
-
-</details>
-
-**Overall test data.** {}
-
-**Data profile.** `synthetic` — inline
-
-**Expected result.** Response status is one of 400/401/403/404/409/412/422/429/503; an explicitly disabled optional sign-in provider may report unavailable.
-
-<details><summary>Triage notes</summary>
-
-- **Flakiness.** None known — a deterministic request-and-check.
-- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
-- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
-
-</details>
-
----
-
-#### SB-API-POST-AUTH-SIGNUP — POST /api/v1/auth/signup
-
-**Objective.** Check the documented response when a caller asks to send a request to the API's auth signup, so broken requests are detected.
-
-| | |
-|---|---|
-| **Test ID** | `SB-API-POST-AUTH-SIGNUP` |
-| **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
-| **Owner / component** | Quality assurance team / API |
-| **Environment / duration** | sand-bench-local / Under 1m |
-| **Visibility** | Team |
-| **Runner** | `http` |
-| **Type / level** | integration / system |
-| **Lifecycle** | active (automated) |
-| **Timeout** | 60s |
-| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
-| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-POST-AUTH-SIGNUP (http runner) |
-| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
-
-**What it does (technical).** Issue POST {{api}}/api/v1/auth/signup; expect 400/401/403/404/409/412/422/429/503. Feature cases cover successful writes with case-owned setup and cleanup.
-
-**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
-
-**Steps.**
-
-| # | Step | Expected result | Test data |
-|---|---|---|---|
-| 1 | Send a request about the auth signup to the API (POST /api/v1/auth/signup). | It answers with one of: rejects the request as invalid (400) / refuses — sign-in required (401) / refuses — not allowed (403) / reports there is nothing there (404) / reports a conflict with the current state (409) / refuses — the precondition failed (412) / rejects the content as unprocessable (422) / asks the caller to slow down (429) / reports it is unavailable (503). | An empty request (no fields) |
-
-<details><summary>Executable detail</summary>
-
-   1. **POST** `{{api}}/api/v1/auth/signup` — POST /api/v1/auth/signup
-      - expect: status 400/401/403/404/409/412/422/429/503
-      - body: `{}`
-
-</details>
-
-**Overall test data.** {}
-
-**Data profile.** `synthetic` — inline
-
-**Expected result.** Response status is one of 400/401/403/404/409/412/422/429/503; an explicitly disabled optional sign-in provider may report unavailable.
-
-<details><summary>Triage notes</summary>
-
-- **Flakiness.** None known — a deterministic request-and-check.
-- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
-- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
-
-</details>
-
----
-
 #### SB-API-POST-BUSINESS-DOMAIN-DOMAINS-SLUG-RUN-ACK — Sign-in is required to send a request to the API's business domain domains does not exist run ack
 
 **Objective.** Confirm a visitor must sign in before being allowed to send a request to the API's business domain domains does not exist run ack, so an anonymous request cannot change application data.
@@ -100089,6 +100824,114 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 <details><summary>Executable detail</summary>
 
    1. **POST** `{{api}}/api/v1/catalog/iso/uploads/from-url` — POST /api/v1/catalog/iso/uploads/from-url
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
+#### SB-API-POST-CATALOG-ISO-UPLOADS-FROM-URL-FILES — Sign-in is required to send a request to the API's catalog iso uploads from url files
+
+**Objective.** Confirm a visitor must sign in before being allowed to send a request to the API's catalog iso uploads from url files, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-POST-CATALOG-ISO-UPLOADS-FROM-URL-FILES` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-POST-CATALOG-ISO-UPLOADS-FROM-URL-FILES (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue POST {{api}}/api/v1/catalog/iso/uploads/from-url/files without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Send a request about the catalog iso uploads from url files to the API (POST /api/v1/catalog/iso/uploads/from-url/files). | It refuses — sign-in required (401). | An empty request (no fields) |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/catalog/iso/uploads/from-url/files` — POST /api/v1/catalog/iso/uploads/from-url/files
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
+#### SB-API-POST-CATALOG-ISO-UPLOADS-FROM-URL-LIST — Sign-in is required to send a request to the API's catalog iso uploads from url list
+
+**Objective.** Confirm a visitor must sign in before being allowed to send a request to the API's catalog iso uploads from url list, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-POST-CATALOG-ISO-UPLOADS-FROM-URL-LIST` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-POST-CATALOG-ISO-UPLOADS-FROM-URL-LIST (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue POST {{api}}/api/v1/catalog/iso/uploads/from-url/list without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Send a request about the catalog iso uploads from url list to the API (POST /api/v1/catalog/iso/uploads/from-url/list). | It refuses — sign-in required (401). | An empty request (no fields) |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/catalog/iso/uploads/from-url/list` — POST /api/v1/catalog/iso/uploads/from-url/list
       - expect: status 401
       - body: `{}`
 
@@ -101061,6 +101904,60 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 <details><summary>Executable detail</summary>
 
    1. **POST** `{{api}}/api/v1/data-responders` — POST /api/v1/data-responders
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
+#### SB-API-POST-DATA-RESPONDERS-ARCHIVE-TEST-STUBS — Sign-in is required to send a request to the API's data responders archive test stubs
+
+**Objective.** Confirm a visitor must sign in before being allowed to send a request to the API's data responders archive test stubs, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-POST-DATA-RESPONDERS-ARCHIVE-TEST-STUBS` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-POST-DATA-RESPONDERS-ARCHIVE-TEST-STUBS (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue POST {{api}}/api/v1/data-responders/archive-test-stubs without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Send a request about the data responders archive test stubs to the API (POST /api/v1/data-responders/archive-test-stubs). | It refuses — sign-in required (401). | An empty request (no fields) |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/data-responders/archive-test-stubs` — POST /api/v1/data-responders/archive-test-stubs
       - expect: status 401
       - body: `{}`
 
@@ -103566,6 +104463,168 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 ---
 
+#### SB-API-POST-ME-AUTHENTICATOR-BACKUP-CODES-REGENERATE — Sign-in is required to send a request to the API's me authenticator backup codes regenerate
+
+**Objective.** Confirm a visitor must sign in before being allowed to send a request to the API's me authenticator backup codes regenerate, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-POST-ME-AUTHENTICATOR-BACKUP-CODES-REGENERATE` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-POST-ME-AUTHENTICATOR-BACKUP-CODES-REGENERATE (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue POST {{api}}/api/v1/me/authenticator/backup-codes/regenerate without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Send a request about the me authenticator backup codes regenerate to the API (POST /api/v1/me/authenticator/backup-codes/regenerate). | It refuses — sign-in required (401). | An empty request (no fields) |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/me/authenticator/backup-codes/regenerate` — POST /api/v1/me/authenticator/backup-codes/regenerate
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
+#### SB-API-POST-ME-AUTHENTICATOR-ENROL — Sign-in is required to send a request to the API's me authenticator enrol
+
+**Objective.** Confirm a visitor must sign in before being allowed to send a request to the API's me authenticator enrol, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-POST-ME-AUTHENTICATOR-ENROL` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-POST-ME-AUTHENTICATOR-ENROL (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue POST {{api}}/api/v1/me/authenticator/enrol without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Send a request about the me authenticator enrol to the API (POST /api/v1/me/authenticator/enrol). | It refuses — sign-in required (401). | An empty request (no fields) |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/me/authenticator/enrol` — POST /api/v1/me/authenticator/enrol
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
+#### SB-API-POST-ME-AUTHENTICATOR-ENROL-CONFIRM — Sign-in is required to send a request to the API's me authenticator enrol confirm
+
+**Objective.** Confirm a visitor must sign in before being allowed to send a request to the API's me authenticator enrol confirm, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-POST-ME-AUTHENTICATOR-ENROL-CONFIRM` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-POST-ME-AUTHENTICATOR-ENROL-CONFIRM (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue POST {{api}}/api/v1/me/authenticator/enrol/confirm without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Send a request about the me authenticator enrol confirm to the API (POST /api/v1/me/authenticator/enrol/confirm). | It refuses — sign-in required (401). | An empty request (no fields) |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/me/authenticator/enrol/confirm` — POST /api/v1/me/authenticator/enrol/confirm
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
 #### SB-API-POST-MESSAGE-TYPES — Sign-in is required to send a request to the API's message type catalogue
 
 **Objective.** Confirm a visitor must sign in before being allowed to send a request to the API's message type catalogue, so an anonymous request cannot change application data.
@@ -105024,6 +106083,168 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 ---
 
+#### SB-API-POST-SESSION-LOGIN-ENROL-CONFIRM — Sign-in is required to send a request to the API's session login enrol confirm
+
+**Objective.** Confirm a visitor must sign in before being allowed to send a request to the API's session login enrol confirm, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-POST-SESSION-LOGIN-ENROL-CONFIRM` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-POST-SESSION-LOGIN-ENROL-CONFIRM (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue POST {{api}}/api/v1/session/login/enrol/confirm without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Send a request about the session login enrol confirm to the API (POST /api/v1/session/login/enrol/confirm). | It refuses — sign-in required (401). | An empty request (no fields). Header x-forwarded-for: "198.19.232.137" |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/session/login/enrol/confirm` — POST /api/v1/session/login/enrol/confirm
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
+
+</details>
+
+---
+
+#### SB-API-POST-SESSION-LOGIN-ENROL-FINISH — Sign-in is required to send a request to the API's session login enrol finish
+
+**Objective.** Confirm a visitor must sign in before being allowed to send a request to the API's session login enrol finish, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-POST-SESSION-LOGIN-ENROL-FINISH` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-POST-SESSION-LOGIN-ENROL-FINISH (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue POST {{api}}/api/v1/session/login/enrol/finish without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Send a request about the session login enrol finish to the API (POST /api/v1/session/login/enrol/finish). | It refuses — sign-in required (401). | An empty request (no fields). Header x-forwarded-for: "198.18.249.92" |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/session/login/enrol/finish` — POST /api/v1/session/login/enrol/finish
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
+
+</details>
+
+---
+
+#### SB-API-POST-SESSION-LOGIN-ENROL-START — Sign-in is required to send a request to the API's session login enrol start
+
+**Objective.** Confirm a visitor must sign in before being allowed to send a request to the API's session login enrol start, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-POST-SESSION-LOGIN-ENROL-START` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-POST-SESSION-LOGIN-ENROL-START (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue POST {{api}}/api/v1/session/login/enrol/start without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Send a request about the session login enrol start to the API (POST /api/v1/session/login/enrol/start). | It refuses — sign-in required (401). | An empty request (no fields). Header x-forwarded-for: "198.19.77.71" |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/session/login/enrol/start` — POST /api/v1/session/login/enrol/start
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
+
+</details>
+
+---
+
 #### SB-API-POST-SESSION-LOGOUT — Sign-in is required to send a request to the API's session logout
 
 **Objective.** Confirm a visitor must sign in before being allowed to send a request to the API's session logout, so an anonymous request cannot change application data.
@@ -105086,7 +106307,7 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 |---|---|
 | **Test ID** | `SB-API-POST-SESSION-PASSWORD-RESET` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:07:52.692Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -105106,12 +106327,12 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Send a password reset request to the API (POST /api/v1/session/password-reset). | It rejects the content as unprocessable (422) and "error.code" is "validation_failed"; "error.message" is "username, securityAnswer and newPassword are required". | An empty request (no fields) |
+| 1 | Send a password reset request to the API (POST /api/v1/session/password-reset). | It rejects the content as unprocessable (422) and "error.code" is "validation_failed"; "error.message" is "username, securityAnswer and newPassword are required; code and bac…". | An empty request (no fields) |
 
 <details><summary>Executable detail</summary>
 
    1. **POST** `{{api}}/api/v1/session/password-reset` — POST /api/v1/session/password-reset
-      - expect: status 422; `error.code` = "validation_failed", `error.message` = "username, securityAnswer and newPassword are required"
+      - expect: status 422; `error.code` = "validation_failed", `error.message` = "username, securityAnswer and newPassword are required; code and backupCode must be text"
       - body: `{}`
 
 </details>
@@ -105186,9 +106407,9 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 ---
 
-#### SB-API-POST-SESSION-SIGNUP — POST /api/v1/session/signup
+#### SB-API-POST-SESSION-SIGNUP — Sign-in is required to send a request to the API's session signup
 
-**Objective.** Check the documented response when a caller asks to send a request to the API's session signup, so broken requests are detected.
+**Objective.** Confirm a visitor must sign in before being allowed to send a request to the API's session signup, so an anonymous request cannot change application data.
 
 | | |
 |---|---|
@@ -105202,11 +106423,11 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 | **Type / level** | integration / system |
 | **Lifecycle** | active (automated) |
 | **Timeout** | 60s |
-| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
 | **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-POST-SESSION-SIGNUP (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** Issue POST {{api}}/api/v1/session/signup; expect 400/401/403/404/409/412/422/429/503. Feature cases cover successful writes with case-owned setup and cleanup.
+**What it does (technical).** Issue POST {{api}}/api/v1/session/signup without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
 
 **Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
 
@@ -105214,11 +106435,65 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Send a request about the session signup to the API (POST /api/v1/session/signup). | It answers with one of: rejects the request as invalid (400) / refuses — sign-in required (401) / refuses — not allowed (403) / reports there is nothing there (404) / reports a conflict with the current state (409) / refuses — the precondition failed (412) / rejects the content as unprocessable (422) / asks the caller to slow down (429) / reports it is unavailable (503). | An empty request (no fields). Header x-forwarded-for: "198.18.90.55" |
+| 1 | Send a request about the session signup to the API (POST /api/v1/session/signup). | It refuses — sign-in required (401). | An empty request (no fields). Header x-forwarded-for: "198.18.90.55" |
 
 <details><summary>Executable detail</summary>
 
    1. **POST** `{{api}}/api/v1/session/signup` — POST /api/v1/session/signup
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
+#### SB-API-POST-SESSION-SIGNUP-COMPLETE — POST /api/v1/session/signup/complete
+
+**Objective.** Check the documented response when a caller asks to send a request to the API's session signup complete, so broken requests are detected.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-POST-SESSION-SIGNUP-COMPLETE` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-POST-SESSION-SIGNUP-COMPLETE (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue POST {{api}}/api/v1/session/signup/complete; expect 400/401/403/404/409/412/422/429/503. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Send a request about the session signup complete to the API (POST /api/v1/session/signup/complete). | It answers with one of: rejects the request as invalid (400) / refuses — sign-in required (401) / refuses — not allowed (403) / reports there is nothing there (404) / reports a conflict with the current state (409) / refuses — the precondition failed (412) / rejects the content as unprocessable (422) / asks the caller to slow down (429) / reports it is unavailable (503). | An empty request (no fields). Header x-forwarded-for: "198.18.162.10" |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/session/signup/complete` — POST /api/v1/session/signup/complete
       - expect: status 400/401/403/404/409/412/422/429/503
       - body: `{}`
 
@@ -105229,6 +106504,114 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 **Data profile.** `synthetic` — inline
 
 **Expected result.** Response status is one of 400/401/403/404/409/412/422/429/503; an explicitly disabled optional sign-in provider may report unavailable.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
+#### SB-API-POST-SESSION-SIGNUP-CONFIRM — POST /api/v1/session/signup/confirm
+
+**Objective.** Check the documented response when a caller asks to send a request to the API's session signup confirm, so broken requests are detected.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-POST-SESSION-SIGNUP-CONFIRM` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-POST-SESSION-SIGNUP-CONFIRM (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue POST {{api}}/api/v1/session/signup/confirm; expect 400/401/403/404/409/410/412/422/429/503. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Send a request about the session signup confirm to the API (POST /api/v1/session/signup/confirm). | It answers with one of: rejects the request as invalid (400) / refuses — sign-in required (401) / refuses — not allowed (403) / reports there is nothing there (404) / reports a conflict with the current state (409) / reports it is gone (410) / refuses — the precondition failed (412) / rejects the content as unprocessable (422) / asks the caller to slow down (429) / reports it is unavailable (503). | An empty request (no fields). Header x-forwarded-for: "198.19.25.143" |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/session/signup/confirm` — POST /api/v1/session/signup/confirm
+      - expect: status 400/401/403/404/409/410/412/422/429/503
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 400/401/403/404/409/410/412/422/429/503; an explicitly disabled optional sign-in provider may report unavailable.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
+#### SB-API-POST-SESSION-SIGNUP-INVITE — POST /api/v1/session/signup/invite
+
+**Objective.** Check the documented response when a caller asks to send a request to the API's session signup invite, so broken requests are detected.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-POST-SESSION-SIGNUP-INVITE` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-POST-SESSION-SIGNUP-INVITE (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue POST {{api}}/api/v1/session/signup/invite; expect 200/400/401/403/404/409/412/422/429/503. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Send a request about the session signup invite to the API (POST /api/v1/session/signup/invite). | It answers with one of: answers OK (200) / rejects the request as invalid (400) / refuses — sign-in required (401) / refuses — not allowed (403) / reports there is nothing there (404) / reports a conflict with the current state (409) / refuses — the precondition failed (412) / rejects the content as unprocessable (422) / asks the caller to slow down (429) / reports it is unavailable (503). | An empty request (no fields). Header x-forwarded-for: "198.18.48.200" |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/session/signup/invite` — POST /api/v1/session/signup/invite
+      - expect: status 200/400/401/403/404/409/412/422/429/503
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 200/400/401/403/404/409/412/422/429/503; an explicitly disabled optional sign-in provider may report unavailable.
 
 <details><summary>Triage notes</summary>
 
@@ -106644,6 +108027,114 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 ---
 
+#### SB-API-POST-USER-PREFS-LISTS-LISTKEY-VIEWS — Sign-in is required to send a request to the API's user prefs lists does not exist views
+
+**Objective.** Confirm a visitor must sign in before being allowed to send a request to the API's user prefs lists does not exist views, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-POST-USER-PREFS-LISTS-LISTKEY-VIEWS` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-POST-USER-PREFS-LISTS-LISTKEY-VIEWS (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue POST {{api}}/api/v1/user-prefs/lists/does-not-exist/views without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Send a request about the user prefs lists does not exist views to the API (POST /api/v1/user-prefs/lists/does-not-exist/views). | It refuses — sign-in required (401). | An empty request (no fields) |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/user-prefs/lists/does-not-exist/views` — POST /api/v1/user-prefs/lists/does-not-exist/views
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
+#### SB-API-POST-USERS-ID-AUTHENTICATOR-RESET — Sign-in is required to send a request to the API's reset of the selected user
+
+**Objective.** Confirm a visitor must sign in before being allowed to send a request to the API's reset of the selected user, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-POST-USERS-ID-AUTHENTICATOR-RESET` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-POST-USERS-ID-AUTHENTICATOR-RESET (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue POST {{api}}/api/v1/users/00000000-0000-0000-0000-000000000000/authenticator/reset without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Send a request about the reset of the selected user to the API (POST /api/v1/users/00000000-0000-0000-0000-000000000000/authenticator/reset). | It refuses — sign-in required (401). | An empty request (no fields) |
+
+<details><summary>Executable detail</summary>
+
+   1. **POST** `{{api}}/api/v1/users/00000000-0000-0000-0000-000000000000/authenticator/reset` — POST /api/v1/users/00000000-0000-0000-0000-000000000000/authenticator/reset
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
 #### SB-API-POST-UX-DEMO-N2 — Sign-in is required to send a request to the API's N-2 walkthrough demo
 
 **Objective.** Confirm a visitor must sign in before being allowed to send a request to the API's N-2 walkthrough demo, so an anonymous request cannot change application data.
@@ -107670,6 +109161,60 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 ---
 
+#### SB-API-PUT-ME-AUTHENTICATOR-STANDING-CODE — Sign-in is required to replace the API's me authenticator standing code
+
+**Objective.** Confirm a visitor must sign in before being allowed to replace the API's me authenticator standing code, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-PUT-ME-AUTHENTICATOR-STANDING-CODE` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-PUT-ME-AUTHENTICATOR-STANDING-CODE (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue PUT {{api}}/api/v1/me/authenticator/standing-code without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Update the me authenticator standing code on the API (PUT /api/v1/me/authenticator/standing-code). | It refuses — sign-in required (401). | An empty request (no fields) |
+
+<details><summary>Executable detail</summary>
+
+   1. **PUT** `{{api}}/api/v1/me/authenticator/standing-code` — PUT /api/v1/me/authenticator/standing-code
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
 #### SB-API-PUT-MESSAGE-TYPES-CODE — Sign-in is required to replace the API's message types does not exist
 
 **Objective.** Confirm a visitor must sign in before being allowed to replace the API's message types does not exist, so an anonymous request cannot change application data.
@@ -108081,6 +109626,60 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 <details><summary>Executable detail</summary>
 
    1. **PUT** `{{api}}/api/v1/security/secrets/does-not-exist` — PUT /api/v1/security/secrets/does-not-exist
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
+#### SB-API-PUT-SETTINGS-AUTHENTICATOR-STANDING-CODE — Sign-in is required to replace the API's settings authenticator standing code
+
+**Objective.** Confirm a visitor must sign in before being allowed to replace the API's settings authenticator standing code, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-PUT-SETTINGS-AUTHENTICATOR-STANDING-CODE` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-PUT-SETTINGS-AUTHENTICATOR-STANDING-CODE (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue PUT {{api}}/api/v1/settings/authenticator/standing-code without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Update the settings authenticator standing code on the API (PUT /api/v1/settings/authenticator/standing-code). | It refuses — sign-in required (401). | An empty request (no fields) |
+
+<details><summary>Executable detail</summary>
+
+   1. **PUT** `{{api}}/api/v1/settings/authenticator/standing-code` — PUT /api/v1/settings/authenticator/standing-code
       - expect: status 401
       - body: `{}`
 
@@ -108696,6 +110295,60 @@ One proof-of-life case per Sand Bench REST endpoint, built from the route table 
 
 ---
 
+#### SB-API-PUT-USER-PREFS-LISTS-LISTKEY — Sign-in is required to replace the API's user prefs lists does not exist
+
+**Objective.** Confirm a visitor must sign in before being allowed to replace the API's user prefs lists does not exist, so an anonymous request cannot change application data.
+
+| | |
+|---|---|
+| **Test ID** | `SB-API-PUT-USER-PREFS-LISTS-LISTKEY` |
+| **Priority / severity** | Medium (p2) / medium |
+| **Status** | Not run · definition active |
+| **Owner / component** | Quality assurance team / API |
+| **Environment / duration** | sand-bench-local / Under 1m |
+| **Visibility** | Team |
+| **Runner** | `http` |
+| **Type / level** | integration / system |
+| **Lifecycle** | active (automated) |
+| **Timeout** | 60s |
+| **Tags** | `api-coverage` `sand-bench` `surface-sweep` `auth-boundary` |
+| **Automation link** | apps/api/src/catalog/apps/api/src/catalog/sandbench-api-coverage-cases.ts#SB-API-PUT-USER-PREFS-LISTS-LISTKEY (http runner) |
+| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
+
+**What it does (technical).** Issue PUT {{api}}/api/v1/user-prefs/lists/does-not-exist without a token; require exactly 401 before any change is made; expect 401. Feature cases cover successful writes with case-owned setup and cleanup.
+
+**Preconditions.** Sand Bench API reachable at the API. This surface probe is read-only with respect to business data.
+
+**Steps.**
+
+| # | Step | Expected result | Test data |
+|---|---|---|---|
+| 1 | Update the user prefs lists does not exist on the API (PUT /api/v1/user-prefs/lists/does-not-exist). | It refuses — sign-in required (401). | An empty request (no fields) |
+
+<details><summary>Executable detail</summary>
+
+   1. **PUT** `{{api}}/api/v1/user-prefs/lists/does-not-exist` — PUT /api/v1/user-prefs/lists/does-not-exist
+      - expect: status 401
+      - body: `{}`
+
+</details>
+
+**Overall test data.** {}
+
+**Data profile.** `synthetic` — inline
+
+**Expected result.** Response status is one of 401; server errors fail.
+
+<details><summary>Triage notes</summary>
+
+- **Flakiness.** None known — a deterministic request-and-check.
+- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+
+</details>
+
+---
+
 #### Suite: Sand Bench → portal round-trips (`sb-portal-roundtrip`) — 4 cases
 
 Sand Bench reaches each standalone portal end to end: a run really delivered to the API portal, a message sent to the MQ and Kafka portals over the test hub, and a file-transfer run honestly reported as simulated where no file-transfer server exists.
@@ -109050,7 +110703,7 @@ Sand Bench reaches each standalone portal end to end: a run really delivered to 
 
 _Full operator journeys driven through the Sand Bench web console in a real browser._
 
-#### Suite: Operator journeys through the console (`sb-e2e-gui`) — 6034 cases
+#### Suite: Operator journeys through the console (`sb-e2e-gui`) — 6033 cases
 
 End-to-end user journeys driven through the Sand Bench web console in a real browser: a visitor arrives, signs in as the demo operator, and reaches the signed-in state the console offers to real users.
 
@@ -149555,59 +151208,6 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 
 ---
 
-#### SB-E2E-GUI-HELP-MANUAL-PDF-REACHABLE — The Sand Bench Help Manual PDF is downloadable
-
-**Objective.** Fetch the Sand Bench Help Manual PDF the public pages link to and confirm it is served as a PDF — a visitor can download the full help document without signing in.
-
-| | |
-|---|---|
-| **Test ID** | `SB-E2E-GUI-HELP-MANUAL-PDF-REACHABLE` |
-| **Priority / severity** | Medium (p2) / medium |
-| **Status** | Failed (last run 2026-12-07T03:18:26.781Z) · definition active |
-| **Owner / component** | Quality assurance team / Web console |
-| **Environment / duration** | sand-bench-local / Under 1m |
-| **Visibility** | Team |
-| **Runner** | `http` |
-| **Type / level** | ui / system |
-| **Lifecycle** | active (automated) |
-| **Timeout** | 30s |
-| **Tags** | `e2e-gui` `sand-bench` `http` `public` `document` `pdf` |
-| **Automation link** | apps/api/src/catalog/sandbench-e2e-gui-cases.ts#SB-E2E-GUI-HELP-MANUAL-PDF-REACHABLE (http runner) |
-| **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
-
-**What it does (technical).** GET {{web}}/Sand-Bench-Help-Manual.pdf must return 200 with a Content-Type of application/pdf — the handout document the About and Help pages link to is actually available.
-
-**Preconditions.** Sand Bench web container up and serving its static assets.
-
-**Steps.**
-
-| # | Step | Expected result | Test data |
-|---|---|---|---|
-| 1 | Ask the web console for the Sand Bench Help Manual.pdf — fetch the help manual PDF (GET /Sand-Bench-Help-Manual.pdf). | It answers OK (200) and the "content-type" header mentions "application/pdf". | — |
-
-<details><summary>Executable detail</summary>
-
-   1. **GET** `{{web}}/Sand-Bench-Help-Manual.pdf` — fetch the help manual PDF
-      - expect: status 200; header `content-type` contains "application/pdf"
-
-</details>
-
-**Overall test data.** No input data; the page is opened as an anonymous visitor.
-
-**Data profile.** `none (read-only)` — n/a
-
-**Expected result.** The PDF comes back with Content-Type application/pdf.
-
-<details><summary>Triage notes</summary>
-
-- **Flakiness.** None known — a deterministic request-and-check.
-- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
-- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
-
-</details>
-
----
-
 #### SB-E2E-GUI-HELP-ON-FIREFOX — The /help.html page renders in firefox
 
 **Objective.** Open /help.html in a real firefox browser and confirm its title and a verified content fragment are shown — the page is not Chromium-only.
@@ -150177,7 +151777,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | **Automation link** | apps/api/src/catalog/sandbench-e2e-gui-cases.ts#SB-E2E-GUI-NAV-404-ON-UNKNOWN-PATH (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** GET {{web}}/this-page-does-not-exist-1796613462477.html must return 404 — unknown paths get an error status, not a 200.
+**What it does (technical).** GET {{web}}/this-page-does-not-exist-1796620046592.html must return 404 — unknown paths get an error status, not a 200.
 
 **Preconditions.** Sand Bench web container up.
 
@@ -153019,7 +154619,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | **Automation link** | apps/api/src/catalog/sandbench-e2e-gui-cases.ts#SB-E2E-GUI-RESET-UNKNOWN-USERNAME-SHOWS-ERROR (playwright runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** Open the reset card, type an unknown username ("no-such-user") into #reset-username and click #reset-load-question. The application answers with its stock question ("What is the name of your first pet?") for any name it does not know (apps/api/src/modules/identity.ts, loadSecurityQuestion), so the question step (#reset-step-2) appears. Type any answer and an acceptable new password, click #reset-submit, and confirm #reset-err reads "Invalid credentials" and the reset card stays on screen.
+**What it does (technical).** Open the reset card, type an unknown username ("no-such-user") into #reset-username and click #reset-load-question. The application answers with its stock question ("What is the name of your first pet?") for any name it does not know (apps/api/src/modules/identity.ts, loadSecurityQuestion), so the question step (#reset-step-2) appears. Type any answer and an acceptable new password, click #reset-submit, and confirm #reset-err reads "Username, security answer or code is incorrect." and the reset card stays on screen.
 
 **Preconditions.** Sand Bench web and API containers up; the password-reset feature is enabled; the username "no-such-user" does NOT exist on the deployment.
 
@@ -153038,8 +154638,8 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 9 | Type into the element "#gate #reset-answer". | The value is accepted by the field. | not-a-real-answer |
 | 10 | Type into the element "#gate #reset-new-password". | The value is accepted by the field. | The demo password |
 | 11 | Click the element "#gate #reset-submit". | The click is accepted and the page reacts. | — |
-| 12 | Wait until the reset form shows the message "Invalid credentials". | It appears in time. | — |
-| 13 | Check the element "#gate #reset-err" reads "Invalid credentials". | It shows "Invalid credentials". | — |
+| 12 | Wait until the reset form shows the message "Username, security answer or code is incorrect.". | It appears in time. | — |
+| 13 | Check the element "#gate #reset-err" reads "Username, security answer or code is incorrect.". | It shows "Username, security answer or code is incorrect.". | — |
 | 14 | Wait until the element "#gate #reset-card" appears (within 5 s). | It appears in time. | — |
 | 15 | Wait until the element "#gate #signin-card" disappears (within 5 s). | It disappears in time. | — |
 
@@ -153056,8 +154656,8 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    9. **type** — selector `#gate #reset-answer`, value `not-a-real-answer`, expect `The value is accepted by the field.` _(any answer)_
    10. **type** — selector `#gate #reset-new-password`, value `Reset-Probe-2026-Stage!`, expect `The value is accepted by the field.` _(a new password that would be acceptable)_
    11. **click** — selector `#gate #reset-submit`, expect `The click is accepted and the page reacts.` _(ask for the password to be reset)_
-   12. **wait_for** — selector `#gate #reset-err:has-text("Invalid credentials")`, expect `It appears in time.` _(the reset is refused)_
-   13. **assert_selector_text** — selector `#gate #reset-err`, expect `It shows "Invalid credentials".` _(the refusal is the same one a wrong answer gets)_
+   12. **wait_for** — selector `#gate #reset-err:has-text("Username, security answer or code is incorrect.")`, expect `It appears in time.` _(the reset is refused)_
+   13. **assert_selector_text** — selector `#gate #reset-err`, expect `It shows "Username, security answer or code is incorrect.".` _(the refusal is the same one a wrong answer gets)_
    14. **wait_for** — selector `#gate #reset-card`, expect `It appears in time.` _(the reset form is still shown — no password was changed)_
    15. **wait_for_hidden** — selector `#gate #signin-card`, expect `It disappears in time.` _(the form did not return to sign-in as it does after a successful reset)_
 
@@ -153067,7 +154667,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 
 **Data profile.** `unknown-username` — Literal in the catalog; no real identity involved.
 
-**Expected result.** The stock question is shown, the answer is refused with "Invalid credentials", and the reset form stays on screen.
+**Expected result.** The stock question is shown, the answer is refused with "Username, security answer or code is incorrect.", and the reset form stays on screen.
 
 <details><summary>Triage notes</summary>
 
@@ -577344,4 +578944,4 @@ The application team's SIT checks in sit/cases/50-dbviewer-cross-check.sit.ts an
 
 ---
 
-_Total: 9561 test cases across 2 applications._
+_Total: 9590 test cases across 2 applications._
