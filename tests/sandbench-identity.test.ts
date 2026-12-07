@@ -72,6 +72,18 @@ describe('sign-in rules applied to cases', () => {
     assert.equal(c!.cleanupSteps, undefined, 'an unknown user has no account whose failure count needs restoring');
   });
 
+  it('sends a request that is meant to be answered 401 from the case\'s own made-up address, and leaves the others alone', () => {
+    const [c] = applySandbenchIdentityRules([caseOf({ key: 'SB-T-NO-TOKEN', steps: [
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/things', expected_status: 401 },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/things', expected_status: [401, 403] },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/things', expected_status: 200 },
+    ] as any })]);
+    const steps = c!.steps as any[];
+    assert.equal(steps[0].headers['x-forwarded-for'], syntheticClientAddress('SB-T-NO-TOKEN'));
+    assert.equal(steps[1].headers['x-forwarded-for'], syntheticClientAddress('SB-T-NO-TOKEN'));
+    assert.equal(steps[2].headers, undefined);
+  });
+
   it('restores the operator\'s failure count after a deliberate wrong password', () => {
     const [c] = applySandbenchIdentityRules([caseOf({
       steps: [login('{{username}}', 'not-the-password', { expected_status: 401 })],

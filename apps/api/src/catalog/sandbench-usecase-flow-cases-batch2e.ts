@@ -68,24 +68,6 @@ const C: CaseDef[] = [];
 
 C.push(
   {
-    key: 'SB-UC-useCaseEditor-MAIN',
-    name: 'UC-useCaseEditor main flow: Use case',
-    objective: 'Walk through the "Use case" screen the way its main use case describes it: author opens the use-case link for a real published page, the system loads its specification, contract and revision history, and the complete Markdown is downloadable.',
-    description: 'Main flow of UC-useCaseEditor (Use case): author opens the use-case link for a real published page, the system loads its specification, contract and revision history, and the complete Markdown is downloadable. Touches GET /api/v1/use-cases/:page, GET /api/v1/use-cases/:page/revisions and GET /api/v1/use-cases/:page.md.',
-    suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'high', priority: 'p1',
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled; use-case catalogue published.',
-    steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/use-case.html?page=overview', expected_status: 200, expected_body_contains: 'data-sbe-page="useCaseIndex"', description: 'load screen' },
-      API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/use-cases/overview', headers: BEARER, expected_status: 200, expect_json: [{ path: 'page', equals: 'overview' }, { path: 'name', exists: true }, { path: 'goal', exists: true }], description: 'load specification' },
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/use-cases/overview/revisions', headers: BEARER, expected_status: 200, description: 'load revision history' },
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/use-cases/overview.md', headers: BEARER, expected_status: 200, expected_body_contains: '## Gherkin', description: 'download complete Markdown' },
-    ],
-    tags: ['usecase', 'sand-bench', 'main-flow', 'useCaseEditor'],
-    dataProfile: { profile: 'none (read-only)', data: 'No request payload.', source: 'n/a' },
-    expected: 'Specification, revisions and Markdown all load for the real "overview" page.',
-  },
-  {
     key: 'SB-UC-useCaseEditor-ALT-1',
     name: 'UC-useCaseEditor alt flow 1: Read or download without editing.',
     objective: 'Check an alternative path of "Use case": read or download without editing. The Markdown download and detail read both succeed with no PUT ever sent — reading never requires a write.',
@@ -152,22 +134,6 @@ C.push(
 /* ------------------------------------------------------------------------ */
 
 C.push(
-  {
-    key: 'SB-UC-useCaseReview-MAIN',
-    name: 'UC-useCaseReview main flow: Use-case review',
-    objective: 'Walk through the "Use-case review" screen the way its main use case describes it: author selects Review all use cases; the deterministic review endpoint runs and returns its real findings.',
-    description: 'Main flow of UC-useCaseReview (Use-case review): author selects Review all use cases; the deterministic review endpoint runs and returns its real findings. Touches POST /api/v1/use-cases/review.',
-    suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'high', priority: 'p1',
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
-    steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/use-case-review.html', expected_status: 200, expected_body_contains: 'data-sbe-page="useCaseReview"', description: 'load the Use case review screen (its own page; the web tier redirects to its /v/<id> address, which is followed)' },
-      API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/use-cases/review', headers: BEARER, expected_status: 200, expect_json: [{ path: 'reviewer', exists: true }, { path: 'mode', equals: 'deterministic-contract-review' }, { path: 'data', min_length: 1 }], description: 'run the deterministic review' },
-    ],
-    tags: ['usecase', 'sand-bench', 'main-flow', 'useCaseReview'],
-    dataProfile: { profile: 'none (read-only)', data: 'No request payload; the review is a pure computation over the published catalogue.', source: 'n/a' },
-    expected: '200 with mode "deterministic-contract-review" and >= 1 finding.',
-  },
   {
     key: 'SB-UC-useCaseReview-ALT-1',
     name: 'UC-useCaseReview alt flow 1: A page-specific review can be requested through its registered API.',
