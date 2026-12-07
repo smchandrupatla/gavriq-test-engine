@@ -1,6 +1,6 @@
 # Test Case Catalog
 
-> Generated from the live test repository at `http://127.0.0.1:8797` on 2026-12-07T05:11:13.847Z.
+> Generated from the live test repository at `http://127.0.0.1:8797` on 2026-12-07T07:05:24.485Z.
 > Regenerate with `npm run docs:catalog`. Every case listed here is registered,
 > executable by the engine's workers, and documented with the data it uses.
 
@@ -20673,7 +20673,7 @@ Health and schema checks for the DB viewer and the test hub, which the owner sus
 |---|---|
 | **Test ID** | `SB-INT-EXTERNAL-SYSTEM-DUMMY-PING` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:15:08.815Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -20889,7 +20889,7 @@ Health and schema checks for the DB viewer and the test hub, which the owner sus
 |---|---|
 | **Test ID** | `SB-UC-configurationEventing-MAIN` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:15:10.676Z) · definition active |
 | **Owner / component** | Quality assurance team / Eventing |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -20957,7 +20957,7 @@ Health and schema checks for the DB viewer and the test hub, which the owner sus
 |---|---|
 | **Test ID** | `SB-UC-externalSystems-MAIN` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:15:12.916Z) · definition active |
 | **Owner / component** | Quality assurance team / External systems |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -23737,7 +23737,7 @@ Named actions produce the business or technical event the application documents 
 |---|---|
 | **Test ID** | `SBE-EV-BIZ-CASE-CREATED` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:14:23.651Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -23818,7 +23818,7 @@ Named actions produce the business or technical event the application documents 
 |---|---|
 | **Test ID** | `SBE-EV-BIZ-CONSOLE-BOOTSTRAP` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:14:15.668Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -23888,7 +23888,7 @@ Named actions produce the business or technical event the application documents 
 |---|---|
 | **Test ID** | `SBE-EV-BIZ-DATASET-CREATED` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:14:20.436Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -23969,7 +23969,7 @@ Named actions produce the business or technical event the application documents 
 |---|---|
 | **Test ID** | `SBE-EV-BIZ-EVENTING-CONFIGURED` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:14:28.921Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -24044,7 +24044,7 @@ Named actions produce the business or technical event the application documents 
 |---|---|
 | **Test ID** | `SBE-EV-BIZ-FILE-GENERATED` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:14:17.731Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -24496,7 +24496,7 @@ Named actions produce the business or technical event the application documents 
 |---|---|
 | **Test ID** | `SBE-EV-BIZ-SESSION-LOGIN-FAILURE` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:14:08.997Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -24573,7 +24573,7 @@ Named actions produce the business or technical event the application documents 
 |---|---|
 | **Test ID** | `SBE-EV-BIZ-SESSION-LOGIN-SUCCESS` |
 | **Priority / severity** | Critical (p0) / critical |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:14:05.910Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -24644,7 +24644,7 @@ Named actions produce the business or technical event the application documents 
 |---|---|
 | **Test ID** | `SBE-EV-BIZ-SUITE-CREATED` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:14:26.797Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -24725,7 +24725,7 @@ Named actions produce the business or technical event the application documents 
 |---|---|
 | **Test ID** | `SBE-EV-TEC-DELIVERY-SIMULATED` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:14:33.802Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -24807,7 +24807,7 @@ Named actions produce the business or technical event the application documents 
 |---|---|
 | **Test ID** | `SBE-EV-TEC-INBOUND-ACCEPTED` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:14:31.130Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -25293,7 +25293,7 @@ The application team's SIT checks in sit/cases/110-test-coverage-ingest.sit.ts
 |---|---|
 | **Test ID** | `SIT-110_TEST_COVERAGE_INGEST-TCG-ING1-A-KEY-SCOPED-TO-TCG-READ-AND-TCG-WRITE-INGESTS-A-CYCLE-AND-THE-MATRIX-READS-BACK` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:05:06.533Z) · definition active |
 | **Owner / component** | Quality assurance team / Test coverage ingest |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -25343,7 +25343,7 @@ The application team's SIT checks in sit/cases/110-test-coverage-ingest.sit.ts
 |---|---|
 | **Test ID** | `SIT-110_TEST_COVERAGE_INGEST-TCG-ING2-ANONYMOUS-CALLS-GET-401-AND-A-KEY-WITHOUT-THE-RIGHT-TCG-SCOPE-GETS-403` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:05:06.548Z) · definition active |
 | **Owner / component** | Quality assurance team / Test coverage ingest |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -25393,7 +25393,7 @@ The application team's SIT checks in sit/cases/110-test-coverage-ingest.sit.ts
 |---|---|
 | **Test ID** | `SIT-110_TEST_COVERAGE_INGEST-TCG-ING3-A-TCG-ONLY-KEY-IS-REFUSED-ON-ROUTES-THAT-CHECK-THEIR-PERMISSION` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:05:06.562Z) · definition active |
 | **Owner / component** | Quality assurance team / Test coverage ingest |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -49032,7 +49032,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-externalSystems-ALT-1` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:04:49.966Z) · definition active |
 | **Owner / component** | Quality assurance team / External systems |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -49263,7 +49263,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-featureIds-ALT-1` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:15:16.795Z) · definition active |
 | **Owner / component** | Quality assurance team / Feature IDs |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -49323,7 +49323,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-featureIds-ALT-2` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:15:17.096Z) · definition active |
 | **Owner / component** | Quality assurance team / Feature IDs |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -49383,7 +49383,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-featureIds-EXC-1` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:15:17.396Z) · definition active |
 | **Owner / component** | Quality assurance team / Feature IDs |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -49443,7 +49443,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-featureIds-EXC-2` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:15:17.693Z) · definition active |
 | **Owner / component** | Quality assurance team / Feature IDs |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -49503,7 +49503,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-featureIds-MAIN` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:15:16.512Z) · definition active |
 | **Owner / component** | Quality assurance team / Feature IDs |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -56848,7 +56848,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-roleCreate-EXC-1` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:15:20.178Z) · definition active |
 | **Owner / component** | Quality assurance team / Create user role |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -57002,7 +57002,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-roleCreate-MAIN` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:15:18.324Z) · definition active |
 | **Owner / component** | Quality assurance team / Create user role |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -57076,7 +57076,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-roles-ALT-1` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:15:21.681Z) · definition active |
 | **Owner / component** | Quality assurance team / User roles |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -57153,7 +57153,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-roles-ALT-2` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:15:22.183Z) · definition active |
 | **Owner / component** | Quality assurance team / User roles |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -57219,7 +57219,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-roles-EXC-1` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:15:24.980Z) · definition active |
 | **Owner / component** | Quality assurance team / User roles |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -57305,7 +57305,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-roles-EXC-2` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:15:26.773Z) · definition active |
 | **Owner / component** | Quality assurance team / User roles |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -57388,7 +57388,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-roles-MAIN` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:15:20.723Z) · definition active |
 | **Owner / component** | Quality assurance team / User roles |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -61802,7 +61802,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-trActive-EXC-1` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:04:42.025Z) · definition active |
 | **Owner / component** | Quality assurance team / Active runs |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -61927,7 +61927,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-trActive-MAIN` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:04:41.060Z) · definition active |
 | **Owner / component** | Quality assurance team / Active runs |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -63380,7 +63380,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-tsNew-ALT-2` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:04:35.845Z) · definition active |
 | **Owner / component** | Quality assurance team / New test suite |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -63545,7 +63545,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-tsNew-EXC-2` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:04:39.440Z) · definition active |
 | **Owner / component** | Quality assurance team / New test suite |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -63953,7 +63953,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-useCaseEditor-MAIN` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:04:42.312Z) · definition active |
 | **Owner / component** | Quality assurance team / Use case |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -64253,7 +64253,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-useCaseReview-MAIN` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:04:42.648Z) · definition active |
 | **Owner / component** | Quality assurance team / Use-case review |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -64313,7 +64313,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-useCaseTemplates-ALT-1` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:04:03.330Z) · definition active |
 | **Owner / component** | Quality assurance team / Use-case templates |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -64366,7 +64366,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-useCaseTemplates-ALT-2` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:04:27.186Z) · definition active |
 | **Owner / component** | Quality assurance team / Use-case templates |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -64419,7 +64419,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-useCaseTemplates-EXC-1` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:04:27.476Z) · definition active |
 | **Owner / component** | Quality assurance team / Use-case templates |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -64472,7 +64472,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-useCaseTemplates-EXC-2` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:04:28.225Z) · definition active |
 | **Owner / component** | Quality assurance team / Use-case templates |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -64525,7 +64525,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-useCaseTemplates-MAIN` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:15:27.138Z) · definition active |
 | **Owner / component** | Quality assurance team / Use-case templates |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -65019,7 +65019,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-users-ALT-2` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:04:48.726Z) · definition active |
 | **Owner / component** | Quality assurance team / Users |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -65210,7 +65210,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|
 | **Test ID** | `SB-UC-users-MAIN` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:04:46.356Z) · definition active |
 | **Owner / component** | Quality assurance team / Users |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -65295,7 +65295,7 @@ Response shapes and copy that must not drift between deployments.
 |---|---|
 | **Test ID** | `SB-REG-AUDIT-ROW-SHAPE` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:15:04.907Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -66541,7 +66541,7 @@ Independent reads of the application database confirm persisted data quality.
 |---|---|
 | **Test ID** | `SB-DQ-PAYLOAD-FIDELITY` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:13:56.742Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -69269,7 +69269,7 @@ Short concurrent benchmarks with explicit p95 / error-rate SLAs.
 |---|---|
 | **Test ID** | `SB-PERF-EVENTS-CATALOG` |
 | **Priority / severity** | High (p1) / medium |
-| **Status** | Failed (last run 2026-12-07T05:10:04.582Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:12:50.102Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -69321,7 +69321,7 @@ Short concurrent benchmarks with explicit p95 / error-rate SLAs.
 |---|---|
 | **Test ID** | `SB-PERF-EVENTS-CATALOG-BIG-PAYLOAD` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Failed (last run 2026-12-07T05:10:13.627Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:12:56.989Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -69703,7 +69703,7 @@ Short concurrent benchmarks with explicit p95 / error-rate SLAs.
 |---|---|
 | **Test ID** | `SB-PERF-SESSION-LOGIN-REJECT` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Passed (last run 2026-12-07T05:10:09.401Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:12:53.507Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -70541,7 +70541,7 @@ Sustained request streams; deployment must stay healthy throughout.
 |---|---|
 | **Test ID** | `SB-END-CAPABILITIES-RPS-60S` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Passed (last run 2026-12-07T05:09:36.212Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:12:46.211Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / 1-5m |
 | **Visibility** | Team |
@@ -70749,7 +70749,7 @@ Sustained request streams; deployment must stay healthy throughout.
 |---|---|
 | **Test ID** | `SB-END-EVENTS-CATALOG-BIG-SOAK` |
 | **Priority / severity** | High (p1) / medium |
-| **Status** | Failed (last run 2026-12-07T05:08:35.962Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:11:45.979Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -70801,7 +70801,7 @@ Sustained request streams; deployment must stay healthy throughout.
 |---|---|
 | **Test ID** | `SB-END-EVENTS-CATALOG-SOAK` |
 | **Priority / severity** | High (p1) / medium |
-| **Status** | Failed (last run 2026-12-07T05:08:22.694Z) · definition active |
+| **Status** | Passed (last run 2026-12-07T05:11:32.874Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -76486,7 +76486,7 @@ Unexpected input and error floods do not destabilise the deployment.
 |---|---|
 | **Test ID** | `SB-CH-BOUNDED-BURST-RUN` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:13:39.595Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -76554,7 +76554,7 @@ Unexpected input and error floods do not destabilise the deployment.
 |---|---|
 | **Test ID** | `SB-CH-CONCURRENT-IDENTICAL-SEED-RUNS` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:13:43.973Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -76793,7 +76793,7 @@ Unexpected input and error floods do not destabilise the deployment.
 |---|---|
 | **Test ID** | `SB-CH-EMPTY-CHANNEL-STRING-FALLS-BACK` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:13:41.215Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -77427,7 +77427,7 @@ Audit trail, non-production disclosure and masking demo are in place.
 |---|---|
 | **Test ID** | `SB-CP-AUDIT-ROWS-ALWAYS-ATTRIBUTED` |
 | **Priority / severity** | High (p1) / critical |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:13:50.503Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -77484,7 +77484,7 @@ Audit trail, non-production disclosure and masking demo are in place.
 |---|---|
 | **Test ID** | `SB-CP-ENCRYPTION-CONFIG-TRANSPARENT` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:13:49.583Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -77541,7 +77541,7 @@ Audit trail, non-production disclosure and masking demo are in place.
 |---|---|
 | **Test ID** | `SB-CP-ENV-CLASSIFICATION` |
 | **Priority / severity** | Critical (p0) / critical |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:13:47.789Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -77594,7 +77594,7 @@ Audit trail, non-production disclosure and masking demo are in place.
 |---|---|
 | **Test ID** | `SB-CP-EXTERNAL-SYSTEMS-LABELLED-NON-PRODUCTION` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:13:54.238Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -77647,7 +77647,7 @@ Audit trail, non-production disclosure and masking demo are in place.
 |---|---|
 | **Test ID** | `SB-CP-LOGIN-EVENTS-ENABLED-IN-FRAMEWORK` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:13:53.121Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -77757,7 +77757,7 @@ Audit trail, non-production disclosure and masking demo are in place.
 |---|---|
 | **Test ID** | `SB-CP-NAMING-GOVERNANCE-PUBLISHED` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:13:53.641Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -77867,7 +77867,7 @@ Audit trail, non-production disclosure and masking demo are in place.
 |---|---|
 | **Test ID** | `SB-CP-RESILIENCE-POSTURE-HONEST` |
 | **Priority / severity** | Critical (p0) / critical |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:13:53.947Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -77920,7 +77920,7 @@ Audit trail, non-production disclosure and masking demo are in place.
 |---|---|
 | **Test ID** | `SB-CP-SENSITIVE-DATA-POLICY-COVERAGE` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:13:48.742Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -77977,7 +77977,7 @@ Audit trail, non-production disclosure and masking demo are in place.
 |---|---|
 | **Test ID** | `SB-CP-SIGNING-CAPABILITY-DISCLOSED` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:13:51.412Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -78210,7 +78210,7 @@ Data persists and stays consistent across independent read paths.
 |---|---|
 | **Test ID** | `SB-DR-AUDIT-TRAIL-MONOTONIC-GROWTH` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:14:00.964Z) · definition active |
 | **Owner / component** | Quality control team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -79123,7 +79123,7 @@ The standalone Kafka portal (gavriq-kafka-desk) answers its own health, reaches 
 |---|---|
 | **Test ID** | `SB-KAFKA-PORTAL-INVALID-SEND-REJECTED` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:14:37.030Z) · definition active |
 | **Owner / component** | Quality assurance team / Kafka portal integration |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -79230,7 +79230,7 @@ The standalone Kafka portal (gavriq-kafka-desk) answers its own health, reaches 
 |---|---|
 | **Test ID** | `SB-KAFKA-PORTAL-MULTI-SEND-INDEPENDENT` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:14:36.732Z) · definition active |
 | **Owner / component** | Quality assurance team / Kafka portal integration |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -79411,7 +79411,7 @@ The standalone Kafka portal (gavriq-kafka-desk) answers its own health, reaches 
 |---|---|
 | **Test ID** | `SB-KAFKA-PORTAL-SBE-TESTHUB-REACHABLE` |
 | **Priority / severity** | Critical (p0) / critical |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:14:36.430Z) · definition active |
 | **Owner / component** | Quality assurance team / Kafka portal integration |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -79844,7 +79844,7 @@ The standalone MQ portal (gavriq-mq-desk) answers its own health, reaches Sand B
 |---|---|
 | **Test ID** | `SB-MQ-PORTAL-MULTI-SEND-INDEPENDENT` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:14:53.835Z) · definition active |
 | **Owner / component** | Quality assurance team / MQ portal integration |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -79963,7 +79963,7 @@ The standalone MQ portal (gavriq-mq-desk) answers its own health, reaches Sand B
 |---|---|
 | **Test ID** | `SB-MQ-PORTAL-SBE-TESTHUB-REACHABLE` |
 | **Priority / severity** | Critical (p0) / critical |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T05:14:53.552Z) · definition active |
 | **Owner / component** | Quality assurance team / MQ portal integration |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -81739,7 +81739,7 @@ Acceptance coverage for storing generated messages and for JSON Schemas as a sch
 |---|---|
 | **Test ID** | `SBE-GEN-FROM-JSON-SCHEMA` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:15:03.125Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -81818,7 +81818,7 @@ Acceptance coverage for storing generated messages and for JSON Schemas as a sch
 |---|---|
 | **Test ID** | `SBE-SCHEMA-UPLOAD-JSON-SCHEMA` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T05:15:00.120Z) · definition active |
 | **Owner / component** | Quality assurance team / API |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -151777,7 +151777,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | **Automation link** | apps/api/src/catalog/sandbench-e2e-gui-cases.ts#SB-E2E-GUI-NAV-404-ON-UNKNOWN-PATH (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** GET {{web}}/this-page-does-not-exist-1796620248323.html must return 404 — unknown paths get an error status, not a 200.
+**What it does (technical).** GET {{web}}/this-page-does-not-exist-1796626989820.html must return 404 — unknown paths get an error status, not a 200.
 
 **Preconditions.** Sand Bench web container up.
 
