@@ -1,6 +1,6 @@
 # Test Case Catalog
 
-> Generated from the live test repository at `http://127.0.0.1:8797` on 2026-12-07T07:05:24.485Z.
+> Generated from the live test repository at `http://127.0.0.1:8797` on 2026-12-07T08:04:51.033Z.
 > Regenerate with `npm run docs:catalog`. Every case listed here is registered,
 > executable by the engine's workers, and documented with the data it uses.
 
@@ -19942,7 +19942,7 @@ _Screen flows captured in a real browser and replayed step by step._
 
 Sand Bench enterprise deployment under test (web console, API, testhub, DB viewer).
 
-9294 test cases across 312 suites.
+9282 test cases across 312 suites.
 
 ### Category: Smoke tests (Quality assurance)
 
@@ -25497,7 +25497,7 @@ The application team's SIT checks in sit/cases/111-test-coverage-gaps.sit.ts
 |---|---|
 | **Test ID** | `SIT-111_TEST_COVERAGE_GAPS-TCG-GAP1-A-GAP-IS-UPSERTED-WAIVED-WITH-A-REASON-AND-APPROVER-EXPORTED-FOR-THE-MATRIX-REVOKED` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:05:29.071Z) · definition active |
 | **Owner / component** | Quality assurance team / Test coverage gaps |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -25547,7 +25547,7 @@ The application team's SIT checks in sit/cases/111-test-coverage-gaps.sit.ts
 |---|---|
 | **Test ID** | `SIT-111_TEST_COVERAGE_GAPS-TCG-GAP2-EVERY-GAP-AND-WAIVER-ROUTE-REFUSES-ANONYMOUS-CALLS-AND-KEYS-WITHOUT-THE-ROUTE-S-OWN` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:05:29.086Z) · definition active |
 | **Owner / component** | Quality assurance team / Test coverage gaps |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -25601,7 +25601,7 @@ The application team's SIT checks in sit/cases/122-test-case-assertions.sit.ts
 |---|---|
 | **Test ID** | `SIT-122_TEST_CASE_ASSERTIONS-A-TEST-CASE-WITH-AN-ASSERTION-THE-SYSTEM-UNDER-TEST-CANNOT-ANSWER-IS-RUN-AS-BLOCKED-NOT-SIL` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:05:34.030Z) · definition active |
 | **Owner / component** | Quality assurance team / Test case assertions |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -25655,7 +25655,7 @@ The application team's SIT checks in sit/cases/122-test-coverage-metrics.sit.ts
 |---|---|
 | **Test ID** | `SIT-122_TEST_COVERAGE_METRICS-TCG-MET1-METRICS-ARE-INGESTED-ONCE-READ-BACK-AS-A-SERIES-AND-A-NOT-MEASURED-METRIC-NEVER-C` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:05:50.292Z) · definition active |
 | **Owner / component** | Quality assurance team / Test coverage metrics |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -25705,7 +25705,7 @@ The application team's SIT checks in sit/cases/122-test-coverage-metrics.sit.ts
 |---|---|
 | **Test ID** | `SIT-122_TEST_COVERAGE_METRICS-TCG-MET2-EVERY-METRIC-ROUTE-REFUSES-ANONYMOUS-CALLS-AND-KEYS-WITHOUT-THE-ROUTE-S-OWN-TCG-S` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:05:50.328Z) · definition active |
 | **Owner / component** | Quality assurance team / Test coverage metrics |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -25755,7 +25755,7 @@ The application team's SIT checks in sit/cases/122-test-coverage-metrics.sit.ts
 |---|---|
 | **Test ID** | `SIT-122_TEST_COVERAGE_METRICS-TCG-MET3-THE-TRENDS-TAB-AND-THE-CYCLE-REPORT-ARE-SERVED-AND-THEIR-READ-API-ANSWERS-AN-ADMI` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:05:50.342Z) · definition active |
 | **Owner / component** | Quality assurance team / Test coverage metrics |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26013,7 +26013,7 @@ The application team's SIT checks in sit/cases/124-business-domain-engine.sit.ts
 |---|---|
 | **Test ID** | `SIT-124_BUSINESS_DOMAIN_ENGINE-BIZ-ENG1-A-BIZDOMAIN-READ-WRITE-KEY-READS-THE-ROSTER-SUSPENDS-AND-RESUMES-A-DOMAIN-REQUES` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:06:32.455Z) · definition active |
 | **Owner / component** | Quality assurance team / Business domain engine |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26067,7 +26067,7 @@ The application team's SIT checks in sit/cases/125-business-domain-manufacturing
 |---|---|
 | **Test ID** | `SIT-125_BUSINESS_DOMAIN_MANUFACTURING_RULE_CANVAS_CATEGORY_BLOCK-BUC018-078-ADVERSARIAL-CASE-CATEGORY-VALUE-MANIPULATION` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:06:43.646Z) · definition active |
 | **Owner / component** | Quality assurance team / Business domain manufacturing rule canvas category block |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26117,7 +26117,7 @@ The application team's SIT checks in sit/cases/125-business-domain-manufacturing
 |---|---|
 | **Test ID** | `SIT-125_BUSINESS_DOMAIN_MANUFACTURING_RULE_CANVAS_CATEGORY_BLOCK-BUC018-078-EDGE-CASE-THE-EXACT-THREE-ALLOWED-CATEGORIES` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:06:43.663Z) · definition active |
 | **Owner / component** | Quality assurance team / Business domain manufacturing rule canvas category block |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26167,7 +26167,7 @@ The application team's SIT checks in sit/cases/125-business-domain-manufacturing
 |---|---|
 | **Test ID** | `SIT-125_BUSINESS_DOMAIN_MANUFACTURING_RULE_CANVAS_CATEGORY_BLOCK-BUC018-078-REALISTIC-PATH-A-MANUFACTURING-SUPPLIER-COMP` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:06:43.677Z) · definition active |
 | **Owner / component** | Quality assurance team / Business domain manufacturing rule canvas category block |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26221,7 +26221,7 @@ The application team's SIT checks in sit/cases/125-data-feeder-responder-api-rou
 |---|---|
 | **Test ID** | `SIT-125_DATA_FEEDER_RESPONDER_API_ROUND_TRIP-A-DATA-FEEDER-WIRED-TO-A-DATA-RESPONDER-S-API-TECHNOLOGY-ENDPOINT-COMPLETES` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:09.238Z) · definition active |
 | **Owner / component** | Quality assurance team / Data feeder responder api round trip |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26275,7 +26275,7 @@ The application team's SIT checks in sit/cases/125-load-100-user-password-reset-
 |---|---|
 | **Test ID** | `SIT-125_LOAD_100_USER_PASSWORD_RESET_JOURNEY-IMP-LOAD001-100-DISTINCT-USERS-EACH-CREATE-SIGN-IN-RESET-THEIR-FORGOTTEN-PA` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:23.770Z) · definition active |
 | **Owner / component** | Quality assurance team / Load 100 user password reset journey |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26329,7 +26329,7 @@ The application team's SIT checks in sit/cases/126-data-feeder-responder-kafka-r
 |---|---|
 | **Test ID** | `SIT-126_DATA_FEEDER_RESPONDER_KAFKA_ROUND_TRIP-A-DATA-FEEDER-WIRED-TO-A-DATA-RESPONDER-S-KAFKA-TECHNOLOGY-TOPIC-REPORTS` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:26.774Z) · definition active |
 | **Owner / component** | Quality assurance team / Data feeder responder kafka round trip |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26379,7 +26379,7 @@ The application team's SIT checks in sit/cases/126-data-feeder-responder-kafka-r
 |---|---|
 | **Test ID** | `SIT-126_DATA_FEEDER_RESPONDER_KAFKA_ROUND_TRIP-DATA-RESPONDER-KAFKA-TECHNOLOGY-ACTIVATION-AND-THE-GENUINE-INBOUND-ROUND` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:26.788Z) · definition active |
 | **Owner / component** | Quality assurance team / Data feeder responder kafka round trip |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26433,7 +26433,7 @@ The application team's SIT checks in sit/cases/127-data-feeder-responder-mq-roun
 |---|---|
 | **Test ID** | `SIT-127_DATA_FEEDER_RESPONDER_MQ_ROUND_TRIP-A-DATA-FEEDER-WIRED-TO-A-DATA-RESPONDER-S-MQ-TECHNOLOGY-QUEUE-REPORTS-THE-CO` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:34.951Z) · definition active |
 | **Owner / component** | Quality assurance team / Data feeder responder mq round trip |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26483,7 +26483,7 @@ The application team's SIT checks in sit/cases/127-data-feeder-responder-mq-roun
 |---|---|
 | **Test ID** | `SIT-127_DATA_FEEDER_RESPONDER_MQ_ROUND_TRIP-DATA-RESPONDER-MQ-TECHNOLOGY-ACTIVATION-AND-THE-GENUINE-INBOUND-ROUND-TRIP-O` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:34.966Z) · definition active |
 | **Owner / component** | Quality assurance team / Data feeder responder mq round trip |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26537,7 +26537,7 @@ The application team's SIT checks in sit/cases/128-data-feeder-responder-ftp-rou
 |---|---|
 | **Test ID** | `SIT-128_DATA_FEEDER_RESPONDER_FTP_ROUND_TRIP-A-DATA-FEEDER-WIRED-TO-A-DATA-RESPONDER-S-FTP-TECHNOLOGY-DIRECTORY-REPORTS` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:38.888Z) · definition active |
 | **Owner / component** | Quality assurance team / Data feeder responder ftp round trip |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26587,7 +26587,7 @@ The application team's SIT checks in sit/cases/128-data-feeder-responder-ftp-rou
 |---|---|
 | **Test ID** | `SIT-128_DATA_FEEDER_RESPONDER_FTP_ROUND_TRIP-DATA-RESPONDER-FTP-TECHNOLOGY-ACTIVATION-AND-THE-GENUINE-INBOUND-ROUND-TRIP` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:38.901Z) · definition active |
 | **Owner / component** | Quality assurance team / Data feeder responder ftp round trip |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26641,7 +26641,7 @@ The application team's SIT checks in sit/cases/129-biz-automotive-floorplan-rule
 |---|---|
 | **Test ID** | `SIT-129_BIZ_AUTOMOTIVE_FLOORPLAN_RULE_CORRELATION-BIZ-AUTO1-CASE-068-HAPPY-PATH-A-SINGLE-PRE-JOINED-FLOOR-PLAN-AUDIT-SCH` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:43.001Z) · definition active |
 | **Owner / component** | Quality assurance team / Biz automotive floorplan rule correlation |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26691,7 +26691,7 @@ The application team's SIT checks in sit/cases/129-biz-automotive-floorplan-rule
 |---|---|
 | **Test ID** | `SIT-129_BIZ_AUTOMOTIVE_FLOORPLAN_RULE_CORRELATION-BIZ-AUTO2-CASE-068-ADVERSARIAL-A-RULE-BOUND-TO-THE-TITLE-TRANSFER-SCHE` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:43.019Z) · definition active |
 | **Owner / component** | Quality assurance team / Biz automotive floorplan rule correlation |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26741,7 +26741,7 @@ The application team's SIT checks in sit/cases/129-biz-automotive-floorplan-rule
 |---|---|
 | **Test ID** | `SIT-129_BIZ_AUTOMOTIVE_FLOORPLAN_RULE_CORRELATION-BIZ-AUTO3-CASE-069-CONTRAST-THE-REPEAT-REPAIR-AGGREGATE-SAME-VIN-LABOR` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:43.035Z) · definition active |
 | **Owner / component** | Quality assurance team / Biz automotive floorplan rule correlation |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26791,7 +26791,7 @@ The application team's SIT checks in sit/cases/129-biz-automotive-floorplan-rule
 |---|---|
 | **Test ID** | `SIT-129_BIZ_AUTOMOTIVE_FLOORPLAN_RULE_CORRELATION-BIZ-AUTO4-EDGE-CASE-THE-REPEAT-REPAIR-WINDOW-ACCEPTS-ITS-BOUNDARY-LENG` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:43.050Z) · definition active |
 | **Owner / component** | Quality assurance team / Biz automotive floorplan rule correlation |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26841,7 +26841,7 @@ The application team's SIT checks in sit/cases/129-biz-automotive-floorplan-rule
 |---|---|
 | **Test ID** | `SIT-129_BIZ_AUTOMOTIVE_FLOORPLAN_RULE_CORRELATION-BIZ-AUTO5-ADVERSARIAL-AN-UNAUTHENTICATED-CALLER-CANNOT-CREATE-OR-READ` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:43.065Z) · definition active |
 | **Owner / component** | Quality assurance team / Biz automotive floorplan rule correlation |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26895,7 +26895,7 @@ The application team's SIT checks in sit/cases/129-business-case-003-settlement-
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_CASE_003_SETTLEMENT_DATE_RULES-BUC-003-ADVERSARIAL-A-COMPARE-WITH-BOTH-A-LITERAL-SETTLEMENT-DATE-AND-OT` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:46.999Z) · definition active |
 | **Owner / component** | Quality assurance team / Business case 003 settlement date rules |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26945,7 +26945,7 @@ The application team's SIT checks in sit/cases/129-business-case-003-settlement-
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_CASE_003_SETTLEMENT_DATE_RULES-BUC-003-ADVERSARIAL-A-NAMED-MARKET-HOLIDAY-CALENDAR-IS-REJECTED-NOT-SILE` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:47.014Z) · definition active |
 | **Owner / component** | Quality assurance team / Business case 003 settlement date rules |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -26995,7 +26995,7 @@ The application team's SIT checks in sit/cases/129-business-case-003-settlement-
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_CASE_003_SETTLEMENT_DATE_RULES-BUC-003-ADVERSARIAL-RULE-PREVIEW-WITHOUT-A-SESSION-IS-REFUSED` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:47.032Z) · definition active |
 | **Owner / component** | Quality assurance team / Business case 003 settlement date rules |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -27045,7 +27045,7 @@ The application team's SIT checks in sit/cases/129-business-case-003-settlement-
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_CASE_003_SETTLEMENT_DATE_RULES-BUC-003-EDGE-PER-ACCOUNT-BUSINESS-DAY-WINDOW-IS-ACCEPTED-WEEKDAY-ONLY-CA` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:47.047Z) · definition active |
 | **Owner / component** | Quality assurance team / Business case 003 settlement date rules |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -27095,7 +27095,7 @@ The application team's SIT checks in sit/cases/129-business-case-003-settlement-
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_CASE_003_SETTLEMENT_DATE_RULES-BUC-003-MATCHING-BREAK-DETECTION-QUANTITY-MISMATCH-BETWEEN-INSTRUCTION-A` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:47.059Z) · definition active |
 | **Owner / component** | Quality assurance team / Business case 003 settlement date rules |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -27145,7 +27145,7 @@ The application team's SIT checks in sit/cases/129-business-case-003-settlement-
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_CASE_003_SETTLEMENT_DATE_RULES-BUC-003-SETTLEMENT-DATE-VALIDATION-SETTLEMENT-DATE-BEFORE-TRADE-DATE-COM` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:47.071Z) · definition active |
 | **Owner / component** | Quality assurance team / Business case 003 settlement date rules |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -27299,7 +27299,7 @@ The application team's SIT checks in sit/cases/129-business-case-036-digital-wal
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_CASE_036_DIGITAL_WALLET_ATO_SEQUENCE_GAP-BUC36-ADVERSARIAL-THE-LITERAL-ORDER-CONSTRAINED-SEQUENCE-CASE` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:50.958Z) · definition active |
 | **Owner / component** | Quality assurance team / Business case 036 digital wallet ato sequence gap |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -27349,7 +27349,7 @@ The application team's SIT checks in sit/cases/129-business-case-036-digital-wal
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_CASE_036_DIGITAL_WALLET_ATO_SEQUENCE_GAP-BUC36-EDGE-THE-COMPOSITE-ACCOUNT-TAKEOVER-RULE-AN-ALL-WRAPPER` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:50.972Z) · definition active |
 | **Owner / component** | Quality assurance team / Business case 036 digital wallet ato sequence gap |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -27399,7 +27399,7 @@ The application team's SIT checks in sit/cases/129-business-case-036-digital-wal
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_CASE_036_DIGITAL_WALLET_ATO_SEQUENCE_GAP-BUC36-REALISTIC-A-FRAUD-OPS-LEAD-BUILDS-THE-TWO-LEGACY-LEAF-RU` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:50.987Z) · definition active |
 | **Owner / component** | Quality assurance team / Business case 036 digital wallet ato sequence gap |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -27453,7 +27453,7 @@ The application team's SIT checks in sit/cases/129-business-case-053-benefits-fr
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_CASE_053_BENEFITS_FRAUD_AGGREGATE_GAP-BUC053-1-REALISTIC-PATH-CONFIRMED-DEFECT-A-BANK-ACCOUNT-SHARED-BY` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:08:03.639Z) · definition active |
 | **Owner / component** | Quality assurance team / Business case 053 benefits fraud aggregate gap |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -27503,7 +27503,7 @@ The application team's SIT checks in sit/cases/129-business-case-053-benefits-fr
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_CASE_053_BENEFITS_FRAUD_AGGREGATE_GAP-BUC053-2-EDGE-CASE-A-CLAIMANT-WITH-A-UNIQUE-BANK-ACCOUNT-CORRECTL` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:08:03.652Z) · definition active |
 | **Owner / component** | Quality assurance team / Business case 053 benefits fraud aggregate gap |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -27553,7 +27553,7 @@ The application team's SIT checks in sit/cases/129-business-case-053-benefits-fr
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_CASE_053_BENEFITS_FRAUD_AGGREGATE_GAP-BUC053-3-ADVERSARIAL-A-DUPLICATE-CLAIMANT-RULE-CANNOT-BE-SMUGGLED` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:08:03.663Z) · definition active |
 | **Owner / component** | Quality assurance team / Business case 053 benefits fraud aggregate gap |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -27761,7 +27761,7 @@ The application team's SIT checks in sit/cases/129-business-domain-banking-rtp-f
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_DOMAIN_BANKING_RTP_FRAUD_RULES-BP24-1-A-PRE-SEND-MULE-LIST-OR-VELOCITY-RULE-PREVIEWS-CLEANLY-ON-PAIN-00` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:08:09.421Z) · definition active |
 | **Owner / component** | Quality assurance team / Business domain banking rtp fraud rules |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -27861,7 +27861,7 @@ The application team's SIT checks in sit/cases/129-business-domain-banking-rtp-f
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_DOMAIN_BANKING_RTP_FRAUD_RULES-BP24-2-EDGE-THE-SAME-RULE-ON-PACS-008-WITH-A-20-SECOND-INSTANT-RAIL-WIND` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:08:09.434Z) · definition active |
 | **Owner / component** | Quality assurance team / Business domain banking rtp fraud rules |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -27911,7 +27911,7 @@ The application team's SIT checks in sit/cases/129-business-domain-banking-rtp-f
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_DOMAIN_BANKING_RTP_FRAUD_RULES-BP24-3-ADVERSARIAL-AN-EMPTY-MULE-LIST-AND-A-NEGATIVE-VELOCITY-THRESHOLD` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:08:09.447Z) · definition active |
 | **Owner / component** | Quality assurance team / Business domain banking rtp fraud rules |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -28065,7 +28065,7 @@ The application team's SIT checks in sit/cases/129-business-domain-bill-of-ladin
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_DOMAIN_BILL_OF_LADING_DUPLICATE_AGGREGATE_GAP-BUC76-1-THE-DUPLICATE-BOL-AGGREGATE-RULE-CAN-ONLY-BE-BUIL` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:08:15.426Z) · definition active |
 | **Owner / component** | Quality assurance team / Business domain bill of lading duplicate aggregate gap |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -28115,7 +28115,7 @@ The application team's SIT checks in sit/cases/129-business-domain-bill-of-ladin
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_DOMAIN_BILL_OF_LADING_DUPLICATE_AGGREGATE_GAP-BUC76-2-THE-AGGREGATE-CONDITION-DOES-PERSIST-THROUGH-A-DI` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:08:15.441Z) · definition active |
 | **Owner / component** | Quality assurance team / Business domain bill of lading duplicate aggregate gap |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -28165,7 +28165,7 @@ The application team's SIT checks in sit/cases/129-business-domain-bill-of-ladin
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_DOMAIN_BILL_OF_LADING_DUPLICATE_AGGREGATE_GAP-BUC76-3-EDGE-CASE-A-BELOW-THRESHOLD-SINGLE-PRESENTATION-N` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:08:15.455Z) · definition active |
 | **Owner / component** | Quality assurance team / Business domain bill of lading duplicate aggregate gap |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -28215,7 +28215,7 @@ The application team's SIT checks in sit/cases/129-business-domain-bill-of-ladin
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_DOMAIN_BILL_OF_LADING_DUPLICATE_AGGREGATE_GAP-BUC76-4-ADVERSARIAL-A-MALFORMED-AGGREGATE-THRESHOLD-BELOW` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-07T07:08:15.466Z) · definition active |
 | **Owner / component** | Quality assurance team / Business domain bill of lading duplicate aggregate gap |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -28523,7 +28523,7 @@ The application team's SIT checks in sit/cases/129-business-domain-media-adverti
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_DOMAIN_MEDIA_ADVERTISING_SUPPLY_CHAIN_FRAUD-BUC-101-ADVERSARIAL-A-MISTYPED-SCHAIN-FIELD-PATH-AND-A-WRON` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:08:22.016Z) · definition active |
 | **Owner / component** | Quality assurance team / Business domain media advertising supply chain fraud |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -28573,7 +28573,7 @@ The application team's SIT checks in sit/cases/129-business-domain-media-adverti
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_DOMAIN_MEDIA_ADVERTISING_SUPPLY_CHAIN_FRAUD-BUC-101-EDGE-CASE-A-1-SECOND-SLIDING-WINDOW-AND-A-THRESHOLD` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:08:22.033Z) · definition active |
 | **Owner / component** | Quality assurance team / Business domain media advertising supply chain fraud |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -28623,7 +28623,7 @@ The application team's SIT checks in sit/cases/129-business-domain-media-adverti
 |---|---|
 | **Test ID** | `SIT-129_BUSINESS_DOMAIN_MEDIA_ADVERTISING_SUPPLY_CHAIN_FRAUD-BUC-101-PROGRAMMATIC-SUPPLY-CHAIN-FRAUD-AUTHORIZED-SELLER-C` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:08:22.045Z) · definition active |
 | **Owner / component** | Quality assurance team / Business domain media advertising supply chain fraud |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -28881,7 +28881,7 @@ The application team's SIT checks in sit/cases/129-capital-markets-rule-category
 |---|---|
 | **Test ID** | `SIT-129_CAPITAL_MARKETS_RULE_CATEGORY_AND_IMPORT_ROBUSTNESS-BUC-CM-A3-ADVERSARIAL-NEGATIVE-IMP-BUC031-A-FIELD-LIST-MISSI` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:08:24.432Z) · definition active |
 | **Owner / component** | Quality assurance team / Capital markets rule category and import robustness |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -29031,7 +29031,7 @@ The application team's SIT checks in sit/cases/129-capital-markets-rule-category
 |---|---|
 | **Test ID** | `SIT-129_CAPITAL_MARKETS_RULE_CATEGORY_AND_IMPORT_ROBUSTNESS-BUC-CM-B3-ADVERSARIAL-NEGATIVE-IMP-BUC039-A-RULE-CATEGORY-TH` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:08:24.449Z) · definition active |
 | **Owner / component** | Quality assurance team / Capital markets rule category and import robustness |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -29235,7 +29235,7 @@ The application team's SIT checks in sit/cases/129-insurance-rule-canvas-aggrega
 |---|---|
 | **Test ID** | `SIT-129_INSURANCE_RULE_CANVAS_AGGREGATE_GAP-INSURANCE-RULE-CANVAS-EDGE-CASE-A-SINGLE-IDENTIFIER-VELOCITY-RULE-REPEAT-CLA` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:08:27.889Z) · definition active |
 | **Owner / component** | Quality assurance team / Insurance rule canvas aggregate gap |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -29339,7 +29339,7 @@ The application team's SIT checks in sit/cases/129-my-account-profile.sit.ts
 |---|---|
 | **Test ID** | `SIT-129_MY_ACCOUNT_PROFILE-ACC1-A-FRESH-ACCOUNT-S-PROFILE-STARTS-WITH-ONLY-A-DISPLAY-NAME-NO-CONTACT-EMAIL-OR-PHONE` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:08:32.129Z) · definition active |
 | **Owner / component** | Quality assurance team / My account profile |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -29389,7 +29389,7 @@ The application team's SIT checks in sit/cases/129-my-account-profile.sit.ts
 |---|---|
 | **Test ID** | `SIT-129_MY_ACCOUNT_PROFILE-ACC2-SAVING-CONTACT-DETAILS-PERSISTS-THEM-AND-AN-INVALID-EMAIL-IS-REJECTED-WITH-A-VALIDATION` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:08:32.141Z) · definition active |
 | **Owner / component** | Quality assurance team / My account profile |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -29439,7 +29439,7 @@ The application team's SIT checks in sit/cases/129-my-account-profile.sit.ts
 |---|---|
 | **Test ID** | `SIT-129_MY_ACCOUNT_PROFILE-ACC3-A-VOLUNTARY-PASSWORD-CHANGE-NEEDS-THE-CORRECT-CURRENT-PASSWORD-AND-THE-NEW-ONE-ACTUALLY` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:08:32.151Z) · definition active |
 | **Owner / component** | Quality assurance team / My account profile |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -29493,7 +29493,7 @@ The application team's SIT checks in sit/cases/129-telecom-velocity-correlation-
 |---|---|
 | **Test ID** | `SIT-129_TELECOM_VELOCITY_CORRELATION_RULE_GAP-BUC061-4-THE-SUITE-EVIDENCE-PACK-IS-A-STUB-REGARDLESS-OF-CASE-CONTENT-CONF` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:08:36.956Z) · definition active |
 | **Owner / component** | Quality assurance team / Telecom velocity correlation rule gap |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -29543,7 +29543,7 @@ The application team's SIT checks in sit/cases/129-telecom-velocity-correlation-
 |---|---|
 | **Test ID** | `SIT-129_TELECOM_VELOCITY_CORRELATION_RULE_GAP-BUC062-1-A-PORTING-VELOCITY-AGGREGATE-RULE-REALISTIC-PATH-COMPILES-AND-SAV` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:08:36.970Z) · definition active |
 | **Owner / component** | Quality assurance team / Telecom velocity correlation rule gap |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -29593,7 +29593,7 @@ The application team's SIT checks in sit/cases/129-telecom-velocity-correlation-
 |---|---|
 | **Test ID** | `SIT-129_TELECOM_VELOCITY_CORRELATION_RULE_GAP-BUC062-2-BUC063-2-THE-AGGREGATE-RULE-NEVER-FIRES-AT-ANY-SAMPLE-SIZE-BECAUS` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:08:36.982Z) · definition active |
 | **Owner / component** | Quality assurance team / Telecom velocity correlation rule gap |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -29697,7 +29697,7 @@ The application team's SIT checks in sit/cases/130-agri-crop-insurance-claims-in
 |---|---|
 | **Test ID** | `SIT-130_AGRI_CROP_INSURANCE_CLAIMS_INTEGRITY-BUC-077-CROP-INSURANCE-CLAIMS-INTEGRITY-CREATING-A-MESSAGE-TYPE-WITH-AN-UNR` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:08:40.377Z) · definition active |
 | **Owner / component** | Quality assurance team / Agri crop insurance claims integrity |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -29851,7 +29851,7 @@ The application team's SIT checks in sit/cases/130-business-case-037-bnpl-near-i
 |---|---|
 | **Test ID** | `SIT-130_BUSINESS_CASE_037_BNPL_NEAR_IDENTICAL_IDENTITY_GAP-BUC37-ADVERSARIAL-NO-FUZZY-NEAR-IDENTICAL-MATCHING-CAPABILITY` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:08:44.364Z) · definition active |
 | **Owner / component** | Quality assurance team / Business case 037 bnpl near identical identity gap |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -30625,7 +30625,7 @@ The application team's SIT checks in sit/cases/136-app-assist-portal.sit.ts
 |---|---|
 | **Test ID** | `SIT-136_APP_ASSIST_PORTAL-APPASSIST10-APP-ASSIST-LISTS-EVERY-GOVERNED-AGENT-DEFINITION-WITHOUT-IMPLYING-EXECUTION` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:09:06.576Z) · definition active |
 | **Owner / component** | Quality assurance team / App assist portal |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -30675,7 +30675,7 @@ The application team's SIT checks in sit/cases/136-app-assist-portal.sit.ts
 |---|---|
 | **Test ID** | `SIT-136_APP_ASSIST_PORTAL-APPASSIST11-BACKGROUND-LOOP-HEALTH-DISTINGUISHES-CONFIGURATION-FROM-HEARTBEAT-EVIDENCE` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:09:06.587Z) · definition active |
 | **Owner / component** | Quality assurance team / App assist portal |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -30725,7 +30725,7 @@ The application team's SIT checks in sit/cases/136-app-assist-portal.sit.ts
 |---|---|
 | **Test ID** | `SIT-136_APP_ASSIST_PORTAL-APPASSIST11-ENABLED-BACKGROUND-LOOPS-WITHOUT-RUNNER-LOCKS-ARE-NOT-PRESENTED-AS-ACTIVE` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:09:06.597Z) · definition active |
 | **Owner / component** | Quality assurance team / App assist portal |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -30775,7 +30775,7 @@ The application team's SIT checks in sit/cases/136-app-assist-portal.sit.ts
 |---|---|
 | **Test ID** | `SIT-136_APP_ASSIST_PORTAL-APPASSIST12-LATEST-GATE-AND-SECURITY-EVIDENCE-IS-READ-ONLY-AND-SANITIZED` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:09:06.606Z) · definition active |
 | **Owner / component** | Quality assurance team / App assist portal |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -30825,7 +30825,7 @@ The application team's SIT checks in sit/cases/136-app-assist-portal.sit.ts
 |---|---|
 | **Test ID** | `SIT-136_APP_ASSIST_PORTAL-APPASSIST13-AUTONOMY-POLICY-IS-VISIBILITY-ONLY-AND-PRESERVES-OPERATOR-BOUNDARIES` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:09:06.617Z) · definition active |
 | **Owner / component** | Quality assurance team / App assist portal |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -30875,7 +30875,7 @@ The application team's SIT checks in sit/cases/136-app-assist-portal.sit.ts
 |---|---|
 | **Test ID** | `SIT-136_APP_ASSIST_PORTAL-APPASSIST2-A-PROXIED-API-CALL-SUCCEEDS-WITH-NO-AUTHORIZATION-HEADER-SUPPLIED-BY-THE-CALLER` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:09:06.627Z) · definition active |
 | **Owner / component** | Quality assurance team / App assist portal |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -31025,7 +31025,7 @@ The application team's SIT checks in sit/cases/136-app-assist-portal.sit.ts
 |---|---|
 | **Test ID** | `SIT-136_APP_ASSIST_PORTAL-APPASSIST5-APP-ASSIST-S-OWN-NAVIGATION-IS-SCOPED-TO-ITS-OWN-SCREENS-NOT-THE-FULL-PRODUCTION-NA` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:09:06.638Z) · definition active |
 | **Owner / component** | Quality assurance team / App assist portal |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -31075,7 +31075,7 @@ The application team's SIT checks in sit/cases/136-app-assist-portal.sit.ts
 |---|---|
 | **Test ID** | `SIT-136_APP_ASSIST_PORTAL-APPASSIST5-THE-IMPROVEMENTS-LOG-DATA-IS-REACHABLE-THROUGH-THE-PROXY-WITH-NO-CALLER-CREDENTIAL` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:09:06.647Z) · definition active |
 | **Owner / component** | Quality assurance team / App assist portal |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -31125,7 +31125,7 @@ The application team's SIT checks in sit/cases/136-app-assist-portal.sit.ts
 |---|---|
 | **Test ID** | `SIT-136_APP_ASSIST_PORTAL-APPASSIST6-THE-DASHBOARD-REPORTS-LIVE-STATUS-FOR-ALL-FOUR-STANDING-BACKGROUND-LOOPS` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:09:06.657Z) · definition active |
 | **Owner / component** | Quality assurance team / App assist portal |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -31275,7 +31275,7 @@ The application team's SIT checks in sit/cases/136-app-assist-portal.sit.ts
 |---|---|
 | **Test ID** | `SIT-136_APP_ASSIST_PORTAL-APPASSIST7-THE-REAL-USE-CASE-CATALOGUE-IS-REACHABLE-FROM-APP-ASSIST-S-NAV-NOT-JUST-THE-SECTION` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:09:06.666Z) · definition active |
 | **Owner / component** | Quality assurance team / App assist portal |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -31325,7 +31325,7 @@ The application team's SIT checks in sit/cases/136-app-assist-portal.sit.ts
 |---|---|
 | **Test ID** | `SIT-136_APP_ASSIST_PORTAL-APPASSIST8-APP-ASSIST-S-NAV-CARRIES-THE-RELOCATED-AI-AUTHORING-SCREENS-EACH-A-FLAT-NAVIGABLE-E` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:09:06.675Z) · definition active |
 | **Owner / component** | Quality assurance team / App assist portal |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -31375,7 +31375,7 @@ The application team's SIT checks in sit/cases/136-app-assist-portal.sit.ts
 |---|---|
 | **Test ID** | `SIT-136_APP_ASSIST_PORTAL-APPASSIST9-APP-ASSIST-HEALTH-IS-BARE-LIVENESS-AND-THE-DASHBOARD-CARRIES-ITS-SERVICE-SESSION-LI` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:09:06.684Z) · definition active |
 | **Owner / component** | Quality assurance team / App assist portal |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -31791,7 +31791,7 @@ The application team's SIT checks in sit/cases/169-app-assist-use-case-catalogue
 |---|---|
 | **Test ID** | `SIT-169_APP_ASSIST_USE_CASE_CATALOGUE-APPASSIST-UC1-THE-COMPLETE-REPOSITORY-USE-CASE-SNAPSHOT-IS-AVAILABLE-ON-APP-ASSIST` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:09:12.214Z) · definition active |
 | **Owner / component** | Quality assurance team / App assist use case catalogue |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -31841,7 +31841,7 @@ The application team's SIT checks in sit/cases/169-app-assist-use-case-catalogue
 |---|---|
 | **Test ID** | `SIT-169_APP_ASSIST_USE_CASE_CATALOGUE-APPASSIST-UC2-THE-CATALOGUE-PAGE-RENDERS-THE-SNAPSHOT-AND-IMPROVEMENT-STORY-CONTRO` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:09:12.226Z) · definition active |
 | **Owner / component** | Quality assurance team / App assist use case catalogue |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -32253,7 +32253,7 @@ The application team's SIT checks in sit/cases/172-platform-tenants-operator-onl
 |---|---|
 | **Test ID** | `SIT-172_PLATFORM_TENANTS_OPERATOR_ONLY-A-TENANT-ADMINISTRATOR-CANNOT-LIST-CREATE-SUSPEND-OR-RENAME-TENANTS-THE-PLATFORM` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:09:18.437Z) · definition active |
 | **Owner / component** | Quality assurance team / Platform tenants operator only |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -33123,7 +33123,7 @@ The application team's SIT checks in sit/cases/177-list-framework-prefs-api.sit.
 |---|---|
 | **Test ID** | `SIT-177_LIST_FRAMEWORK_PREFS_API-LF-API3-THE-ROUTES-NEED-A-SESSION-REFUSE-AN-API-KEY-AND-REFUSE-A-HOSTILE-LIST-KEY` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:09:21.349Z) · definition active |
 | **Owner / component** | Quality assurance team / List framework prefs api |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -34047,7 +34047,7 @@ The application team's SIT checks in sit/cases/181-password-policy-and-reset-har
 |---|---|
 | **Test ID** | `SIT-181_PASSWORD_POLICY_AND_RESET_HARDENING-KAN-2426-SIGN-UP-REFUSES-A-1-CHARACTER-AND-A-COMMON-PASSWORD-AND-CREATES-NO` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:09:23.464Z) · definition active |
 | **Owner / component** | Quality assurance team / Password policy and reset hardening |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -45081,7 +45081,7 @@ Sandbench Enterprise: ten separate ISO 20022 XSD upload cases and one separate M
 
 ---
 
-#### Suite: Use-case contracts (`sb-usecase`) — 326 cases
+#### Suite: Use-case contracts (`sb-usecase`) — 314 cases
 
 The published use-case catalogue and operator walkthrough strips.
 
@@ -49244,306 +49244,6 @@ The published use-case catalogue and operator walkthrough strips.
 **Data profile.** `negative` — n/a
 
 **Expected result.** 404; never a fabricated success.
-
-<details><summary>Triage notes</summary>
-
-- **Flakiness.** None known — a deterministic request-and-check.
-- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
-- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
-
-</details>
-
----
-
-#### SB-UC-featureIds-ALT-1 — UC-featureIds alt flow 1: The catalogue can be inspected without edits.
-
-**Objective.** Check an alternative path of "Feature IDs": the catalogue can be inspected without edits.
-
-| | |
-|---|---|
-| **Test ID** | `SB-UC-featureIds-ALT-1` |
-| **Priority / severity** | Low (p3) / low |
-| **Status** | Failed (last run 2026-12-07T05:15:16.795Z) · definition active |
-| **Owner / component** | Quality assurance team / Feature IDs |
-| **Environment / duration** | sand-bench-local / Under 1m |
-| **Visibility** | Team |
-| **Runner** | `http` |
-| **Type / level** | acceptance / system |
-| **Lifecycle** | active (automated) |
-| **Timeout** | 60s |
-| **Tags** | `usecase` `sand-bench` `alternate-flow` `featureIds` |
-| **Automation link** | apps/api/src/catalog/sandbench-usecase-flow-cases-batch1.ts#SB-UC-featureIds-ALT-1 (http runner) |
-| **Attachments** | [Use case UC-featureIds](docs/use-cases/UC-featureIds.md) · [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
-
-**What it does (technical).** Alternate flow 1 of UC-featureIds (Feature IDs): "The catalogue can be inspected without edits." Re-verifies the screen route and its backing read on this flow.
-
-**Preconditions.** Sand Bench web/api reachable; demo operator identity enabled.
-
-**Steps.**
-
-| # | Step | Expected result | Test data |
-|---|---|---|---|
-| 1 | Open the Feature IDs screen (GET /feature-ids.html). | It answers OK (200) and the reply contains "data-sbe-page="featureIds"". | — |
-| 2 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 3 | Ask the application's API for feature flags (GET /api/v1/features). | It answers OK (200) and "pages" is present; "profiles" is present. | Signed in (token from the sign-in step) |
-
-<details><summary>Executable detail</summary>
-
-   1. **GET** `{{web}}/feature-ids.html` — load screen
-      - expect: status 200; body contains "data-sbe-page=\"featureIds\""
-   2. **POST** `{{api}}/api/v1/session/login` — operator login
-      - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
-   3. **GET** `{{api}}/api/v1/features` — /api/v1/features
-      - expect: status 200; `pages` exists, `profiles` exists
-
-</details>
-
-**Overall test data.** No request payload; verifies navigation and read contracts only.
-
-**Data profile.** `none (read-only)` — n/a
-
-**Expected result.** Screen route resolves; the flow's specific contract holds under the executable proxy described above.
-
-<details><summary>Triage notes</summary>
-
-- **Flakiness.** None known — a deterministic request-and-check.
-- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
-- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
-
-</details>
-
----
-
-#### SB-UC-featureIds-ALT-2 — UC-featureIds alt flow 2: No catalogue availability produces an explicit unavailable state.
-
-**Objective.** Check an alternative path of "Feature IDs": no catalogue availability produces an explicit unavailable state.
-
-| | |
-|---|---|
-| **Test ID** | `SB-UC-featureIds-ALT-2` |
-| **Priority / severity** | Low (p3) / low |
-| **Status** | Failed (last run 2026-12-07T05:15:17.096Z) · definition active |
-| **Owner / component** | Quality assurance team / Feature IDs |
-| **Environment / duration** | sand-bench-local / Under 1m |
-| **Visibility** | Team |
-| **Runner** | `http` |
-| **Type / level** | acceptance / system |
-| **Lifecycle** | active (automated) |
-| **Timeout** | 60s |
-| **Tags** | `usecase` `sand-bench` `alternate-flow` `featureIds` |
-| **Automation link** | apps/api/src/catalog/sandbench-usecase-flow-cases-batch1.ts#SB-UC-featureIds-ALT-2 (http runner) |
-| **Attachments** | [Use case UC-featureIds](docs/use-cases/UC-featureIds.md) · [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
-
-**What it does (technical).** Alternate flow 2 of UC-featureIds (Feature IDs): "No catalogue availability produces an explicit unavailable state." Closest executable proxy: the same read must fail cleanly (401) on an invalid session, not silently substitute a fabricated empty/successful result.
-
-**Preconditions.** Sand Bench web/api reachable; demo operator identity enabled.
-
-**Steps.**
-
-| # | Step | Expected result | Test data |
-|---|---|---|---|
-| 1 | Open the Feature IDs screen (GET /feature-ids.html). | It answers OK (200) and the reply contains "data-sbe-page="featureIds"". | — |
-| 2 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 3 | Ask the application's API for feature flags — same read with an invalid session must fail cleanly, not silently return an empty success (GET /api/v1/features). | It refuses — sign-in required (401). | Authorization header: "Bearer invalid.token.value" |
-
-<details><summary>Executable detail</summary>
-
-   1. **GET** `{{web}}/feature-ids.html` — load screen
-      - expect: status 200; body contains "data-sbe-page=\"featureIds\""
-   2. **POST** `{{api}}/api/v1/session/login` — operator login
-      - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
-   3. **GET** `{{api}}/api/v1/features` — same read with an invalid session must fail cleanly, not silently return an empty success
-      - expect: status 401
-
-</details>
-
-**Overall test data.** No request payload; verifies navigation and read contracts only.
-
-**Data profile.** `none (read-only)` — n/a
-
-**Expected result.** Screen route resolves; the flow's specific contract holds under the executable proxy described above.
-
-<details><summary>Triage notes</summary>
-
-- **Flakiness.** None known — a deterministic request-and-check.
-- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
-- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
-
-</details>
-
----
-
-#### SB-UC-featureIds-EXC-1 — UC-featureIds exc flow 1: The row-specific PATCH used by the UI is not registered in the inspect
-
-**Objective.** Check that "Feature IDs" fails safely: the row-specific update used by the screen is not registered in the inspected feature module.
-
-| | |
-|---|---|
-| **Test ID** | `SB-UC-featureIds-EXC-1` |
-| **Priority / severity** | Medium (p2) / medium |
-| **Status** | Failed (last run 2026-12-07T05:15:17.396Z) · definition active |
-| **Owner / component** | Quality assurance team / Feature IDs |
-| **Environment / duration** | sand-bench-local / Under 1m |
-| **Visibility** | Team |
-| **Runner** | `http` |
-| **Type / level** | acceptance / system |
-| **Lifecycle** | active (automated) |
-| **Timeout** | 60s |
-| **Tags** | `usecase` `sand-bench` `exception-flow` `featureIds` |
-| **Automation link** | apps/api/src/catalog/sandbench-usecase-flow-cases-batch1.ts#SB-UC-featureIds-EXC-1 (http runner) |
-| **Attachments** | [Use case UC-featureIds](docs/use-cases/UC-featureIds.md) · [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
-
-**What it does (technical).** Exception flow 1 of UC-featureIds (Feature IDs): "The row-specific PATCH used by the UI is not registered in the inspected feature module." Re-verifies the screen route and its backing read on this flow.
-
-**Preconditions.** Sand Bench web/api reachable; demo operator identity enabled.
-
-**Steps.**
-
-| # | Step | Expected result | Test data |
-|---|---|---|---|
-| 1 | Open the Feature IDs screen (GET /feature-ids.html). | It answers OK (200) and the reply contains "data-sbe-page="featureIds"". | — |
-| 2 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 3 | Ask the application's API for feature flags (GET /api/v1/features). | It answers OK (200) and "pages" is present; "profiles" is present. | Signed in (token from the sign-in step) |
-
-<details><summary>Executable detail</summary>
-
-   1. **GET** `{{web}}/feature-ids.html` — load screen
-      - expect: status 200; body contains "data-sbe-page=\"featureIds\""
-   2. **POST** `{{api}}/api/v1/session/login` — operator login
-      - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
-   3. **GET** `{{api}}/api/v1/features` — /api/v1/features
-      - expect: status 200; `pages` exists, `profiles` exists
-
-</details>
-
-**Overall test data.** No request payload; verifies navigation and read contracts only.
-
-**Data profile.** `none (read-only)` — n/a
-
-**Expected result.** Screen route resolves; the flow's specific contract holds under the executable proxy described above.
-
-<details><summary>Triage notes</summary>
-
-- **Flakiness.** None known — a deterministic request-and-check.
-- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
-- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
-
-</details>
-
----
-
-#### SB-UC-featureIds-EXC-2 — UC-featureIds exc flow 2: A failed update keeps the prior confirmed level.
-
-**Objective.** Check that "Feature IDs" fails safely: a failed update keeps the prior confirmed level.
-
-| | |
-|---|---|
-| **Test ID** | `SB-UC-featureIds-EXC-2` |
-| **Priority / severity** | Medium (p2) / medium |
-| **Status** | Failed (last run 2026-12-07T05:15:17.693Z) · definition active |
-| **Owner / component** | Quality assurance team / Feature IDs |
-| **Environment / duration** | sand-bench-local / Under 1m |
-| **Visibility** | Team |
-| **Runner** | `http` |
-| **Type / level** | acceptance / system |
-| **Lifecycle** | active (automated) |
-| **Timeout** | 60s |
-| **Tags** | `usecase` `sand-bench` `exception-flow` `featureIds` |
-| **Automation link** | apps/api/src/catalog/sandbench-usecase-flow-cases-batch1.ts#SB-UC-featureIds-EXC-2 (http runner) |
-| **Attachments** | [Use case UC-featureIds](docs/use-cases/UC-featureIds.md) · [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
-
-**What it does (technical).** Exception flow 2 of UC-featureIds (Feature IDs): "A failed update keeps the prior confirmed level." Closest executable proxy: the same read must fail cleanly (401) on an invalid session, not silently substitute a fabricated empty/successful result.
-
-**Preconditions.** Sand Bench web/api reachable; demo operator identity enabled.
-
-**Steps.**
-
-| # | Step | Expected result | Test data |
-|---|---|---|---|
-| 1 | Open the Feature IDs screen (GET /feature-ids.html). | It answers OK (200) and the reply contains "data-sbe-page="featureIds"". | — |
-| 2 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 3 | Ask the application's API for feature flags — same read with an invalid session must fail cleanly, not silently return an empty success (GET /api/v1/features). | It refuses — sign-in required (401). | Authorization header: "Bearer invalid.token.value" |
-
-<details><summary>Executable detail</summary>
-
-   1. **GET** `{{web}}/feature-ids.html` — load screen
-      - expect: status 200; body contains "data-sbe-page=\"featureIds\""
-   2. **POST** `{{api}}/api/v1/session/login` — operator login
-      - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
-   3. **GET** `{{api}}/api/v1/features` — same read with an invalid session must fail cleanly, not silently return an empty success
-      - expect: status 401
-
-</details>
-
-**Overall test data.** No request payload; verifies navigation and read contracts only.
-
-**Data profile.** `none (read-only)` — n/a
-
-**Expected result.** Screen route resolves; the flow's specific contract holds under the executable proxy described above.
-
-<details><summary>Triage notes</summary>
-
-- **Flakiness.** None known — a deterministic request-and-check.
-- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
-- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
-
-</details>
-
----
-
-#### SB-UC-featureIds-MAIN — UC-featureIds main flow: Feature IDs
-
-**Objective.** Walk through the "Feature IDs" screen the way its main use case describes it: administrator opens Feature IDs. System loads feature pages and displays FTR identifiers, labels, level, kind and overlays. Administrator inspects a row and its source level. Any attempted level update reports the actual application service result.
-
-| | |
-|---|---|
-| **Test ID** | `SB-UC-featureIds-MAIN` |
-| **Priority / severity** | High (p1) / high |
-| **Status** | Failed (last run 2026-12-07T05:15:16.512Z) · definition active |
-| **Owner / component** | Quality assurance team / Feature IDs |
-| **Environment / duration** | sand-bench-local / Under 1m |
-| **Visibility** | Team |
-| **Runner** | `http` |
-| **Type / level** | acceptance / system |
-| **Lifecycle** | active (automated) |
-| **Timeout** | 60s |
-| **Tags** | `usecase` `sand-bench` `main-flow` `featureIds` |
-| **Automation link** | apps/api/src/catalog/sandbench-usecase-flow-cases-batch1.ts#SB-UC-featureIds-MAIN (http runner) |
-| **Attachments** | [Use case UC-featureIds](docs/use-cases/UC-featureIds.md) · [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
-
-**What it does (technical).** Main flow of UC-featureIds (Feature IDs): Administrator opens Feature IDs. System loads feature pages and displays FTR identifiers, labels, level, kind and overlays. Administrator inspects a row and its source level. Any attempted level update reports the actual API result. Touches the screen's real route and its registered API(s): GET /api/v1/features.
-
-**Preconditions.** Sand Bench web/api reachable; demo operator identity enabled.
-
-**Steps.**
-
-| # | Step | Expected result | Test data |
-|---|---|---|---|
-| 1 | Open the Feature IDs screen (GET /feature-ids.html). | It answers OK (200) and the reply contains "data-sbe-page="featureIds"". | — |
-| 2 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 3 | Ask the application's API for feature flags (GET /api/v1/features). | It answers OK (200) and "pages" is present; "profiles" is present. | Signed in (token from the sign-in step) |
-
-<details><summary>Executable detail</summary>
-
-   1. **GET** `{{web}}/feature-ids.html` — load screen
-      - expect: status 200; body contains "data-sbe-page=\"featureIds\""
-   2. **POST** `{{api}}/api/v1/session/login` — operator login
-      - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
-   3. **GET** `{{api}}/api/v1/features` — /api/v1/features
-      - expect: status 200; `pages` exists, `profiles` exists
-
-</details>
-
-**Overall test data.** No request payload; verifies navigation and read contracts only.
-
-**Data profile.** `none (read-only)` — n/a
-
-**Expected result.** Screen route resolves; registered read APIs respond 200 with their documented shape.
 
 <details><summary>Triage notes</summary>
 
@@ -63945,72 +63645,6 @@ The published use-case catalogue and operator walkthrough strips.
 
 ---
 
-#### SB-UC-useCaseEditor-MAIN — UC-useCaseEditor main flow: Use case
-
-**Objective.** Walk through the "Use case" screen the way its main use case describes it: author opens the use-case link for a real published page, the system loads its specification, contract and revision history, and the complete Markdown is downloadable.
-
-| | |
-|---|---|
-| **Test ID** | `SB-UC-useCaseEditor-MAIN` |
-| **Priority / severity** | High (p1) / high |
-| **Status** | Failed (last run 2026-12-07T07:04:42.312Z) · definition active |
-| **Owner / component** | Quality assurance team / Use case |
-| **Environment / duration** | sand-bench-local / Under 1m |
-| **Visibility** | Team |
-| **Runner** | `http` |
-| **Type / level** | acceptance / system |
-| **Lifecycle** | active (automated) |
-| **Timeout** | 60s |
-| **Tags** | `usecase` `sand-bench` `main-flow` `useCaseEditor` |
-| **Automation link** | apps/api/src/catalog/sandbench-usecase-flow-cases-batch2e.ts#SB-UC-useCaseEditor-MAIN (http runner) |
-| **Attachments** | [Use case UC-useCaseEditor](docs/use-cases/UC-useCaseEditor.md) · [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
-
-**What it does (technical).** Main flow of UC-useCaseEditor (Use case): author opens the use-case link for a real published page, the system loads its specification, contract and revision history, and the complete Markdown is downloadable. Touches GET /api/v1/use-cases/:page, GET /api/v1/use-cases/:page/revisions and GET /api/v1/use-cases/:page.md.
-
-**Preconditions.** Sand Bench web/api reachable; demo operator identity enabled; use-case catalogue published.
-
-**Steps.**
-
-| # | Step | Expected result | Test data |
-|---|---|---|---|
-| 1 | Open the Use case screen (GET /use-case.html). | It answers OK (200) and the reply contains "data-sbe-page="useCaseIndex"". | Query: page=overview |
-| 2 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 3 | Ask the application's API for a use case — load specification (GET /api/v1/use-cases/overview). | It answers OK (200) and "page" is "overview"; "name" is present; "goal" is present. | Signed in (token from the sign-in step) |
-| 4 | Ask the application's API for the revisions of a use case — load revision history (GET /api/v1/use-cases/overview/revisions). | It answers OK (200). | Signed in (token from the sign-in step) |
-| 5 | Ask the application's API for the markdown of a use case — download complete Markdown (GET /api/v1/use-cases/overview.md). | It answers OK (200) and the reply contains "## Gherkin". | Signed in (token from the sign-in step) |
-
-<details><summary>Executable detail</summary>
-
-   1. **GET** `{{web}}/use-case.html?page=overview` — load screen
-      - expect: status 200; body contains "data-sbe-page=\"useCaseIndex\""
-   2. **POST** `{{api}}/api/v1/session/login` — operator login
-      - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
-   3. **GET** `{{api}}/api/v1/use-cases/overview` — load specification
-      - expect: status 200; `page` = "overview", `name` exists, `goal` exists
-   4. **GET** `{{api}}/api/v1/use-cases/overview/revisions` — load revision history
-      - expect: status 200
-   5. **GET** `{{api}}/api/v1/use-cases/overview.md` — download complete Markdown
-      - expect: status 200; body contains "## Gherkin"
-
-</details>
-
-**Overall test data.** No request payload.
-
-**Data profile.** `none (read-only)` — n/a
-
-**Expected result.** Specification, revisions and Markdown all load for the real "overview" page.
-
-<details><summary>Triage notes</summary>
-
-- **Flakiness.** None known — a deterministic request-and-check.
-- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
-- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
-
-</details>
-
----
-
 #### SB-UC-useCaseReview-ALT-1 — UC-useCaseReview alt flow 1: A page-specific review can be requested through its registered API.
 
 **Objective.** Check an alternative path of "Use-case review": a page-specific review can be requested through its registered application service. the matching write reviews exactly one named page, distinct from the full-catalogue review.
@@ -64240,331 +63874,6 @@ The published use-case catalogue and operator walkthrough strips.
 - **Flakiness.** None known — a deterministic request-and-check.
 - **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
 - **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
-
-</details>
-
----
-
-#### SB-UC-useCaseReview-MAIN — UC-useCaseReview main flow: Use-case review
-
-**Objective.** Walk through the "Use-case review" screen the way its main use case describes it: author selects Review all use cases; the deterministic review endpoint runs and returns its real findings.
-
-| | |
-|---|---|
-| **Test ID** | `SB-UC-useCaseReview-MAIN` |
-| **Priority / severity** | High (p1) / high |
-| **Status** | Failed (last run 2026-12-07T07:04:42.648Z) · definition active |
-| **Owner / component** | Quality assurance team / Use-case review |
-| **Environment / duration** | sand-bench-local / Under 1m |
-| **Visibility** | Team |
-| **Runner** | `http` |
-| **Type / level** | acceptance / system |
-| **Lifecycle** | active (automated) |
-| **Timeout** | 60s |
-| **Tags** | `usecase` `sand-bench` `main-flow` `useCaseReview` |
-| **Automation link** | apps/api/src/catalog/sandbench-usecase-flow-cases-batch2e.ts#SB-UC-useCaseReview-MAIN (http runner) |
-| **Attachments** | [Use case UC-useCaseReview](docs/use-cases/UC-useCaseReview.md) · [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
-
-**What it does (technical).** Main flow of UC-useCaseReview (Use-case review): author selects Review all use cases; the deterministic review endpoint runs and returns its real findings. Touches POST /api/v1/use-cases/review.
-
-**Preconditions.** Sand Bench web/api reachable; demo operator identity enabled.
-
-**Steps.**
-
-| # | Step | Expected result | Test data |
-|---|---|---|---|
-| 1 | Open the Use case review screen — load the Use case review screen (its own page; the web tier redirects to its /v/<id> address, which is followed) (GET /use-case-review.html). | It answers OK (200) and the reply contains "data-sbe-page="useCaseReview"". | — |
-| 2 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 3 | Send a request about the use-case review list to the API — run the deterministic review (POST /api/v1/use-cases/review). | It answers OK (200) and "reviewer" is present; "mode" is "deterministic-contract-review"; "data" is not empty. | Signed in (token from the sign-in step) |
-
-<details><summary>Executable detail</summary>
-
-   1. **GET** `{{web}}/use-case-review.html` — load the Use case review screen (its own page; the web tier redirects to its /v/<id> address, which is followed)
-      - expect: status 200; body contains "data-sbe-page=\"useCaseReview\""
-   2. **POST** `{{api}}/api/v1/session/login` — operator login
-      - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
-   3. **POST** `{{api}}/api/v1/use-cases/review` — run the deterministic review
-      - expect: status 200; `reviewer` exists, `mode` = "deterministic-contract-review", `data` length ≥ 1
-
-</details>
-
-**Overall test data.** No request payload; the review is a pure computation over the published catalogue.
-
-**Data profile.** `none (read-only)` — n/a
-
-**Expected result.** Answers OK (200) and mode "deterministic-contract-review" and >= 1 finding.
-
-<details><summary>Triage notes</summary>
-
-- **Flakiness.** None known — a deterministic request-and-check.
-- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
-- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
-
-</details>
-
----
-
-#### SB-UC-useCaseTemplates-ALT-1 — UC-useCaseTemplates alt flow 1: The author leaves without downloading.
-
-**Objective.** Check an alternative path of "Use-case templates": the author leaves without downloading.
-
-| | |
-|---|---|
-| **Test ID** | `SB-UC-useCaseTemplates-ALT-1` |
-| **Priority / severity** | Low (p3) / low |
-| **Status** | Failed (last run 2026-12-07T07:04:03.330Z) · definition active |
-| **Owner / component** | Quality assurance team / Use-case templates |
-| **Environment / duration** | sand-bench-local / Under 1m |
-| **Visibility** | Team |
-| **Runner** | `http` |
-| **Type / level** | acceptance / system |
-| **Lifecycle** | active (automated) |
-| **Timeout** | 60s |
-| **Tags** | `usecase` `sand-bench` `alternate-flow` `useCaseTemplates` |
-| **Automation link** | apps/api/src/catalog/sandbench-usecase-flow-cases-batch1.ts#SB-UC-useCaseTemplates-ALT-1 (http runner) |
-| **Attachments** | [Use case UC-useCaseTemplates](docs/use-cases/UC-useCaseTemplates.md) · [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
-
-**What it does (technical).** Alternate flow 1 of UC-useCaseTemplates (Use-case templates): "The author leaves without downloading." No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.
-
-**Preconditions.** Sand Bench web/api reachable; demo operator identity enabled.
-
-**Steps.**
-
-| # | Step | Expected result | Test data |
-|---|---|---|---|
-| 1 | Open the Use case templates screen (GET /use-case-templates.html). | It answers OK (200) and the reply contains "data-sbe-page="useCaseTemplates"". | — |
-
-<details><summary>Executable detail</summary>
-
-   1. **GET** `{{web}}/use-case-templates.html` — load screen
-      - expect: status 200; body contains "data-sbe-page=\"useCaseTemplates\""
-
-</details>
-
-**Overall test data.** No request payload; verifies navigation and read contracts only.
-
-**Data profile.** `none (read-only)` — n/a
-
-**Expected result.** Screen route resolves; the flow's specific contract holds under the executable proxy described above.
-
-<details><summary>Triage notes</summary>
-
-- **Flakiness.** None known — a deterministic request-and-check.
-- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
-- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
-
-</details>
-
----
-
-#### SB-UC-useCaseTemplates-ALT-2 — UC-useCaseTemplates alt flow 2: The downloaded template can be used for an unlinked use case.
-
-**Objective.** Check an alternative path of "Use-case templates": the downloaded template can be used for an unlinked use case.
-
-| | |
-|---|---|
-| **Test ID** | `SB-UC-useCaseTemplates-ALT-2` |
-| **Priority / severity** | Low (p3) / low |
-| **Status** | Failed (last run 2026-12-07T07:04:27.186Z) · definition active |
-| **Owner / component** | Quality assurance team / Use-case templates |
-| **Environment / duration** | sand-bench-local / Under 1m |
-| **Visibility** | Team |
-| **Runner** | `http` |
-| **Type / level** | acceptance / system |
-| **Lifecycle** | active (automated) |
-| **Timeout** | 60s |
-| **Tags** | `usecase` `sand-bench` `alternate-flow` `useCaseTemplates` |
-| **Automation link** | apps/api/src/catalog/sandbench-usecase-flow-cases-batch1.ts#SB-UC-useCaseTemplates-ALT-2 (http runner) |
-| **Attachments** | [Use case UC-useCaseTemplates](docs/use-cases/UC-useCaseTemplates.md) · [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
-
-**What it does (technical).** Alternate flow 2 of UC-useCaseTemplates (Use-case templates): "The downloaded template can be used for an unlinked use case." No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.
-
-**Preconditions.** Sand Bench web/api reachable; demo operator identity enabled.
-
-**Steps.**
-
-| # | Step | Expected result | Test data |
-|---|---|---|---|
-| 1 | Open the Use case templates screen (GET /use-case-templates.html). | It answers OK (200) and the reply contains "data-sbe-page="useCaseTemplates"". | — |
-
-<details><summary>Executable detail</summary>
-
-   1. **GET** `{{web}}/use-case-templates.html` — load screen
-      - expect: status 200; body contains "data-sbe-page=\"useCaseTemplates\""
-
-</details>
-
-**Overall test data.** No request payload; verifies navigation and read contracts only.
-
-**Data profile.** `none (read-only)` — n/a
-
-**Expected result.** Screen route resolves; the flow's specific contract holds under the executable proxy described above.
-
-<details><summary>Triage notes</summary>
-
-- **Flakiness.** None known — a deterministic request-and-check.
-- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
-- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
-
-</details>
-
----
-
-#### SB-UC-useCaseTemplates-EXC-1 — UC-useCaseTemplates exc flow 1: A blocked download must not be described as completed.
-
-**Objective.** Check that "Use-case templates" fails safely: a blocked download must not be described as completed.
-
-| | |
-|---|---|
-| **Test ID** | `SB-UC-useCaseTemplates-EXC-1` |
-| **Priority / severity** | Medium (p2) / medium |
-| **Status** | Failed (last run 2026-12-07T07:04:27.476Z) · definition active |
-| **Owner / component** | Quality assurance team / Use-case templates |
-| **Environment / duration** | sand-bench-local / Under 1m |
-| **Visibility** | Team |
-| **Runner** | `http` |
-| **Type / level** | acceptance / system |
-| **Lifecycle** | active (automated) |
-| **Timeout** | 60s |
-| **Tags** | `usecase` `sand-bench` `exception-flow` `useCaseTemplates` |
-| **Automation link** | apps/api/src/catalog/sandbench-usecase-flow-cases-batch1.ts#SB-UC-useCaseTemplates-EXC-1 (http runner) |
-| **Attachments** | [Use case UC-useCaseTemplates](docs/use-cases/UC-useCaseTemplates.md) · [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
-
-**What it does (technical).** Exception flow 1 of UC-useCaseTemplates (Use-case templates): "A blocked download must not be described as completed." No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.
-
-**Preconditions.** Sand Bench web/api reachable; demo operator identity enabled.
-
-**Steps.**
-
-| # | Step | Expected result | Test data |
-|---|---|---|---|
-| 1 | Open the Use case templates screen (GET /use-case-templates.html). | It answers OK (200) and the reply contains "data-sbe-page="useCaseTemplates"". | — |
-
-<details><summary>Executable detail</summary>
-
-   1. **GET** `{{web}}/use-case-templates.html` — load screen
-      - expect: status 200; body contains "data-sbe-page=\"useCaseTemplates\""
-
-</details>
-
-**Overall test data.** No request payload; verifies navigation and read contracts only.
-
-**Data profile.** `none (read-only)` — n/a
-
-**Expected result.** Screen route resolves; the flow's specific contract holds under the executable proxy described above.
-
-<details><summary>Triage notes</summary>
-
-- **Flakiness.** None known — a deterministic request-and-check.
-- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
-- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
-
-</details>
-
----
-
-#### SB-UC-useCaseTemplates-EXC-2 — UC-useCaseTemplates exc flow 2: A template with missing sections is a documentation defect.
-
-**Objective.** Check that "Use-case templates" fails safely: a template with missing sections is a documentation defect.
-
-| | |
-|---|---|
-| **Test ID** | `SB-UC-useCaseTemplates-EXC-2` |
-| **Priority / severity** | Medium (p2) / medium |
-| **Status** | Failed (last run 2026-12-07T07:04:28.225Z) · definition active |
-| **Owner / component** | Quality assurance team / Use-case templates |
-| **Environment / duration** | sand-bench-local / Under 1m |
-| **Visibility** | Team |
-| **Runner** | `http` |
-| **Type / level** | acceptance / system |
-| **Lifecycle** | active (automated) |
-| **Timeout** | 60s |
-| **Tags** | `usecase` `sand-bench` `exception-flow` `useCaseTemplates` |
-| **Automation link** | apps/api/src/catalog/sandbench-usecase-flow-cases-batch1.ts#SB-UC-useCaseTemplates-EXC-2 (http runner) |
-| **Attachments** | [Use case UC-useCaseTemplates](docs/use-cases/UC-useCaseTemplates.md) · [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
-
-**What it does (technical).** Exception flow 2 of UC-useCaseTemplates (Use-case templates): "A template with missing sections is a documentation defect." No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.
-
-**Preconditions.** Sand Bench web/api reachable; demo operator identity enabled.
-
-**Steps.**
-
-| # | Step | Expected result | Test data |
-|---|---|---|---|
-| 1 | Open the Use case templates screen (GET /use-case-templates.html). | It answers OK (200) and the reply contains "data-sbe-page="useCaseTemplates"". | — |
-
-<details><summary>Executable detail</summary>
-
-   1. **GET** `{{web}}/use-case-templates.html` — load screen
-      - expect: status 200; body contains "data-sbe-page=\"useCaseTemplates\""
-
-</details>
-
-**Overall test data.** No request payload; verifies navigation and read contracts only.
-
-**Data profile.** `none (read-only)` — n/a
-
-**Expected result.** Screen route resolves; the flow's specific contract holds under the executable proxy described above.
-
-<details><summary>Triage notes</summary>
-
-- **Flakiness.** None known — a deterministic request-and-check.
-- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
-- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
-
-</details>
-
----
-
-#### SB-UC-useCaseTemplates-MAIN — UC-useCaseTemplates main flow: Use-case templates
-
-**Objective.** Walk through the "Use-case templates" screen the way its main use case describes it: author opens Use-case templates. System presents the available canonical template. Author selects Download use-case template. System downloads Markdown with metadata and all required sections.
-
-| | |
-|---|---|
-| **Test ID** | `SB-UC-useCaseTemplates-MAIN` |
-| **Priority / severity** | High (p1) / high |
-| **Status** | Failed (last run 2026-12-07T05:15:27.138Z) · definition active |
-| **Owner / component** | Quality assurance team / Use-case templates |
-| **Environment / duration** | sand-bench-local / Under 1m |
-| **Visibility** | Team |
-| **Runner** | `http` |
-| **Type / level** | acceptance / system |
-| **Lifecycle** | active (automated) |
-| **Timeout** | 60s |
-| **Tags** | `usecase` `sand-bench` `main-flow` `useCaseTemplates` |
-| **Automation link** | apps/api/src/catalog/sandbench-usecase-flow-cases-batch1.ts#SB-UC-useCaseTemplates-MAIN (http runner) |
-| **Attachments** | [Use case UC-useCaseTemplates](docs/use-cases/UC-useCaseTemplates.md) · [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
-
-**What it does (technical).** Main flow of UC-useCaseTemplates (Use-case templates): Author opens Use-case templates. System presents the available canonical template. Author selects Download use-case template. System downloads Markdown with metadata and all required sections. Touches the screen's real route (no backing API is registered for this use case).
-
-**Preconditions.** Sand Bench web/api reachable; demo operator identity enabled.
-
-**Steps.**
-
-| # | Step | Expected result | Test data |
-|---|---|---|---|
-| 1 | Open the Use case templates screen (GET /use-case-templates.html). | It answers OK (200) and the reply contains "data-sbe-page="useCaseTemplates"". | — |
-
-<details><summary>Executable detail</summary>
-
-   1. **GET** `{{web}}/use-case-templates.html` — load screen
-      - expect: status 200; body contains "data-sbe-page=\"useCaseTemplates\""
-
-</details>
-
-**Overall test data.** No request payload; verifies navigation and read contracts only.
-
-**Data profile.** `none (read-only)` — n/a
-
-**Expected result.** Screen route resolves; registered read APIs respond 200 with their documented shape.
-
-<details><summary>Triage notes</summary>
-
-- **Flakiness.** None known — a deterministic request-and-check.
-- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
-- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
 
 </details>
 
@@ -65309,20 +64618,20 @@ Response shapes and copy that must not drift between deployments.
 
 **What it does (technical).** Audit rows read via /api/v1/audit must keep id, tenant_id, actor_user_id, action and resource_type — the fields the compliance suite's audit checks parse.
 
-**Preconditions.** At least one audited action has occurred (login does).
+**Preconditions.** At least one audited action has occurred (login does); the administrator reads the audit trail.
 
 **Steps.**
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 2 | Ask the application's API for the audit trail — audit row shape (GET /api/v1/audit). | It answers OK (200) and "0.id" is present; "0.tenant_id" is present; "0.actor_user_id" is present; "0.action" is present; "0.resource_type" is present. | Signed in (token from the sign-in step) |
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Ask the application's API for the audit trail — audit row shape (GET /api/v1/audit). | It answers OK (200) and "0.id" is present; "0.tenant_id" is present; "0.actor_user_id" is present; "0.action" is present; "0.resource_type" is present. | Signed in as the tenant administrator |
 
 <details><summary>Executable detail</summary>
 
-   1. **POST** `{{api}}/api/v1/session/login` — operator login
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
       - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
    2. **GET** `{{api}}/api/v1/audit` — audit row shape
       - expect: status 200; `data.0.id` exists, `data.0.tenant_id` exists, `data.0.actor_user_id` exists, `data.0.action` exists, `data.0.resource_type` exists
 
@@ -70123,7 +69432,7 @@ The application team's SIT checks in sit/cases/126-load-100-user-concurrent-sess
 |---|---|
 | **Test ID** | `SIT-126_LOAD_100_USER_CONCURRENT_SESSION_SOAK-IMP-LOAD002-100-DISTINCT-USERS-REMAIN-ACTIVE-AND-ADMIN-VISIBLE-THROUGH-THE` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:07:30.743Z) · definition active |
 | **Owner / component** | Quality control team / Load 100 user concurrent session soak |
 | **Environment / duration** | sand-bench-staging / 5-15m |
 | **Visibility** | Team |
@@ -77441,21 +76750,25 @@ Audit trail, non-production disclosure and masking demo are in place.
 
 **What it does (technical).** Trigger one fresh, successful login, then read the audit trail filtered to that operator's own sign-ins (GET {{api}}/api/v1/audit?action=session.login&actorUserId=<the signed-in user id>&pageSize=1 — filters from apps/api/src/modules/auditSearch.ts, newest first) and confirm the newest row is a session.login action carrying exactly that operator's actor_user_id, resource_type "session" and outcome "success" — compliance requires every SUCCESSFUL audited action to be traceable to a specific identity. The read is filtered to the operator's own rows because the audit trail is shared: other operators' activity lands in it at the same moment, so "the newest row of the whole trail" is not this case's row. (The audit table also carries rows with a null actor_user_id for rejected/unauthenticated attempts — e.g. a wrong-password or bogus-token probe never resolves to an identity — which is correct, not a compliance gap; this case checks attribution on the case that actually matters, a real successful action.)
 
-**Preconditions.** Demo operator identity enabled.
+**Preconditions.** Demo operator and administrator identities enabled (the operator signs in; the administrator reads the audit trail).
 
 **Steps.**
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 2 | Ask the application's API for the audit trail — the operator's newest sign-in row is attributed to that operator (GET /api/v1/audit). | It answers OK (200) and "data" is not empty; "0.action" is "session.login"; "0.actor_user_id" is the auditUserId captured earlier; "0.resource_type" is "session"; "0.outcome" is "success". | Signed in (token from the sign-in step). Query: action=session.login&actorUserId={{auditUserId}}&pageSize=1 |
+| 2 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 3 | Ask the application's API for the audit trail — the operator's newest sign-in row is attributed to that operator (GET /api/v1/audit). | It answers OK (200) and "data" is not empty; "0.action" is "session.login"; "0.actor_user_id" is the auditUserId captured earlier; "0.resource_type" is "session"; "0.outcome" is "success". | Signed in as the tenant administrator. Query: action=session.login&actorUserId={{auditUserId}}&pageSize=1 |
 
 <details><summary>Executable detail</summary>
 
    1. **POST** `{{api}}/api/v1/session/login` — fresh successful login
       - expect: status 200
       - capture `auditToken` ← `token`, `auditUserId` ← `user.id`; body: `{"password":"{{password}}","username":"{{username}}"}`
-   2. **GET** `{{api}}/api/v1/audit?action=session.login&actorUserId={{auditUserId}}&pageSize=1` — the operator's newest sign-in row is attributed to that operator
+   2. **POST** `{{api}}/api/v1/session/login` — administrator login
+      - expect: status 200
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
+   3. **GET** `{{api}}/api/v1/audit?action=session.login&actorUserId={{auditUserId}}&pageSize=1` — the operator's newest sign-in row is attributed to that operator
       - expect: status 200; `data` length ≥ 1, `data.0.action` = "session.login", `data.0.actor_user_id` = "{{auditUserId}}", `data.0.resource_type` = "session", `data.0.outcome` = "success"
 
 </details>
@@ -77498,20 +76811,20 @@ Audit trail, non-production disclosure and masking demo are in place.
 
 **What it does (technical).** GET /api/v1/security/status must publish its own encryption configuration (keyName, algorithm) rather than hiding it behind a bare "ok" — an auditor reviewing this bench must be able to see which key and algorithm protect sensitive fields.
 
-**Preconditions.** Demo operator identity enabled.
+**Preconditions.** Demo administrator identity enabled (the security status needs the security-management permission).
 
 **Steps.**
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 2 | Ask the application's API for the security status — encryption config disclosure (GET /api/v1/security/status). | It answers OK (200) and "config.keyName" is present; "config.algorithm" is present. | Signed in (token from the sign-in step) |
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Ask the application's API for the security status — encryption config disclosure (GET /api/v1/security/status). | It answers OK (200) and "config.keyName" is present; "config.algorithm" is present. | Signed in as the tenant administrator |
 
 <details><summary>Executable detail</summary>
 
-   1. **POST** `{{api}}/api/v1/session/login` — operator login
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
       - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
    2. **GET** `{{api}}/api/v1/security/status` — encryption config disclosure
       - expect: status 200; `config.keyName` exists, `config.algorithm` exists
 
@@ -77614,11 +76927,15 @@ Audit trail, non-production disclosure and masking demo are in place.
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Ask the application's API for the public list of external systems — dummy-labelled systems (GET /api/v1/external-systems/public). | It answers OK (200) and "0.name" is present; the reply contains "Dummy". | — |
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Ask the application's API for the public list of external systems — dummy-labelled systems (GET /api/v1/external-systems/public). | It answers OK (200) and "0.name" is present; the reply contains "Dummy". | Signed in as the tenant administrator |
 
 <details><summary>Executable detail</summary>
 
-   1. **GET** `{{api}}/api/v1/external-systems/public` — dummy-labelled systems
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
+      - expect: status 200
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
+   2. **GET** `{{api}}/api/v1/external-systems/public` — dummy-labelled systems
       - expect: status 200; `data.0.name` exists; body contains "Dummy"
 
 </details>
@@ -77633,7 +76950,7 @@ Audit trail, non-production disclosure and masking demo are in place.
 
 - **Flakiness.** None known — a deterministic request-and-check.
 - **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
-- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build.
+- **Common failure causes.** Target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
 
 </details>
 
@@ -77934,20 +77251,20 @@ Audit trail, non-production disclosure and masking demo are in place.
 
 **What it does (technical).** GET /api/v1/security/policies must publish the SAND_BENCH_SENSITIVE_DATA policy with its resources array naming payment.message and customer.accountNumber — verified live — the compliance evidence that these specific fields are covered by the masking/encryption policy, not just a policy that exists in name only.
 
-**Preconditions.** Demo operator identity enabled.
+**Preconditions.** Demo administrator identity enabled (the policy list needs the security-management permission).
 
 **Steps.**
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 2 | Ask the application's API for its security policies — policy resource coverage (GET /api/v1/security/policies). | It answers OK (200) and "0.resources" is not empty; the reply contains "payment.message". | Signed in (token from the sign-in step) |
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Ask the application's API for its security policies — policy resource coverage (GET /api/v1/security/policies). | It answers OK (200) and "0.resources" is not empty; the reply contains "payment.message". | Signed in as the tenant administrator |
 
 <details><summary>Executable detail</summary>
 
-   1. **POST** `{{api}}/api/v1/session/login` — operator login
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
       - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
    2. **GET** `{{api}}/api/v1/security/policies` — policy resource coverage
       - expect: status 200; `data.0.resources` length ≥ 1; body contains "payment.message"
 
@@ -78224,22 +77541,22 @@ Data persists and stays consistent across independent read paths.
 
 **What it does (technical).** Read the audit total, perform one more auditable action (login), then read the total again: the second count must be >= the first — append-only durability. A durable audit store never loses previously written rows.
 
-**Preconditions.** Operator can sign in and read the audit trail.
+**Preconditions.** Demo administrator identity enabled (reading the audit trail needs it); the operator can sign in.
 
 **Steps.**
 
 | # | Step | Expected result | Test data |
 |---|---|---|---|
-| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 2 | Read and remember how many audit entries exist. | There is at least one entry, and its total is remembered for the comparison. | Signed in (token from the sign-in step). Query: pageSize=1 |
+| 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the admin username captured earlier, password = the admin password captured earlier |
+| 2 | Read and remember how many audit entries exist. | There is at least one entry, and its total is remembered for the comparison. | Signed in as the tenant administrator. Query: pageSize=1 |
 | 3 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
-| 4 | Read the audit total again after signing in. | The total is at least the value recorded before this action. | Signed in (token from the sign-in step). Query: pageSize=1 |
+| 4 | Read the audit total again after signing in. | The total is at least the value recorded before this action. | Signed in as the tenant administrator. Query: pageSize=1 |
 
 <details><summary>Executable detail</summary>
 
-   1. **POST** `{{api}}/api/v1/session/login` — operator login
+   1. **POST** `{{api}}/api/v1/session/login` — administrator login
       - expect: status 200
-      - capture `token` ← `token`; body: `{"password":"{{password}}","username":"{{username}}"}`
+      - capture `adminToken` ← `token`; body: `{"password":"{{admin_password}}","username":"{{admin_username}}"}`
    2. **GET** `{{api}}/api/v1/audit?pageSize=1` — capture the audit total before the action
       - expect: status 200; `total` ≥ 1
       - capture `audit_before` ← `total`
@@ -151777,7 +151094,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | **Automation link** | apps/api/src/catalog/sandbench-e2e-gui-cases.ts#SB-E2E-GUI-NAV-404-ON-UNKNOWN-PATH (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** GET {{web}}/this-page-does-not-exist-1796626989820.html must return 404 — unknown paths get an error status, not a 200.
+**What it does (technical).** GET {{web}}/this-page-does-not-exist-1796630667923.html must return 404 — unknown paths get an error status, not a 200.
 
 **Preconditions.** Sand Bench web container up.
 
@@ -559588,7 +558905,7 @@ The application team's SIT checks in sit/cases/124-security-password-policy.sit.
 |---|---|
 | **Test ID** | `SIT-124_SECURITY_PASSWORD_POLICY-IMP-PWD001-SETUP-A-THROWAWAY-ACCOUNT-CAN-SIGN-UP-WITH-A-SECURITY-QUESTION-ANSWER-AND-OP` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-07T07:06:34.866Z) · definition active |
 | **Owner / component** | Quality control team / Security password policy |
 | **Environment / duration** | sand-bench-staging / Under 1m |
 | **Visibility** | Team |
@@ -578944,4 +578261,4 @@ The application team's SIT checks in sit/cases/50-dbviewer-cross-check.sit.ts an
 
 ---
 
-_Total: 9590 test cases across 2 applications._
+_Total: 9578 test cases across 2 applications._
