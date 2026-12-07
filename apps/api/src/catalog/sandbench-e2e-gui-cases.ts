@@ -1257,7 +1257,7 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
     objective:
       'In the password-reset flow, enter a username that does not exist and confirm the form behaves exactly as it would for a real account — it shows the stock security question — and that sending an answer is refused with the usual message. Nobody can use the reset form to find out which usernames exist, and no password is changed.',
     description:
-      'Open the reset card, type an unknown username ("no-such-user") into #reset-username and click #reset-load-question. The application answers with its stock question ("What is the name of your first pet?") for any name it does not know (apps/api/src/modules/identity.ts, loadSecurityQuestion), so the question step (#reset-step-2) appears. Type any answer and an acceptable new password, click #reset-submit, and confirm #reset-err reads "Invalid credentials" and the reset card stays on screen.',
+      'Open the reset card, type an unknown username ("no-such-user") into #reset-username and click #reset-load-question. The application answers with its stock question ("What is the name of your first pet?") for any name it does not know (apps/api/src/modules/identity.ts, loadSecurityQuestion), so the question step (#reset-step-2) appears. Type any answer and an acceptable new password, click #reset-submit, and confirm #reset-err reads "Username, security answer or code is incorrect." and the reset card stays on screen.',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -1279,8 +1279,8 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
       { action: 'type', selector: '#gate #reset-answer', value: 'not-a-real-answer', description: 'any answer' },
       { action: 'type', selector: '#gate #reset-new-password', value: 'Reset-Probe-2026-Stage!', description: 'a new password that would be acceptable' },
       { action: 'click', selector: '#gate #reset-submit', description: 'ask for the password to be reset' },
-      { action: 'wait_for', selector: '#gate #reset-err:has-text("Invalid credentials")', timeout_ms: 15000, description: 'the reset is refused', text: 'Wait until the reset form shows the message "Invalid credentials"' },
-      { action: 'assert_selector_text', selector: '#gate #reset-err', expected: 'Invalid credentials', description: 'the refusal is the same one a wrong answer gets' },
+      { action: 'wait_for', selector: '#gate #reset-err:has-text("Username, security answer or code is incorrect.")', timeout_ms: 15000, description: 'the reset is refused', text: 'Wait until the reset form shows the message "Username, security answer or code is incorrect."' },
+      { action: 'assert_selector_text', selector: '#gate #reset-err', expected: 'Username, security answer or code is incorrect.', description: 'the refusal is the same one a wrong answer gets' },
       { action: 'wait_for', selector: '#gate #reset-card', timeout_ms: 5000, description: 'the reset form is still shown — no password was changed' },
       { action: 'wait_for_hidden', selector: '#gate #signin-card', timeout_ms: 5000, description: 'the form did not return to sign-in as it does after a successful reset' },
     ],
@@ -1292,7 +1292,7 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
       data: 'Username "no-such-user" that must not exist on the deployment.',
       source: 'Literal in the catalog; no real identity involved.',
     },
-    expected: 'The stock question is shown, the answer is refused with "Invalid credentials", and the reset form stays on screen.',
+    expected: 'The stock question is shown, the answer is refused with "Username, security answer or code is incorrect.", and the reset form stays on screen.',
   },
   {
     key: 'SB-E2E-GUI-LOGIN-ERROR-SHOWN-ON-REFUSAL',
