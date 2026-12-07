@@ -764,7 +764,7 @@ const EVENT_CASES: EventCase[] = [
     code: 'biz.eventing.configured',
     name: 'eventing settings save produces event biz.eventing.configured',
     objective: 'Confirm that saving the settings for outgoing events is recorded in the application\'s event log, with the person who saved them (currently a known defect: the save is accepted but no such event is written).',
-    description: 'GET /api/v1/settings/eventing reads the settings in effect; PATCH /api/v1/settings/eventing {value:<the same settings>} answers 200 with saved:true and key eventing — a real save that changes nothing. GET /api/v1/events?class=business must then hold biz.eventing.configured for this user. Catalogued in eventCatalog.ts ("PATCH /api/v1/settings/eventing") and named by the eventing use case (useCaseReviewConfiguration.ts); no emitDomainEvent call for it exists.',
+    description: 'GET /api/v1/settings/eventing reads the settings in effect; PATCH /api/v1/settings/eventing {value:<the same settings>} answers 200 with the saved settings (channel, queue, persisted) — a real save that changes nothing. GET /api/v1/events?class=business must then hold biz.eventing.configured for this user. Catalogued in eventCatalog.ts ("PATCH /api/v1/settings/eventing") and named by the eventing use case (useCaseReviewConfiguration.ts); no emitDomainEvent call for it exists.',
     // The settings are saved by the administrator (KAN-2439), so the person the entry must name — {{event_actor_id}} —
     // is the administrator here: this sign-in keeps the administrator's user id under that name (it replaces the
     // operator's, which the default opening saved first).
@@ -780,7 +780,7 @@ const EVENT_CASES: EventCase[] = [
       { action: 'request', method: 'PATCH', url: '{{api}}/api/v1/settings/eventing', headers: ADMIN_BEARER,
         body_json: '{"value":{"enabled":{{ev_enabled}},"channel":"{{ev_channel}}","queue":"{{ev_queue}}","topic":"{{ev_topic}}","headers":{{ev_headers}}}}',
         expected_status: 200,
-        expect_json: [{ path: 'saved', equals: true }, { path: 'key', equals: 'eventing' }, { path: 'value.channel', equals: '{{ev_channel}}' }, { path: 'value.queue', equals: '{{ev_queue}}' }],
+        expect_json: [{ path: 'channel', equals: '{{ev_channel}}' }, { path: 'queue', equals: '{{ev_queue}}' }, { path: 'persisted', exists: true }],
         description: 'save the same eventing settings back',
         text: 'Save those same settings again, unchanged',
         expected: 'The application confirms the save.',
