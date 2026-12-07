@@ -7,6 +7,7 @@ import { deployFirstIfDown } from '../infra.js';
 import { ingestExecution } from '../defects/service.js';
 import { reclaimQuietly } from '../execution-reaper.js';
 import { RUNNABLE_SQL, leftOutMessage, partitionRunnable, skipSuspendedAtClaim, suspendedRemark } from '../suspension.js';
+import { normaliseClassification } from '../classification.js';
 
 /** "<case name> — <timestamp>" for a single case, "<suite name> — <timestamp>" for many, else "Run — <timestamp>". */
 function runName(caseNames: string[], suiteName: string | null, at: Date): string {
@@ -669,7 +670,7 @@ export async function executionRoutes(app: FastifyInstance) {
         [
           exec.rows[0].id, b.test_case_id, b.status, b.verdict ?? null,
           b.duration_ms ?? null, b.started_at ?? null, b.finished_at ?? new Date().toISOString(),
-          b.message ?? null, b.classification ?? null, JSON.stringify(b.metrics ?? {}), JSON.stringify(remarks),
+          b.message ?? null, normaliseClassification(b.classification), JSON.stringify(b.metrics ?? {}), JSON.stringify(remarks),
         ]
       );
 

@@ -355,7 +355,7 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
         verdict: 'fail',
         duration_ms: 0,
         message: msg.slice(0, 500),
-        classification: 'runner_crash',
+        classification: 'infrastructure_failure',
         metrics: {},
         evidence: [],
       };
@@ -404,7 +404,7 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
       verdict: undefined,
       duration_ms: 0,
       message: `Needs a browser (${method}); this worker runs without one (WORKER_BROWSERS=off)`,
-      classification: 'environment',
+      classification: 'environment_problem',
       metrics: {},
       evidence: [],
     }));
@@ -486,7 +486,7 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
         verdict: 'fail',
         duration_ms: 0,
         message: msg.slice(0, 500),
-        classification: 'runner_crash',
+        classification: 'infrastructure_failure',
         metrics: {},
         evidence: [],
       });
