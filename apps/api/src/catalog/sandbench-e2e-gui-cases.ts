@@ -539,7 +539,9 @@ const ELEMENT_CHECKS: Array<{ code: string; name: string; description: string; s
     code: 'HEADING',
     name: 'page has a heading',
     description: 'at least one <h1>, <h2>, or <h3> is on the page — readers see what the page is about',
-    step: { action: 'wait_for', selector: 'h1, h2, h3', timeout_ms: 10000, description: 'a heading element is on the page' },
+    // Only a heading a person can see counts: the console keeps a hidden "Sign in" heading in the page
+    // for screen readers, and it comes first in the document, so an unfiltered selector waits on it forever.
+    step: { action: 'wait_for', selector: 'h1:visible, h2:visible, h3:visible', timeout_ms: 10000, description: 'a heading element is on the page' },
   },
   {
     code: 'LANG',

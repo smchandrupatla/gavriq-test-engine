@@ -1,6 +1,6 @@
 # Test Case Catalog
 
-> Generated from the live test repository at `http://127.0.0.1:8797` on 2026-12-08T01:17:46.748Z.
+> Generated from the live test repository at `http://127.0.0.1:8797` on 2026-12-08T01:23:42.937Z.
 > Regenerate with `npm run docs:catalog`. Every case listed here is registered,
 > executable by the engine's workers, and documented with the data it uses.
 
@@ -112070,12 +112070,12 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Open the About screen in the browser (the web console /about.html). | The page loads. | — |
-| 2 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 2 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **navigate** — value `{{web}}/about.html`, expect `The page loads.` _(open About)_
-   2. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   2. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -112349,7 +112349,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Configuration users screen in the browser (the web console /configuration-users.html). | The page loads. | — |
 | 4 | Wait until the page heading "Users" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -112357,7 +112357,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/configuration-users.html`, expect `The page loads.` _(deep-link to Users (now a tab of User management))_
    4. **wait_for** — selector `h1:visible:has-text("Users")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -112649,7 +112649,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Analytics coverage drift screen in the browser (the web console /analytics-coverage-drift.html). | The page loads. | — |
 | 4 | Wait until the page heading "Coverage drift" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -112657,7 +112657,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/analytics-coverage-drift.html`, expect `The page loads.` _(deep-link to Analytics · coverage drift)_
    4. **wait_for** — selector `h1:visible:has-text("Coverage drift")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -112949,7 +112949,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Analytics dashboard screen in the browser (the web console /analytics-dashboard.html). | The page loads. | — |
 | 4 | Wait until the page heading "Analytics dashboard" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -112957,7 +112957,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/analytics-dashboard.html`, expect `The page loads.` _(deep-link to Analytics dashboard)_
    4. **wait_for** — selector `h1:visible:has-text("Analytics dashboard")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -113249,7 +113249,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Analytics env compare screen in the browser (the web console /analytics-env-compare.html). | The page loads. | — |
 | 4 | Wait until the page heading "Environment pass-rate comparison" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -113257,7 +113257,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/analytics-env-compare.html`, expect `The page loads.` _(deep-link to Analytics · environment compare)_
    4. **wait_for** — selector `h1:visible:has-text("Environment pass-rate comparison")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -113549,7 +113549,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Analytics pass fail heatmap screen in the browser (the web console /analytics-pass-fail-heatmap.html). | The page loads. | — |
 | 4 | Wait until the page heading "Pass/fail heatmap by day of week" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -113557,7 +113557,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/analytics-pass-fail-heatmap.html`, expect `The page loads.` _(deep-link to Analytics · pass/fail heatmap)_
    4. **wait_for** — selector `h1:visible:has-text("Pass/fail heatmap by day of week")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -113585,7 +113585,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-ELEM-AN-HEATMAP-LANG` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:19:07.831Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -113849,7 +113849,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Analytics suite compare screen in the browser (the web console /analytics-suite-compare.html). | The page loads. | — |
 | 4 | Wait until the page heading "Suite pass-rate comparison" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -113857,7 +113857,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/analytics-suite-compare.html`, expect `The page loads.` _(deep-link to Analytics · suite compare)_
    4. **wait_for** — selector `h1:visible:has-text("Suite pass-rate comparison")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -114149,7 +114149,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Analytics suite health screen in the browser (the web console /analytics-suite-health.html). | The page loads. | — |
 | 4 | Wait until the page heading "Suite health" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -114157,7 +114157,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/analytics-suite-health.html`, expect `The page loads.` _(deep-link to Analytics · suite health)_
    4. **wait_for** — selector `h1:visible:has-text("Suite health")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -114449,7 +114449,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Api keys screen in the browser (the web console /api-keys.html). | The page loads. | — |
 | 4 | Wait until the page heading "API Keys" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -114457,7 +114457,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/api-keys.html`, expect `The page loads.` _(deep-link to API keys)_
    4. **wait_for** — selector `h1:visible:has-text("API Keys")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -114749,7 +114749,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Application events screen in the browser (the web console /application-events.html). | The page loads. | — |
 | 4 | Wait until the page heading "Events" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -114757,7 +114757,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/application-events.html`, expect `The page loads.` _(deep-link to Application events)_
    4. **wait_for** — selector `h1.opsc-hero-title:visible:has-text("Events")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -115040,12 +115040,12 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Open the Authenticator screen in the browser (the web console /authenticator.html). | The page loads. | — |
-| 2 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 2 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **navigate** — value `{{web}}/authenticator.html`, expect `The page loads.` _(open Authenticator)_
-   2. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   2. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -115310,12 +115310,12 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Open the Bring your own xsd screen in the browser (the web console /bring-your-own-xsd.html). | The page loads. | — |
-| 2 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 2 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **navigate** — value `{{web}}/bring-your-own-xsd.html`, expect `The page loads.` _(open Bring your own XSD)_
-   2. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   2. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -115649,7 +115649,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Configuration · API access in the browser (the web console /configuration-api-access.html). | The page loads. | — |
 | 4 | Wait until the page heading "API access" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -115657,7 +115657,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/configuration-api-access.html`, expect `The page loads.` _(deep-link to Configuration · API access)_
    4. **wait_for** — selector `h1:visible:has-text("API access")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -115949,7 +115949,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Configuration · application configs in the browser (the web console /configuration-app-configs.html). | The page loads. | — |
 | 4 | Wait until the page heading "Application configuration" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -115957,7 +115957,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/configuration-app-configs.html`, expect `The page loads.` _(deep-link to Configuration · App configs)_
    4. **wait_for** — selector `h1:visible:has-text("Application configuration")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -116249,7 +116249,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Configuration · environment defaults in the browser (the web console /configuration-environment-defaults.html). | The page loads. | — |
 | 4 | Wait until the page heading "Environment defaults" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -116257,7 +116257,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/configuration-environment-defaults.html`, expect `The page loads.` _(deep-link to Configuration · Environment defaults)_
    4. **wait_for** — selector `h1:visible:has-text("Environment defaults")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -116549,7 +116549,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Configuration · eventing in the browser (the web console /configuration-eventing.html). | The page loads. | — |
 | 4 | Wait until the page heading "Eventing" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -116557,7 +116557,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/configuration-eventing.html`, expect `The page loads.` _(deep-link to Configuration · Eventing)_
    4. **wait_for** — selector `h1:visible:has-text("Eventing")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -116789,7 +116789,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Configuration screen in the browser (the web console /configuration.html). | The page loads. | — |
 | 4 | Wait until the page heading "Configuration" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -116797,7 +116797,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/configuration.html`, expect `The page loads.` _(deep-link to Configuration)_
    4. **wait_for** — selector `h1:visible:has-text("Configuration")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -116909,7 +116909,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Configuration import schema limits screen in the browser (the web console /configuration-import-schema-limits.html). | The page loads. | — |
 | 4 | Wait until the page heading "Import schema limits" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -116917,7 +116917,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/configuration-import-schema-limits.html`, expect `The page loads.` _(deep-link to Configuration · Import schema limits)_
    4. **wait_for** — selector `h1:visible:has-text("Import schema limits")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -117269,7 +117269,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Configuration list boxes screen in the browser (the web console /configuration-list-boxes.html). | The page loads. | — |
 | 4 | Wait until the page heading "List boxes" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -117277,7 +117277,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/configuration-list-boxes.html`, expect `The page loads.` _(deep-link to Configuration · List boxes)_
    4. **wait_for** — selector `h1:visible:has-text("List boxes")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -117569,7 +117569,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Configuration · notifications in the browser (the web console /configuration-notifications.html). | The page loads. | — |
 | 4 | Wait until the page heading "Notifications" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -117577,7 +117577,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/configuration-notifications.html`, expect `The page loads.` _(deep-link to Configuration · Notifications)_
    4. **wait_for** — selector `h1:visible:has-text("Notifications")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -117869,7 +117869,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Configuration onboarding journey screen in the browser (the web console /configuration-onboarding-journey.html). | The page loads. | — |
 | 4 | Wait until the page heading "Onboarding Journey" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -117877,7 +117877,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/configuration-onboarding-journey.html`, expect `The page loads.` _(deep-link to Configuration · Onboarding journey)_
    4. **wait_for** — selector `h1:visible:has-text("Onboarding Journey")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -118169,7 +118169,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Configuration · data retention in the browser (the web console /configuration-data-retention.html). | The page loads. | — |
 | 4 | Wait until the page heading "Data retention" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -118177,7 +118177,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/configuration-data-retention.html`, expect `The page loads.` _(deep-link to Configuration · Data retention)_
    4. **wait_for** — selector `h1:visible:has-text("Data retention")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -118469,7 +118469,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Configuration · user roles in the browser (the web console /configuration-user-roles.html). | The page loads. | — |
 | 4 | Wait until the page heading "User roles" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -118477,7 +118477,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/configuration-user-roles.html`, expect `The page loads.` _(deep-link to Configuration · User roles (now a tab of User management))_
    4. **wait_for** — selector `h1:visible:has-text("User roles")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -118889,7 +118889,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Configuration users screen in the browser (the web console /configuration-users.html). | The page loads. | — |
 | 4 | Wait until the page heading "Users" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -118897,7 +118897,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/configuration-users.html`, expect `The page loads.` _(deep-link to Configuration · Users (now a tab of User management))_
    4. **wait_for** — selector `h1:visible:has-text("Users")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -119189,7 +119189,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Connections screen in the browser (the web console /connections.html). | The page loads. | — |
 | 4 | Wait until the page heading "Connections · Kafka" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -119197,7 +119197,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/connections.html`, expect `The page loads.` _(deep-link to Connections)_
    4. **wait_for** — selector `h1:visible:has-text("Connections · Kafka")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -119489,7 +119489,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Create schema screen in the browser (the web console /create-schema.html). | The page loads. | — |
 | 4 | Wait until the page heading "Create schema" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -119497,7 +119497,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/create-schema.html`, expect `The page loads.` _(deep-link to Create schema)_
    4. **wait_for** — selector `h1:visible:has-text("Create schema")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -119789,7 +119789,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Data access screen in the browser (the web console /data-access.html). | The page loads. | — |
 | 4 | Wait until the page heading "Data access" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -119797,7 +119797,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/data-access.html`, expect `The page loads.` _(deep-link to Data access)_
    4. **wait_for** — selector `h1:visible:has-text("Data access")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -120065,7 +120065,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-ELEM-DATA-FEEDER-FORM-HEADING` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:23:39.622Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -120089,7 +120089,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Data feeder form screen in the browser (the web console /data-feeder-form.html). | The page loads. | — |
 | 4 | Wait until the page heading "New feeder" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -120097,7 +120097,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/data-feeder-form.html`, expect `The page loads.` _(deep-link to Data feeder form)_
    4. **wait_for** — selector `h1:visible:has-text("New feeder")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -120245,7 +120245,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-ELEM-DATA-FEEDER-FORM-TITLE` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:19:11.703Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -120389,7 +120389,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Data feeders screen in the browser (the web console /data-feeders.html). | The page loads. | — |
 | 4 | Wait until the page heading "All feeders" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -120397,7 +120397,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/data-feeders.html`, expect `The page loads.` _(deep-link to Data feeders)_
    4. **wait_for** — selector `h1:visible:has-text("All feeders")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -120680,12 +120680,12 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Open the Demo screen in the browser (the web console /demo.html). | The page loads. | — |
-| 2 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 2 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **navigate** — value `{{web}}/demo.html`, expect `The page loads.` _(open Demo)_
-   2. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   2. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -120959,7 +120959,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Data feeder current runs screen in the browser (the web console /data-feeder-current-runs.html). | The page loads. | — |
 | 4 | Wait until the page heading "Current runs" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -120967,7 +120967,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/data-feeder-current-runs.html`, expect `The page loads.` _(deep-link to Data feeder · current runs)_
    4. **wait_for** — selector `h1:visible:has-text("Current runs")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -121259,7 +121259,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Data feeder past runs screen in the browser (the web console /data-feeder-past-runs.html). | The page loads. | — |
 | 4 | Wait until the page heading "Past runs" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -121267,7 +121267,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/data-feeder-past-runs.html`, expect `The page loads.` _(deep-link to Data feeder · past runs)_
    4. **wait_for** — selector `h1:visible:has-text("Past runs")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -121559,7 +121559,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Data responders screen in the browser (the web console /data-responders.html). | The page loads. | — |
 | 4 | Wait until the page heading "Test stubs" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -121567,7 +121567,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/data-responders.html`, expect `The page loads.` _(deep-link to Data responder · all stubs)_
    4. **wait_for** — selector `h1:visible:has-text("Test stubs")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -121859,7 +121859,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Data responder audit screen in the browser (the web console /data-responder-audit.html). | The page loads. | — |
 | 4 | Wait until the page heading "Audit" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -121867,7 +121867,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/data-responder-audit.html`, expect `The page loads.` _(deep-link to Data responder · audit)_
    4. **wait_for** — selector `h1:visible:has-text("Audit")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -122159,7 +122159,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Data responder detail screen in the browser (the web console /data-responder-detail.html). | The page loads. | — |
 | 4 | Wait until the page heading "Stub detail" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -122167,7 +122167,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/data-responder-detail.html`, expect `The page loads.` _(deep-link to Data responder · stub detail)_
    4. **wait_for** — selector `h1:visible:has-text("Stub detail")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -122435,7 +122435,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-ELEM-DR-FORM-HEADING` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:19:15.749Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -122459,7 +122459,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Data responder form screen in the browser (the web console /data-responder-form.html). | The page loads. | — |
 | 4 | Wait until the page heading "New stub" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -122467,7 +122467,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/data-responder-form.html`, expect `The page loads.` _(deep-link to Data responder · new stub)_
    4. **wait_for** — selector `h1:visible:has-text("New stub")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -122759,7 +122759,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Datasets screen in the browser (the web console /datasets.html). | The page loads. | — |
 | 4 | Wait until the page heading "Saved datasets" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -122767,7 +122767,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/datasets.html`, expect `The page loads.` _(deep-link to Datasets)_
    4. **wait_for** — selector `h1:visible:has-text("Saved datasets")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -122939,7 +122939,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the New dataset screen in the browser (the web console /datasets-new.html). | The page loads. | — |
 | 4 | Wait until the page heading "Create new dataset" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -122947,7 +122947,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/datasets-new.html`, expect `The page loads.` _(deep-link to Datasets · New)_
    4. **wait_for** — selector `h1:visible:has-text("Create new dataset")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -123359,7 +123359,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Event framework screen in the browser (the web console /event-framework.html). | The page loads. | — |
 | 4 | Wait until the page heading "Event framework" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -123367,7 +123367,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/event-framework.html`, expect `The page loads.` _(deep-link to Event framework)_
    4. **wait_for** — selector `h1:visible:has-text("Event framework")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -123659,7 +123659,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the External systems screen in the browser (the web console /external-systems.html). | The page loads. | — |
 | 4 | Wait until the page heading "Connections · Kafka" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -123667,7 +123667,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/external-systems.html`, expect `The page loads.` _(deep-link to External systems (now Connections))_
    4. **wait_for** — selector `h1:visible:has-text("Connections · Kafka")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -123959,7 +123959,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Field rules screen in the browser (the web console /field-rules.html). | The page loads. | — |
 | 4 | Wait until the page heading "Field rules" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -123967,7 +123967,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/field-rules.html`, expect `The page loads.` _(deep-link to Field rules)_
    4. **wait_for** — selector `h1:visible:has-text("Field rules")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -124250,12 +124250,12 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Open the home page in the browser (the web console home). | The page loads. | — |
-| 2 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 2 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **navigate** — value `{{web}}/`, expect `The page loads.` _(open Sign-in gate)_
-   2. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   2. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -124574,12 +124574,12 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Open the Help center screen in the browser (the web console /help-center.html). | The page loads. | — |
-| 2 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 2 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **navigate** — value `{{web}}/help-center.html`, expect `The page loads.` _(open Help center)_
-   2. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   2. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -124769,7 +124769,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-ELEM-HELP-HEADING` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:23:34.696Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -124790,12 +124790,12 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Open the Help screen in the browser (the web console /help.html). | The page loads. | — |
-| 2 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 2 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **navigate** — value `{{web}}/help.html`, expect `The page loads.` _(open Help)_
-   2. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   2. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -125069,7 +125069,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Imported schemes screen in the browser (the web console /imported-schemes.html). | The page loads. | — |
 | 4 | Wait until the page heading "Scheme definitions" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -125077,7 +125077,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/imported-schemes.html`, expect `The page loads.` _(deep-link to Imported schemes (now Scheme definitions))_
    4. **wait_for** — selector `h1.opsc-hero-title:visible:has-text("Scheme definitions")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -125369,7 +125369,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the home page in the browser (the web console home). | The page loads. | — |
 | 4 | Wait until the page heading "Import schema" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -125377,7 +125377,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/?page=msgImportSchema`, expect `The page loads.` _(deep-link to Import scheme)_
    4. **wait_for** — selector `h1.opsc-hero-title:visible:has-text("Import schema")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -125660,12 +125660,12 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Open the sign-in page in the browser (the web console /index.html). | The page loads. | — |
-| 2 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 2 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **navigate** — value `{{web}}/index.html`, expect `The page loads.` _(open Index)_
-   2. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   2. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -125939,7 +125939,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Kafka endpoints screen in the browser (the web console /kafka-endpoints.html). | The page loads. | — |
 | 4 | Wait until the page heading "Connections · Kafka" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -125947,7 +125947,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/kafka-endpoints.html`, expect `The page loads.` _(deep-link to Kafka endpoints (now Connections))_
    4. **wait_for** — selector `h1:visible:has-text("Connections · Kafka")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -126230,12 +126230,12 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Open the Logging screen in the browser (the web console /logging.html). | The page loads. | — |
-| 2 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 2 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **navigate** — value `{{web}}/logging.html`, expect `The page loads.` _(open System logging)_
-   2. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   2. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -126500,12 +126500,12 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Open the Masking demo screen in the browser (the web console /mask-demo.html). | The page loads. | — |
-| 2 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 2 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **navigate** — value `{{web}}/mask-demo.html`, expect `The page loads.` _(open Masking slide)_
-   2. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   2. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -126839,7 +126839,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Message Designer · export template in the browser (the web console /message-designer-export-template.html). | The page loads. | — |
 | 4 | Wait until the page heading "Export message definition" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -126847,7 +126847,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/message-designer-export-template.html`, expect `The page loads.` _(deep-link to Message designer · export definition)_
    4. **wait_for** — selector `h1:visible:has-text("Export message definition")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -126875,7 +126875,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-ELEM-MSG-EXPORT-LANG` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:19:19.026Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -127139,7 +127139,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Message data files screen in the browser (the web console /message-data-files.html). | The page loads. | — |
 | 4 | Wait until the page heading "Saved test data files" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -127147,7 +127147,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/message-data-files.html`, expect `The page loads.` _(deep-link to Message data files)_
    4. **wait_for** — selector `h1:visible:has-text("Saved test data files")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -127379,7 +127379,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Message Designer in the browser (the web console /message-designer.html). | The page loads. | — |
 | 4 | Wait until the page heading "Build a schema-ready message" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -127387,7 +127387,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/message-designer.html`, expect `The page loads.` _(deep-link to Message designer)_
    4. **wait_for** — selector `h1.opsc-hero-title:visible:has-text("Build a schema-ready message")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -127499,7 +127499,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Message designer import definition screen in the browser (the web console /message-designer-import-definition.html). | The page loads. | — |
 | 4 | Wait until the page heading "Import message definition" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -127507,7 +127507,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/message-designer-import-definition.html`, expect `The page loads.` _(deep-link to Message designer · import definition)_
    4. **wait_for** — selector `h1:visible:has-text("Import message definition")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -127859,7 +127859,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Message Designer · schema register in the browser (the web console /message-designer-schema-register.html). | The page loads. | — |
 | 4 | Wait until the page heading "Schema register" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -127867,7 +127867,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/message-designer-schema-register.html`, expect `The page loads.` _(deep-link to Message designer · schema register)_
    4. **wait_for** — selector `h1:visible:has-text("Schema register")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -128159,7 +128159,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Message Designer · saved definitions in the browser (the web console /message-designer-saved.html). | The page loads. | — |
 | 4 | Wait until the page heading "Saved message definitions" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -128167,7 +128167,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/message-designer-saved.html`, expect `The page loads.` _(deep-link to Message designer · saved)_
    4. **wait_for** — selector `h1:visible:has-text("Saved message definitions")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -128579,7 +128579,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the My sessions screen in the browser (the web console /my-sessions.html). | The page loads. | — |
 | 4 | Wait until the page heading "My sessions" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -128587,7 +128587,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/my-sessions.html`, expect `The page loads.` _(deep-link to My sessions)_
    4. **wait_for** — selector `h1:visible:has-text("My sessions")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -128735,7 +128735,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-ELEM-MY-SESS-TITLE` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:19:24.258Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -128870,12 +128870,12 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Open the Naming conventions screen in the browser (the web console /naming.html). | The page loads. | — |
-| 2 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 2 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **navigate** — value `{{web}}/naming.html`, expect `The page loads.` _(open Naming conventions)_
-   2. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   2. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -129140,12 +129140,12 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Open the Not found screen in the browser (the web console /not-found.html). | The page loads. | — |
-| 2 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 2 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **navigate** — value `{{web}}/not-found.html`, expect `The page loads.` _(open Page not found)_
-   2. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   2. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -129410,12 +129410,12 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Open the "Not production" notice page in the browser (the web console /not-production.html). | The page loads. | — |
-| 2 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 2 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **navigate** — value `{{web}}/not-production.html`, expect `The page loads.` _(open Not production)_
-   2. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   2. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -129689,7 +129689,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Overview screen in the browser (the web console /overview.html). | The page loads. | — |
 | 4 | Wait until the page heading "Good rules survive bad data." is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -129697,7 +129697,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/overview.html`, expect `The page loads.` _(deep-link to Overview)_
    4. **wait_for** — selector `h1.opsc-hero-title:visible:has-text("Good rules survive bad data.")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -129965,7 +129965,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-ELEM-PATTERNS-HEADING` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-08T01:19:44.652Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -129989,7 +129989,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Patterns screen in the browser (the web console /patterns.html). | The page loads. | — |
 | 4 | Wait until the page heading "Patterns" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -129997,7 +129997,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/patterns.html`, expect `The page loads.` _(deep-link to Patterns)_
    4. **wait_for** — selector `h1.opsc-hero-title:visible:has-text("Patterns")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -130280,12 +130280,12 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Open the Postgres inventory screen in the browser (the web console /postgres-inventory.html). | The page loads. | — |
-| 2 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 2 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **navigate** — value `{{web}}/postgres-inventory.html`, expect `The page loads.` _(open Postgres inventory)_
-   2. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   2. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -130550,12 +130550,12 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Open the Pitch screen in the browser (the web console /pitch.html). | The page loads. | — |
-| 2 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 2 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **navigate** — value `{{web}}/pitch.html`, expect `The page loads.` _(open Pitch)_
-   2. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   2. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -130829,7 +130829,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Rule bench · create in the browser (the web console /rule-bench-create.html). | The page loads. | — |
 | 4 | Wait until the page heading "Create new rule" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -130837,7 +130837,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/rule-bench-create.html`, expect `The page loads.` _(deep-link to Rule bench · Create)_
    4. **wait_for** — selector `h1:visible:has-text("Create new rule")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -131129,7 +131129,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Rule bench detail screen in the browser (the web console /rule-bench-detail.html). | The page loads. | — |
 | 4 | Wait until the page heading "Rule detail" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -131137,7 +131137,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/rule-bench-detail.html`, expect `The page loads.` _(deep-link to Rule bench · Rule detail)_
    4. **wait_for** — selector `h1:visible:has-text("Rule detail")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -131405,7 +131405,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-ELEM-RB-EXISTING-HEADING` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:19:53.518Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -131429,7 +131429,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Rule bench · existing rules in the browser (the web console /rule-bench-existing.html). | The page loads. | — |
 | 4 | Wait until the page heading "Existing rules" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -131437,7 +131437,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/rule-bench-existing.html`, expect `The page loads.` _(deep-link to Rule bench · Existing)_
    4. **wait_for** — selector `h1:visible:has-text("Existing rules")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -131729,7 +131729,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Rule bench · export in the browser (the web console /rule-bench-export.html). | The page loads. | — |
 | 4 | Wait until the page heading "Export rules" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -131737,7 +131737,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/rule-bench-export.html`, expect `The page loads.` _(deep-link to Rule bench · Export)_
    4. **wait_for** — selector `h1:visible:has-text("Export rules")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -132029,7 +132029,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Rule bench · stage in the browser (the web console /rule-bench-stage.html). | The page loads. | — |
 | 4 | Wait until the page heading "Stage rules" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -132037,7 +132037,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/rule-bench-stage.html`, expect `The page loads.` _(deep-link to Rule bench · Stage)_
    4. **wait_for** — selector `h1:visible:has-text("Stage rules")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -132329,7 +132329,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Rule bench · validate in the browser (the web console /rule-bench-validate.html). | The page loads. | — |
 | 4 | Wait until the page heading "Validate rules" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -132337,7 +132337,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/rule-bench-validate.html`, expect `The page loads.` _(deep-link to Rule bench · Validate)_
    4. **wait_for** — selector `h1:visible:has-text("Validate rules")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -132689,7 +132689,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Rule canvas/ screen in the browser (the web console /rule-canvas/). | The page loads. | — |
 | 4 | Wait until the page heading "Rule Canvas" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -132697,7 +132697,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/rule-canvas/`, expect `The page loads.` _(deep-link to Rule canvas (subdirectory route))_
    4. **wait_for** — selector `header strong:visible:has-text("Rule Canvas")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -132929,7 +132929,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Rule canvas in the browser (the web console /rule-canvas.html). | The page loads. | — |
 | 4 | Wait until the page heading "Rule Canvas" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -132937,7 +132937,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/rule-canvas.html`, expect `The page loads.` _(deep-link to Rule canvas)_
    4. **wait_for** — selector `h1:visible:has-text("Rule Canvas")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -133220,12 +133220,12 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Open the Reference screen in the browser (the web console /reference.html). | The page loads. | — |
-| 2 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 2 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **navigate** — value `{{web}}/reference.html`, expect `The page loads.` _(open ISO 20022 reference)_
-   2. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   2. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -133499,7 +133499,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the All reports screen in the browser (the web console /reports-all.html). | The page loads. | — |
 | 4 | Wait until the page heading "All reports" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -133507,7 +133507,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/reports-all.html`, expect `The page loads.` _(deep-link to Reports · All)_
    4. **wait_for** — selector `h1:visible:has-text("All reports")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -133799,7 +133799,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Compliance reports screen in the browser (the web console /reports-compliance.html). | The page loads. | — |
 | 4 | Wait until the page heading "Compliance reports" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -133807,7 +133807,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/reports-compliance.html`, expect `The page loads.` _(deep-link to Reports · Compliance)_
    4. **wait_for** — selector `h1:visible:has-text("Compliance reports")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -134099,7 +134099,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Coverage reports screen in the browser (the web console /reports-coverage.html). | The page loads. | — |
 | 4 | Wait until the page heading "Coverage reports" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -134107,7 +134107,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/reports-coverage.html`, expect `The page loads.` _(deep-link to Reports · Coverage)_
    4. **wait_for** — selector `h1:visible:has-text("Coverage reports")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -134255,7 +134255,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-ELEM-REP-COVERAGE-TITLE` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:19:48.290Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -134399,7 +134399,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Run reports screen in the browser (the web console /reports-runs.html). | The page loads. | — |
 | 4 | Wait until the page heading "Test run reports" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -134407,7 +134407,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/reports-runs.html`, expect `The page loads.` _(deep-link to Reports · Runs)_
    4. **wait_for** — selector `h1:visible:has-text("Test run reports")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -134699,7 +134699,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Scheduled reports screen in the browser (the web console /reports-scheduled.html). | The page loads. | — |
 | 4 | Wait until the page heading "Scheduled exports" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -134707,7 +134707,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/reports-scheduled.html`, expect `The page loads.` _(deep-link to Reports · Scheduled)_
    4. **wait_for** — selector `h1:visible:has-text("Scheduled exports")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -134999,7 +134999,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Suite reports screen in the browser (the web console /reports-suites.html). | The page loads. | — |
 | 4 | Wait until the page heading "Test suite reports" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -135007,7 +135007,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/reports-suites.html`, expect `The page loads.` _(deep-link to Reports · Suites)_
    4. **wait_for** — selector `h1:visible:has-text("Test suite reports")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -135299,7 +135299,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the All schedules screen in the browser (the web console /schedules-all.html). | The page loads. | — |
 | 4 | Wait until the page heading "All schedules" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -135307,7 +135307,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/schedules-all.html`, expect `The page loads.` _(deep-link to Schedules · All)_
    4. **wait_for** — selector `h1:visible:has-text("All schedules")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -135599,7 +135599,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the New schedule screen in the browser (the web console /schedules-new.html). | The page loads. | — |
 | 4 | Wait until the page heading "New schedule" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -135607,7 +135607,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/schedules-new.html`, expect `The page loads.` _(deep-link to Schedules · New)_
    4. **wait_for** — selector `h1:visible:has-text("New schedule")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -135899,7 +135899,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Upcoming schedules screen in the browser (the web console /schedules-upcoming.html). | The page loads. | — |
 | 4 | Wait until the page heading "Upcoming schedules" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -135907,7 +135907,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/schedules-upcoming.html`, expect `The page loads.` _(deep-link to Schedules · Upcoming)_
    4. **wait_for** — selector `h1:visible:has-text("Upcoming schedules")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -136199,7 +136199,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Schema canvas in the browser (the web console /schema-canvas.html). | The page loads. | — |
 | 4 | Wait until the page heading "Schema canvas" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -136207,7 +136207,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/schema-canvas.html`, expect `The page loads.` _(deep-link to Schema canvas)_
    4. **wait_for** — selector `h1:visible:has-text("Schema canvas")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -136499,7 +136499,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Schema converter screen in the browser (the web console /schema-converter.html). | The page loads. | — |
 | 4 | Wait until the page heading "Schema Converter" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -136507,7 +136507,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/schema-converter.html`, expect `The page loads.` _(deep-link to Schema converter)_
    4. **wait_for** — selector `h1:visible:has-text("Schema Converter")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -136799,7 +136799,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Schema tree screen in the browser (the web console /schema-tree.html). | The page loads. | — |
 | 4 | Wait until the page heading "Import schema" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -136807,7 +136807,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/schema-tree.html`, expect `The page loads.` _(deep-link to Schema tree)_
    4. **wait_for** — selector `.opsc-pagehead-title:visible:has-text("Import schema")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -137099,7 +137099,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the home page in the browser (the web console home). | The page loads. | — |
 | 4 | Wait until the page heading "Scheme definitions" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -137107,7 +137107,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/?page=schemeDefinitions`, expect `The page loads.` _(deep-link to Scheme definitions)_
    4. **wait_for** — selector `h1.opsc-hero-title:visible:has-text("Scheme definitions")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -137390,12 +137390,12 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | # | Step | Expected result | Test data |
 |---|---|---|---|
 | 1 | Open the Security screen in the browser (the web console /security.html). | The page loads. | — |
-| 2 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 2 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
    1. **navigate** — value `{{web}}/security.html`, expect `The page loads.` _(open Security)_
-   2. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   2. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -137531,7 +137531,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-ELEM-SECURITY-TITLE` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:19:02.566Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -137669,7 +137669,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Shell demo screen in the browser (the web console /shell-demo.html). | The page loads. | — |
 | 4 | Wait until the page heading "Application shell demo" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -137677,7 +137677,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/shell-demo.html`, expect `The page loads.` _(deep-link to Application shell demo)_
    4. **wait_for** — selector `h1:visible:has-text("Application shell demo")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -137969,7 +137969,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Suite evidence screen in the browser (the web console /suite-evidence.html). | The page loads. | — |
 | 4 | Wait until the page heading "Suite evidence pack" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -137977,7 +137977,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/suite-evidence.html`, expect `The page loads.` _(deep-link to Suite evidence)_
    4. **wait_for** — selector `h1:visible:has-text("Suite evidence pack")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -138329,7 +138329,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Test case form in the browser (the web console /test-case-form.html). | The page loads. | — |
 | 4 | Wait until the page heading "New test case" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -138337,7 +138337,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/test-case-form.html`, expect `The page loads.` _(deep-link to Test case form)_
    4. **wait_for** — selector `h1:visible:has-text("New test case")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -138569,7 +138569,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Test cases screen in the browser (the web console /test-cases.html). | The page loads. | — |
 | 4 | Wait until the page heading "Test cases" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -138577,7 +138577,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/test-cases.html`, expect `The page loads.` _(deep-link to Test cases)_
    4. **wait_for** — selector `h1:visible:has-text("Test cases")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -138869,7 +138869,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Test coverage screen in the browser (the web console /test-coverage.html). | The page loads. | — |
 | 4 | Wait until the page heading "Test coverage" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -138877,7 +138877,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/test-coverage.html`, expect `The page loads.` _(deep-link to Test coverage)_
    4. **wait_for** — selector `h1:visible:has-text("Test coverage")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -139169,7 +139169,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Active runs screen in the browser (the web console /test-runs-active.html). | The page loads. | — |
 | 4 | Wait until the page heading "Active runs" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -139177,7 +139177,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/test-runs-active.html`, expect `The page loads.` _(deep-link to Test runs · Active)_
    4. **wait_for** — selector `h1:visible:has-text("Active runs")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -139469,7 +139469,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the All test runs screen in the browser (the web console /test-runs-all.html). | The page loads. | — |
 | 4 | Wait until the page heading "All test runs" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -139477,7 +139477,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/test-runs-all.html`, expect `The page loads.` _(deep-link to Test runs · All)_
    4. **wait_for** — selector `h1:visible:has-text("All test runs")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -139769,7 +139769,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the New test run screen in the browser (the web console /test-runs-new.html). | The page loads. | — |
 | 4 | Wait until the page heading "New test run" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -139777,7 +139777,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/test-runs-new.html`, expect `The page loads.` _(deep-link to Test runs · New)_
    4. **wait_for** — selector `h1:visible:has-text("New test run")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -139985,7 +139985,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-ELEM-TS-ANCHORS-HREF` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:19:57.072Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -140129,7 +140129,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Test suite form in the browser (the web console /test-suite-form.html). | The page loads. | — |
 | 4 | Wait until the page heading "New test suite" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -140137,7 +140137,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/test-suite-form.html`, expect `The page loads.` _(deep-link to Test suite form)_
    4. **wait_for** — selector `.opsc-crumbs b:visible:has-text("New test suite")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -140369,7 +140369,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Test suites screen in the browser (the web console /test-suites.html). | The page loads. | — |
 | 4 | Wait until the page heading "Test suites" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -140377,7 +140377,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/test-suites.html`, expect `The page loads.` _(deep-link to Test suites)_
    4. **wait_for** — selector `h1:visible:has-text("Test suites")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -140549,7 +140549,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the Test suite new screen in the browser (the web console /test-suite-new.html). | The page loads. | — |
 | 4 | Wait until the page heading "New test suite" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -140557,7 +140557,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/test-suite-new.html`, expect `The page loads.` _(deep-link to Test suite · New)_
    4. **wait_for** — selector `h1:visible:has-text("New test suite")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -140969,7 +140969,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | 2 | Wait until the console menu appears. | It appears in time. | — |
 | 3 | Open the User management screen in the browser (the web console /user-management.html). | The page loads. | — |
 | 4 | Wait until the page heading "Users" is shown. | It appears in time. | — |
-| 5 | Wait until the element "h1, h2, h3" appears (within 10 s). | It appears in time. | — |
+| 5 | Wait until the element "h1:visible, h2:visible, h3:visible" appears (within 10 s). | It appears in time. | — |
 
 <details><summary>Executable detail</summary>
 
@@ -140977,7 +140977,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
    2. **wait_for** — selector `.opsc-sidebar`, expect `It appears in time.` _(the console menu is shown — the application confirmed the session)_
    3. **navigate** — value `{{web}}/user-management.html`, expect `The page loads.` _(deep-link to User management)_
    4. **wait_for** — selector `h1:visible:has-text("Users")`, expect `It appears in time.` _(the page heading is visible)_
-   5. **wait_for** — selector `h1, h2, h3`, expect `It appears in time.` _(a heading element is on the page)_
+   5. **wait_for** — selector `h1:visible, h2:visible, h3:visible`, expect `It appears in time.` _(a heading element is on the page)_
 
 </details>
 
@@ -141125,7 +141125,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-ELEM-USER-MGMT-TITLE` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-08T01:20:27.097Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -143954,7 +143954,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | **Automation link** | apps/api/src/catalog/sandbench-e2e-gui-cases.ts#SB-E2E-GUI-NAV-404-ON-UNKNOWN-PATH (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** GET {{web}}/this-page-does-not-exist-1796692633288.html must return 404 — unknown paths get an error status, not a 200.
+**What it does (technical).** GET {{web}}/this-page-does-not-exist-1796692981862.html must return 404 — unknown paths get an error status, not a 200.
 
 **Preconditions.** Sand Bench web container up.
 
@@ -161678,7 +161678,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-RESP-DSK-SCHEMA-CANVAS-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:18:31.444Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -164552,7 +164552,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-RESP-DSK-TS-NEW-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:18:36.591Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -167144,7 +167144,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-RESP-K4-BYO-XSD-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:18:43.208Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -168434,7 +168434,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-RESP-K4-CFG-LIST-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:18:46.954Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -217244,7 +217244,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-RESP-MLG-REP-ALL-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:18:22.808Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -233876,7 +233876,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-RESP-MLN-OVERVIEW-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:18:27.964Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -284126,7 +284126,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-RESP-SPH-CFG-USERS-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:18:56.688Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -288800,7 +288800,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-RESP-SPH-KAFKA-EP-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:19:00.533Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -332534,7 +332534,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-RESP-SPV-REP-RUNS-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:18:51.202Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -392426,7 +392426,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-RESP-ULT-TC-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:18:41.853Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -400393,7 +400393,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SNAP-CFG-ROLES-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-08T01:21:00.403Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -403795,7 +403795,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SNAP-EXT-SYS-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:21:05.958Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -405859,7 +405859,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SNAP-MSG-EXPORT-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:21:10.909Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -406321,7 +406321,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SNAP-MSG-IMPORT-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:21:15.998Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -407347,7 +407347,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SNAP-NOT-FOUND-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:20:30.369Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -408811,7 +408811,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SNAP-RB-EXISTING-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:21:21.431Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -411553,7 +411553,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SNAP-SCH-NEW-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:21:26.299Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -412909,7 +412909,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SNAP-SHELL-DEMO-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:21:32.942Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -413701,7 +413701,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SNAP-TEST-COVERAGE-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-08T01:22:02.976Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -414097,7 +414097,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SNAP-TR-ALL-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:22:08.450Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -415087,7 +415087,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SNAP-USER-MGMT-CR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:22:14.667Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
