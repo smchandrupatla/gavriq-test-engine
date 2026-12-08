@@ -1,6 +1,6 @@
 # Test Case Catalog
 
-> Generated from the live test repository at `http://127.0.0.1:8797` on 2026-12-08T01:23:42.937Z.
+> Generated from the live test repository at `http://127.0.0.1:8797` on 2026-12-08T08:16:22.625Z.
 > Regenerate with `npm run docs:catalog`. Every case listed here is registered,
 > executable by the engine's workers, and documented with the data it uses.
 
@@ -110686,7 +110686,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-ABOUT-TO-HELP-LINK` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-08T01:24:37.232Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -110914,7 +110914,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-AGENT-READS-ABOUT` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Blocked (last run 2026-12-07T03:18:26.801Z) · definition active |
+| **Status** | Failed (last run 2026-12-08T01:24:53.818Z) · definition active |
 | **Owner / component** | Quality assurance team / Operator journeys through the console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -129965,7 +129965,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-ELEM-PATTERNS-HEADING` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Failed (last run 2026-12-08T01:19:44.652Z) · definition active |
+| **Status** | Passed (last run 2026-12-08T01:23:47.121Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -143335,7 +143335,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-HELP-HOME-LINK-LANDS-ON-GATE` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:24:43.974Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -143954,7 +143954,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | **Automation link** | apps/api/src/catalog/sandbench-e2e-gui-cases.ts#SB-E2E-GUI-NAV-404-ON-UNKNOWN-PATH (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** GET {{web}}/this-page-does-not-exist-1796692981862.html must return 404 — unknown paths get an error status, not a 200.
+**What it does (technical).** GET {{web}}/this-page-does-not-exist-1796717749506.html must return 404 — unknown paths get an error status, not a 200.
 
 **Preconditions.** Sand Bench web container up.
 
@@ -145581,7 +145581,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-PITCH-TO-ABOUT-LINK` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:24:41.393Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -394764,7 +394764,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SIGNED-IN-AGENTS` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:24:57.672Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -394892,7 +394892,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SIGNED-IN-MESSAGE-DESIGNER` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:25:42.195Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -394956,7 +394956,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SIGNED-IN-OVERVIEW-RENDERS` |
 | **Priority / severity** | High (p1) / high |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:24:49.692Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -395022,7 +395022,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SIGNED-IN-SCHEME-DEFINITIONS` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:25:01.395Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -395086,7 +395086,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SIGNED-IN-TEST-CASE-FORM` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:25:09.692Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -395150,7 +395150,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SIGNED-IN-TEST-CASES` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:25:05.783Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -395214,7 +395214,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SIGNED-IN-TEST-RUNS-ACTIVE` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:25:30.149Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -395278,7 +395278,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SIGNED-IN-TEST-RUNS-ALL` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:25:24.488Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -395342,7 +395342,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SIGNED-IN-TEST-RUNS-NEW` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:25:34.441Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -395406,7 +395406,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SIGNED-IN-TEST-SUITE-FORM` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:25:20.423Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -395470,7 +395470,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-SIGNED-IN-TEST-SUITES` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:25:15.431Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -419699,7 +419699,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-VISITOR-READS-ABOUT` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:24:11.757Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -419755,7 +419755,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-VISITOR-READS-AUTHENTICATOR` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:24:23.839Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -419811,7 +419811,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-VISITOR-READS-BYO-XSD` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:24:29.965Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -419867,7 +419867,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-VISITOR-READS-DEMO` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:24:15.662Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -419923,7 +419923,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-VISITOR-READS-HELP` |
 | **Priority / severity** | Medium (p2) / medium |
-| **Status** | Not run · definition active |
+| **Status** | Failed (last run 2026-12-08T01:24:09.627Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -419979,7 +419979,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-VISITOR-READS-HELP-CENTER` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:24:33.500Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -420035,7 +420035,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-VISITOR-READS-LOGGING` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:24:25.491Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -420091,7 +420091,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-VISITOR-READS-MASK-DEMO` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:24:31.376Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -420147,7 +420147,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-VISITOR-READS-NAMING` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:24:20.692Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -420203,7 +420203,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-VISITOR-READS-PG-INVENTORY` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:24:27.419Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -420259,7 +420259,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-VISITOR-READS-PITCH` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:24:13.900Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -420315,7 +420315,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-VISITOR-READS-REFERENCE` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:24:22.187Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |
@@ -420371,7 +420371,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 |---|---|
 | **Test ID** | `SB-E2E-GUI-VISITOR-READS-SECURITY` |
 | **Priority / severity** | Low (p3) / low |
-| **Status** | Not run · definition active |
+| **Status** | Passed (last run 2026-12-08T01:24:18.203Z) · definition active |
 | **Owner / component** | Quality assurance team / Web console |
 | **Environment / duration** | sand-bench-local / Under 1m |
 | **Visibility** | Team |

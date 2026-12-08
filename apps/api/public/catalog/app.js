@@ -2407,6 +2407,14 @@ function scopeCount(f){
  * need the client to hold the full case list in memory.
  */
 function buildRunScope(f){
+  const base=buildRunScopeKind(f);
+  // "Only the cases whose last result was …" narrows any choice above; the server reads each case's latest
+  // result on the chosen environment, so the run is built from what happened last, not from a stale list.
+  if(f.lastResult&&base!==null)return { ...base, last_result:[f.lastResult] };
+  if(f.lastResult&&f.kind==='all')return { last_result:[f.lastResult] };
+  return base;
+}
+function buildRunScopeKind(f){
   if(f.kind==='types')return { test_types: (f.types||[]).slice() };
   if(f.kind==='suite'){
     const s=state.idx&&state.idx.suiteById.get(f.suiteId);
@@ -2419,7 +2427,13 @@ function buildRunScope(f){
   if(f.kind==='selected')return { case_keys: (f.caseKeys||[]).slice() };
   return null; // "all" → no scope, server runs everything for app+env
 }
+const LAST_RESULT_CHOICES=[['','Any result'],['passed','Passed last time'],['failed','Failed last time'],['never_run','Never run'],['skipped','Skipped last time']];
+function lastResultLabel(v){const c=LAST_RESULT_CHOICES.find(x=>x[0]===v);return c?c[1].toLowerCase():'';}
 function scopeLabel(f){
+  const l=scopeLabelKind(f);
+  return f.lastResult?l+' · only cases that '+(f.lastResult==='never_run'?'have never run':f.lastResult==='skipped'?'were skipped last time':f.lastResult==='passed'?'passed last time':'failed last time'):l;
+}
+function scopeLabelKind(f){
   if(f.kind==='types')return 'Test types: '+(f.types.map(typeTitle).join(', ')||'none');
   if(f.kind==='suite'){const s=state.idx&&state.idx.suiteById.get(f.suiteId);return 'Suite: '+(s?(s.name||s.key):'—');}
   if(f.kind==='case'){const c=findCaseByText(f.caseText);return 'Test case: '+(c?c.name:'—');}
@@ -2445,9 +2459,13 @@ function scopePickerHtml(prefix,f){
     const err=text&&entry&&entry.loaded&&!entry.loading&&!findCaseByText(text)?'<div class="field-error">No test case with that name or key.</div>':'';
     detail=`<input type="search" id="${prefix}CaseSearch" list="${prefix}CaseList" placeholder="Type a test case name or key…" value="${esc(text)}" style="width:min(520px,100%)" autocomplete="off"><datalist id="${prefix}CaseList">${suggestions.map(c=>`<option value="${esc(c.key)}">${esc(c.name)}</option>`).join('')}</datalist>${err}`;
   }
-  return `<div class="form-row"><span class="form-label">Test cases</span><div><div class="radio-row">${radios}</div>${detail?`<div style="margin-top:8px">${detail}</div>`:''}</div></div>`;
+  const main=`<div class="form-row"><span class="form-label">Test cases</span><div><div class="radio-row">${radios}</div>${detail?`<div style="margin-top:8px">${detail}</div>`:''}</div></div>`;
+  if(prefix!=='sched')return main;  // reports have their own scope; this filter is for runs and schedules
+  const last=LAST_RESULT_CHOICES.map(([v,l])=>`<label class="type-check"><input type="radio" name="${prefix}Last" value="${v}"${(f.lastResult||'')===v?' checked':''}> ${esc(l)}</label>`).join('');
+  return main+`<div class="form-row"><span class="form-label">Narrow by last result</span><div><div class="radio-row">${last}</div><div class="muted" style="margin-top:4px">Run only the cases that passed, failed, never ran or were skipped the last time on this environment. Choose "Failed last time" to rerun the failures.</div></div></div>`;
 }
 function readScopeForm(prefix,f){
+  const lr=document.querySelector(`input[name="${prefix}Last"]:checked`);if(lr)f.lastResult=lr.value;
   const k=document.querySelector(`input[name="${prefix}Kind"]:checked`);
   const prev=f.kind;if(k)f.kind=k.value;
   if(prev!==f.kind){if(f.kind==='suite'&&!f.suiteId&&state.suites[0])f.suiteId=state.suites[0].id;return;}  // detail inputs on screen belong to the previous kind
@@ -2738,6 +2756,8 @@ async function saveSchedule(btn,opts){
   let scope={};
   if(f.kind==='suite'){const s=state.idx.suiteById.get(f.suiteId);scope={suites:[s.key],label:scopeLabel(f)};}
   else if(f.kind!=='all')scope={case_keys:cases.map(c=>c.key),label:scopeLabel(f)+(f.kind==='types'?' ('+plural(cases.length,'case')+')':'')};
+  else if(f.lastResult)scope={label:scopeLabel(f)};
+  if(f.lastResult)scope.last_result=[f.lastResult];  // evaluated each time the schedule fires
   if(f.runType)scope.run_type=f.runType;
   if(f.applicationVersion&&f.applicationVersion.trim())scope.application_version=f.applicationVersion.trim();
   if(f.when==='repeat'&&f.maxFires)scope.max_fires=Number(f.maxFires);
