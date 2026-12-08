@@ -616,6 +616,29 @@ function tileStats(tile){
 // Shared fragments
 // ---------------------------------------------------------------------------
 function badge(st){if(!st)return '<span class="badge never">Never run</span>';const s=String(st.status||st).toLowerCase();return '<span class="badge '+esc(s)+'">'+esc(s.replace(/_/g,' '))+'</span>';}
+/** A tile with a "Run these" button: queues a run of just the cases whose last result on this environment was `lr`. */
+function kpiRun(label,value,sub,cls,lr){
+  const btn=Number(value)>0?`<button type="button" class="btn kpi-run" data-action="run-last" data-last="${esc(lr)}" title="Run only these cases on ${esc(envName())}">▶ Run these</button>`:'';
+  return `<div class="kpi"><div class="kpi-label">${esc(label)}</div><div class="kpi-value ${cls||''}">${value}</div>${sub?`<div class="kpi-sub">${sub}</div>`:''}${btn}</div>`;
+}
+const LAST_RUN_WORDS={passed:'passed last time',failed:'failed last time',never_run:'have never run',skipped:'were skipped last time'};
+/** Overview tile button: ask the engine how many cases match, confirm, then queue the run. */
+async function runByLastResult(lr,node){
+  if(!state.envId){toast('Choose an environment first.');return;}
+  const scope={last_result:[lr]},base={application:state.appKey,environment:state.envId,trigger_source:'manual'};
+  if(node)node.disabled=true;
+  try{
+    const plan=await postJson('/api/v1/runs',{...base,scope,dry_run:true});
+    const n=(plan.data&&plan.data.total_cases)||0;
+    if(!n){toast('No runnable cases are in that group right now.');return;}
+    if(!confirm('Run '+plural(n,'case')+' that '+(LAST_RUN_WORDS[lr]||lr)+' on '+envName()+'?'))return;
+    const res=await postJson('/api/v1/runs',{...base,scope});
+    const runId=res.data&&(res.data.run_id||res.data.id);
+    toast('Run queued — '+plural((res.data&&res.data.total_cases)||n,'case'),runId?'#/run/'+runId:'#/overview');
+    pollLive();
+  }catch(e){toast('Could not start the run: '+e.message);}
+  finally{if(node)node.disabled=false;}
+}
 function kpi(label,value,sub,cls){return `<div class="kpi"><div class="kpi-label">${esc(label)}</div><div class="kpi-value ${cls||''}">${value}</div>${sub?`<div class="kpi-sub">${sub}</div>`:''}</div>`;}
 function stat(label,value,sub){return `<div class="stat"><div class="stat-label">${esc(label)}</div><div class="stat-value">${value}</div>${sub?`<div class="stat-sub">${sub}</div>`:''}</div>`;}
 function statsRowHtml(cases,sub){
@@ -1070,9 +1093,9 @@ function renderOverview(){
     const b=state.build;
     h+='<div class="kpi-grid">'+
       kpi('All cases',all.total,'in repository')+
-      kpi('Passing',all.passed,'latest result passed',all.passed?'green':'')+
-      kpi('Failing',all.failed,'latest result failed',all.failed?'red':'')+
-      kpi('Never run',all.never,'no result on '+esc(envName()))+
+      kpiRun('Passing',all.passed,'latest result passed',all.passed?'green':'','passed')+
+      kpiRun('Failing',all.failed,'latest result failed',all.failed?'red':'','failed')+
+      kpiRun('Never run',all.never,'no result on '+esc(envName()),'','never_run')+
       kpi('Active runs',hot,`${state.stats.runs_7d||0} runs in the last 7 days`,hot?'amber':'')+
       kpi('Last build',b?esc(String(b.build_id).slice(0,14)):'—',b?`${b.passed} passed · ${b.failed} failed (in-container)`:'no CI results yet','sm'+(b&&b.failed?' red':''))+
     '</div>';
@@ -2407,6 +2430,14 @@ function scopeCount(f){
  * need the client to hold the full case list in memory.
  */
 function buildRunScope(f){
+  const base=buildRunScopeKind(f);
+  // "Only the cases whose last result was …" narrows any choice above; the server reads each case's latest
+  // result on the chosen environment, so the run is built from what happened last, not from a stale list.
+  if(f.lastResult&&base!==null)return { ...base, last_result:[f.lastResult] };
+  if(f.lastResult&&f.kind==='all')return { last_result:[f.lastResult] };
+  return base;
+}
+function buildRunScopeKind(f){
   if(f.kind==='types')return { test_types: (f.types||[]).slice() };
   if(f.kind==='suite'){
     const s=state.idx&&state.idx.suiteById.get(f.suiteId);
@@ -2419,7 +2450,13 @@ function buildRunScope(f){
   if(f.kind==='selected')return { case_keys: (f.caseKeys||[]).slice() };
   return null; // "all" → no scope, server runs everything for app+env
 }
+const LAST_RESULT_CHOICES=[['','Any result'],['passed','Passed last time'],['failed','Failed last time'],['never_run','Never run'],['skipped','Skipped last time']];
+function lastResultLabel(v){const c=LAST_RESULT_CHOICES.find(x=>x[0]===v);return c?c[1].toLowerCase():'';}
 function scopeLabel(f){
+  const l=scopeLabelKind(f);
+  return f.lastResult?l+' · only cases that '+(f.lastResult==='never_run'?'have never run':f.lastResult==='skipped'?'were skipped last time':f.lastResult==='passed'?'passed last time':'failed last time'):l;
+}
+function scopeLabelKind(f){
   if(f.kind==='types')return 'Test types: '+(f.types.map(typeTitle).join(', ')||'none');
   if(f.kind==='suite'){const s=state.idx&&state.idx.suiteById.get(f.suiteId);return 'Suite: '+(s?(s.name||s.key):'—');}
   if(f.kind==='case'){const c=findCaseByText(f.caseText);return 'Test case: '+(c?c.name:'—');}
@@ -2445,9 +2482,13 @@ function scopePickerHtml(prefix,f){
     const err=text&&entry&&entry.loaded&&!entry.loading&&!findCaseByText(text)?'<div class="field-error">No test case with that name or key.</div>':'';
     detail=`<input type="search" id="${prefix}CaseSearch" list="${prefix}CaseList" placeholder="Type a test case name or key…" value="${esc(text)}" style="width:min(520px,100%)" autocomplete="off"><datalist id="${prefix}CaseList">${suggestions.map(c=>`<option value="${esc(c.key)}">${esc(c.name)}</option>`).join('')}</datalist>${err}`;
   }
-  return `<div class="form-row"><span class="form-label">Test cases</span><div><div class="radio-row">${radios}</div>${detail?`<div style="margin-top:8px">${detail}</div>`:''}</div></div>`;
+  const main=`<div class="form-row"><span class="form-label">Test cases</span><div><div class="radio-row">${radios}</div>${detail?`<div style="margin-top:8px">${detail}</div>`:''}</div></div>`;
+  if(prefix!=='sched')return main;  // reports have their own scope; this filter is for runs and schedules
+  const last=LAST_RESULT_CHOICES.map(([v,l])=>`<label class="type-check"><input type="radio" name="${prefix}Last" value="${v}"${(f.lastResult||'')===v?' checked':''}> ${esc(l)}</label>`).join('');
+  return main+`<div class="form-row"><span class="form-label">Narrow by last result</span><div><div class="radio-row">${last}</div><div class="muted" style="margin-top:4px">Run only the cases that passed, failed, never ran or were skipped the last time on this environment. Choose "Failed last time" to rerun the failures.</div></div></div>`;
 }
 function readScopeForm(prefix,f){
+  const lr=document.querySelector(`input[name="${prefix}Last"]:checked`);if(lr)f.lastResult=lr.value;
   const k=document.querySelector(`input[name="${prefix}Kind"]:checked`);
   const prev=f.kind;if(k)f.kind=k.value;
   if(prev!==f.kind){if(f.kind==='suite'&&!f.suiteId&&state.suites[0])f.suiteId=state.suites[0].id;return;}  // detail inputs on screen belong to the previous kind
@@ -2738,6 +2779,8 @@ async function saveSchedule(btn,opts){
   let scope={};
   if(f.kind==='suite'){const s=state.idx.suiteById.get(f.suiteId);scope={suites:[s.key],label:scopeLabel(f)};}
   else if(f.kind!=='all')scope={case_keys:cases.map(c=>c.key),label:scopeLabel(f)+(f.kind==='types'?' ('+plural(cases.length,'case')+')':'')};
+  else if(f.lastResult)scope={label:scopeLabel(f)};
+  if(f.lastResult)scope.last_result=[f.lastResult];  // evaluated each time the schedule fires
   if(f.runType)scope.run_type=f.runType;
   if(f.applicationVersion&&f.applicationVersion.trim())scope.application_version=f.applicationVersion.trim();
   if(f.when==='repeat'&&f.maxFires)scope.max_fires=Number(f.maxFires);
@@ -3542,6 +3585,7 @@ function handleAction(action,node){
   else if(action==='switch-env'){if(node.dataset.env)switchEnvironment(node.dataset.env);}
   else if(action==='close-tile'){const t=state.tiles.get(state.tile);if(t&&t.suiteId)state.suiteId=null;state.tile=null;renderCurrentView();}
   else if(action==='scroll-details'){const d=el('details');if(d)d.scrollIntoView({behavior:'smooth',block:'start'});}
+  else if(action==='run-last'){runByLastResult(node.dataset.last,node);}
   else if(action==='run-tile'){const t=state.tiles.get(key);if(!t)return;const ids=(t.cases||[]).map(c=>c.id);if(t.suiteId)runSuite(t.suiteId,ids,t.title);else runCases(ids,t.title);}
   else if(action==='retry-history'){state.history.delete(key);renderCurrentView();}
   else if(action==='retry-insights'){_bundles.delete('/catalog/insights.js');el('content').innerHTML=skeletonHtml();loadInsightsBundle();}

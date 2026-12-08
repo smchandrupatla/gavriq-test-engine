@@ -33,6 +33,22 @@ interface Scope {
   test_types?: string[];
   methods?: string[];
   case_keys?: string[];
+  /**
+   * Only cases whose latest result on this environment is one of these: "passed", "failed" (failed, error
+   * or timed out), "skipped" or "never_run" (no result on this environment yet). Combines with the other
+   * filters, so "the failed cases of one suite" is a suite plus last_result: ["failed"].
+   */
+  last_result?: Array<'passed' | 'failed' | 'skipped' | 'never_run'>;
+}
+
+const LAST_RESULT_VALUES = ['passed', 'failed', 'skipped', 'never_run'] as const;
+
+/** The last-result bucket a stored result status falls into; null (no result yet) is "never_run". */
+export function lastResultBucket(status: string | null | undefined): 'passed' | 'failed' | 'skipped' | 'never_run' {
+  if (!status) return 'never_run';
+  if (status === 'passed') return 'passed';
+  if (status === 'failed' || status === 'error' || status === 'timed_out') return 'failed';
+  return 'skipped';
 }
 
 function strings(value: unknown): string[] | undefined {
@@ -259,7 +275,14 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
     test_types: strings(raw.test_types),
     methods: strings(raw.methods)?.map((m) => m.toLowerCase()),
     case_keys: strings(raw.case_keys),
+    last_result: strings(raw.last_result)?.map((v) => v.toLowerCase().replace(/[\s-]+/g, '_')) as Scope['last_result'],
   };
+  if (scope.last_result) {
+    const bad = scope.last_result.filter((v) => !(LAST_RESULT_VALUES as readonly string[]).includes(v));
+    if (bad.length) {
+      return { status: 400, body: { error: `scope.last_result must be one of ${LAST_RESULT_VALUES.join(', ')} (got ${bad.join(', ')})` } };
+    }
+  }
 
   const { rows: candidates } = await query(
     `SELECT tc.id, tc.key, tc.execution_method, tc.test_type::text AS test_type, tc.tags,
@@ -274,6 +297,19 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
     [application.id]
   );
 
+  // The latest result of every case on this environment, read only when the scope asks for it.
+  let lastBucket: Map<string, string> | null = null;
+  if (scope.last_result) {
+    const { rows: latest } = await query(
+      `SELECT DISTINCT ON (er.test_case_id) er.test_case_id, er.status
+         FROM execution_results er JOIN executions ex ON ex.id = er.execution_id
+        WHERE ex.environment_id = $1
+        ORDER BY er.test_case_id, er.created_at DESC`,
+      [environment.id]
+    );
+    lastBucket = new Map(latest.map((x: any) => [x.test_case_id as string, lastResultBucket(x.status)]));
+  }
+
   const policy = (environment.safety_policy || {}) as Record<string, string>;
   const approved = new Set(strings(r.approved_categories) || []);
   const seen = new Set<string>();
@@ -287,6 +323,7 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
     if (scope.test_types && !scope.test_types.includes(c.test_type)) continue;
     if (scope.methods && !scope.methods.includes(String(c.execution_method || '').toLowerCase())) continue;
     if (scope.tags && !scope.tags.some((t) => (c.tags || []).includes(t))) continue;
+    if (scope.last_result && lastBucket && !scope.last_result.includes((lastBucket.get(c.id) ?? 'never_run') as 'passed')) continue;
     if (seen.has(c.id)) continue;
     seen.add(c.id);
 
