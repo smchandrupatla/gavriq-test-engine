@@ -22,3 +22,11 @@ test("the console offers the choice on the run and schedule form and sends it as
   // Reports keep their own scope: the picker adds the row for runs and schedules only.
   assert.match(app, /if\(prefix!=='sched'\)return main;/);
 });
+
+test("the Overview tiles for passing, failing and never-run cases carry a Run these button", () => {
+  const app = readFileSync("apps/api/public/catalog/app.js", "utf8");
+  for (const lr of ["passed", "failed", "never_run"]) assert.match(app, new RegExp(`kpiRun\\('[A-Za-z ]+',all\\.[a-z]+,[^\\n]*,'${lr}'\\)`), lr);
+  assert.match(app, /action==='run-last'/);
+  // The button asks for a count first and only queues the run once the operator confirms.
+  assert.match(app, /dry_run:true[\s\S]*confirm\(/);
+});

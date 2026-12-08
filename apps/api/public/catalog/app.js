@@ -616,6 +616,29 @@ function tileStats(tile){
 // Shared fragments
 // ---------------------------------------------------------------------------
 function badge(st){if(!st)return '<span class="badge never">Never run</span>';const s=String(st.status||st).toLowerCase();return '<span class="badge '+esc(s)+'">'+esc(s.replace(/_/g,' '))+'</span>';}
+/** A tile with a "Run these" button: queues a run of just the cases whose last result on this environment was `lr`. */
+function kpiRun(label,value,sub,cls,lr){
+  const btn=Number(value)>0?`<button type="button" class="btn kpi-run" data-action="run-last" data-last="${esc(lr)}" title="Run only these cases on ${esc(envName())}">▶ Run these</button>`:'';
+  return `<div class="kpi"><div class="kpi-label">${esc(label)}</div><div class="kpi-value ${cls||''}">${value}</div>${sub?`<div class="kpi-sub">${sub}</div>`:''}${btn}</div>`;
+}
+const LAST_RUN_WORDS={passed:'passed last time',failed:'failed last time',never_run:'have never run',skipped:'were skipped last time'};
+/** Overview tile button: ask the engine how many cases match, confirm, then queue the run. */
+async function runByLastResult(lr,node){
+  if(!state.envId){toast('Choose an environment first.');return;}
+  const scope={last_result:[lr]},base={application:state.appKey,environment:state.envId,trigger_source:'manual'};
+  if(node)node.disabled=true;
+  try{
+    const plan=await postJson('/api/v1/runs',{...base,scope,dry_run:true});
+    const n=(plan.data&&plan.data.total_cases)||0;
+    if(!n){toast('No runnable cases are in that group right now.');return;}
+    if(!confirm('Run '+plural(n,'case')+' that '+(LAST_RUN_WORDS[lr]||lr)+' on '+envName()+'?'))return;
+    const res=await postJson('/api/v1/runs',{...base,scope});
+    const runId=res.data&&(res.data.run_id||res.data.id);
+    toast('Run queued — '+plural((res.data&&res.data.total_cases)||n,'case'),runId?'#/run/'+runId:'#/overview');
+    pollLive();
+  }catch(e){toast('Could not start the run: '+e.message);}
+  finally{if(node)node.disabled=false;}
+}
 function kpi(label,value,sub,cls){return `<div class="kpi"><div class="kpi-label">${esc(label)}</div><div class="kpi-value ${cls||''}">${value}</div>${sub?`<div class="kpi-sub">${sub}</div>`:''}</div>`;}
 function stat(label,value,sub){return `<div class="stat"><div class="stat-label">${esc(label)}</div><div class="stat-value">${value}</div>${sub?`<div class="stat-sub">${sub}</div>`:''}</div>`;}
 function statsRowHtml(cases,sub){
@@ -1070,9 +1093,9 @@ function renderOverview(){
     const b=state.build;
     h+='<div class="kpi-grid">'+
       kpi('All cases',all.total,'in repository')+
-      kpi('Passing',all.passed,'latest result passed',all.passed?'green':'')+
-      kpi('Failing',all.failed,'latest result failed',all.failed?'red':'')+
-      kpi('Never run',all.never,'no result on '+esc(envName()))+
+      kpiRun('Passing',all.passed,'latest result passed',all.passed?'green':'','passed')+
+      kpiRun('Failing',all.failed,'latest result failed',all.failed?'red':'','failed')+
+      kpiRun('Never run',all.never,'no result on '+esc(envName()),'','never_run')+
       kpi('Active runs',hot,`${state.stats.runs_7d||0} runs in the last 7 days`,hot?'amber':'')+
       kpi('Last build',b?esc(String(b.build_id).slice(0,14)):'—',b?`${b.passed} passed · ${b.failed} failed (in-container)`:'no CI results yet','sm'+(b&&b.failed?' red':''))+
     '</div>';
@@ -3562,6 +3585,7 @@ function handleAction(action,node){
   else if(action==='switch-env'){if(node.dataset.env)switchEnvironment(node.dataset.env);}
   else if(action==='close-tile'){const t=state.tiles.get(state.tile);if(t&&t.suiteId)state.suiteId=null;state.tile=null;renderCurrentView();}
   else if(action==='scroll-details'){const d=el('details');if(d)d.scrollIntoView({behavior:'smooth',block:'start'});}
+  else if(action==='run-last'){runByLastResult(node.dataset.last,node);}
   else if(action==='run-tile'){const t=state.tiles.get(key);if(!t)return;const ids=(t.cases||[]).map(c=>c.id);if(t.suiteId)runSuite(t.suiteId,ids,t.title);else runCases(ids,t.title);}
   else if(action==='retry-history'){state.history.delete(key);renderCurrentView();}
   else if(action==='retry-insights'){_bundles.delete('/catalog/insights.js');el('content').innerHTML=skeletonHtml();loadInsightsBundle();}
