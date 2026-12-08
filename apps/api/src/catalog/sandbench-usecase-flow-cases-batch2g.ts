@@ -304,7 +304,7 @@ C.push(
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/catalog/iso/parse', headers: BEARER, body: { content: 'this is not xml at all', fileName: 'te-malformed-{{ts}}.xsd' }, expected_status: 200, expect_json: [{ path: 'fieldCount', equals: 0 }, { path: 'fields', max_length: 0 }, { path: 'findings.0.severity', equals: 'error' }, { path: 'findings.0.code', equals: 'no_elements' }], description: 'malformed input: explicit error finding, not a fabricated populated schema' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/catalog/iso/parse', headers: BEARER, body: { content: 'this is not xml at all', fileName: 'te-malformed-{{ts}}.xsd' }, expected_status: 200, expect_json: [{ path: 'fieldCount', equals: 0 }, { path: 'fields', max_length: 0 }, { path: 'findings.0.severity', equals: 'error' }, { path: 'findings.0.code', equals: 'not_well_formed' }], description: 'malformed input: explicit error finding, not a fabricated populated schema' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'msgImportSchema'],
     dataProfile: { profile: 'negative', data: 'Non-XML content submitted as an XSD.', source: 'n/a' },

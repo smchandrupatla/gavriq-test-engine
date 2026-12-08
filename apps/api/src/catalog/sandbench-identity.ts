@@ -183,9 +183,12 @@ export function applySandbenchIdentityRules<T extends CaseDef>(cases: T[]): T[] 
 
     // Load cases that hammer the sign-in with bad credentials: same rule, on the runner options.
     const rules = (c.validationRules || {}) as Record<string, any>;
-    if (c.method === 'performance' && LOGIN_PATH.test(String(rules.url || rules.path || ''))) {
+    // The same goes for any load case whose requests are meant to be answered 401: sixty of them in a few seconds are
+    // counted against the worker's address and block the sign-in of every case that follows.
+    if (c.method === 'performance') {
       const expected = (Array.isArray(rules.expect_status) ? rules.expect_status : [rules.expect_status ?? 200]).map(Number);
-      if (!expected.every((s: number) => s === 200) && !hasHeader(rules.headers, 'x-forwarded-for')) {
+      const failsOnPurpose = LOGIN_PATH.test(String(rules.url || rules.path || '')) ? !expected.every((s: number) => s === 200) : expected.includes(401);
+      if (failsOnPurpose && !hasHeader(rules.headers, 'x-forwarded-for')) {
         c.validationRules = { ...rules, headers: { ...(rules.headers || {}), 'x-forwarded-for': address } };
       }
     }

@@ -67,6 +67,7 @@ const ADMIN_BEARER = { authorization: 'Bearer {{adminToken}}' };
 //   SB-UC-roleCreate-EXC-1, SB-UC-roles-EXC-2: a duplicate role name answers 500, not 409.
 //   SB-UC-roles-EXC-1: DELETE of a role still assigned to a user answers 200, not 409.
 const USER_MANAGEMENT = '{{web}}/user-management.html';
+const USER_ROLES = '{{web}}/user-roles.html';
 const ACCESS_PROFILES = '{{api}}/api/v1/admin/functional-access-profiles';
 const DATA_PROFILES = '{{api}}/api/v1/admin/data-access-profiles';
 const ADMIN_USERS = '{{api}}/api/v1/admin/users';
@@ -92,6 +93,15 @@ function openUserManagement(fragment: string, offers: string) {
     text: 'Open the User management screen, where users and roles are administered',
     expected: `The screen loads and offers ${offers}.`,
     description: 'load the User management screen (successor of the removed /admin.html)',
+  };
+}
+
+function openUserRoles(fragment: string, offers: string) {
+  return {
+    action: 'request', method: 'GET', url: USER_ROLES, expected_status: 200, expected_body_contains: fragment,
+    text: 'Open the User roles screen, where roles are administered (it used to be a tab of User management)',
+    expected: `The screen loads and offers ${offers}.`,
+    description: 'load the User roles screen (it moved out of User management, KAN-2396)',
   };
 }
 
@@ -181,7 +191,7 @@ const ROLE_CREATE_FLOW_CASES: CaseDef[] = [
     ...UC_FLOW, severity: 'high', priority: 'p1',
     preconditions: ADMIN_PRECONDITIONS,
     steps: [
-      openUserManagement('<h2 id="ta-role-title">New role</h2>', 'the "New role" dialog'),
+      openUserRoles('<h2 id="ta-role-title">New role</h2>', 'the "New role" dialog'),
       ADMIN_SIGN_IN,
       createRole(['rules:read', 'runs:execute'], { featureLevel: 2 }, [{ path: 'feature_level', equals: 2 }, { path: 'feature_mode', equals: 'use' }, { path: 'explicit_deny', max_length: 0 }]),
       rolesListShows({ id: '{{role_id}}', name: ROLE_NAME, status: 'active', 'permissions.0': 'rules:read', 'permissions.1': 'runs:execute' },
@@ -286,7 +296,7 @@ const ROLES_FLOW_CASES: CaseDef[] = [
     ...UC_FLOW, severity: 'high', priority: 'p1',
     preconditions: ADMIN_PRECONDITIONS,
     steps: [
-      openUserManagement('aria-controls="panel-roles">User roles</button>', 'the "User roles" tab'),
+      openUserRoles('<title>User roles</title>', 'the list of roles'),
       ADMIN_SIGN_IN,
       createRole(['rules:read']),
       rolesListShows({ id: '{{role_id}}', name: ROLE_NAME, status: 'active', 'permissions.0': 'rules:read' },
@@ -313,7 +323,7 @@ const ROLES_FLOW_CASES: CaseDef[] = [
     ...UC_FLOW, severity: 'low', priority: 'p3',
     preconditions: ADMIN_PRECONDITIONS,
     steps: [
-      openUserManagement('aria-controls="panel-roles">User roles</button>', 'the "User roles" tab'),
+      openUserRoles('<title>User roles</title>', 'the list of roles'),
       ADMIN_SIGN_IN,
       createRole(['rules:read']),
       { action: 'request', method: 'GET', url: DATA_PROFILES, headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'data', exists: true, min_length: 0 }], expected_body_not_contains: '{{role_id}}',
@@ -333,10 +343,10 @@ const ROLES_FLOW_CASES: CaseDef[] = [
     ...UC_FLOW, severity: 'low', priority: 'p3',
     preconditions: ADMIN_PRECONDITIONS,
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'href="/user-management.html#roles"', expected_body_not_contains: '<form',
-        text: 'Open the historical "User roles" settings page', expected: 'The page loads, points to the User management screen and has no form of its own.', description: 'the historical page is only a pointer' },
-      { action: 'request', method: 'GET', url: USER_MANAGEMENT, expected_status: 200, expected_body_contains: '<form id="ta-role-form"',
-        text: 'Open the User management screen it points to', expected: 'The screen loads and holds the form for adding or editing a role.', description: 'the role editor lives on the User management screen' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'href="/user-roles.html"', expected_body_not_contains: '<form',
+        text: 'Open the historical "User roles" settings page', expected: 'The page loads, points to the User roles screen and has no form of its own.', description: 'the historical page is only a pointer' },
+      { action: 'request', method: 'GET', url: USER_ROLES, expected_status: 200, expected_body_contains: '<form id="ta-role-form"',
+        text: 'Open the User roles screen it points to', expected: 'The screen loads and holds the form for adding or editing a role.', description: 'the role editor lives on the User roles screen' },
       ADMIN_SIGN_IN,
       { action: 'request', method: 'GET', url: ACCESS_PROFILES, headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'data', exists: true, min_length: 0 }],
         text: 'Ask for the list of roles', expected: 'The application answers with the list (it may be empty).', description: 'list functional access profiles' },
