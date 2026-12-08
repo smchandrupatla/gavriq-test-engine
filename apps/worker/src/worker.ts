@@ -38,6 +38,20 @@ const MAX_CONCURRENCY = Number(process.env.WORKER_MAX_CONCURRENCY || 3);
 const BROWSERS_OFF = browsersOff();
 
 /**
+ * What this worker can run. WORKER_CAPABILITIES (comma separated) narrows it: a browser worker for the GUI
+ * cases is started without "sit", so the engine does not hand it SIT executions (those need the SIT toolchain,
+ * and a browser-driver mismatch would fail them for a reason that has nothing to do with the application).
+ */
+const CAPABILITIES: string[] = process.env.WORKER_CAPABILITIES
+  ? process.env.WORKER_CAPABILITIES.split(',').map((c) => c.trim()).filter(Boolean)
+  : BROWSERS_OFF
+    ? ['http', 'rest', 'api', 'performance', 'load', 'sit', 'out_of_container', 'in_container', 'smoke']
+    : [
+        'selenium', 'playwright', 'http', 'rest', 'api', 'performance', 'load', 'sit', 'e2e',
+        'out_of_container', 'in_container', 'ui', 'smoke',
+      ];
+
+/**
  * Inside a container "127.0.0.1"/"localhost" is the worker itself, not the
  * machine the deployment under test is published on. Environments written for
  * a host worker (local-dev, sand-bench-local, engine-local) would therefore
@@ -105,12 +119,7 @@ async function register() {
     body: JSON.stringify({
       id: WORKER_ID,
       name: `Multi-runner Worker ${WORKER_ID}`,
-      capabilities: BROWSERS_OFF
-        ? ['http', 'rest', 'api', 'performance', 'load', 'sit', 'out_of_container', 'in_container', 'smoke']
-        : [
-            'selenium', 'playwright', 'http', 'rest', 'api', 'performance', 'load', 'sit', 'e2e',
-            'out_of_container', 'in_container', 'ui', 'smoke',
-          ],
+      capabilities: CAPABILITIES,
       labels: { kind: 'multi', runtime: 'node' },
       max_concurrency: MAX_CONCURRENCY,
     }),
@@ -788,7 +797,7 @@ async function pollLoop() {
       if (inFlight < MAX_CONCURRENCY) {
         const claimed = await api('/api/v1/executions/claim', {
           method: 'POST',
-          body: JSON.stringify({ worker_id: WORKER_ID }),
+          body: JSON.stringify({ worker_id: WORKER_ID, capabilities: CAPABILITIES }),
         });
         if (claimed?.data) {
           claimedSomething = true;
