@@ -542,6 +542,12 @@ export async function executionRoutes(app: FastifyInstance) {
       const workerId = req.body?.worker_id;
       if (!workerId) return reply.status(400).send({ error: 'worker_id required' });
 
+      // A worker that declares its capabilities without "sit" (a browser worker for the GUI cases) is not
+      // given SIT executions: they run only on a worker that has the SIT toolchain. A worker that declares
+      // nothing keeps taking everything, as before.
+      const declared = req.body?.capabilities;
+      const workerTakesSit = !Array.isArray(declared) || declared.length === 0 || declared.includes('sit');
+
       // A worker that died mid-job leaves its execution "running" forever
       // (the live run screen never settles). Workers heartbeat every 15s even
       // while a case is executing, so three silent minutes means it is gone.
@@ -561,12 +567,6 @@ export async function executionRoutes(app: FastifyInstance) {
       // A worker that came back under the same id (the embedded one always does) keeps heartbeating, so the check above
       // never sees it as gone. An execution with no sign of life for the whole lease is requeued (KAN-2458).
       await reclaimQuietly({ query });
-
-      // A worker that declares its capabilities without "sit" (a browser worker for the GUI cases) is not
-      // given SIT executions: they run only on a worker that has the SIT toolchain. A worker that declares
-      // nothing keeps taking everything, as before.
-      const declared = req.body?.capabilities;
-      const workerTakesSit = !Array.isArray(declared) || declared.length === 0 || declared.includes('sit');
 
       const row = await withTransaction(async (client) => {
         // Oldest first. An execution that has to wait — no identity lane free on its
