@@ -9,6 +9,7 @@
  * Evidence: a screenshot of the final page state on pass and on fail, plus a
  * step log (what was done to which selector, how long it took, what broke).
  */
+import { existsSync } from 'node:fs';
 import { chromium, firefox, webkit, type Browser, type Page } from 'playwright';
 import { redact, secretValues, writeEvidence, writeJsonEvidence, type EvidenceItem } from '../evidence.js';
 import { runSandbenchUpload } from './sandbench-upload.js';
@@ -238,6 +239,23 @@ function resolveBrowser(name: string): { engine: typeof chromium; channel?: 'chr
   if (n === 'chrome') return { engine: chromium, channel: 'chrome', label: 'chrome' };
   if (n === 'edge' || n === 'msedge') return { engine: chromium, channel: 'msedge', label: n };
   return { engine: chromium, label: 'chromium' };
+}
+
+/**
+ * Why the named browser cannot run on this worker, or null when it can. Chrome and Edge need the real product
+ * installed; Firefox and WebKit need Playwright's own download. A worker that lacks one reports its cases as
+ * skipped (an environment gap) rather than failed (an application fault).
+ */
+export function browserUnavailableReason(name: string | undefined): string | null {
+  const resolved = resolveBrowser(name || 'chromium');
+  if (resolved.channel) return null; // channel browsers are found by Playwright at launch; leave that to the run
+  try {
+    const exe = (resolved.engine as any).executablePath?.();
+    if (exe && !existsSync(exe)) return `The ${resolved.label} browser is not installed on this worker`;
+  } catch {
+    return `The ${resolved.label} browser is not installed on this worker`;
+  }
+  return null;
 }
 
 async function execute(input: PlaywrightRunInput, log: RunLog): Promise<PlaywrightRunResult> {

@@ -106,7 +106,7 @@ const CONSOLE_SHOWN = [
  * What the sign-in form says, word for word (apps/web/public/js/live-bind.js,
  * signIn). A refused attempt and an incomplete form are told apart by these.
  */
-const MSG_REFUSED = 'Sign-in failed. Check the username and password.';
+const MSG_REFUSED = 'Username, password or code is incorrect.';
 const MSG_INCOMPLETE = 'Enter a username and password.';
 
 /** The form explains itself with exactly this message and stays on screen. */
@@ -974,7 +974,7 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     objective:
       'Open the public Help page as an anonymous visitor and confirm it carries its own title and the word "Help" in the body — a visitor should be able to read it before deciding to sign in.',
     description:
-      'Navigate to {{web}}/help.html in a real browser as an anonymous visitor, with no sign-in. The browser title must contain "Help — GAVRIQ Labs Sand Bench" and the body must contain the word "Help".',
+      'Navigate to {{web}}/help.html in a real browser as an anonymous visitor, with no sign-in. The browser title must contain "Help — GAVRIQ Labs Global Sand Bench" and the body must contain the word "Help".',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -983,7 +983,7 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     preconditions: 'Sand Bench web container up and serving its static pages on {{web}}.',
     steps: [
       { action: 'navigate', value: '{{web}}/help.html', description: 'open the Help page as an anonymous visitor' },
-      { action: 'assert_title', expected: 'Help — GAVRIQ Labs Sand Bench', description: 'the browser title names the Help page' },
+      { action: 'assert_title', expected: 'Help — GAVRIQ Labs Global Sand Bench', description: 'the browser title names the Help page' },
       { action: 'assert_text', expected: 'Help', description: '"Help" appears in the body of the page' },
     ],
     timeoutSeconds: 30,
@@ -1357,7 +1357,7 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     objective:
       'From the About page, click the link to Help and confirm the browser lands on the Help page — the two public pages are linked in both directions and the link works.',
     description:
-      'Open {{web}}/about.html, click the anchor whose href is "/help.html", and confirm the Help page then renders — the title contains "Help — GAVRIQ Labs Sand Bench".',
+      'Open {{web}}/about.html, click the anchor whose href is "/help.html", and confirm the Help page then renders — the title contains "Help — GAVRIQ Labs Global Sand Bench".',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -1369,7 +1369,7 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
       { action: 'wait_for', selector: 'a[href="/help.html"]', timeout_ms: 10000, description: 'the Help link is shown' },
       { action: 'click', selector: 'a[href="/help.html"]', description: 'click the Help link' },
       { action: 'wait', value: '1500', description: 'let the Help page render' },
-      { action: 'assert_title', expected: 'Help — GAVRIQ Labs Sand Bench', description: 'landed on the Help page' },
+      { action: 'assert_title', expected: 'Help — GAVRIQ Labs Global Sand Bench', description: 'landed on the Help page' },
     ],
     timeoutSeconds: 45,
     validationRules: UI_RULES,
@@ -1719,7 +1719,7 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     steps: [
       { action: 'navigate', value: '/', description: 'open the sign-in gate' },
       { action: 'agent_act', value: 'try to sign in: type the username "{{username}}" and the password "not-the-right-password" into the sign-in form, then press the Login button', description: 'ask the agent to attempt a wrong-password sign-in' },
-      { action: 'agent_assert', value: 'the sign-in form is still shown and it displays the message "Sign-in failed. Check the username and password."', description: 'ask the agent to confirm the refusal' },
+      { action: 'agent_assert', value: 'the sign-in form is still shown and it displays the message "Username, password or code is incorrect."', description: 'ask the agent to confirm the refusal' },
     ],
     // One wrong password counts against the operator's account; a correct sign-in afterwards
     // clears it, so the next case starts from the same state this one did.
@@ -2236,8 +2236,8 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
   browserCompat('SB-E2E-GUI-GATE-ON-WEBKIT', '/', 'webkit', 'Sand Bench', 'Sign in'),
   browserCompat('SB-E2E-GUI-ABOUT-ON-FIREFOX', '/about.html', 'firefox', 'About — GAVRIQ Labs', 'Good rules survive bad data.'),
   browserCompat('SB-E2E-GUI-ABOUT-ON-WEBKIT', '/about.html', 'webkit', 'About — GAVRIQ Labs', 'Good rules survive bad data.'),
-  browserCompat('SB-E2E-GUI-HELP-ON-FIREFOX', '/help.html', 'firefox', 'Help — GAVRIQ Labs Sand Bench', 'Help'),
-  browserCompat('SB-E2E-GUI-HELP-ON-WEBKIT', '/help.html', 'webkit', 'Help — GAVRIQ Labs Sand Bench', 'Help'),
+  browserCompat('SB-E2E-GUI-HELP-ON-FIREFOX', '/help.html', 'firefox', 'Help — GAVRIQ Labs Global Sand Bench', 'Help'),
+  browserCompat('SB-E2E-GUI-HELP-ON-WEBKIT', '/help.html', 'webkit', 'Help — GAVRIQ Labs Global Sand Bench', 'Help'),
   browserCompat('SB-E2E-GUI-NOT-PRODUCTION-ON-FIREFOX', '/not-production.html', 'firefox', 'Not production — Sand Bench', 'Sand Bench'),
   browserCompat('SB-E2E-GUI-NOT-PRODUCTION-ON-WEBKIT', '/not-production.html', 'webkit', 'Not production — Sand Bench', 'Sand Bench'),
 
@@ -2600,7 +2600,7 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     objective:
       'After a refused sign-in, confirm the username field still holds what the operator typed — the operator fixes the password, not re-enters the whole identity.',
     description:
-      'Open {{web}}/, type the demo username and a wrong password, click Sign in and wait for the refusal ("Sign-in failed. Check the username and password."). Then empty the password box and click Sign in again: the form must ask for a password only ("Enter a username and password.", password box marked, username box not marked) — its own proof that the username is still in place.',
+      'Open {{web}}/, type the demo username and a wrong password, click Sign in and wait for the refusal ("Username, password or code is incorrect."). Then empty the password box and click Sign in again: the form must ask for a password only ("Enter a username and password.", password box marked, username box not marked) — its own proof that the username is still in place.',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -3130,7 +3130,7 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
   ucGuiAvailability('UC-help', '/help.html', 'Help', { publicPage: true }),
   ucGuiAvailability('UC-naming', '/naming.html', 'Naming conventions', { publicPage: true }),
   ucGuiAvailability('UC-featureIds', '/feature-ids.html', 'Feature IDs', { publicPage: true }),
-  ucGuiAvailability('UC-security', '/security.html', 'Sand Bench security', { publicPage: true }),
+  ucGuiAvailability('UC-security', '/security.html', 'Security & access', { admin: true }),
 
   // Workspace & overview
   ucGuiAvailability('UC-overview', '/overview.html', 'Overview'),
