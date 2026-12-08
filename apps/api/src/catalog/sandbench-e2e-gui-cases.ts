@@ -3599,7 +3599,7 @@ const RETIRED_PAGES: readonly string[] = [
 ];
 
 function opensRetiredPage(c: CaseDef): boolean {
-  return (c.steps ?? []).some((st: { value?: unknown }) => {
+  return ((c.steps ?? []) as Array<{ value?: unknown }>).some((st) => {
     const v = typeof st.value === 'string' ? st.value : '';
     return RETIRED_PAGES.some((p) => v === p || v === '{{web}}' + p || v.startsWith('{{web}}' + p + '?') || v.startsWith('{{web}}' + p + '#'));
   });

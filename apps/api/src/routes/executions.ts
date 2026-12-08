@@ -562,6 +562,12 @@ export async function executionRoutes(app: FastifyInstance) {
       // never sees it as gone. An execution with no sign of life for the whole lease is requeued (KAN-2458).
       await reclaimQuietly({ query });
 
+      // A worker that declares its capabilities without "sit" (a browser worker for the GUI cases) is not
+      // given SIT executions: they run only on a worker that has the SIT toolchain. A worker that declares
+      // nothing keeps taking everything, as before.
+      const declared = req.body?.capabilities;
+      const workerTakesSit = !Array.isArray(declared) || declared.length === 0 || declared.includes('sit');
+
       const row = await withTransaction(async (client) => {
         // Oldest first. An execution that has to wait — no identity lane free on its
         // environment, or its serial group busy there — is passed over and stays
@@ -579,9 +585,13 @@ export async function executionRoutes(app: FastifyInstance) {
                AND EXISTS (SELECT 1 FROM test_cases tc
                            WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%'))
              )
+             AND ($1::boolean OR NOT EXISTS (
+               SELECT 1 FROM test_cases tc
+                WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%')))
            ORDER BY q.created_at
            FOR UPDATE OF q SKIP LOCKED
-           LIMIT 10`
+           LIMIT 10`,
+          [workerTakesSit]
         );
         let picked: any = null;
         let lane: number | null = null;
