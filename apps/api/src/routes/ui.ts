@@ -315,7 +315,8 @@ export async function uiRoutes(app: FastifyInstance) {
       ),
       query(
         `SELECT id, key, name, env_type, base_url, config->'deployment' AS deployment,
-                CASE WHEN config->'infra'->>'driver' = 'compose' THEN config->'infra' END AS infra
+                CASE WHEN config->'infra'->>'driver' = 'compose' THEN config->'infra' END AS infra,
+                (COALESCE(config->'deploy_api'->>'base_url', '') <> '' AND COALESCE(config->'deploy_api'->>'key_env', '') <> '') AS has_deploy_api
          FROM environments
          WHERE status = 'active'
            AND (NOT (config ? 'applications') OR config->'applications' ? $1)

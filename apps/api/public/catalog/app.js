@@ -2677,8 +2677,20 @@ const SCHED_RUN_TYPES=[
   ['deploy_and_run','Deploy and run (stack stays up afterwards)'],
   ['deploy_only','Deploy only (no run)'],
 ];
+// Only a managed Docker stack (env.infra) can be torn down; a remote deploy API can only deploy. Every other
+// environment is "always on", and asking the engine to deploy it is refused by the server.
+function runTypeAllowed(env,type){
+  if(type==='run_only')return true;
+  if(env&&env.infra)return true;
+  return !!(env&&env.has_deploy_api)&&(type==='deploy_and_run'||type==='deploy_only');
+}
 function scheduleFormHtml(){
   const f=state.schedForm;
+  const env=state.environments.find(e=>e.id===f.envId);
+  if(!runTypeAllowed(env,f.runType))f.runType='run_only';
+  const runTypeNote=env&&env.infra?''
+    :env&&env.has_deploy_api?'This environment can be deployed through its deploy API, but the engine cannot tear it down, so the teardown, loop and clean-cycle run types are not available.'
+    :'This environment is always on: the engine never deploys or tears it down, so only "Just run" is available. The other run types need a managed Docker stack (Settings › Environments › Lifecycle).';
   if(!f.nameTouched)f.name=autoScheduleName(f);
   const n=scopeCases(f).length;
   const tz=(Array.isArray(state.schedules)&&state.schedules[0]&&state.schedules[0].time_zone)||'UTC';
@@ -2733,7 +2745,7 @@ function scheduleFormHtml(){
     ${scopePickerHtml('sched',f)}
     <div class="form-row"><span class="form-label">Environment</span><div><select id="schedEnv">${state.environments.map(e=>`<option value="${esc(e.id)}"${e.id===f.envId?' selected':''}>${esc(e.name||e.key)}</option>`).join('')||'<option value="">No environment available</option>'}</select></div></div>
     <div class="form-row"><span class="form-label">Branch / version</span><div><input type="text" id="schedVersion" list="schedVersionList" value="${esc(f.applicationVersion||'main')}" placeholder="main" style="width:220px" autocomplete="off"><datalist id="schedVersionList">${versionDataList}</datalist><div class="muted small" style="margin-top:4px">Which branch, tag, or version of the app to run against. Stamped on every run queued from this form.</div></div></div>
-    <div class="form-row"><span class="form-label">Run type</span><div><select id="schedRunType">${SCHED_RUN_TYPES.map(([v,l])=>`<option value="${esc(v)}"${f.runType===v?' selected':''}>${esc(l)}</option>`).join('')}</select><div class="muted small" style="margin-top:4px">"Just run" queues an execution; the others shape the deploy around it. On <b>Run now</b> the loop and clean-cycle options drive the full cycle run API; otherwise the schedule stamps the choice for the scheduler to apply.</div></div></div>
+    <div class="form-row"><span class="form-label">Run type</span><div><select id="schedRunType">${SCHED_RUN_TYPES.map(([v,l])=>`<option value="${esc(v)}"${f.runType===v?' selected':''}${runTypeAllowed(env,v)?'':' disabled'}>${esc(l)}</option>`).join('')}</select><div class="muted small" style="margin-top:4px">"Just run" queues an execution; the others shape the deploy around it. On <b>Run now</b> the loop and clean-cycle options drive the full cycle run API; otherwise the schedule stamps the choice for the scheduler to apply.</div>${runTypeNote?`<div class="muted small" style="margin-top:4px">${esc(runTypeNote)}</div>`:''}</div></div>
     <div class="form-row"><span class="form-label">On failure</span><div><label class="type-check"><input type="checkbox" id="schedAutoFix"${f.autoFix?' checked':''}> Auto-fix loop</label> <span class="muted small">retry up to</span> <input type="number" id="schedAutoFixMax" min="1" max="20" step="1" value="${esc(f.autoFixMax||1)}" style="width:72px"${f.autoFix?'':' disabled'}> <span class="muted small">attempts</span><div class="muted small" style="margin-top:4px">Transient failures retry without redeploying. Real failures redeploy the app (production is the baseline) and rerun the failing cases only. Hitting the cap files a defect and parks the loop.</div></div></div>
     <div class="form-row"><span class="form-label">When</span><div>${whenRadios}${whenPane}</div></div>
     <div class="form-row"><span></span><div><button class="btn primary" data-action="create-run-save">${esc(submitLabel)}</button> <a class="btn" href="#/overview">Cancel</a><div id="schedError" class="field-error" hidden></div></div></div>

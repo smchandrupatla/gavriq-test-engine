@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Fixed — Create a run only offers run types the environment can carry out**
+- On an "always on" environment (such as `sand-bench-local`) the form offered Clean cycle, Loop and the deploy run types, and the server refused them only after Create run was pressed. Those options are now disabled with a short explanation, and the selection falls back to Just run. An environment with only a remote deploy API keeps "Deploy and run" and "Deploy only". `GET /api/v1/ui/summary` environments carry `has_deploy_api`. Test: `tests/console-create-run-types.test.ts`.
+
 **Fixed — Running now names runs active in other environments (KAN-2462)**
 - `GET /api/v1/ui/live` also returns `active_elsewhere`: this application's queued, preparing and running executions in the environments other than the selected one (one summary row per environment: runs, running, queued, cases done and total). The Running now page showed only the selected environment, so it said "Nothing in progress" while a run was active in another one. It now says where the runs are, lists them by environment with a "Switch to" button, and the sidebar count includes them.
 
