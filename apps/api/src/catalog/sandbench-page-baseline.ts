@@ -37,7 +37,7 @@ const PAGE_IDENTITIES: Record<string, { title: string; selector: string; text: s
   "/analytics-suite-compare.html": {"title":"Suite pass-rate comparison","selector":"h1:visible","text":"Suite pass-rate comparison"},
   "/analytics-suite-health.html": {"title":"Suite health score","selector":"h1:visible","text":"Suite health"},
   "/api-keys.html": {"title":"API Keys · Sand Bench","selector":"h1:visible","text":"API Keys"},
-  "/application-events.html": {"title":"Events","selector":"h1.opsc-hero-title:visible","text":"Events"},
+  "/application-events.html": {"title":"Events","selector":"h1.opsc-pagehead-title:visible","text":"Events"},
   "/attacks.html": {"title":"Sand Bench · Attack history","selector":"h1:visible","text":"Attack history"},
   "/authenticator.html": {"title":"Authenticator login","selector":"h1:visible","text":"Authenticator login"},
   "/bring-your-own-xsd.html": {"title":"Bring your own XSD — Sand Bench","selector":"h1:visible","text":"Bring your own XSD"},

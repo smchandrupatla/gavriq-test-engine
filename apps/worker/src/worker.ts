@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { runSelenium } from './runners/selenium.js';
-import { runPlaywright } from './runners/playwright.js';
+import { runPlaywright, browserUnavailableReason } from './runners/playwright.js';
 import { runHttp } from './runners/http.js';
 import { validateCaseShape } from './case-shape.js';
 import { withIdentityLane } from './identity-lane.js';
@@ -388,6 +388,26 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
       verdict: undefined,
       duration_ms: 0,
       message: `Needs a browser (${method}); this worker runs without one (WORKER_BROWSERS=off)`,
+      classification: 'environment_problem',
+      metrics: {},
+      evidence: [],
+    }));
+  }
+
+  // A browser or an agent model this worker does not have is an environment gap: report the case as skipped,
+  // with the reason, so it is not counted as an application failure and no defect is logged for it.
+  const missing =
+    method === 'playwright' || method === 'selenium' || method === 'ui'
+      ? browserUnavailableReason(rules.browser)
+      : method === 'e2e' && !process.env.E2E_MODEL_BASE_URL
+        ? 'No agent model is configured on this worker (E2E_MODEL_BASE_URL is not set)'
+        : null;
+  if (missing) {
+    return runCase(async () => ({
+      status: 'skipped',
+      verdict: undefined,
+      duration_ms: 0,
+      message: `Skipped: ${missing}`,
       classification: 'environment_problem',
       metrics: {},
       evidence: [],

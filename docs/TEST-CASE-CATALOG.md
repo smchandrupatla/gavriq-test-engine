@@ -1,6 +1,6 @@
 # Test Case Catalog
 
-> Generated from the live test repository at `http://127.0.0.1:8797` on 2026-12-08T08:16:22.625Z.
+> Generated from the live test repository at `http://127.0.0.1:8797` on 2026-12-08T08:33:58.880Z.
 > Regenerate with `npm run docs:catalog`. Every case listed here is registered,
 > executable by the engine's workers, and documented with the data it uses.
 
@@ -143954,7 +143954,7 @@ End-to-end user journeys driven through the Sand Bench web console in a real bro
 | **Automation link** | apps/api/src/catalog/sandbench-e2e-gui-cases.ts#SB-E2E-GUI-NAV-404-ON-UNKNOWN-PATH (http runner) |
 | **Attachments** | [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 
-**What it does (technical).** GET {{web}}/this-page-does-not-exist-1796717749506.html must return 404 — unknown paths get an error status, not a 200.
+**What it does (technical).** GET {{web}}/this-page-does-not-exist-1796717860375.html must return 404 — unknown paths get an error status, not a 200.
 
 **Preconditions.** Sand Bench web container up.
 
