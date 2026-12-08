@@ -875,7 +875,7 @@ function publicPage(key: string, path: string, titleFragment: string, mustText: 
   };
 }
 
-export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
+const ALL_E2E_GUI_CASES: CaseDef[] = [
   {
     key: 'SB-E2E-GUI-ANON-SEES-SIGNIN',
     name: 'A visitor arriving at the console is shown the sign-in form',
@@ -3560,3 +3560,47 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
     );
   })(),
 ];
+
+/**
+ * Pages the deployed console no longer serves: opening one shows "Page not found"
+ * (checked live, signed in as the administrator, 2026-12-08). The use case screens and AI
+ * authoring screens moved to App Assist; Administration, Attacks, Feature IDs, Improvements
+ * and Business use cases are gone. A case that opens one of these cannot pass and is not a
+ * defect in the application, so it is no longer part of the catalogue. /not-found.html is
+ * not listed: that page is the application's own "Page not found" screen and is meant to say so.
+ */
+const RETIRED_PAGES: readonly string[] = [
+  '/administration.html',
+  '/ai-authoring-drafts.html',
+  '/ai-authoring-from-use-case.html',
+  '/ai-authoring-generate.html',
+  '/ai-authoring-review.html',
+  '/attacks.html',
+  '/business-use-cases.html',
+  '/feature-ids.html',
+  '/improvements.html',
+  '/use-case-acceptance.html',
+  '/use-case-contract.html',
+  '/use-case-coverage.html',
+  '/use-case-diagram.html',
+  '/use-case-flow.html',
+  '/use-case-history.html',
+  '/use-case-identity.html',
+  '/use-case-issues.html',
+  '/use-case-markdown.html',
+  '/use-case-notes.html',
+  '/use-case-review.html',
+  '/use-case-steps.html',
+  '/use-case-tables.html',
+  '/use-case-templates.html',
+  '/use-case.html',
+];
+
+function opensRetiredPage(c: CaseDef): boolean {
+  return (c.steps ?? []).some((st: { value?: unknown }) => {
+    const v = typeof st.value === 'string' ? st.value : '';
+    return RETIRED_PAGES.some((p) => v === p || v === '{{web}}' + p || v.startsWith('{{web}}' + p + '?') || v.startsWith('{{web}}' + p + '#'));
+  });
+}
+
+export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = ALL_E2E_GUI_CASES.filter((c) => !opensRetiredPage(c));
