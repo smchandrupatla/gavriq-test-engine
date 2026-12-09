@@ -3391,6 +3391,8 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
   ...(() => {
     const GATE_ELEMENT_CHECKS: Array<{
       code: string;
+      /** The element is present but hidden until it has something to say (the error line): wait for it to be in the page, not visible. */
+      attached?: boolean;
       name: string;
       objective: string;
       description: string;
@@ -3427,10 +3429,10 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
         code: 'LOGIN-BUTTON-TYPE',
         name: 'The Sign in control is a real, named button and the Enter key presses it',
         objective: 'Confirm the Sign in control is a true button that assistive technology announces as "Sign in", and that pressing Enter in the password box sends the form just as a click would — a keyboard-only user can sign in without a mouse.',
-        description: 'Open {{web}}/ and confirm the Sign in control is a <button type="button"> whose accessible name is "Sign in" (the current sign-in page has no <form>; apps/web/public/js/live-bind.js wires both the click and the Enter key to the same sign-in). Then press Enter in the empty password box and confirm the form answers "Enter a username and password." — Enter reached the same handler as the button.',
+        description: 'Open {{web}}/ and confirm the Sign in control is a <button type="submit"> whose visible text, and so accessible name, is "Sign in" (apps/web/public/js/live-bind.js wires both the click and the Enter key to the same sign-in). Then press Enter in the empty password box and confirm the form answers "Enter a username and password." — Enter reached the same handler as the button.',
         selector: '#gate #login',
         step: [
-          { action: 'wait_for', selector: '#gate button#login[type="button"][aria-label="Sign in"]', timeout_ms: 5000, description: 'the control is a button element named "Sign in"', text: 'Check the Sign in control is a button that is announced as "Sign in"' },
+          { action: 'wait_for', selector: '#gate button#login[type="submit"]:has-text("Sign in")', timeout_ms: 5000, description: 'the control is a button element named "Sign in"', text: 'Check the Sign in control is a button that is announced as "Sign in"' },
           { action: 'press_key', selector: '#gate #password', value: 'Enter', description: 'press Enter in the empty password box' },
           { action: 'wait_for', selector: '#gate #login-err:has-text("Enter a username and password.")', timeout_ms: 10000, description: 'the form answered — Enter pressed the Sign in button', text: 'Wait until the sign-in form shows the message "Enter a username and password."' },
           { action: 'assert_selector_text', selector: '#gate #login-err', expected: 'Enter a username and password.', description: 'the answer is the one a click on an empty form gets' },
@@ -3441,6 +3443,7 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
       },
       {
         code: 'LOGIN-ERROR-ARIA-LIVE',
+        attached: true,
         name: 'The gate\'s error container announces to screen readers',
         objective: 'Confirm the area where the sign-in form writes its refusal message is marked as an alert — a screen reader reads a refusal out the moment it appears.',
         description: 'Open {{web}}/, locate the gate\'s error container and confirm it carries role="alert" (which assistive technology treats as an assertive live region; the page sets the role rather than a separate aria-live attribute).',
@@ -3477,7 +3480,7 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
         preconditions: `Sand Bench web container up; the worker has ${b.label} available.${b.channelNote ? ' ' + b.channelNote : ''}`,
         steps: [
           { action: 'navigate', value: '{{web}}/', description: `open the console in ${b.label}` },
-          { action: 'wait_for', selector: c.selector, timeout_ms: 15000, description: `the ${c.selector} element is on the page` },
+          { action: 'wait_for', selector: c.selector, ...(c.attached ? { state: 'attached' } : {}), timeout_ms: 15000, description: `the ${c.selector} element is on the page` },
           ...(Array.isArray(c.step) ? c.step : [c.step]),
         ],
         timeoutSeconds: 30,
