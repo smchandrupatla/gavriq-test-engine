@@ -1,5 +1,7 @@
 # GAVRIQ Enterprise Test Engine
 
+> Naming note (2026-12-10): Sand Bench Enterprise now calls its Test cases, Test suites and Test runs screens **Drills**, **Drill sets** and **Drill runs**. This engine keeps the words test case, test suite and test run; "Drill" is the Sand Bench screen name for the same thing.
+
 Implementation of the 10-prompt Enterprise Test Engineering & Validation Engine on top of the existing SIT console extraction.
 
 ## Architecture
