@@ -106,7 +106,7 @@ const CONSOLE_SHOWN = [
  * What the sign-in form says, word for word (apps/web/public/js/live-bind.js,
  * signIn). A refused attempt and an incomplete form are told apart by these.
  */
-const MSG_REFUSED = 'Sign-in failed. Check the username and password.';
+const MSG_REFUSED = 'Username, password or code is incorrect.';
 const MSG_INCOMPLETE = 'Enter a username and password.';
 
 /** The form explains itself with exactly this message and stays on screen. */
@@ -539,7 +539,9 @@ const ELEMENT_CHECKS: Array<{ code: string; name: string; description: string; s
     code: 'HEADING',
     name: 'page has a heading',
     description: 'at least one <h1>, <h2>, or <h3> is on the page — readers see what the page is about',
-    step: { action: 'wait_for', selector: 'h1, h2, h3', timeout_ms: 10000, description: 'a heading element is on the page' },
+    // Only a heading a person can see counts: the console keeps a hidden "Sign in" heading in the page
+    // for screen readers, and it comes first in the document, so an unfiltered selector waits on it forever.
+    step: { action: 'wait_for', selector: 'h1:visible, h2:visible, h3:visible', timeout_ms: 10000, description: 'a heading element is on the page' },
   },
   {
     code: 'LANG',
@@ -875,7 +877,7 @@ function publicPage(key: string, path: string, titleFragment: string, mustText: 
   };
 }
 
-export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
+const ALL_E2E_GUI_CASES: CaseDef[] = [
   {
     key: 'SB-E2E-GUI-ANON-SEES-SIGNIN',
     name: 'A visitor arriving at the console is shown the sign-in form',
@@ -972,7 +974,7 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
     objective:
       'Open the public Help page as an anonymous visitor and confirm it carries its own title and the word "Help" in the body — a visitor should be able to read it before deciding to sign in.',
     description:
-      'Navigate to {{web}}/help.html in a real browser as an anonymous visitor, with no sign-in. The browser title must contain "Help — GAVRIQ Labs Sand Bench" and the body must contain the word "Help".',
+      'Navigate to {{web}}/help.html in a real browser as an anonymous visitor, with no sign-in. The browser title must contain "Help — GAVRIQ Labs Global Sand Bench" and the body must contain the word "Help".',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -981,7 +983,7 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
     preconditions: 'Sand Bench web container up and serving its static pages on {{web}}.',
     steps: [
       { action: 'navigate', value: '{{web}}/help.html', description: 'open the Help page as an anonymous visitor' },
-      { action: 'assert_title', expected: 'Help — GAVRIQ Labs Sand Bench', description: 'the browser title names the Help page' },
+      { action: 'assert_title', expected: 'Help — GAVRIQ Labs Global Sand Bench', description: 'the browser title names the Help page' },
       { action: 'assert_text', expected: 'Help', description: '"Help" appears in the body of the page' },
     ],
     timeoutSeconds: 30,
@@ -1257,7 +1259,7 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
     objective:
       'In the password-reset flow, enter a username that does not exist and confirm the form behaves exactly as it would for a real account — it shows the stock security question — and that sending an answer is refused with the usual message. Nobody can use the reset form to find out which usernames exist, and no password is changed.',
     description:
-      'Open the reset card, type an unknown username ("no-such-user") into #reset-username and click #reset-load-question. The application answers with its stock question ("What is the name of your first pet?") for any name it does not know (apps/api/src/modules/identity.ts, loadSecurityQuestion), so the question step (#reset-step-2) appears. Type any answer and an acceptable new password, click #reset-submit, and confirm #reset-err reads "Invalid credentials" and the reset card stays on screen.',
+      'Open the reset card, type an unknown username ("no-such-user") into #reset-username and click #reset-load-question. The application answers with its stock question ("What is the name of your first pet?") for any name it does not know (apps/api/src/modules/identity.ts, loadSecurityQuestion), so the question step (#reset-step-2) appears. Type any answer and an acceptable new password, click #reset-submit, and confirm #reset-err reads "Username, security answer or code is incorrect." and the reset card stays on screen.',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -1279,8 +1281,8 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
       { action: 'type', selector: '#gate #reset-answer', value: 'not-a-real-answer', description: 'any answer' },
       { action: 'type', selector: '#gate #reset-new-password', value: 'Reset-Probe-2026-Stage!', description: 'a new password that would be acceptable' },
       { action: 'click', selector: '#gate #reset-submit', description: 'ask for the password to be reset' },
-      { action: 'wait_for', selector: '#gate #reset-err:has-text("Invalid credentials")', timeout_ms: 15000, description: 'the reset is refused', text: 'Wait until the reset form shows the message "Invalid credentials"' },
-      { action: 'assert_selector_text', selector: '#gate #reset-err', expected: 'Invalid credentials', description: 'the refusal is the same one a wrong answer gets' },
+      { action: 'wait_for', selector: '#gate #reset-err:has-text("Username, security answer or code is incorrect.")', timeout_ms: 15000, description: 'the reset is refused', text: 'Wait until the reset form shows the message "Username, security answer or code is incorrect."' },
+      { action: 'assert_selector_text', selector: '#gate #reset-err', expected: 'Username, security answer or code is incorrect.', description: 'the refusal is the same one a wrong answer gets' },
       { action: 'wait_for', selector: '#gate #reset-card', timeout_ms: 5000, description: 'the reset form is still shown — no password was changed' },
       { action: 'wait_for_hidden', selector: '#gate #signin-card', timeout_ms: 5000, description: 'the form did not return to sign-in as it does after a successful reset' },
     ],
@@ -1292,7 +1294,7 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
       data: 'Username "no-such-user" that must not exist on the deployment.',
       source: 'Literal in the catalog; no real identity involved.',
     },
-    expected: 'The stock question is shown, the answer is refused with "Invalid credentials", and the reset form stays on screen.',
+    expected: 'The stock question is shown, the answer is refused with "Username, security answer or code is incorrect.", and the reset form stays on screen.',
   },
   {
     key: 'SB-E2E-GUI-LOGIN-ERROR-SHOWN-ON-REFUSAL',
@@ -1355,7 +1357,7 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
     objective:
       'From the About page, click the link to Help and confirm the browser lands on the Help page — the two public pages are linked in both directions and the link works.',
     description:
-      'Open {{web}}/about.html, click the anchor whose href is "/help.html", and confirm the Help page then renders — the title contains "Help — GAVRIQ Labs Sand Bench".',
+      'Open {{web}}/about.html, click the anchor whose href is "/help.html", and confirm the Help page then renders — the title contains "Help — GAVRIQ Labs Global Sand Bench".',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -1367,7 +1369,7 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
       { action: 'wait_for', selector: 'a[href="/help.html"]', timeout_ms: 10000, description: 'the Help link is shown' },
       { action: 'click', selector: 'a[href="/help.html"]', description: 'click the Help link' },
       { action: 'wait', value: '1500', description: 'let the Help page render' },
-      { action: 'assert_title', expected: 'Help — GAVRIQ Labs Sand Bench', description: 'landed on the Help page' },
+      { action: 'assert_title', expected: 'Help — GAVRIQ Labs Global Sand Bench', description: 'landed on the Help page' },
     ],
     timeoutSeconds: 45,
     validationRules: UI_RULES,
@@ -1431,34 +1433,9 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
   /* Documents and signed-in deep links                                     */
   /* ---------------------------------------------------------------------- */
 
-  {
-    key: 'SB-E2E-GUI-HELP-MANUAL-PDF-REACHABLE',
-    name: 'The Sand Bench Help Manual PDF is downloadable',
-    objective:
-      'Fetch the Sand Bench Help Manual PDF the public pages link to and confirm it is served as a PDF — a visitor can download the full help document without signing in.',
-    description:
-      'GET {{web}}/Sand-Bench-Help-Manual.pdf must return 200 with a Content-Type of application/pdf — the handout document the About and Help pages link to is actually available.',
-    suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
-    testType: 'ui',
-    method: 'http',
-    severity: 'medium',
-    priority: 'p2',
-    preconditions: 'Sand Bench web container up and serving its static assets.',
-    steps: [
-      {
-        action: 'request',
-        method: 'GET',
-        url: '{{web}}/Sand-Bench-Help-Manual.pdf',
-        expected_status: 200,
-        expect_headers: [{ name: 'content-type', contains: 'application/pdf' }],
-        description: 'fetch the help manual PDF',
-      },
-    ],
-    timeoutSeconds: 30,
-    tags: ['e2e-gui', 'sand-bench', 'http', 'public', 'document', 'pdf'],
-    dataProfile: PUBLIC_READ,
-    expected: 'The PDF comes back with Content-Type application/pdf.',
-  },
+  // SB-E2E-GUI-HELP-MANUAL-PDF-REACHABLE was retired 2026-12-07 (KAN-2391): Sand Bench removed the stub help PDFs on
+  // purpose (KAN-2469) and its own SIT case 199 now asserts /Sand-Bench-Help-Manual.pdf is NOT served as a PDF, so this
+  // case asked for something the product no longer ships. The seeder archives a case that leaves the catalog.
   {
     key: 'SB-E2E-GUI-SIGNED-IN-OVERVIEW-RENDERS',
     name: 'After signing in, the Overview page renders instead of the gate',
@@ -1742,7 +1719,7 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
     steps: [
       { action: 'navigate', value: '/', description: 'open the sign-in gate' },
       { action: 'agent_act', value: 'try to sign in: type the username "{{username}}" and the password "not-the-right-password" into the sign-in form, then press the Login button', description: 'ask the agent to attempt a wrong-password sign-in' },
-      { action: 'agent_assert', value: 'the sign-in form is still shown and it displays the message "Sign-in failed. Check the username and password."', description: 'ask the agent to confirm the refusal' },
+      { action: 'agent_assert', value: 'the sign-in form is still shown and it displays the message "Username, password or code is incorrect."', description: 'ask the agent to confirm the refusal' },
     ],
     // One wrong password counts against the operator's account; a correct sign-in afterwards
     // clears it, so the next case starts from the same state this one did.
@@ -2259,8 +2236,8 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
   browserCompat('SB-E2E-GUI-GATE-ON-WEBKIT', '/', 'webkit', 'Sand Bench', 'Sign in'),
   browserCompat('SB-E2E-GUI-ABOUT-ON-FIREFOX', '/about.html', 'firefox', 'About — GAVRIQ Labs', 'Good rules survive bad data.'),
   browserCompat('SB-E2E-GUI-ABOUT-ON-WEBKIT', '/about.html', 'webkit', 'About — GAVRIQ Labs', 'Good rules survive bad data.'),
-  browserCompat('SB-E2E-GUI-HELP-ON-FIREFOX', '/help.html', 'firefox', 'Help — GAVRIQ Labs Sand Bench', 'Help'),
-  browserCompat('SB-E2E-GUI-HELP-ON-WEBKIT', '/help.html', 'webkit', 'Help — GAVRIQ Labs Sand Bench', 'Help'),
+  browserCompat('SB-E2E-GUI-HELP-ON-FIREFOX', '/help.html', 'firefox', 'Help — GAVRIQ Labs Global Sand Bench', 'Help'),
+  browserCompat('SB-E2E-GUI-HELP-ON-WEBKIT', '/help.html', 'webkit', 'Help — GAVRIQ Labs Global Sand Bench', 'Help'),
   browserCompat('SB-E2E-GUI-NOT-PRODUCTION-ON-FIREFOX', '/not-production.html', 'firefox', 'Not production — Sand Bench', 'Sand Bench'),
   browserCompat('SB-E2E-GUI-NOT-PRODUCTION-ON-WEBKIT', '/not-production.html', 'webkit', 'Not production — Sand Bench', 'Sand Bench'),
 
@@ -2623,7 +2600,7 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
     objective:
       'After a refused sign-in, confirm the username field still holds what the operator typed — the operator fixes the password, not re-enters the whole identity.',
     description:
-      'Open {{web}}/, type the demo username and a wrong password, click Sign in and wait for the refusal ("Sign-in failed. Check the username and password."). Then empty the password box and click Sign in again: the form must ask for a password only ("Enter a username and password.", password box marked, username box not marked) — its own proof that the username is still in place.',
+      'Open {{web}}/, type the demo username and a wrong password, click Sign in and wait for the refusal ("Username, password or code is incorrect."). Then empty the password box and click Sign in again: the form must ask for a password only ("Enter a username and password.", password box marked, username box not marked) — its own proof that the username is still in place.',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -3153,7 +3130,7 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
   ucGuiAvailability('UC-help', '/help.html', 'Help', { publicPage: true }),
   ucGuiAvailability('UC-naming', '/naming.html', 'Naming conventions', { publicPage: true }),
   ucGuiAvailability('UC-featureIds', '/feature-ids.html', 'Feature IDs', { publicPage: true }),
-  ucGuiAvailability('UC-security', '/security.html', 'Sand Bench security', { publicPage: true }),
+  ucGuiAvailability('UC-security', '/security.html', 'Security & access', { admin: true }),
 
   // Workspace & overview
   ucGuiAvailability('UC-overview', '/overview.html', 'Overview'),
@@ -3414,6 +3391,8 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
   ...(() => {
     const GATE_ELEMENT_CHECKS: Array<{
       code: string;
+      /** The element is present but hidden until it has something to say (the error line): wait for it to be in the page, not visible. */
+      attached?: boolean;
       name: string;
       objective: string;
       description: string;
@@ -3450,10 +3429,10 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
         code: 'LOGIN-BUTTON-TYPE',
         name: 'The Sign in control is a real, named button and the Enter key presses it',
         objective: 'Confirm the Sign in control is a true button that assistive technology announces as "Sign in", and that pressing Enter in the password box sends the form just as a click would — a keyboard-only user can sign in without a mouse.',
-        description: 'Open {{web}}/ and confirm the Sign in control is a <button type="button"> whose accessible name is "Sign in" (the current sign-in page has no <form>; apps/web/public/js/live-bind.js wires both the click and the Enter key to the same sign-in). Then press Enter in the empty password box and confirm the form answers "Enter a username and password." — Enter reached the same handler as the button.',
+        description: 'Open {{web}}/ and confirm the Sign in control is a <button type="submit"> whose visible text, and so accessible name, is "Sign in" (apps/web/public/js/live-bind.js wires both the click and the Enter key to the same sign-in). Then press Enter in the empty password box and confirm the form answers "Enter a username and password." — Enter reached the same handler as the button.',
         selector: '#gate #login',
         step: [
-          { action: 'wait_for', selector: '#gate button#login[type="button"][aria-label="Sign in"]', timeout_ms: 5000, description: 'the control is a button element named "Sign in"', text: 'Check the Sign in control is a button that is announced as "Sign in"' },
+          { action: 'wait_for', selector: '#gate button#login[type="submit"]:has-text("Sign in")', timeout_ms: 5000, description: 'the control is a button element named "Sign in"', text: 'Check the Sign in control is a button that is announced as "Sign in"' },
           { action: 'press_key', selector: '#gate #password', value: 'Enter', description: 'press Enter in the empty password box' },
           { action: 'wait_for', selector: '#gate #login-err:has-text("Enter a username and password.")', timeout_ms: 10000, description: 'the form answered — Enter pressed the Sign in button', text: 'Wait until the sign-in form shows the message "Enter a username and password."' },
           { action: 'assert_selector_text', selector: '#gate #login-err', expected: 'Enter a username and password.', description: 'the answer is the one a click on an empty form gets' },
@@ -3464,6 +3443,7 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
       },
       {
         code: 'LOGIN-ERROR-ARIA-LIVE',
+        attached: true,
         name: 'The gate\'s error container announces to screen readers',
         objective: 'Confirm the area where the sign-in form writes its refusal message is marked as an alert — a screen reader reads a refusal out the moment it appears.',
         description: 'Open {{web}}/, locate the gate\'s error container and confirm it carries role="alert" (which assistive technology treats as an assertive live region; the page sets the role rather than a separate aria-live attribute).',
@@ -3500,7 +3480,7 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
         preconditions: `Sand Bench web container up; the worker has ${b.label} available.${b.channelNote ? ' ' + b.channelNote : ''}`,
         steps: [
           { action: 'navigate', value: '{{web}}/', description: `open the console in ${b.label}` },
-          { action: 'wait_for', selector: c.selector, timeout_ms: 15000, description: `the ${c.selector} element is on the page` },
+          { action: 'wait_for', selector: c.selector, ...(c.attached ? { state: 'attached' } : {}), timeout_ms: 15000, description: `the ${c.selector} element is on the page` },
           ...(Array.isArray(c.step) ? c.step : [c.step]),
         ],
         timeoutSeconds: 30,
@@ -3585,3 +3565,47 @@ export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = [
     );
   })(),
 ];
+
+/**
+ * Pages the deployed console no longer serves: opening one shows "Page not found"
+ * (checked live, signed in as the administrator, 2026-12-08). The use case screens and AI
+ * authoring screens moved to App Assist; Administration, Attacks, Feature IDs, Improvements
+ * and Business use cases are gone. A case that opens one of these cannot pass and is not a
+ * defect in the application, so it is no longer part of the catalogue. /not-found.html is
+ * not listed: that page is the application's own "Page not found" screen and is meant to say so.
+ */
+const RETIRED_PAGES: readonly string[] = [
+  '/administration.html',
+  '/ai-authoring-drafts.html',
+  '/ai-authoring-from-use-case.html',
+  '/ai-authoring-generate.html',
+  '/ai-authoring-review.html',
+  '/attacks.html',
+  '/business-use-cases.html',
+  '/feature-ids.html',
+  '/improvements.html',
+  '/use-case-acceptance.html',
+  '/use-case-contract.html',
+  '/use-case-coverage.html',
+  '/use-case-diagram.html',
+  '/use-case-flow.html',
+  '/use-case-history.html',
+  '/use-case-identity.html',
+  '/use-case-issues.html',
+  '/use-case-markdown.html',
+  '/use-case-notes.html',
+  '/use-case-review.html',
+  '/use-case-steps.html',
+  '/use-case-tables.html',
+  '/use-case-templates.html',
+  '/use-case.html',
+];
+
+function opensRetiredPage(c: CaseDef): boolean {
+  return ((c.steps ?? []) as Array<{ value?: unknown }>).some((st) => {
+    const v = typeof st.value === 'string' ? st.value : '';
+    return RETIRED_PAGES.some((p) => v === p || v === '{{web}}' + p || v.startsWith('{{web}}' + p + '?') || v.startsWith('{{web}}' + p + '#'));
+  });
+}
+
+export const SANDBENCH_E2E_GUI_CASES: CaseDef[] = ALL_E2E_GUI_CASES.filter((c) => !opensRetiredPage(c));

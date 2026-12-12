@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { runSelenium } from './runners/selenium.js';
-import { runPlaywright } from './runners/playwright.js';
+import { runPlaywright, browserUnavailableReason } from './runners/playwright.js';
 import { runHttp } from './runners/http.js';
 import { validateCaseShape } from './case-shape.js';
 import { withIdentityLane } from './identity-lane.js';
@@ -15,6 +15,8 @@ import { runSit, runSitGroup, isSitScript, sitSourceRoot, sitTestOf, browsersOff
 import { runE2E } from './runners/e2e.js';
 import { waitCredit } from './runners/rate-limit.js';
 import { createCaseDeadline } from './case-deadline.js';
+import { caseLimitMs } from './case-limit.js';
+import { failedJobCompletion } from './job-failure.js';
 import { closeBrowserPool } from './runners/playwright.js';
 import { ensureEvidence, evidencePreflight, publishEvidence, secretValues } from './evidence.js';
 
@@ -34,6 +36,20 @@ const CANCEL_POLL_MS = Number(process.env.WORKER_CANCEL_POLL_MS || 5000);
 const MAX_CONCURRENCY = Number(process.env.WORKER_MAX_CONCURRENCY || 3);
 /** WORKER_BROWSERS=off: this worker has no browser (the embedded worker on Render's 512 MB plan), so browser cases are skipped, not crashed. */
 const BROWSERS_OFF = browsersOff();
+
+/**
+ * What this worker can run. WORKER_CAPABILITIES (comma separated) narrows it: a browser worker for the GUI
+ * cases is started without "sit", so the engine does not hand it SIT executions (those need the SIT toolchain,
+ * and a browser-driver mismatch would fail them for a reason that has nothing to do with the application).
+ */
+const CAPABILITIES: string[] = process.env.WORKER_CAPABILITIES
+  ? process.env.WORKER_CAPABILITIES.split(',').map((c) => c.trim()).filter(Boolean)
+  : BROWSERS_OFF
+    ? ['http', 'rest', 'api', 'performance', 'load', 'sit', 'out_of_container', 'in_container', 'smoke']
+    : [
+        'selenium', 'playwright', 'http', 'rest', 'api', 'performance', 'load', 'sit', 'e2e',
+        'out_of_container', 'in_container', 'ui', 'smoke',
+      ];
 
 /**
  * Inside a container "127.0.0.1"/"localhost" is the worker itself, not the
@@ -103,12 +119,7 @@ async function register() {
     body: JSON.stringify({
       id: WORKER_ID,
       name: `Multi-runner Worker ${WORKER_ID}`,
-      capabilities: BROWSERS_OFF
-        ? ['http', 'rest', 'api', 'performance', 'load', 'sit', 'out_of_container', 'in_container', 'smoke']
-        : [
-            'selenium', 'playwright', 'http', 'rest', 'api', 'performance', 'load', 'sit', 'e2e',
-            'out_of_container', 'in_container', 'ui', 'smoke',
-          ],
+      capabilities: CAPABILITIES,
       labels: { kind: 'multi', runtime: 'node' },
       max_concurrency: MAX_CONCURRENCY,
     }),
@@ -159,10 +170,6 @@ type EngineSettings = {
   test_type_timeout_minutes?: Record<string, number>;
   consecutive_failure_limit?: number;
 };
-// The engine's blanket default when the settings API has not published a
-// per-type override. Each test case gets 30 s before the per-case abort
-// signal cuts the runner off and the result is recorded as timed out.
-const DEFAULT_CASE_TIMEOUT_MS = 30_000;
 const DEFAULT_FAILURE_LIMIT = 20;
 
 async function fetchSettings(): Promise<EngineSettings> {
@@ -184,29 +191,6 @@ export function spanText(ms: number): string {
   const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
   const part = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
   return [h ? part(h, 'hour') : '', m ? part(m, 'minute') : '', s ? part(s, 'second') : ''].filter(Boolean).join(' ');
-}
-
-/** The configured per-test-type timeout, in ms — 30 s (DEFAULT_CASE_TIMEOUT_MS) for any type without an override. */
-function caseTimeoutMs(settings: EngineSettings, testType: string | undefined): number {
-  const key = String(testType || 'other');
-  const seconds = settings.test_type_timeout_seconds?.[key];
-  if (Number.isFinite(seconds) && (seconds as number) > 0) return (seconds as number) * 1000;
-  const minutes = settings.test_type_timeout_minutes?.[key];
-  if (Number.isFinite(minutes) && (minutes as number) > 0) return (minutes as number) * 60_000;
-  return DEFAULT_CASE_TIMEOUT_MS;
-}
-
-/**
- * The time limit of one case. The per-type limits are set for catalogue cases —
- * a handful of requests, one screen. A case of the application team's SIT suite
- * carries its own budget (set at import from what kind of test it is: a whole
- * business journey takes many minutes), and that budget applies when it is the
- * longer one; otherwise every journey would be cut off at the limit of its type.
- */
-function caseLimitMs(settings: EngineSettings, tc: any): number {
-  const byType = caseTimeoutMs(settings, tc?.test_type || 'other');
-  const own = Number(tc?.timeout_seconds) > 0 ? Number(tc.timeout_seconds) * 1000 : 0;
-  return isSitScript(tc?.script) ? Math.max(byType, own) : byType;
 }
 
 function failureLimitOf(settings: EngineSettings): number {
@@ -355,7 +339,7 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
         verdict: 'fail',
         duration_ms: 0,
         message: msg.slice(0, 500),
-        classification: 'runner_crash',
+        classification: 'infrastructure_failure',
         metrics: {},
         evidence: [],
       };
@@ -404,7 +388,27 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
       verdict: undefined,
       duration_ms: 0,
       message: `Needs a browser (${method}); this worker runs without one (WORKER_BROWSERS=off)`,
-      classification: 'environment',
+      classification: 'environment_problem',
+      metrics: {},
+      evidence: [],
+    }));
+  }
+
+  // A browser or an agent model this worker does not have is an environment gap: report the case as skipped,
+  // with the reason, so it is not counted as an application failure and no defect is logged for it.
+  const missing =
+    method === 'playwright' || method === 'selenium' || method === 'ui'
+      ? browserUnavailableReason(rules.browser)
+      : method === 'e2e' && !process.env.E2E_MODEL_BASE_URL
+        ? 'No agent model is configured on this worker (E2E_MODEL_BASE_URL is not set)'
+        : null;
+  if (missing) {
+    return runCase(async () => ({
+      status: 'skipped',
+      verdict: undefined,
+      duration_ms: 0,
+      message: `Skipped: ${missing}`,
+      classification: 'environment_problem',
       metrics: {},
       evidence: [],
     }));
@@ -486,7 +490,7 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
         verdict: 'fail',
         duration_ms: 0,
         message: msg.slice(0, 500),
-        classification: 'runner_crash',
+        classification: 'infrastructure_failure',
         metrics: {},
         evidence: [],
       });
@@ -512,6 +516,7 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
         // in the url already — body + headers are value-objects so callers
         // can set them literally.
         headers: rules.headers || undefined,
+        signIn: rules.sign_in === 'admin' ? 'admin' : rules.sign_in === true,
         body: rules.body !== undefined ? rules.body : undefined,
         // Status that counts as "the responder answered correctly" — perf
         // engineer's hook for benchmarking the 401/404 responders where
@@ -812,13 +817,20 @@ async function pollLoop() {
       if (inFlight < MAX_CONCURRENCY) {
         const claimed = await api('/api/v1/executions/claim', {
           method: 'POST',
-          body: JSON.stringify({ worker_id: WORKER_ID }),
+          body: JSON.stringify({ worker_id: WORKER_ID, capabilities: CAPABILITIES }),
         });
         if (claimed?.data) {
           claimedSomething = true;
           inFlight++;
           runJob(claimed.data)
-            .catch((err) => console.warn(`[runJob] ${claimed.data?.key || '?'}`, (err as Error).message))
+            .catch(async (err) => {
+              console.warn(`[runJob] ${claimed.data?.key || '?'}`, (err as Error).message);
+              // Close the execution so it does not stay "running" and block the serial SIT queue.
+              await apiDurable(`/api/v1/executions/${claimed.data.id}/complete`, {
+                method: 'POST',
+                body: JSON.stringify(failedJobCompletion(err)),
+              }).catch(() => undefined);
+            })
             .finally(() => { inFlight--; });
         }
       }

@@ -327,7 +327,7 @@ function noBrowserResult(file: string, start: number): SitRunResult {
     status: 'skipped',
     message: `${file} drives a browser; this worker runs without one (WORKER_BROWSERS=off)`,
     duration_ms: Date.now() - start,
-    classification: 'environment',
+    classification: 'environment_problem',
   };
 }
 

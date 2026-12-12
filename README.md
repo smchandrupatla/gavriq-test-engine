@@ -13,12 +13,13 @@ Enterprise Test Engineering & Validation platform — central repository, on-dem
 | **Realistic catalog** | Every registered case is executable — verified endpoints/selectors, steps, data + data profile (`apps/api/src/catalog/`, docs in `docs/TEST-CASE-CATALOG.md`) |
 | **Multi-application** | Application + environment selectors in the console; the engine itself is registered as application #2 with an API self-test suite |
 | **On-demand runs** | Selenium, Playwright (chromium/firefox/webkit × viewports), HTTP/API with capture/poll/JSON-path assertions, and concurrent performance runners |
-| **Run everything** | `POST /api/v1/executions/run-all` — one execution per suite for an application, grouped and deduped; ▶ button on the console Overview |
+| **Run everything** | `POST /api/v1/runs` — the same planner, worker recommendation/cap and per-suite sharding as Create Run; ▶ button on the console Overview. The older `/api/v1/executions/run-all` remains for compatibility. |
 | **In-container status** | CI posts build results; engine displays them (does not re-run them) |
 | **Workers** | Distributed claim/result protocol |
 | **Schedules** | Interval (`every:N`) and event triggers (`after_build`, …) |
 | **Infrastructure lifecycle** | Managed Docker stacks run only while tested: deployed on demand or when a run needs them, torn down after the run / when idle / when up too long; Docker housekeeping on a cadence (`docs/INFRA-LIFECYCLE.md`) |
 | **Release readiness** | READY / READY WITH CONDITIONS / NOT READY |
+| **Test improvement agent** | Periodic, per-case catalog reviews; patches wait for operator approval in Fix log (`docs/TEST-IMPROVEMENT-AGENT.md`) |
 | **Dashboard** | Dark UI at port **8787** |
 | **SIT console** | Existing post-deploy runner UI at **8098** (preserved) |
 

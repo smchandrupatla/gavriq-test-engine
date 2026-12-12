@@ -28,6 +28,7 @@
  *   - if the failure looks like a production defect, say so and do not patch
  */
 import { spawn } from 'node:child_process';
+import Anthropic from '@anthropic-ai/sdk';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,6 +40,7 @@ const KEY = process.env.WORKER_API_KEY || '';
 const AGENT_ID = process.env.FIXER_AGENT_ID || `fixer-${os.hostname().toLowerCase()}`;
 const CLAUDE_BIN = process.env.CLAUDE_BIN || 'claude';
 const CLAUDE_TIMEOUT_MS = Math.max(30_000, Number(process.env.CLAUDE_TIMEOUT_MS) || 180_000);
+const ANTHROPIC_MODEL = process.env.TEST_IMPROVEMENT_MODEL || process.env.INSIGHTS_MODEL || 'claude-opus-5-5';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
 const log = (msg: string) => console.log(`[fixer-agent] ${new Date().toISOString()} ${msg}`);
@@ -63,6 +65,7 @@ interface ClaimPayload {
   failure: { status?: string; message?: string; classification?: string | null; remarks?: unknown } | null;
   evidence: Array<{ evidence_type: string; storage_key: string }>;
   guidance: { source_of_truth: string; max_diff_lines: number; atomic_rule: string };
+  rationale_inputs?: { source?: string; case_version?: number };
 }
 
 async function claim(): Promise<ClaimPayload | null> {
@@ -91,6 +94,15 @@ async function postProgress(id: string, logText: string): Promise<void> {
 function buildPrompt(claim: ClaimPayload): string {
   if (!claim.source) throw new Error(`No source found for case ${claim.case_key}`);
   const failure = claim.failure || {};
+  const periodicReview = claim.rationale_inputs?.source === 'periodic_review';
+  if (periodicReview) return [
+    `You are the test quality reviewer for the Gavriq Test Engine. Review this existing test case for correctness, isolation, clear expectations, useful assertions, prerequisite clarity, cleanup, and maintainability.`,
+    `Suggest a patch only when the case source itself gives enough evidence to make a safe improvement. Do not invent product behavior, endpoints, data, credentials, or expected values. Preserve the case's intent and key.`,
+    `If no safe, concrete improvement is supported by the case, answer exactly NO_CHANGE on one line. Otherwise return ONLY the complete replacement JavaScript object literal. No markdown.`,
+    `Keep the change focused and at most ${claim.guidance.max_diff_lines} changed lines. Any runtime behavior change must be explicitly explained in the proposal rationale and remain independently runnable.`,
+    `CASE KEY: ${claim.case_key}`,
+    `CURRENT CASE SOURCE:`, claim.source.text,
+  ].join('\n');
   return [
     `You are the AI test-case fixer for the Gavriq Test Engine.`,
     ``,
@@ -126,6 +138,17 @@ function buildPrompt(claim: ClaimPayload): string {
 
 /** Call claude -p non-interactively; return the full stdout string. */
 async function runClaude(prompt: string): Promise<string> {
+  // Prefer the local Claude Code session when available. A host API key is an
+  // equivalent non-interactive option for machines without the CLI installed.
+  if (process.env.ANTHROPIC_API_KEY) {
+    const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+    const response = await client.messages.create({
+      model: ANTHROPIC_MODEL,
+      max_tokens: 12000,
+      messages: [{ role: 'user', content: prompt }],
+    }, { signal: AbortSignal.timeout(CLAUDE_TIMEOUT_MS) });
+    return response.content.filter((block): block is Anthropic.TextBlock => block.type === 'text').map((block) => block.text).join('\n');
+  }
   return new Promise<string>((resolve, reject) => {
     const child = spawn(CLAUDE_BIN, ['-p', prompt], {
       cwd: ROOT,
@@ -149,9 +172,10 @@ async function runClaude(prompt: string): Promise<string> {
   });
 }
 
-function extractLiteral(output: string): string | null {
+function extractLiteral(output: string): string | null | 'NO_CHANGE' {
   const t = output.trim();
   if (t === 'PROD_DEFECT') return null;
+  if (t === 'NO_CHANGE') return 'NO_CHANGE';
   // Pull the outermost { ... } object literal from the response. Everything
   // outside the braces is noise (model preamble, trailing newlines).
   const first = t.indexOf('{');
@@ -195,7 +219,7 @@ async function handleOne(claim: ClaimPayload): Promise<void> {
     return;
   }
 
-  let after: string | null;
+  let after: string | null | 'NO_CHANGE';
   try {
     after = extractLiteral(output);
   } catch (err) {
@@ -208,6 +232,15 @@ async function handleOne(claim: ClaimPayload): Promise<void> {
     return;
   }
 
+  if (after === 'NO_CHANGE') {
+    await postComplete(claim.id, {
+      status: 'no_change',
+      classification: 'no_change',
+      rationale: 'Periodic review found no safe, concrete improvement supported by the case source.',
+      reason: 'No change recommended',
+    });
+    return;
+  }
   if (after === null) {
     log(`${claim.case_key}: classified as prod_defect`);
     await postComplete(claim.id, {

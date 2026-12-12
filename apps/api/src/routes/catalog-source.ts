@@ -167,6 +167,11 @@ export function findCaseSource(caseKey: string): {
   return null;
 }
 
+/** Case keys that have patchable source definitions, used to keep the periodic reviewer query bounded. */
+export function catalogCaseSourceKeys(): string[] {
+  return [...new Set(listCatalogFiles().flatMap((file) => [...ensureIndex(file).byKey.keys()]))].sort();
+}
+
 export async function catalogSourceRoutes(app: FastifyInstance) {
   app.get<{ Params: { case_key: string } }>('/api/v1/catalog/cases/:case_key/source', async (req, reply) => {
     const found = findCaseSource(req.params.case_key);

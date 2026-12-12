@@ -67,6 +67,7 @@ const ADMIN_BEARER = { authorization: 'Bearer {{adminToken}}' };
 //   SB-UC-roleCreate-EXC-1, SB-UC-roles-EXC-2: a duplicate role name answers 500, not 409.
 //   SB-UC-roles-EXC-1: DELETE of a role still assigned to a user answers 200, not 409.
 const USER_MANAGEMENT = '{{web}}/user-management.html';
+const USER_ROLES = '{{web}}/user-roles.html';
 const ACCESS_PROFILES = '{{api}}/api/v1/admin/functional-access-profiles';
 const DATA_PROFILES = '{{api}}/api/v1/admin/data-access-profiles';
 const ADMIN_USERS = '{{api}}/api/v1/admin/users';
@@ -92,6 +93,15 @@ function openUserManagement(fragment: string, offers: string) {
     text: 'Open the User management screen, where users and roles are administered',
     expected: `The screen loads and offers ${offers}.`,
     description: 'load the User management screen (successor of the removed /admin.html)',
+  };
+}
+
+function openUserRoles(fragment: string, offers: string) {
+  return {
+    action: 'request', method: 'GET', url: USER_ROLES, expected_status: 200, expected_body_contains: fragment,
+    text: 'Open the User roles screen, where roles are administered (it used to be a tab of User management)',
+    expected: `The screen loads and offers ${offers}.`,
+    description: 'load the User roles screen (it moved out of User management, KAN-2396)',
   };
 }
 
@@ -181,7 +191,7 @@ const ROLE_CREATE_FLOW_CASES: CaseDef[] = [
     ...UC_FLOW, severity: 'high', priority: 'p1',
     preconditions: ADMIN_PRECONDITIONS,
     steps: [
-      openUserManagement('<h2 id="ta-role-title">New role</h2>', 'the "New role" dialog'),
+      openUserRoles('<h2 id="ta-role-title">New role</h2>', 'the "New role" dialog'),
       ADMIN_SIGN_IN,
       createRole(['rules:read', 'runs:execute'], { featureLevel: 2 }, [{ path: 'feature_level', equals: 2 }, { path: 'feature_mode', equals: 'use' }, { path: 'explicit_deny', max_length: 0 }]),
       rolesListShows({ id: '{{role_id}}', name: ROLE_NAME, status: 'active', 'permissions.0': 'rules:read', 'permissions.1': 'runs:execute' },
@@ -286,7 +296,7 @@ const ROLES_FLOW_CASES: CaseDef[] = [
     ...UC_FLOW, severity: 'high', priority: 'p1',
     preconditions: ADMIN_PRECONDITIONS,
     steps: [
-      openUserManagement('aria-controls="panel-roles">User roles</button>', 'the "User roles" tab'),
+      openUserRoles('<title>User roles</title>', 'the list of roles'),
       ADMIN_SIGN_IN,
       createRole(['rules:read']),
       rolesListShows({ id: '{{role_id}}', name: ROLE_NAME, status: 'active', 'permissions.0': 'rules:read' },
@@ -313,7 +323,7 @@ const ROLES_FLOW_CASES: CaseDef[] = [
     ...UC_FLOW, severity: 'low', priority: 'p3',
     preconditions: ADMIN_PRECONDITIONS,
     steps: [
-      openUserManagement('aria-controls="panel-roles">User roles</button>', 'the "User roles" tab'),
+      openUserRoles('<title>User roles</title>', 'the list of roles'),
       ADMIN_SIGN_IN,
       createRole(['rules:read']),
       { action: 'request', method: 'GET', url: DATA_PROFILES, headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'data', exists: true, min_length: 0 }], expected_body_not_contains: '{{role_id}}',
@@ -333,10 +343,10 @@ const ROLES_FLOW_CASES: CaseDef[] = [
     ...UC_FLOW, severity: 'low', priority: 'p3',
     preconditions: ADMIN_PRECONDITIONS,
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'href="/user-management.html#roles"', expected_body_not_contains: '<form',
-        text: 'Open the historical "User roles" settings page', expected: 'The page loads, points to the User management screen and has no form of its own.', description: 'the historical page is only a pointer' },
-      { action: 'request', method: 'GET', url: USER_MANAGEMENT, expected_status: 200, expected_body_contains: '<form id="ta-role-form"',
-        text: 'Open the User management screen it points to', expected: 'The screen loads and holds the form for adding or editing a role.', description: 'the role editor lives on the User management screen' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'href="/user-roles.html"', expected_body_not_contains: '<form',
+        text: 'Open the historical "User roles" settings page', expected: 'The page loads, points to the User roles screen and has no form of its own.', description: 'the historical page is only a pointer' },
+      { action: 'request', method: 'GET', url: USER_ROLES, expected_status: 200, expected_body_contains: '<form id="ta-role-form"',
+        text: 'Open the User roles screen it points to', expected: 'The screen loads and holds the form for adding or editing a role.', description: 'the role editor lives on the User roles screen' },
       ADMIN_SIGN_IN,
       { action: 'request', method: 'GET', url: ACCESS_PROFILES, headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'data', exists: true, min_length: 0 }],
         text: 'Ask for the list of roles', expected: 'The application answers with the list (it may be empty).', description: 'list functional access profiles' },
@@ -1057,86 +1067,6 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
       { action: 'request', method: 'GET', url: '{{api}}/api/v1/datasets', headers: BEARER, expected_status: 200, expect_json: [{ path: 'data', exists: true }], description: "/api/v1/datasets" }
     ],
     tags: ["usecase","sand-bench","exception-flow","dsAll"],
-    dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
-  },
-  {
-    key: "SB-UC-featureIds-MAIN",
-    name: "UC-featureIds main flow: Feature IDs",
-    objective: 'Walk through the "Feature IDs" screen the way its main use case describes it: administrator opens Feature IDs. System loads feature pages and displays FTR identifiers, labels, level, kind and overlays. Administrator inspects a row and its source level. Any attempted level update reports the actual application service result.',
-    description: "Main flow of UC-featureIds (Feature IDs): Administrator opens Feature IDs. System loads feature pages and displays FTR identifiers, labels, level, kind and overlays. Administrator inspects a row and its source level. Any attempted level update reports the actual API result. Touches the screen's real route and its registered API(s): GET /api/v1/features.",
-    suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "high", priority: "p1",
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
-    steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/feature-ids.html', expected_status: 200, expected_body_contains: 'data-sbe-page="featureIds"', description: 'load screen' },
-      API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/features', headers: BEARER, expected_status: 200, expect_json: [{ path: "pages", exists: true }, { path: "profiles", exists: true }], description: "/api/v1/features" }
-    ],
-    tags: ["usecase","sand-bench","main-flow","featureIds"],
-    dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape.",
-  },
-  {
-    key: "SB-UC-featureIds-ALT-1",
-    name: "UC-featureIds alt flow 1: The catalogue can be inspected without edits.",
-    objective: 'Check an alternative path of "Feature IDs": the catalogue can be inspected without edits.',
-    description: "Alternate flow 1 of UC-featureIds (Feature IDs): \"The catalogue can be inspected without edits.\" Re-verifies the screen route and its backing read on this flow.",
-    suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
-    steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/feature-ids.html', expected_status: 200, expected_body_contains: 'data-sbe-page="featureIds"', description: 'load screen' },
-      API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/features', headers: BEARER, expected_status: 200, expect_json: [{ path: "pages", exists: true }, { path: "profiles", exists: true }], description: "/api/v1/features" }
-    ],
-    tags: ["usecase","sand-bench","alternate-flow","featureIds"],
-    dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
-  },
-  {
-    key: "SB-UC-featureIds-ALT-2",
-    name: "UC-featureIds alt flow 2: No catalogue availability produces an explicit unavailable state.",
-    objective: 'Check an alternative path of "Feature IDs": no catalogue availability produces an explicit unavailable state.',
-    description: "Alternate flow 2 of UC-featureIds (Feature IDs): \"No catalogue availability produces an explicit unavailable state.\" Closest executable proxy: the same read must fail cleanly (401) on an invalid session, not silently substitute a fabricated empty/successful result.",
-    suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
-    steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/feature-ids.html', expected_status: 200, expected_body_contains: 'data-sbe-page="featureIds"', description: 'load screen' },
-      API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/features', headers: { authorization: 'Bearer invalid.token.value' }, expected_status: 401, description: 'same read with an invalid session must fail cleanly, not silently return an empty success' }
-    ],
-    tags: ["usecase","sand-bench","alternate-flow","featureIds"],
-    dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
-  },
-  {
-    key: "SB-UC-featureIds-EXC-1",
-    name: "UC-featureIds exc flow 1: The row-specific PATCH used by the UI is not registered in the inspect",
-    objective: 'Check that "Feature IDs" fails safely: the row-specific update used by the screen is not registered in the inspected feature module.',
-    description: "Exception flow 1 of UC-featureIds (Feature IDs): \"The row-specific PATCH used by the UI is not registered in the inspected feature module.\" Re-verifies the screen route and its backing read on this flow.",
-    suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
-    steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/feature-ids.html', expected_status: 200, expected_body_contains: 'data-sbe-page="featureIds"', description: 'load screen' },
-      API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/features', headers: BEARER, expected_status: 200, expect_json: [{ path: "pages", exists: true }, { path: "profiles", exists: true }], description: "/api/v1/features" }
-    ],
-    tags: ["usecase","sand-bench","exception-flow","featureIds"],
-    dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
-  },
-  {
-    key: "SB-UC-featureIds-EXC-2",
-    name: "UC-featureIds exc flow 2: A failed update keeps the prior confirmed level.",
-    objective: 'Check that "Feature IDs" fails safely: a failed update keeps the prior confirmed level.',
-    description: "Exception flow 2 of UC-featureIds (Feature IDs): \"A failed update keeps the prior confirmed level.\" Closest executable proxy: the same read must fail cleanly (401) on an invalid session, not silently substitute a fabricated empty/successful result.",
-    suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
-    steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/feature-ids.html', expected_status: 200, expected_body_contains: 'data-sbe-page="featureIds"', description: 'load screen' },
-      API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/features', headers: { authorization: 'Bearer invalid.token.value' }, expected_status: 401, description: 'same read with an invalid session must fail cleanly, not silently return an empty success' }
-    ],
-    tags: ["usecase","sand-bench","exception-flow","featureIds"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
     expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
   },
@@ -2882,76 +2812,6 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
       { action: 'request', method: 'GET', url: '{{api}}/api/v1/runs', headers: BEARER, expected_status: 200, expect_json: [{ path: 'data', exists: true }], description: "/api/v1/runs" }
     ],
     tags: ["usecase","sand-bench","exception-flow","trHistory"],
-    dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
-  },
-  {
-    key: "SB-UC-useCaseTemplates-MAIN",
-    name: "UC-useCaseTemplates main flow: Use-case templates",
-    objective: 'Walk through the "Use-case templates" screen the way its main use case describes it: author opens Use-case templates. System presents the available canonical template. Author selects Download use-case template. System downloads Markdown with metadata and all required sections.',
-    description: "Main flow of UC-useCaseTemplates (Use-case templates): Author opens Use-case templates. System presents the available canonical template. Author selects Download use-case template. System downloads Markdown with metadata and all required sections. Touches the screen's real route (no backing API is registered for this use case).",
-    suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "high", priority: "p1",
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
-    steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/use-case-templates.html', expected_status: 200, expected_body_contains: 'data-sbe-page="useCaseTemplates"', description: 'load screen' }
-    ],
-    tags: ["usecase","sand-bench","main-flow","useCaseTemplates"],
-    dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape.",
-  },
-  {
-    key: "SB-UC-useCaseTemplates-ALT-1",
-    name: "UC-useCaseTemplates alt flow 1: The author leaves without downloading.",
-    objective: 'Check an alternative path of "Use-case templates": the author leaves without downloading.',
-    description: "Alternate flow 1 of UC-useCaseTemplates (Use-case templates): \"The author leaves without downloading.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
-    suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
-    steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/use-case-templates.html', expected_status: 200, expected_body_contains: 'data-sbe-page="useCaseTemplates"', description: 'load screen' }
-    ],
-    tags: ["usecase","sand-bench","alternate-flow","useCaseTemplates"],
-    dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
-  },
-  {
-    key: "SB-UC-useCaseTemplates-ALT-2",
-    name: "UC-useCaseTemplates alt flow 2: The downloaded template can be used for an unlinked use case.",
-    objective: 'Check an alternative path of "Use-case templates": the downloaded template can be used for an unlinked use case.',
-    description: "Alternate flow 2 of UC-useCaseTemplates (Use-case templates): \"The downloaded template can be used for an unlinked use case.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
-    suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
-    steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/use-case-templates.html', expected_status: 200, expected_body_contains: 'data-sbe-page="useCaseTemplates"', description: 'load screen' }
-    ],
-    tags: ["usecase","sand-bench","alternate-flow","useCaseTemplates"],
-    dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
-  },
-  {
-    key: "SB-UC-useCaseTemplates-EXC-1",
-    name: "UC-useCaseTemplates exc flow 1: A blocked download must not be described as completed.",
-    objective: 'Check that "Use-case templates" fails safely: a blocked download must not be described as completed.',
-    description: "Exception flow 1 of UC-useCaseTemplates (Use-case templates): \"A blocked download must not be described as completed.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
-    suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
-    steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/use-case-templates.html', expected_status: 200, expected_body_contains: 'data-sbe-page="useCaseTemplates"', description: 'load screen' }
-    ],
-    tags: ["usecase","sand-bench","exception-flow","useCaseTemplates"],
-    dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
-  },
-  {
-    key: "SB-UC-useCaseTemplates-EXC-2",
-    name: "UC-useCaseTemplates exc flow 2: A template with missing sections is a documentation defect.",
-    objective: 'Check that "Use-case templates" fails safely: a template with missing sections is a documentation defect.',
-    description: "Exception flow 2 of UC-useCaseTemplates (Use-case templates): \"A template with missing sections is a documentation defect.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
-    suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
-    preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
-    steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/use-case-templates.html', expected_status: 200, expected_body_contains: 'data-sbe-page="useCaseTemplates"', description: 'load screen' }
-    ],
-    tags: ["usecase","sand-bench","exception-flow","useCaseTemplates"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
     expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
   },

@@ -41,7 +41,9 @@
 import type { CaseDef } from './types.js';
 
 const LOGIN_PATH = /\/api\/v1\/session\/login(?:[?#]|$)/;
-const SIGNUP_PATH = /\/api\/v1\/session\/signup(?:[?#]|$)/;
+// Self-registration (signup, signup/confirm, signup/invite) and the sign-in enrolment steps (login/enrol/start, /confirm, /finish)
+// are public and count every attempt against the client address, so their probes go out from a made-up address too.
+const SIGNUP_PATH = /\/api\/v1\/session\/(?:signup(?:\/[\w-]+)*|login\/enrol(?:\/[\w-]+)*)(?:[?#]|$)/;
 const TEMPLATE = /\{\{\s*[\w.-]+\s*\}\}/;
 
 /**
@@ -76,6 +78,11 @@ function isSignupRequest(step: any): boolean {
 /** A sign-in the case expects to be refused (anything but a plain 200). */
 function isDeliberateFailure(step: any): boolean {
   return isLoginRequest(step) && !expectedStatuses(step).every((s) => s === 200);
+}
+
+/** A request step the case expects the application to refuse with 401 (alone or among other accepted answers). */
+function expectsUnauthorised(step: any): boolean {
+  return !!step && step.action === 'request' && expectedStatuses(step).includes(401);
 }
 
 function hasHeader(headers: Record<string, unknown> | undefined, name: string): boolean {
@@ -146,7 +153,15 @@ export function applySandbenchIdentityRules<T extends CaseDef>(cases: T[]): T[] 
           }
           continue;
         }
-        if (!isLoginRequest(s)) continue;
+        // Any other request that is meant to be answered "401 unauthorised" (no token, a bad token) is counted against the
+        // caller's address too, and a few hundred of them in a run block the address every other case signs in from.
+        if (!isLoginRequest(s)) {
+          if (expectsUnauthorised(s) && !hasHeader(s.headers, 'x-forwarded-for')) {
+            list[i] = { ...s, headers: { ...(s.headers || {}), 'x-forwarded-for': address } };
+            touched = true;
+          }
+          continue;
+        }
         const url = String(s.url || '');
         if (isDeliberateFailure(s)) {
           if (!hasHeader(s.headers, 'x-forwarded-for')) {
@@ -168,9 +183,12 @@ export function applySandbenchIdentityRules<T extends CaseDef>(cases: T[]): T[] 
 
     // Load cases that hammer the sign-in with bad credentials: same rule, on the runner options.
     const rules = (c.validationRules || {}) as Record<string, any>;
-    if (c.method === 'performance' && LOGIN_PATH.test(String(rules.url || rules.path || ''))) {
+    // The same goes for any load case whose requests are meant to be answered 401: sixty of them in a few seconds are
+    // counted against the worker's address and block the sign-in of every case that follows.
+    if (c.method === 'performance') {
       const expected = (Array.isArray(rules.expect_status) ? rules.expect_status : [rules.expect_status ?? 200]).map(Number);
-      if (!expected.every((s: number) => s === 200) && !hasHeader(rules.headers, 'x-forwarded-for')) {
+      const failsOnPurpose = LOGIN_PATH.test(String(rules.url || rules.path || '')) ? !expected.every((s: number) => s === 200) : expected.includes(401);
+      if (failsOnPurpose && !hasHeader(rules.headers, 'x-forwarded-for')) {
         c.validationRules = { ...rules, headers: { ...(rules.headers || {}), 'x-forwarded-for': address } };
       }
     }

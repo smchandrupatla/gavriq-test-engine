@@ -46,7 +46,13 @@ export async function workerRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>('/api/v1/workers/:id/heartbeat', async (req, reply) => {
     const { rows } = await query(
       `UPDATE workers SET last_heartbeat = now(),
-         status = CASE WHEN status = 'offline' THEN 'online' ELSE status END
+         current_load = (SELECT count(*)::int FROM executions e
+                         WHERE e.worker_id = workers.id AND e.status IN ('preparing','running')),
+         status = CASE
+           WHEN status = 'draining' THEN status
+           WHEN EXISTS (SELECT 1 FROM executions e WHERE e.worker_id = workers.id AND e.status IN ('preparing','running')) THEN 'busy'
+           ELSE 'online'
+         END
        WHERE id = $1 RETURNING *`,
       [req.params.id]
     );

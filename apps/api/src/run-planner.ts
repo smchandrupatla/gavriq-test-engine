@@ -117,8 +117,17 @@ export async function planRun(
   const slotsPerWorker = Math.max(1, input.workerMaxConcurrency);
   const budget = sla * rate;                                   // cases one slot finishes in the SLA window
   const requiredSlots = Math.max(1, Math.ceil(slaCases.length / Math.max(1, budget)));
-  const requiredWorkers = Math.max(1, Math.ceil(requiredSlots / slotsPerWorker));
-  const targetWorkers = Math.min(requiredWorkers, 60);         // safety ceiling
+  // Keep suite shards large enough to be worthwhile, while ensuring the run
+  // gets enough worker processes to execute those shards in parallel. SLA math
+  // alone often recommends one worker for small runs even when there is room
+  // to spread the cases across more runners.
+  // On a local pool, use the workers that are already online when there is
+  // enough runnable work to keep them occupied. The SLA estimate is a floor;
+  // it must not collapse a large run onto one worker just because the estimate
+  // says it might finish within the budget.
+  const workersForShards = Math.min(input.availableWorkers, slaCases.length);
+  const requiredWorkers = Math.max(1, Math.ceil(requiredSlots / slotsPerWorker), workersForShards);
+  const targetWorkers = Math.min(requiredWorkers, Math.max(1, Number(process.env.WORKER_SCALE_MAX || 20)));
 
   // Projection against the workers we actually have today.
   const activeSlots = Math.max(1, input.availableWorkers * slotsPerWorker);
@@ -219,7 +228,7 @@ export function parallelSlots(workersOnline: number, workerMaxConcurrency: numbe
  * Parts to split a suite into (KAN-2399). A suite is split across the free slots, or into as many parts as the SLA plan asks
  * for when that is more, but never into parts smaller than MIN_SHARD_SIZE cases.
  */
-export function shardCountFor(caseCount: number, slots: number, targetWorkers: number, minShardSize = MIN_SHARD_SIZE): number {
+export function shardCountFor(caseCount: number, slots: number, targetWorkers: number, minShardSize = Math.min(MIN_SHARD_SIZE, Math.max(1, Math.floor(caseCount / Math.max(1, targetWorkers))))): number {
   if (caseCount <= minShardSize) return 1;
   const bySize = Math.ceil(caseCount / minShardSize);
   return Math.max(1, Math.min(bySize, Math.max(slots, targetWorkers)));

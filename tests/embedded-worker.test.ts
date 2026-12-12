@@ -31,7 +31,7 @@ test("with browsers off a SIT file that drives one is skipped with a reason, not
   try {
     const single = await runSit({ script: "sit/cases/101-business-use-case-card-payments-fraud-rule-engineering.sit.ts" });
     assert.equal(single.status, "skipped");
-    assert.equal(single.classification, "environment");
+    assert.equal(single.classification, "environment_problem");
     assert.match(single.message, /WORKER_BROWSERS=off/);
     const group = await runSitGroup({ file: "sit/cases/101-business-use-case-card-payments-fraud-rule-engineering.sit.ts", tests: [{ id: "a" }, { id: "b" }] });
     assert.equal(group.get("a")?.status, "skipped");

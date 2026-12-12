@@ -84,7 +84,7 @@ export const SANDBENCH_ROUTE_BASELINE_COMMIT = BASELINE.source_commit || '';
 // An empty request is rejected before a password or inbound record can change.
 // Keep this method-specific: GET /inbound/events still needs a live session.
 const PUBLIC_INVALID_WRITES: Record<string, string> = {
-  'POST /api/v1/session/password-reset': 'username, securityAnswer and newPassword are required',
+  'POST /api/v1/session/password-reset': 'username, securityAnswer and newPassword are required; code and backupCode must be text',
   'POST /api/v1/inbound/events': 'channel is required',
 };
 
@@ -231,8 +231,20 @@ function classify(method: Method, path: string): Expected {
  * what a deployment happened to answer. The baseline script uses the same
  * function to list routes that answer outside it.
  */
+/**
+ * Public routes whose correct answer to the empty probe is outside the general rule for their kind. Each states why, so the
+ * list stays a documented exception and not a place to hide a defect. Checked against the deployed API 2026-12-07.
+ */
+const PUBLIC_ROUTE_EXCEPTIONS: Record<string, number[]> = {
+  // An unknown or expired sign-up is "gone" (410) by design; nothing is created or changed.
+  'POST /api/v1/session/signup/confirm': [400, 401, 403, 404, 409, 410, 412, 422, 429, 503],
+  // Asks whether an invitation is needed and answers { valid: false, inviteRequired: true }; it reads, it does not persist.
+  'POST /api/v1/session/signup/invite': [200, 400, 401, 403, 404, 409, 412, 422, 429, 503],
+};
+
 export function apiCoverageExpectation(row: RouteRow): Expected {
   const route = `${row.method} ${row.path}`;
+  if (PUBLIC_ROUTE_EXCEPTIONS[route]) return { statuses: PUBLIC_ROUTE_EXCEPTIONS[route]!, body: {} };
   if (PUBLIC_INVALID_WRITES[route]) return { statuses: [422], body: {} };
   if (REQUIRED_QUERY[route]) return { statuses: [REQUIRED_QUERY[route]!.status] };
   if (OPTIONAL_INTEGRATIONS[route]) return { statuses: [200, OPTIONAL_INTEGRATIONS[route]!.status] };

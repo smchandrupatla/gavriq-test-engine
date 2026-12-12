@@ -57,6 +57,7 @@ import { fixProposalRoutes } from './routes/fix-proposals.js';
 import { catalogSourceRoutes } from './routes/catalog-source.js';
 import { webhookRoutes } from './routes/webhook.js';
 import { securityScanRoutes } from './routes/security-scans.js';
+import { startTestImprovementTicker } from './test-improvement-agent.js';
 import { resolveActorAsync, requirePermission } from './middleware/rbac.js';
 
 const port = Number(process.env.PORT || process.env.TEST_ENGINE_PORT || 8787);
@@ -207,6 +208,13 @@ async function main() {
         }
         return requirePermission('environments:deploy')(req, reply);
       }
+      if (pathName.startsWith('/api/v1/fix-proposals')) {
+        if (method === 'GET') return requirePermission('tests:read')(req, reply);
+        if (/^\/api\/v1\/fix-proposals\/claim$/.test(pathName) || /\/(progress|complete)$/.test(pathName)) {
+          return requirePermission('workers:manage')(req, reply);
+        }
+        if (/\/(apply|reject)$/.test(pathName)) return requirePermission('tests:approve')(req, reply);
+      }
       // Create/update only — leaves sub-paths like .../run-tests, .../policy untouched.
       if (
         (method === 'POST' && (pathName === '/api/v1/applications' || pathName === '/api/v1/environments')) ||
@@ -292,6 +300,8 @@ async function main() {
 
   await app.listen({ port, host });
   startScheduleTicker();
+  // Slowly sweep the catalogue and enqueue per-case review work for the host fixer agent.
+  startTestImprovementTicker();
   // Daily Quality Insights per application (insights/daily.ts; INSIGHTS_DAILY=false turns it off).
   startDailyInsightsTicker(app.log);
 
