@@ -458,6 +458,7 @@ export async function uiRoutes(app: FastifyInstance) {
     const [executions, workers, changed, sig, envDeployment, elsewhere] = await Promise.all([
       query(
         `SELECT e.id, e.key, e.name, e.status, e.trigger_source, e.test_suite_id, e.worker_id,
+                e.metadata->>'run_group' AS run_id,
                 e.environment_id,
                 (SELECT env.name FROM environments env WHERE env.id = e.environment_id) AS environment_name,
                 e.created_at, e.started_at, e.finished_at,
@@ -473,8 +474,20 @@ export async function uiRoutes(app: FastifyInstance) {
                     SELECT 1 FROM execution_results x WHERE x.execution_id = e.id AND x.test_case_id = u.cid
                   )
                   ORDER BY u.ord LIMIT 1
-                ) END AS current_case_id
+                ) END AS current_case_id,
+                tc.key AS current_case_key, tc.name AS current_case_name,
+                tc.execution_method AS current_case_method, tc.estimated_duration AS current_case_estimated_duration,
+                (SELECT avg(er.duration_ms)::int FROM execution_results er
+                 WHERE er.test_case_id = tc.id AND er.duration_ms IS NOT NULL) AS current_case_avg_ms,
+                CASE WHEN tc.id IS NOT NULL THEN GREATEST(e.started_at, COALESCE((
+                  SELECT max(er.finished_at) FROM execution_results er WHERE er.execution_id=e.id
+                ), e.started_at)) END AS current_case_started_at
          FROM executions e
+         LEFT JOIN test_cases tc ON tc.id = CASE WHEN e.status = 'running' THEN (
+           SELECT u.cid FROM unnest(e.test_case_ids) WITH ORDINALITY AS u(cid, ord)
+           WHERE NOT EXISTS (SELECT 1 FROM execution_results x WHERE x.execution_id=e.id AND x.test_case_id=u.cid)
+           ORDER BY u.ord LIMIT 1
+         ) END
          LEFT JOIN LATERAL (
            SELECT count(*) AS done,
                   count(*) FILTER (WHERE status = 'passed') AS passed,
@@ -492,7 +505,7 @@ export async function uiRoutes(app: FastifyInstance) {
       query(
         // A worker whose heartbeat is stale is offline no matter what it last
         // reported — dozens of dead registrations otherwise show "online" forever.
-        `SELECT id, name,
+        `SELECT id, name, max_concurrency,
                 CASE WHEN last_heartbeat IS NULL OR last_heartbeat < now() - interval '60 seconds'
                      THEN 'offline' ELSE status END AS status,
                 last_heartbeat, current_load

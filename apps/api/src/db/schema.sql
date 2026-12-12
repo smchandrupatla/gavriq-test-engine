@@ -1114,6 +1114,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS fix_proposals_pending_per_case
 CREATE INDEX IF NOT EXISTS fix_proposals_run_idx ON fix_proposals(run_id);
 CREATE INDEX IF NOT EXISTS fix_proposals_status_idx ON fix_proposals(status);
 
+-- Periodic reviews share the fixer queue, but remain explicitly marked so a
+-- human can distinguish routine quality suggestions from run-failure repairs.
+CREATE INDEX IF NOT EXISTS fix_proposals_periodic_review_idx
+  ON fix_proposals(created_at) WHERE rationale_inputs->>'source' = 'periodic_review';
+
 -- Feedback loop (feedback-loop.ts): one row per application. The loop runs the
 -- application's suite, lets the Defect Manager file reports, requests reruns of
 -- the defects the implementation manager fixed, and stops once a full sweep is clean.

@@ -53,7 +53,7 @@ const TONES={
   empty:{label:'No cases',icon:'–',dot:null},
 };
 const state={
-  view:'overview',typeId:null,sitGroupId:null,runId:null,suiteId:null,
+  view:'overview',typeId:null,sitGroupId:null,runId:null,suiteId:null,workersViewMode:'list',overviewRunningMode:'list',
   // Application under test: the console is generic — every data call is scoped to appKey.
   appKey:null,applications:[],
   // Lazy-loading contract: the summary call never carries case rows. state.cases
@@ -386,7 +386,7 @@ async function pollLive(){
   polling=true;clearTimeout(pollTimer);
   try{
     const env=state.envId;
-    const res=await api('/api/v1/ui/live'+appQuery()+envQuery()+(state.since?'&since='+encodeURIComponent(state.since):''));
+    const res=await api('/api/v1/ui/live'+appQuery()+'&limit=200'+envQuery()+(state.since?'&since='+encodeURIComponent(state.since):''));
     const d=res.data||{};
     // A poll answered after the environment changed carries the previous one's statuses.
     if(env!==state.envId)d.changed=[];
@@ -881,11 +881,12 @@ function renderSideNav(){
   // + a recent-runs section, and All runs keeps the paginated/filterable view.
   h+=navSection('runs','Runs',
     navItem('overview',null,'Overview')+
+    navItem('workers',null,'Workers View',state.workers.filter(workerFresh).length||null)+
     navItem('runs-running',null,live?`Running now · ${live}`:'Running now',live||null,live?'blue pulse-dot':null)+
     navItem('create-run',null,'Create run')+
     navItem('runs-all',null,'All runs')+
     navItem('schedules',null,'Schedule runs',Array.isArray(state.schedules)?state.schedules.filter(s=>s.enabled&&s.application_key===state.appKey).length||null:null),
-    ['overview','runs-running','create-run','run','runs-all','schedules'].includes(V));
+    ['overview','workers','runs-running','create-run','run','runs-all','schedules'].includes(V));
   // Defects: fixer-agent proposals, the per-run defect log, and the
   // cross-app dashboard — all rendered inside the main SPA shell (previously
   // the two defect items left the shell for /defect-log). Each item is a
@@ -1080,17 +1081,14 @@ function renderOverview(){
   {const at=state.overviewStats&&state.overviewStats._at,busy=!!(state.overviewStats&&state.overviewStats._loading);
     h+=`<div class="ov-refresh" style="display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-bottom:6px"><span class="muted small">${at?`Updated <span data-ago="${esc(new Date(at).toISOString())}">${ago(new Date(at).toISOString())}</span> · refreshes every ${OVERVIEW_REFRESH_MS/1000}s and when a run finishes`:'Loading…'}</span><button class="btn" data-action="overview-refresh"${busy?' disabled':''}>${busy?'Refreshing…':'↻ Refresh'}</button></div>`;}
   h+=overviewActionsAndStatusHtml();
+  // Restore the consolidated repository status summary above the focused live
+  // work list. The case catalogue itself remains behind its normal views.
   {
-    // The repo-wide rollup is the sum of every per-type rollup — pulling it
-    // from overview-stats keeps the Overview tiles additive-consistent with
-    // the per-type numbers and avoids iterating the whole case cache.
     const byType=(state.overviewStats&&state.overviewStats.by_type)||{};
     const roll={total:0,passed:0,failed:0,other:0,never:0,lastAt:null};
     for(const t of Object.values(byType)){roll.total+=Number(t.total||0);roll.passed+=Number(t.passed||0);roll.failed+=Number(t.failed||0);roll.other+=Number(t.other||0);roll.never+=Number(t.never||0);if(t.lastAt&&(!roll.lastAt||t.lastAt>roll.lastAt))roll.lastAt=t.lastAt;}
     if(!roll.total)roll.total=totalCases();
-    const all=tileStats({rollup:roll});
-    const hot=live.filter(e=>!isStalled(e)).length;
-    const b=state.build;
+    const all=tileStats({rollup:roll}),hot=live.filter(e=>!isStalled(e)).length,b=state.build;
     h+='<div class="kpi-grid">'+
       kpi('All cases',all.total,'in repository')+
       kpiRun('Passing',all.passed,'latest result passed',all.passed?'green':'','passed')+
@@ -1100,13 +1098,13 @@ function renderOverview(){
       kpi('Last build',b?esc(String(b.build_id).slice(0,14)):'—',b?`${b.passed} passed · ${b.failed} failed (in-container)`:'no CI results yet','sm'+(b&&b.failed?' red':''))+
     '</div>';
     if(state.search)h+=overviewSearchHtml();
-    h+=legendHtml();
-    h+=summarySubTabsHtml();
-    // Overview now owns a Recent runs condensed section (consolidating the old
-    // "Test runs" page). Full paginated / filterable history still lives
-    // under "All runs"; this strip is just the last 10 the operator cares about.
-    h+=overviewRecentRunsHtml();
+    h+=legendHtml()+summarySubTabsHtml()+overviewRecentRunsHtml();
   }
+  const running=(state.executions||[]).filter(e=>e.status==='running');
+  const mode=state.overviewRunningMode||'list';
+  h+=`<div class="group-head"><div><h2>Test cases running now</h2><span class="muted small">${running.length} active executions on ${esc(envName())}</span></div><div class="hp-actions"><button class="btn${mode==='list'?' primary':''}" data-action="overview-running-mode" data-mode="list">List</button><button class="btn${mode==='cards'?' primary':''}" data-action="overview-running-mode" data-mode="cards">Cards</button><a class="btn" href="#/workers">Workers View →</a></div></div>`;
+  const runningRows=running.map(e=>`<a class="card" style="display:block;margin-bottom:8px" href="#/run/${esc(e.run_id||e.id)}"><b>${esc(e.current_case_name||e.current_case_key||'Starting next case')}</b><span class="muted small"> · ${esc(e.current_case_key||'')} · ${esc((state.workers.find(w=>w.id===e.worker_id)||{}).name||e.worker_id||'Waiting')} · ${Number(e.done||0)}/${Number(e.total||0)} complete</span></a>`);
+  h+=running.length?(mode==='list'?`<div class="card"><div class="table-wrap"><table><thead><tr><th>Test case running</th><th>Worker</th><th>Progress</th><th>Run</th></tr></thead><tbody>${running.map(e=>`<tr><td><a href="#/run/${esc(e.run_id||e.id)}">${esc(e.current_case_name||e.current_case_key||'Starting next case')}</a><div class="muted small">${esc(e.current_case_key||'')}</div></td><td>${esc((state.workers.find(w=>w.id===e.worker_id)||{}).name||e.worker_id||'Waiting')}</td><td>${Number(e.done||0)}/${Number(e.total||0)}</td><td><a href="#/run/${esc(e.run_id||e.id)}">Open →</a></td></tr>`).join('')}</tbody></table></div></div>`:`<div>${runningRows.join('')}</div>`):'<div class="card empty">No test cases are running right now.</div>';
   el('content').innerHTML=h;
 }
 function overviewRecentRunsHtml(){
@@ -1636,6 +1634,25 @@ function runsTableHtml(){
     ?`<div class="more"><button class="btn" data-action="runs-more"${rl.loading?' disabled':''}>${rl.loading?'Loading…':'Load more'}</button><span class="muted small">${rl.rows.length} of ${rl.total} shown</span>${sizePicker}</div>`
     :`<div class="more"><span class="muted small">${plural(rl.total,'run')} total</span>${sizePicker}</div>`;
   return `${batchBar}<div class="table-wrap"><table><thead><tr><th><input type="checkbox" data-run-pickall="1"${allChecked?' checked':''} aria-label="Select all shown runs"></th><th>Run</th><th>Status</th><th>Progress</th><th>Results</th><th>Application</th><th>App version</th><th>Environment</th><th>Trigger</th><th>Created</th><th>Ended</th><th>Duration</th></tr></thead><tbody>${rows}</tbody></table></div>${more}`;
+}
+function renderWorkersView(){
+  el('viewTitle').textContent='Workers View';
+  const workers=(state.workers||[]).filter(workerFresh);
+  const executions=(state.executions||[]).filter(e=>e.status==='running'&&e.worker_id);
+  const byWorker=new Map();for(const e of executions){if(!byWorker.has(e.worker_id))byWorker.set(e.worker_id,[]);byWorker.get(e.worker_id).push(e);}
+  const mode=state.workersViewMode||'list';
+  const controls=`<div class="group-head first"><div><h2>Workers View</h2><span class="muted small">${workers.filter(w=>w.status==='busy').length} busy · ${workers.filter(w=>w.status!=='busy').length} idle · ${workers.length} online</span></div><div class="hp-actions"><button class="btn${mode==='list'?' primary':''}" data-action="workers-view-mode" data-mode="list">List</button><button class="btn${mode==='cards'?' primary':''}" data-action="workers-view-mode" data-mode="cards">Cards</button></div></div>`;
+  const rows=workers.map(w=>{
+    const jobs=byWorker.get(w.id)||[];
+    const work=jobs.map(e=>{
+      const title=e.current_case_name||e.current_case_key||'Starting next case';
+      let avg=Number(e.current_case_avg_ms||0);const estimated=String(e.current_case_estimated_duration||'').match(/(\d+(?:\.\d+)?)\s*(ms|msec|s|sec|secs|second|seconds|min|mins|minute|minutes|m)\b/i);if(!avg&&estimated){const n=Number(estimated[1]),u=estimated[2].toLowerCase();avg=n*(u==='ms'||u==='msec'?1:['m','min','mins','minute','minutes'].includes(u)?60000:1000);}const started=e.current_case_started_at;
+      const finish=avg>60000&&started?new Date(Date.parse(started)+avg).toISOString():null;
+      return `<div class="worker-job"><a href="#/run/${esc(e.run_id||e.id)}"><b>${esc(title)}</b></a>${e.current_case_key&&e.current_case_name?` <span class="muted small">${esc(e.current_case_key)}</span>`:''}<div class="muted small">${esc(e.current_case_method||'')} · ${Number(e.done||0)}/${Number(e.total||0)} cases complete${finish?` · estimated finish ${esc(when(finish))}`:''}</div></div>`;
+    }).join('')||'<span class="muted small">No execution assigned</span>';
+    return `<div class="card worker-card"><div class="card-head"><h3>${esc(w.name||w.id)}</h3><span class="badge ${w.status==='busy'?'running':'passed'}">${esc(w.status||'online')}</span></div><div class="muted small">${Number(w.current_load||jobs.length)}/${Number(w.max_concurrency||1)} execution slots · heartbeat ${esc(w.last_heartbeat?ago(w.last_heartbeat):'unknown')}</div><div class="hp-body">${work}</div></div>`;
+  });
+  el('content').innerHTML=controls+(rows.length?`<div class="${mode==='list'?'worker-list':'worker-grid'}" style="${mode==='list'?'display:flex;flex-direction:column;gap:8px':'display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px'}">${rows.join('')}</div>`:'<div class="card empty">No live workers are reporting heartbeats.</div>');
 }
 function renderHistory(){
   const V=state.view;
@@ -2552,6 +2569,7 @@ function openScheduleForm(preset){
     cron:'0 2 * * *',
     maxFires:'',
     runType:'run_only',
+    workers:1, workersTouched:false,
     autoFix:false,autoFixMax:1,
     applicationVersion:(state.appVersion||'main'),
     ...(preset||{})
@@ -2595,6 +2613,7 @@ function readSchedForm(){
   if(el('schedCron'))f.cron=el('schedCron').value;
   if(el('schedMaxFires')){const n=el('schedMaxFires').value.trim();f.maxFires=n?Math.max(1,Math.min(100000,Number(n)||0))||'':'';}
   if(el('schedRunType'))f.runType=el('schedRunType').value;
+  if(el('schedWorkers')){const n=Math.floor(Number(el('schedWorkers').value));if(Number.isFinite(n)&&n>=1&&n<=60)f.workers=n;}
   if(el('schedAutoFix'))f.autoFix=!!el('schedAutoFix').checked;
   if(el('schedAutoFixMax')){const n=Number(el('schedAutoFixMax').value);if(Number.isFinite(n)&&n>=1&&n<=20)f.autoFixMax=Math.round(n);}
   if(el('schedVersion'))f.applicationVersion=el('schedVersion').value.trim()||'main';
@@ -2746,6 +2765,7 @@ function scheduleFormHtml(){
     <div class="form-row"><span class="form-label">Environment</span><div><select id="schedEnv">${state.environments.map(e=>`<option value="${esc(e.id)}"${e.id===f.envId?' selected':''}>${esc(e.name||e.key)}</option>`).join('')||'<option value="">No environment available</option>'}</select></div></div>
     <div class="form-row"><span class="form-label">Branch / version</span><div><input type="text" id="schedVersion" list="schedVersionList" value="${esc(f.applicationVersion||'main')}" placeholder="main" style="width:220px" autocomplete="off"><datalist id="schedVersionList">${versionDataList}</datalist><div class="muted small" style="margin-top:4px">Which branch, tag, or version of the app to run against. Stamped on every run queued from this form.</div></div></div>
     <div class="form-row"><span class="form-label">Run type</span><div><select id="schedRunType">${SCHED_RUN_TYPES.map(([v,l])=>`<option value="${esc(v)}"${f.runType===v?' selected':''}${runTypeAllowed(env,v)?'':' disabled'}>${esc(l)}</option>`).join('')}</select><div class="muted small" style="margin-top:4px">"Just run" queues an execution; the others shape the deploy around it. On <b>Run now</b> the loop and clean-cycle options drive the full cycle run API; otherwise the schedule stamps the choice for the scheduler to apply.</div>${runTypeNote?`<div class="muted small" style="margin-top:4px">${esc(runTypeNote)}</div>`:''}</div></div>
+    ${isNow&&f.runType==='run_only'?`<div class="form-row"><span class="form-label">Workers</span><div><input type="number" id="schedWorkers" min="1" max="60" step="1" value="${esc(f.workers||1)}" style="width:90px"> <span class="muted small" id="schedWorkersHint">Checking recommended capacity…</span><div class="muted small" style="margin-top:4px">A worker is a runner process. Each worker can take several executions at once; those executions contain the test cases.</div></div></div>`:''}
     <div class="form-row"><span class="form-label">On failure</span><div><label class="type-check"><input type="checkbox" id="schedAutoFix"${f.autoFix?' checked':''}> Auto-fix loop</label> <span class="muted small">retry up to</span> <input type="number" id="schedAutoFixMax" min="1" max="20" step="1" value="${esc(f.autoFixMax||1)}" style="width:72px"${f.autoFix?'':' disabled'}> <span class="muted small">attempts</span><div class="muted small" style="margin-top:4px">Transient failures retry without redeploying. Real failures redeploy the app (production is the baseline) and rerun the failing cases only. Hitting the cap files a defect and parks the loop.</div></div></div>
     <div class="form-row"><span class="form-label">When</span><div>${whenRadios}${whenPane}</div></div>
     <div class="form-row"><span></span><div><button class="btn primary" data-action="create-run-save">${esc(submitLabel)}</button> <a class="btn" href="#/overview">Cancel</a><div id="schedError" class="field-error" hidden></div></div></div>
@@ -2825,6 +2845,22 @@ function renderCreateRunView(){
   if(!state.schedFormOpen)openScheduleForm({when:'now'});
   const head=`<div class="group-head first"><h2>Create a run <span class="muted small">for ${esc(state.appKey||'')}</span></h2><div class="hp-actions"><a class="btn" href="#/schedules">View schedules</a> <a class="btn" href="#/overview">Back to overview</a></div></div>`;
   el('content').innerHTML=head+scheduleFormHtml();
+  recommendRunWorkers();
+}
+let workerRecommendationSeq=0;
+async function recommendRunWorkers(){
+  const f=state.schedForm;if(!f||f.when!=='now'||f.runType!=='run_only')return;
+  const input=el('schedWorkers'),hint=el('schedWorkersHint');if(!input||!hint)return;
+  const seq=++workerRecommendationSeq;
+  const scope=buildRunScope(f),body={application:state.appKey,environment:f.envId,trigger_source:'manual',dry_run:true};
+  if(scope)body.scope=scope;
+  try{
+    const res=await postJson('/api/v1/runs',body);if(seq!==workerRecommendationSeq||!el('schedWorkers'))return;
+    const plan=res.data?.sla_plan;if(!plan)return;
+    const recommended=Math.max(1,Math.min(60,Number(plan.target_workers)||1));
+    hint.textContent=`Recommended: ${recommended} · ${Number(plan.available_workers)||0} online`;
+    if(!f.workersTouched){f.workers=recommended;el('schedWorkers').value=String(recommended);}
+  }catch{hint.textContent='Recommendation unavailable; choose a worker count.';}
 }
 async function saveCreateRun(btn){
   readSchedForm();
@@ -2891,6 +2927,7 @@ async function saveCreateRun(btn){
     // This is what fixes the kind=types + kind=suite "Nothing to run" bug.
     const scope=buildRunScope(f);
     const body={ application:state.appKey, environment:envId, trigger_source:'manual' };
+    body.requested_workers=Math.max(1,Math.min(60,Number(f.workers)||1));
     if(scope)body.scope=scope;
     if(nameOverride)body.name=nameOverride;
     const meta={...(version?{application_version:version}:{}),...(af?{auto_fix:af}:{}),...(nameOverride?{name:nameOverride}:{})};
@@ -2944,27 +2981,29 @@ async function fixAction(kind,node){
   const id=node.dataset.id;
   try{
     if(kind==='reject'){const reason=prompt('Why reject this proposal?','');if(reason===null)return;await postJson('/api/v1/fix-proposals/'+encodeURIComponent(id)+'/reject',{reason});toast('Proposal rejected');}
+    else if(kind==='apply'){if(!confirm('Approve and apply this test-case source change?'))return;await postJson('/api/v1/fix-proposals/'+encodeURIComponent(id)+'/apply',{});toast('Proposal approved and applied');}
   }catch(e){toast('Failed: '+e.message);}
   await loadFixProposals();
 }
 function fixStatusBadge(s){
-  const map={pending:'never',claimed:'running',applied:'passed',rejected:'failed',failed:'failed',regressed:'failed'};
+  const map={pending:'never',claimed:'running',applied:'passed',no_change:'never',rejected:'failed',failed:'failed',regressed:'failed'};
   return `<span class="badge ${map[s]||'never'}">${esc(s)}</span>`;
 }
 function renderFixesView(){
   el('viewTitle').textContent='Fix log';
   const all=state.fixProposals;
   if(!state.loaded||all===null||all===undefined){el('content').innerHTML=skeletonHtml();return;}
-  let h=`<div class="group-head first"><h2>Test-case fix proposals</h2><div class="hp-actions"><button class="btn" data-action="fixes-reload">Refresh</button></div></div>`;
+  let h=`<div class="group-head first"><h2>Test-case improvement proposals</h2><div class="hp-actions"><button class="btn" data-action="fixes-reload">Refresh</button></div></div><p class="muted small">The background reviewer checks cases in batches. Every proposed source change waits here for your approval; no periodic review is applied automatically. Failure-triggered fixes still follow the Auto-fix mode.</p>`;
   if(all&&all.error){el('content').innerHTML=h+`<div class="card empty">Could not load fix proposals: ${esc(all.error)}</div>`;return;}
   const list=Array.isArray(all)?all:[];
-  if(!list.length){el('content').innerHTML=h+`<div class="card empty">No fix proposals yet. Enable Auto-fix on a run and let a failure open one.</div>`;return;}
+  if(!list.length){el('content').innerHTML=h+`<div class="card empty">No proposals yet. The periodic reviewer will add suggestions as it works through the catalogue.</div>`;return;}
   const rows=list.map(p=>{
     const diff=p.diff?`<details><summary class="muted small">diff (${esc(String(p.diff).split('\\n').length)} lines)</summary><pre class="small" style="white-space:pre-wrap;max-height:260px;overflow:auto">${esc(p.diff)}</pre></details>`:'<span class="muted small">—</span>';
     const rationale=p.rationale?`<details><summary class="muted small">rationale</summary><div class="small" style="white-space:pre-wrap;max-height:200px;overflow:auto">${esc(p.rationale)}</div></details>`:'';
     const canReject=p.status==='pending'||p.status==='claimed'||p.status==='applied';
-    const actions=canReject?`<button class="btn small-btn" style="margin-top:0" data-action="fix-reject" data-id="${esc(p.id)}">Reject</button>`:'';
-    return `<tr><td><a href="#/run/${esc(p.run_id)}">${esc(p.run_id.slice(0,8))}</a></td><td>${esc(p.case_key)}</td><td class="small">${esc(p.source_file||'')}</td><td>${fixStatusBadge(p.status)}</td><td class="muted small">${esc(p.classification||'—')}</td><td>${rationale}</td><td>${diff}</td><td class="muted small">${esc(new Date(p.created_at).toLocaleString())}</td><td class="nowrap">${actions}</td></tr>`;
+    const actions=`${p.status==='pending'&&p.after_source?`<button class="btn primary small-btn" style="margin-top:0" data-action="fix-apply" data-id="${esc(p.id)}">Approve &amp; apply</button> `:''}${canReject?`<button class="btn small-btn" style="margin-top:0" data-action="fix-reject" data-id="${esc(p.id)}">Reject</button>`:''}`;
+    const source=p.rationale_inputs?.source==='periodic_review'?'Periodic case review':esc(p.run_id||'—');
+    return `<tr><td>${source}</td><td><a href="#/case/${esc(p.case_key)}">${esc(p.case_key)}</a></td><td class="small">${esc(p.source_file||'')}</td><td>${fixStatusBadge(p.status)}</td><td class="muted small">${esc(p.classification||'—')}</td><td>${rationale}</td><td>${diff}</td><td class="muted small">${esc(new Date(p.created_at).toLocaleString())}</td><td class="nowrap">${actions}</td></tr>`;
   }).join('');
   h+=`<div class="card"><div class="card-head"><h2>Proposals</h2><span class="muted small">${plural(list.length,'proposal')} · ${list.filter(p=>p.status==='applied').length} applied · ${list.filter(p=>p.status==='rejected'||p.status==='failed'||p.status==='regressed').length} rejected</span></div><div class="table-wrap"><table><thead><tr><th>Run</th><th>Case</th><th>Source file</th><th>Status</th><th>Classification</th><th>Rationale</th><th>Diff</th><th>Created</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
   el('content').innerHTML=h;
@@ -3325,6 +3364,7 @@ function renderCurrentView(){
   syncEnvAndVersionChips();
   const v=state.view;
   if(v==='home')renderHomeView();
+  else if(v==='workers')renderWorkersView();
   else if(v==='history'||v==='runs-running'||v==='runs-all')renderHistory();
   else if(v==='run')renderRun();
   else if(v==='builds')renderBuilds();
@@ -3594,6 +3634,8 @@ function toggleTile(key){
 function handleAction(action,node){
   const key=node.dataset.key;
   if(action==='overview-refresh'){loadOverviewStats(true);}
+  else if(action==='workers-view-mode'){state.workersViewMode=node.dataset.mode==='cards'?'cards':'list';renderCurrentView();}
+  else if(action==='overview-running-mode'){state.overviewRunningMode=node.dataset.mode==='cards'?'cards':'list';renderCurrentView();}
   else if(action==='switch-env'){if(node.dataset.env)switchEnvironment(node.dataset.env);}
   else if(action==='close-tile'){const t=state.tiles.get(state.tile);if(t&&t.suiteId)state.suiteId=null;state.tile=null;renderCurrentView();}
   else if(action==='scroll-details'){const d=el('details');if(d)d.scrollIntoView({behavior:'smooth',block:'start'});}
@@ -3651,6 +3693,7 @@ function handleAction(action,node){
   else if(action==='clear-anthropic-key'){try{localStorage.removeItem('te.anthropicKey');}catch{}toast('Anthropic key cleared from this browser');renderCurrentView();}
   else if(action==='apply-rec')applyRecommendation(node);
   else if(action==='dismiss-instructions'){const m=el('recInstructionsModal');if(m)m.remove();}
+  else if(action==='fix-apply')fixAction('apply',node);
   else if(action==='fix-reject')fixAction('reject',node);
   else if(action==='sched-toggle')scheduleAction('toggle',node);
   else if(action==='sched-run')scheduleAction('run',node);
@@ -3946,7 +3989,7 @@ async function runEverything(btn){
   try{
     const v=currentAppVersion();
     const af=autoFixPayload();
-    const res=await postJson('/api/v1/executions/run-all',{application_key:state.appKey,environment_id:state.envId,...(v?{application_version:v}:{}),...(af?{metadata:{auto_fix:af}}:{})});
+    const res=await postJson('/api/v1/runs',{application:state.appKey,environment:state.envId,trigger_source:'manual',...(v?{application_version:v}:{}),...(af?{metadata:{auto_fix:af}}:{})});
     const d=res.data||{};
     if(d.deployment){
       // The stack was down: the engine deploys it first, the run follows, and it comes down again afterwards.
@@ -3957,7 +4000,7 @@ async function runEverything(btn){
       pollDeployment();
       return;
     }
-    toast(res.message||('Queued '+(d.executions||[]).length+' suite runs ('+(d.total_cases||0)+' cases)'),'#/history');
+    toast(res.message||('Queued '+(d.executions||[]).length+' worker executions ('+(d.total_cases||0)+' cases)'),d.run_id?'#/run/'+encodeURIComponent(d.run_id):'#/history');
     pollLive();
   }catch(e){toast('Run everything failed: '+e.message);}
   finally{if(btn)btn.disabled=false;}
@@ -4378,7 +4421,7 @@ function parseHash(){
   else if(v==='case'&&arg){state.view='case';state.caseId=arg;state.caseTab=parts[2]==='runs'?'runs':'details';}
   else if(v==='method'&&arg){state.view='method';state.methodName=arg;}
   else if(v==='tag'&&arg){state.view='tag';state.tagName=arg;}
-  else if(v==='home'||v==='history'||v==='runs-running'||v==='runs-all'||v==='builds'||v==='baseline'||v==='config-retention'||v==='config-timeouts'||v==='config-per-type-retention'||v==='config-circuit-breaker'||v==='config-auto-fix'||v==='config-insights'||v==='config-remote-triggers'||v==='config-apps'||v==='config-envs'||v==='config-infra'||v==='schedules'||v==='create-run'||v==='fixes'||v==='defect-log'||v==='defect-dashboard'||v==='reports'||v==='insights'||v==='catalog-coverage'||v==='record-new')state.view=v;
+  else if(v==='home'||v==='workers'||v==='history'||v==='runs-running'||v==='runs-all'||v==='builds'||v==='baseline'||v==='config-retention'||v==='config-timeouts'||v==='config-per-type-retention'||v==='config-circuit-breaker'||v==='config-auto-fix'||v==='config-insights'||v==='config-remote-triggers'||v==='config-apps'||v==='config-envs'||v==='config-infra'||v==='schedules'||v==='create-run'||v==='fixes'||v==='defect-log'||v==='defect-dashboard'||v==='reports'||v==='insights'||v==='catalog-coverage'||v==='record-new')state.view=v;
   else state.view='overview';
 }
 async function onRoute(){
@@ -4509,12 +4552,14 @@ content.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('[da
 // Server-paged type view: fire a filtered reload while the user types, debounced.
 const typeSearchDebounced=debounce(()=>{if(state.typePage){loadTypeCasesPage(true);}},200);
 content.addEventListener('input',e=>{
+  if(e.target.id==='schedWorkers'&&state.schedForm)state.schedForm.workersTouched=true;
   if(e.target.matches('[data-action="type-search"]')&&state.typePage){
     state.typePage.search=e.target.value;
     typeSearchDebounced();
   }
 });
 content.addEventListener('change',e=>{
+  if(e.target.id==='schedWorkers'&&state.schedForm)state.schedForm.workersTouched=true;
   if(e.target.id==='deployMode'){state.deployMode=e.target.value;renderCurrentView();return;}
   if(e.target.id==='ovEnvSelect'){switchEnvironment(e.target.value);return;}
   if(e.target.id==='ovVersionSelect'){

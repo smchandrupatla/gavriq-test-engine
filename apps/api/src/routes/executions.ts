@@ -84,9 +84,27 @@ async function serialGroupOf(client: ClaimClient, execution: { test_case_ids?: s
  */
 async function admitExecution(
   client: ClaimClient,
-  execution: { environment_id?: string | null; test_case_ids?: string[] | null }
+  execution: { environment_id?: string | null; test_case_ids?: string[] | null; metadata?: Record<string, unknown> | null },
+  workerId: string,
 ): Promise<{ lane: number | null; serialGroup: string | null } | null> {
   const environmentId = execution.environment_id;
+  const runGroup = String(execution.metadata?.run_group || '');
+  const plan = execution.metadata?.sla_plan as Record<string, unknown> | undefined;
+  const workerCap = Math.floor(Number(plan?.target_workers));
+  if (runGroup && Number.isFinite(workerCap) && workerCap > 0) {
+    // Serialize distinct-worker admission for this run so simultaneous polls
+    // cannot both pass the last available worker slot.
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`run:${runGroup}`]);
+    const { rows } = await client.query(
+      `SELECT count(DISTINCT worker_id)::int AS n,
+              bool_or(worker_id = $2) AS already_on_run
+       FROM executions
+       WHERE metadata->>'run_group' = $1 AND status IN ('running','preparing')`,
+      [runGroup, workerId]
+    );
+    const activeWorkers = Number(rows[0]?.n || 0);
+    if (activeWorkers >= workerCap && !rows[0]?.already_on_run) return null;
+  }
   if (!environmentId) return { lane: null, serialGroup: null };
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`claim:${environmentId}`]);
   const serialGroup = await serialGroupOf(client, execution);
@@ -569,7 +587,9 @@ export async function executionRoutes(app: FastifyInstance) {
       await reclaimQuietly({ query });
 
       const row = await withTransaction(async (client) => {
-        // Oldest first. An execution that has to wait — no identity lane free on its
+        // Spread available workers across suites before piling more shards onto
+        // one suite. When every suite has active work, fall back to FIFO within
+        // the least-loaded suite. An execution that has to wait — no identity lane free on its
         // environment, or its serial group busy there — is passed over and stays
         // queued, so the next one that can start does.
         // SIT executions that cannot start (another one is running on their
@@ -588,7 +608,12 @@ export async function executionRoutes(app: FastifyInstance) {
              AND ($1::boolean OR NOT EXISTS (
                SELECT 1 FROM test_cases tc
                 WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%')))
-           ORDER BY q.created_at
+           ORDER BY (
+             SELECT count(*) FROM executions active
+             WHERE active.environment_id IS NOT DISTINCT FROM q.environment_id
+               AND active.test_suite_id IS NOT DISTINCT FROM q.test_suite_id
+               AND active.status IN ('preparing','running')
+           ), q.created_at
            FOR UPDATE OF q SKIP LOCKED
            LIMIT 10`,
           [workerTakesSit]
@@ -598,7 +623,7 @@ export async function executionRoutes(app: FastifyInstance) {
         let serialGroup: string | null = null;
         let runnable: string[] = [];
         for (const candidate of candidates) {
-          const admitted = await admitExecution(client, candidate);
+          const admitted = await admitExecution(client, candidate, workerId);
           if (!admitted) continue;
           // A case suspended after this execution was queued is not run: it is
           // recorded as "Skipped – suspended" and the worker gets the rest

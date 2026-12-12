@@ -197,6 +197,7 @@ export interface RunRequest {
   requested_by?: string | null;
   trigger_source?: string;
   exclusive?: boolean;
+  requested_workers?: number;
   approved_categories?: string[] | string;
   dry_run?: boolean;
 }
@@ -374,11 +375,20 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
   const runPlan: RunPlan = await planRun(
     {
       cases: plannerCases,
-      availableWorkers: Math.max(1, workers),
+      availableWorkers: workers,
       workerMaxConcurrency,
     },
     historical,
   );
+  const requestedWorkers = Number.isFinite(Number(r.requested_workers))
+    ? Math.max(1, Math.min(60, Math.floor(Number(r.requested_workers))))
+    : null;
+  if (requestedWorkers !== null) {
+    runPlan.target_workers = requestedWorkers;
+    runPlan.bottleneck = requestedWorkers > workers
+      ? `requested ${requestedWorkers} workers; ${workers} online — scale up ${requestedWorkers - workers} more`
+      : undefined;
+  }
 
   const planView = {
     application: application.key,
@@ -438,7 +448,10 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
   // the same way multi-suite runs already are (summarize() sums across every
   // execution in the run_group; nothing keys by suite_key) — so the workers
   // the planner asked for actually run the suite in parallel.
-  const slots = parallelSlots(workers, workerMaxConcurrency);
+  // requested_workers is a run-level cap. Use the same cap for shard count and
+  // claim admission so a smaller requested value cannot silently fan out to
+  // every worker that happens to be online.
+  const slots = parallelSlots(Math.min(workers, runPlan.target_workers), workerMaxConcurrency);
 
   for (const g of groups) {
     // A SIT suite is never split: the worker runs each SIT file once for all of its

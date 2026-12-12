@@ -32,6 +32,11 @@ if ($Stop) {
 }
 if ($running) { Write-Host "fixer agent already running (pid $($running.Id)); log: $log"; return }
 
+$claude = Get-Command (if ($env:CLAUDE_BIN) { $env:CLAUDE_BIN } else { 'claude' }) -ErrorAction SilentlyContinue
+if (-not $claude -and -not $env:ANTHROPIC_API_KEY) {
+  throw 'Test improvement reviews need either the local claude CLI or ANTHROPIC_API_KEY in this host environment.'
+}
+
 $tsx = Join-Path $root 'node_modules\tsx\dist\cli.mjs'
 if (-not (Test-Path $tsx)) { throw "tsx not installed - run npm install in $root" }
 $env:TEST_ENGINE_API = $Engine

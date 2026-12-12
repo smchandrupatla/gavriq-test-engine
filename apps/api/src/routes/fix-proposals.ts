@@ -32,7 +32,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { query } from '../db/client.js';
 import { audit } from '../middleware/rbac.js';
-import { recordFixAction, resumeAfterPatch } from '../run-fix-loop.js';
+import { fixerMode, recordFixAction, resumeAfterPatch } from '../run-fix-loop.js';
 import { findCaseSource } from './catalog-source.js';
 
 const REPO_ROOT = resolve(fileURLToPath(import.meta.url), '../../../../..');
@@ -162,8 +162,8 @@ export async function fixProposalRoutes(app: FastifyInstance) {
       const b = req.body || {};
       const status = typeof b.status === 'string' ? b.status : '';
       const classification = typeof b.classification === 'string' ? b.classification : 'unknown';
-      if (!['applied', 'rejected', 'failed'].includes(status)) {
-        return reply.status(400).send({ error: 'status must be applied | rejected | failed' });
+      if (!['applied', 'rejected', 'failed', 'no_change'].includes(status)) {
+        return reply.status(400).send({ error: 'status must be applied | rejected | failed | no_change' });
       }
       // Pull the row + lock it so a second concurrent complete call is rejected cleanly.
       const { rows } = await query(
@@ -172,6 +172,15 @@ export async function fixProposalRoutes(app: FastifyInstance) {
       );
       const proposal = rows[0];
       if (!proposal) return reply.status(404).send({ error: 'No claimed proposal with that id' });
+
+      if (status === 'no_change') {
+        await query(
+          `UPDATE fix_proposals SET status = 'no_change', classification = 'no_change', rationale = $2,
+             reason = 'No change recommended', completed_at = now(), updated_at = now() WHERE id = $1`,
+          [proposal.id, String(b.rationale || '').slice(0, 8000)]
+        );
+        return reply.send({ data: { id: proposal.id, status: 'no_change' } });
+      }
 
       // Case 1: agent concluded this is a prod defect. Nothing to patch; the
       // defect pipeline has already filed it on the failing execution. Park
@@ -210,8 +219,10 @@ export async function fixProposalRoutes(app: FastifyInstance) {
           [proposal.id, status, classification, String(b.rationale || '').slice(0, 8000),
            JSON.stringify(b.rationale_inputs || {}), String(b.reason || '').slice(0, 500)]
         );
-        await recordFixAction(proposal.run_id, 'rerun', `Fixer could not patch ${proposal.case_key}; falling back to redeploy+rerun.`, { case_key: proposal.case_key, agent_status: status });
-        await resumeAfterPatch(proposal.run_id, 'rejected');
+        if (proposal.rationale_inputs?.source !== 'periodic_review') {
+          await recordFixAction(proposal.run_id, 'rerun', `Fixer could not patch ${proposal.case_key}; falling back to redeploy+rerun.`, { case_key: proposal.case_key, agent_status: status });
+          await resumeAfterPatch(proposal.run_id, 'rejected');
+        }
         return reply.send({ data: { id: proposal.id, status } });
       }
 
@@ -225,6 +236,24 @@ export async function fixProposalRoutes(app: FastifyInstance) {
         await markRejected(proposal.id, 'Diff exceeds configured cap', b);
         await resumeAfterPatch(proposal.run_id, 'rejected');
         return reply.status(413).send({ error: `Diff exceeds fixer_agent_diff_cap_lines (${diffCap})` });
+      }
+
+      // Periodic quality reviews and the configured propose mode always stop
+      // here. Only the explicit operator Apply action writes the source file.
+      if (proposal.rationale_inputs?.source === 'periodic_review' || await fixerMode() === 'propose') {
+        await query(
+          `UPDATE fix_proposals SET status = 'pending', classification = $2, rationale = $3,
+             rationale_inputs = $4::jsonb, before_source = $5, after_source = $6, diff = $7,
+             signature = $8, reason = 'Waiting for operator approval', agent_id = $9,
+             updated_at = now()
+           WHERE id = $1`,
+          [proposal.id, classification, String(b.rationale || '').slice(0, 8000),
+           JSON.stringify(b.rationale_inputs || proposal.rationale_inputs || {}), before, after,
+           typeof b.diff === 'string' ? b.diff.slice(0, 64 * 1024) : null,
+           typeof b.signature === 'string' ? b.signature.slice(0, 128) : null,
+           proposal.agent_id]
+        );
+        return reply.send({ data: { id: proposal.id, status: 'pending', approval_required: true } });
       }
 
       // Resolve the absolute file path from source_file. The agent reports a
@@ -294,6 +323,54 @@ export async function fixProposalRoutes(app: FastifyInstance) {
     }
   );
 
+  app.post<{ Params: { id: string } }>('/api/v1/fix-proposals/:id/apply', async (req, reply) => {
+    const { rows } = await query(
+      `UPDATE fix_proposals SET status = 'claimed', updated_at = now()
+       WHERE id::text = $1 AND status = 'pending' AND after_source IS NOT NULL
+       RETURNING *`,
+      [req.params.id]
+    );
+    const proposal = rows[0];
+    if (!proposal) return reply.status(409).send({ error: 'Proposal is no longer pending or has no patch to apply' });
+    const absFile = proposal.source_file ? resolve(REPO_ROOT, proposal.source_file) : '';
+    if (!absFile || !withinCatalog(absFile) || !existsSync(absFile)) {
+      await query(`UPDATE fix_proposals SET status = 'pending', reason = $2 WHERE id = $1`, [proposal.id, 'Catalog source is no longer available']);
+      return reply.status(400).send({ error: 'Proposal source must resolve inside apps/api/src/catalog/' });
+    }
+    const before = String(proposal.before_source || '');
+    const after = String(proposal.after_source || '');
+    if (!before || !after) {
+      await query(`UPDATE fix_proposals SET status = 'pending', reason = $2 WHERE id = $1`, [proposal.id, 'Proposal has no complete patch']);
+      return reply.status(400).send({ error: 'Proposal is missing before_source or after_source' });
+    }
+    const fileTextBefore = readFileSync(absFile, 'utf8');
+    if (!fileTextBefore.includes(before)) {
+      await query(`UPDATE fix_proposals SET status = 'pending', reason = $2 WHERE id = $1`, [proposal.id, 'Source changed after the proposal was generated']);
+      return reply.status(409).send({ error: 'Proposal is stale because the case source changed' });
+    }
+    const fileTextAfter = fileTextBefore.replace(before, after);
+    try {
+      writeFileSync(absFile, fileTextAfter, 'utf8');
+    } catch (err) {
+      await query(`UPDATE fix_proposals SET status = 'pending', reason = $2 WHERE id = $1`, [proposal.id, `Write failed: ${(err as Error).message}`]);
+      return reply.status(500).send({ error: 'Could not write catalog file' });
+    }
+    await query(
+      `UPDATE fix_proposals SET status = 'applied', reason = 'Approved by operator',
+         siblings_snapshot = jsonb_build_object('file_text_before', $2::text),
+         completed_at = now(), updated_at = now()
+       WHERE id = $1`,
+      [proposal.id, fileTextBefore]
+    );
+    spawnReseed();
+    if (proposal.rationale_inputs?.source !== 'periodic_review') {
+      await recordFixAction(proposal.run_id, 'rerun', `Operator approved the patch for ${proposal.case_key}; reseeding and resuming.`, { case_key: proposal.case_key, fix_proposal_id: proposal.id });
+      await resumeAfterPatch(proposal.run_id, 'applied');
+    }
+    await audit(req, 'fix.applied', 'fix_proposal', proposal.id, { case_key: proposal.case_key, source_file: proposal.source_file, approved_by: req.actor?.id });
+    return reply.send({ data: { id: proposal.id, status: 'applied', source_file: proposal.source_file } });
+  });
+
   // --- Human-facing manual actions --------------------------------------
 
   app.post<{ Params: { id: string }; Body: { reason?: string } }>(
@@ -315,8 +392,10 @@ export async function fixProposalRoutes(app: FastifyInstance) {
           try { writeFileSync(absFile, String(proposal.siblings_snapshot.file_text_before), 'utf8'); spawnReseed(); } catch {}
         }
       }
-      await recordFixAction(proposal.run_id, 'stop', `Operator rejected proposal for ${proposal.case_key}: ${reason}`, { fix_proposal_id: proposal.id });
-      await resumeAfterPatch(proposal.run_id, 'rejected');
+      if (proposal.rationale_inputs?.source !== 'periodic_review') {
+        await recordFixAction(proposal.run_id, 'stop', `Operator rejected proposal for ${proposal.case_key}: ${reason}`, { fix_proposal_id: proposal.id });
+        await resumeAfterPatch(proposal.run_id, 'rejected');
+      }
       await audit(req, 'fix.rejected', 'fix_proposal', proposal.id, { reason });
       return reply.send({ data: proposal });
     }

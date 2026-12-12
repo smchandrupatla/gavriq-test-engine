@@ -38,6 +38,8 @@ services:
       SIT_INTERNAL_PORT: "18098"
       RBAC_ENABLED: "false"
       AUTO_SEED: "true"
+      # Keep the planner's slot estimate aligned with the worker containers.
+      WORKER_MAX_CONCURRENCY: ${WORKER_MAX_CONCURRENCY:-5}
       TARGET_BASE_URL: ${TARGET_BASE_URL:-http://host.docker.internal:8001}
       # Evidence bytes live in the database. This volume is only read once, to import
       # files an older engine left behind; it is never written.

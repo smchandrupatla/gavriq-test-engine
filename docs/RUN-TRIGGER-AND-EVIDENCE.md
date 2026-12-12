@@ -16,6 +16,7 @@ X-Api-Key: <key>            # only when RBAC is enabled
   "application": "sand-bench",
   "environment": "sand-bench-container",
   "scope": { "suites": ["sb-smoke"], "tags": ["smoke"], "test_types": ["api"], "methods": ["http"], "case_keys": ["SB-SMOKE-API-HEALTH"] },
+  "requested_workers": 4,
   "reason": "deploy 1.4.2",
   "exclusive": true,
   "dry_run": false
@@ -27,6 +28,7 @@ X-Api-Key: <key>            # only when RBAC is enabled
 | `application` | yes | Application key or id |
 | `environment` | yes | Environment key or id; must be `active` |
 | `scope` | no | Narrow the run. Filters combine with AND; omit for every automated case of the application |
+| `requested_workers` | no | Worker target for this run (1–60). Omit to use the recommendation from the run planner. `dry_run: true` returns the recommended/selected count without queueing. The target limits distinct workers claiming this run; one worker can still use its configured concurrency slots. |
 | `reason`, `metadata` | no | Stored on the run (build number, commit, ticket) |
 | `exclusive` | no | `true` answers `409` with the running run's id when one is already in progress for the same application and environment |
 | `approved_categories` | no | Safety categories the caller is cleared for when the environment marks them `approval_required` |
@@ -35,8 +37,10 @@ X-Api-Key: <key>            # only when RBAC is enabled
 Cases are left out, and listed under `excluded`, when they are not automated or when the environment's
 safety policy prohibits their category (`load`, `soak`, `chaos`, `security_scan`, `functional_smoke`).
 
-`202` returns `run_id`, `status_url`, `evidence_url`, the per-suite plan and `workers_online`.
+`202` returns `run_id`, `status_url`, `evidence_url`, the per-suite execution shards and `workers_online`. Each execution carries the run plan so workers can enforce the requested worker cap while claiming work.
 `workers_online: 0` means the run waits in the queue until a worker registers.
+
+The Create run screen uses this same endpoint for its **Run now** path. To get a recommendation, send the same application/environment/scope with `dry_run: true`; `data.sla_plan.target_workers` is the recommended default. To start the run, repeat the request without `dry_run` and include that value as `requested_workers` (or send another count chosen by the operator). A dry run queues nothing.
 
 ## Follow a run
 
