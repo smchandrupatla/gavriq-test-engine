@@ -24,6 +24,11 @@ export function limiterKey(url: string): string {
   return host === 'onrender.com' || host.endsWith('.onrender.com') ? 'edge:onrender.com' : host;
 }
 
+/** True for a host behind Render's shared edge, the only kind of target that answers a burst with a challenge page. */
+export function isEdgeHost(url: string): boolean {
+  return limiterKey(url).startsWith('edge:');
+}
+
 export function createRateLimiter(opts: {
   minIntervalMs: Interval;
   now?: () => number;

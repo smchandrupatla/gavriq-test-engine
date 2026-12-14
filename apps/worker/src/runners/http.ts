@@ -24,7 +24,7 @@
  * Every run leaves an `http_transcript` evidence file: each request as sent and
  * the response as received (secrets masked, bodies capped), pass or fail.
  */
-import { createRateLimiter } from './rate-limit.js';
+import { createRateLimiter, isEdgeHost } from './rate-limit.js';
 import { redact, redactBody, redactText, secretValues, writeJsonEvidence, type EvidenceItem } from '../evidence.js';
 
 export interface HttpStep {
@@ -248,7 +248,7 @@ export function describeFetchError(error: unknown): string {
 async function pacedFetch(url: string, init: RequestInit): Promise<{ res: Response; text: string }> {
   const { minIntervalMs, challengeRetries } = httpPacing();
   for (let attempt = 0; ; attempt++) {
-    if (minIntervalMs > 0) await requestBudget.take(url);
+    if (minIntervalMs > 0 && isEdgeHost(url)) await requestBudget.take(url); // only Render's edge is paced; local targets run flat out
     const res = await fetch(url, init);
     const text = await res.text();
     if (attempt >= challengeRetries || !isEdgeChallenge(res.status, text)) return { res, text };

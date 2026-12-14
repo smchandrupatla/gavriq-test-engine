@@ -19,6 +19,7 @@ import { caseLimitMs } from './case-limit.js';
 import { failedJobCompletion } from './job-failure.js';
 import { closeBrowserPool } from './runners/playwright.js';
 import { ensureEvidence, evidencePreflight, publishEvidence, secretValues } from './evidence.js';
+import { gateFailure, readWakeUp, wakeAndCheck } from './env-gate.js';
 
 const API = process.env.TEST_ENGINE_API || 'http://127.0.0.1:8787';
 const WORKER_ID = process.env.WORKER_ID || `worker-${randomUUID().slice(0, 8)}`;
@@ -642,7 +643,7 @@ async function runJob(execution: any) {
           started_at: started,
           finished_at: new Date().toISOString(),
           message: result.message,
-          remarks: result.remarks && result.remarks.length ? result.remarks : [result.message],
+          remarks: [...gateRemarks.splice(0), ...(result.remarks && result.remarks.length ? result.remarks : [result.message])],
           classification: result.classification,
           metrics: result.metrics || {},
           evidence,
@@ -663,6 +664,47 @@ async function runJob(execution: any) {
     }
     return 'next';
   };
+
+  // An environment that sleeps when idle (Render) has a wake-up and health gate: health check, wake up, health
+  // check again, up to 3 attempts 30 seconds apart. If an application is still down the run is stopped here,
+  // before any case, with a labelled reason (env-gate.ts). The remarks of a passing gate ride on the first result.
+  let gateRemarks: string[] = [];
+  const wake = readWakeUp(env);
+  if (wake) {
+    console.log(`[worker] ${execution.key} wake-up gate: ${wake.targets.map((t) => t.name).join(', ')}`);
+    const outcome = await wakeAndCheck(wake, {
+      // Sleep in slices so a cancel in the console ends the wait.
+      sleep: async (ms) => { for (let left = ms; left > 0 && !cancel.signal.aborted; left -= 1000) await new Promise((r) => setTimeout(r, Math.min(1000, left))); },
+    });
+    if (cancel.signal.aborted) { clearInterval(watch); return stopped(); }
+    if (!outcome.ok) {
+      clearInterval(watch);
+      const failure = gateFailure(env?.name || env?.key || baseUrl, wake, outcome);
+      console.error(`[worker] ${execution.key} stopped — ${failure.message}`);
+      for (const caseId of caseIds) {
+        try {
+          await apiDurable(`/api/v1/executions/${execution.id}/results`, {
+            method: 'POST',
+            body: JSON.stringify({
+              test_case_id: caseId,
+              status: 'blocked',
+              duration_ms: 0,
+              message: failure.message,
+              remarks: failure.remarks,
+              classification: 'environment_problem',
+              metrics: { wake_up_gate: { attempts: outcome.attempts.length, applications: wake.targets.map((t) => t.name) } },
+            }),
+          });
+        } catch (err) {
+          if (String((err as Error).message).includes('execution_cancelled')) break;
+          throw err;
+        }
+      }
+      await api(`/api/v1/executions/${execution.id}/complete`, { method: 'POST', body: JSON.stringify({ status: 'blocked' }) }).catch(() => undefined);
+      return;
+    }
+    gateRemarks = [`Environment check: ${outcome.remarks.filter((r) => !r.startsWith('  ')).slice(-1)[0]}`];
+  }
 
   const fetched = new Map<string, any>();
   const caseOf = async (id: string) => {

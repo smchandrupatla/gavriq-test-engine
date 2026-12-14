@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+**Changed — Render is only a target; the engine and workers run in the local Docker**
+
+- The Render Blueprint (`render.yaml`) is removed: the engine is no longer deployed to Render. Choosing `sand-bench-render` in the console runs the cases from the local workers against the hosted Sand Bench.
+- `sand-bench-render` is seeded with its variables and a wake-up and health gate (`config.wake_up`, `apps/worker/src/env-gate.ts`). Before the first case the worker checks health, wakes the applications and checks again, up to 3 attempts 30 seconds apart. If one is still down the run stops with every case blocked and a labelled reason: the application, what happened, the likely cause and fix, and how to debug. Tests: `tests/env-gate.test.ts`.
+- Request pacing (`WORKER_HTTP_MIN_INTERVAL_MS`, default 1500 ms per worker) now applies only to onrender.com addresses.
+
 **Fixed — Create a run only offers run types the environment can carry out**
 - On an "always on" environment (such as `sand-bench-local`) the form offered Clean cycle, Loop and the deploy run types, and the server refused them only after Create run was pressed. Those options are now disabled with a short explanation, and the selection falls back to Just run. An environment with only a remote deploy API keeps "Deploy and run" and "Deploy only". `GET /api/v1/ui/summary` environments carry `has_deploy_api`. Test: `tests/console-create-run-types.test.ts`.
 
