@@ -95,3 +95,7 @@ Exact column names/JSON shape of `metadata.*`, the SQL for the candidate query, 
 - **Run state rollup.** A run is `failed` if any execution recorded a failed pass or stopped on its failure limit, `passed` if every pass of every execution passed, `cancelled` if cancelled; otherwise `completed with failures`. Pass and failure counts are summed across workers and shown per worker.
 - **Defaults.** A case never run counts as 30 seconds, flagged. `stop_after_failures` 50, `pause_seconds` 0. A pass-count-only endurance run must also carry a maximum duration (default 24 h, limit 7 days) so nothing runs unbounded.
 - **Per-pass storage.** Passes are aggregated, not stored one result per pass: each execution keeps one result per case holding totals (passes, failures, min/median/max duration), plus a stored result only for the first pass, each distinct failure message (first occurrence) and the last pass. The Test cases screen's "latest run" status reads the case's latest result, so it is unaffected. No retention change.
+
+## Decision by the operator (2026-12-14)
+
+- **Identity reserve.** A same-case or endurance run may hold at most 15 of the environment's 20 sign-in identities (the cap is a setting, `endurance_lane_cap`, default 15), so ordinary work always keeps at least 5. Requests above the cap are refused at creation with the numbers. The design above is approved.
