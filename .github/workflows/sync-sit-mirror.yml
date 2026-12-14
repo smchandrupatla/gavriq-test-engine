@@ -2,7 +2,7 @@ name: sync-sit-mirror
 
 # Keeps the bundled copy of Sand Bench's SIT suite (sit/cases, sit/lib, ...) current.
 #
-# Why it matters: the engine re-imports sit/cases on every start (IMPORT_SIT=true in render.yaml)
+# Why it matters: the engine re-imports sit/cases on every start (IMPORT_SIT=true)
 # and ARCHIVES every SIT registration that the bundled copy does not contain. A stale copy
 # therefore archives cases that Sand Bench registered through the API (2026-12-06: 244 + 192).
 #

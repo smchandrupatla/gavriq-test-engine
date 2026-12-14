@@ -59,8 +59,3 @@ test("a large suite is split across the free slots, a small one is not, and slot
   assert.equal(shardCountFor(232, 40, 1), 10, "never more parts than 25-case chunks");
   assert.equal(shardCountFor(232, 1, 6), 6, "the SLA plan can still ask for more parts than slots");
 });
-
-test("the Render blueprint runs the embedded worker with 3 slots", () => {
-  const blueprint = readFileSync("render.yaml", "utf8");
-  assert.match(blueprint, /key: WORKER_MAX_CONCURRENCY\s+value: "3"/);
-});

@@ -137,6 +137,11 @@ services:
       WORKER_POLL_MS: "2000"
       WORKER_MAX_CONCURRENCY: ${WORKER_MAX_CONCURRENCY:-5}
       WORKER_API_KEY: ${WORKER_API_KEY:-}
+      # Pacing for a hosted target behind Render's edge (apps/worker/src/runners/http.ts). It applies only to onrender.com
+      # addresses, so local runs are unchanged. The interval is per worker: with the whole pool up the edge sees roughly
+      # replicas / interval requests a second.
+      WORKER_HTTP_MIN_INTERVAL_MS: ${WORKER_HTTP_MIN_INTERVAL_MS:-1500}
+      WORKER_HTTP_CHALLENGE_RETRIES: ${WORKER_HTTP_CHALLENGE_RETRIES:-6}
       CHROME_BIN: /usr/bin/chromium
       CHROMEDRIVER_PATH: /usr/bin/chromedriver
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"

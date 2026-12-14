@@ -41,12 +41,6 @@ test("with browsers off a SIT file that drives one is skipped with a reason, not
   }
 });
 
-test("the Render blueprint turns the embedded worker on, without browsers", () => {
-  const blueprint = readFileSync("render.yaml", "utf8");
-  assert.match(blueprint, /key: ENGINE_EMBEDDED_WORKER\s+value: "1"/);
-  assert.match(blueprint, /key: WORKER_BROWSERS\s+value: "off"/);
-});
-
 test("the container entrypoint starts the worker as a child only when asked, talking to the API over loopback", () => {
   const entry = readFileSync("scripts/consolidated-entrypoint.mjs", "utf8");
   assert.match(entry, /process\.env\.ENGINE_EMBEDDED_WORKER === '1'/);
@@ -62,10 +56,4 @@ test("HTTP pacing is off by default and clamped; only a Cloudflare challenge pag
   assert.equal(isEdgeChallenge(429, "<title>Just a moment...</title>"), true);
   assert.equal(isEdgeChallenge(429, '{"error":{"code":"rate_limited"}}'), false, "the product's own 429 is a real answer");
   assert.equal(isEdgeChallenge(200, "Just a moment"), false);
-});
-
-test("the Render blueprint paces the worker's HTTP steps", () => {
-  const blueprint = readFileSync("render.yaml", "utf8");
-  assert.match(blueprint, /key: WORKER_HTTP_MIN_INTERVAL_MS\s+value: "300"/);
-  assert.match(blueprint, /key: WORKER_HTTP_CHALLENGE_RETRIES\s+value: "6"/);
 });

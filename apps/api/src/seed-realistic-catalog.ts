@@ -98,6 +98,38 @@ const HOST_VARS = {
   ...poolDefaults('analyst', 'admin'),
 };
 
+// The hosted Sand Bench on Render. The engine and its workers stay in the local Docker; selecting this environment
+// only changes the target. The local-only desks (portals, Kafka console) do not exist there, so cases that need them
+// report an unresolved variable instead of a connection error.
+const RENDER_VARS = {
+  web: 'https://sandbench-web.onrender.com',
+  api: 'https://sandbench-api.onrender.com',
+  testhub: 'https://sandbench-testhub.onrender.com',
+  dbviewer: 'https://sandbench-dbviewer.onrender.com',
+  appAssist: 'https://sandbench-app-assist.onrender.com',
+  engine: 'http://127.0.0.1:8797',
+  tenant: 'default',
+  username: 'analyst',
+  password: '',
+  admin_username: 'admin',
+  ...poolDefaults('analyst', 'admin'),
+};
+
+// Render's free instances sleep when idle, so a run on this environment starts with a wake-up and health gate
+// (apps/worker/src/env-gate.ts): health check, wake up, health check; 3 attempts, 30 seconds apart; then the run is
+// stopped with a labelled reason. The three applications that must answer are the ones the cases cannot run without.
+// (The DB viewer and test hub are suspended on Render; add them here when they are resumed.)
+const RENDER_WAKE_UP = {
+  attempts: 3,
+  gap_seconds: 30,
+  request_timeout_seconds: 90,
+  targets: [
+    { name: 'Sand Bench web', url: 'https://sandbench-web.onrender.com/' },
+    { name: 'Sand Bench API', url: 'https://sandbench-api.onrender.com/health' },
+    { name: 'Sand Bench App Assist', url: 'https://sandbench-app-assist.onrender.com/' },
+  ],
+};
+
 // Duplicates of sand-bench-local from before the worker re-pointed loopback
 // targets itself. Retired, not deleted: past executions still reference them.
 const RETIRED_ENVIRONMENTS = ['sand-bench-container', 'local-dev'];
@@ -165,7 +197,7 @@ async function upsertApplication(key: string, name: string, description: string,
   return rows[0]!.id as string;
 }
 
-async function upsertEnvironment(key: string, name: string, envType: string, baseUrl: string, vars: Record<string, string>, applications: string[]) {
+async function upsertEnvironment(key: string, name: string, envType: string, baseUrl: string, vars: Record<string, string>, applications: string[], extraConfig: Record<string, unknown> = {}) {
   await query(
     // config is merged so keys the seed does not own (e.g. deployment) survive a reseed.
     `INSERT INTO environments (key, name, env_type, base_url, config, safety_policy, status)
@@ -174,7 +206,7 @@ async function upsertEnvironment(key: string, name: string, envType: string, bas
        name = EXCLUDED.name, env_type = EXCLUDED.env_type, base_url = EXCLUDED.base_url,
        config = environments.config || EXCLUDED.config,
        safety_policy = EXCLUDED.safety_policy, status = 'active', updated_at = now()`,
-    [key, name, envType, baseUrl, JSON.stringify({ applications, vars, secret_env: SECRET_ENV }), JSON.stringify(SAFETY)]
+    [key, name, envType, baseUrl, JSON.stringify({ applications, vars, secret_env: SECRET_ENV, ...extraConfig }), JSON.stringify(SAFETY)]
   );
   console.log('Environment:', key, '→', baseUrl);
 }
@@ -372,6 +404,7 @@ async function main() {
       [...SANDBENCH_TYPES, RECORD_AND_PLAY_TYPE], allSuites, allCases
     );
     await upsertEnvironment('sand-bench-local', 'Sand Bench · local Docker (development)', 'docker', HOST_VARS.web, HOST_VARS, ['sand-bench']);
+    await upsertEnvironment('sand-bench-render', 'Sand Bench · Render (hosted)', 'remote', RENDER_VARS.web, RENDER_VARS, ['sand-bench'], { application_key: 'sand-bench', wake_up: RENDER_WAKE_UP });
     const sbCount = await seedSuitesAndCases(sbId, 'sand-bench', allSuites, allCases);
     console.log(`Seeded ${sbCount} Sand Bench cases across ${allSuites.length} ${grouping}.`);
   }
