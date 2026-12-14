@@ -24,6 +24,7 @@ import { dealCases, observeHistoricalSlotRate, parallelSlots, planRun, shardCoun
 import { clampAttempts, fixLoopDefaultMaxAttempts, startFixLoop } from '../run-fix-loop.js';
 import { suspendedRemark } from '../suspension.js';
 import { estimateRun } from '../run-estimate.js';
+import { isFanOutExecution, isUnclaimed, rollupState } from '../run-rollup.js';
 import { DEFAULT_LANE_CAP, parseRunMode, validateRunMode } from '../run-modes.js';
 
 const ACTIVE = ['queued', 'preparing', 'running'];
@@ -108,7 +109,10 @@ export async function loadRun(runId: string) {
 }
 
 export function summarize(runId: string, executions: any[], results: any[], workers: number) {
-  const expected = executions.reduce((n, e) => n + (e.test_case_ids?.length || 0), 0);
+  // An execution no worker took (same-case run, cancelled after 2 minutes) is not owed any results.
+  const expected = executions.filter((e) => !isUnclaimed(e)).reduce((n, e) => n + (e.test_case_ids?.length || 0), 0);
+  const fanOut = executions.some(isFanOutExecution);
+  const rollup = fanOut ? rollupState(executions) : null;
   const count = (pred: (r: any) => boolean) => results.filter(pred).length;
   const passed = count((r) => r.status === 'passed');
   const failed = count((r) => r.status === 'failed');
@@ -132,7 +136,9 @@ export function summarize(runId: string, executions: any[], results: any[], work
     all_passed: results.length > 0 && failed === 0 && inconclusive === 0,
   };
   const met = criteria.all_cases_reported && criteria.evidence_complete && criteria.all_passed;
-  const verdict = state !== 'completed' ? null : met ? 'pass' : failed > 0 ? 'fail' : 'inconclusive';
+  const verdict = state !== 'completed' ? null
+    : rollup ? (rollup.state === 'passed' ? 'pass' : 'fail')
+    : met ? 'pass' : failed > 0 ? 'fail' : 'inconclusive';
 
   const first = executions[0] || {};
   const byExecution = new Map<string, any[]>();
@@ -152,6 +158,7 @@ export function summarize(runId: string, executions: any[], results: any[], work
     reason: first.metadata?.trigger?.reason ?? null,
     state,
     verdict,
+    ...(rollup ? { rollup, ran_on_text: `ran on ${rollup.ran_on} of ${rollup.requested} workers` } : {}),
     exit_criteria: { met: state === 'completed' && met, gate: gateMode(), ...criteria },
     totals: {
       cases: expected,
