@@ -23,6 +23,8 @@ import { deployFirstIfDown, queueWorkerScale } from '../infra.js';
 import { dealCases, observeHistoricalSlotRate, parallelSlots, planRun, shardCountFor, type PlannerCase, type RunPlan } from '../run-planner.js';
 import { clampAttempts, fixLoopDefaultMaxAttempts, startFixLoop } from '../run-fix-loop.js';
 import { suspendedRemark } from '../suspension.js';
+import { estimateRun } from '../run-estimate.js';
+import { DEFAULT_LANE_CAP, parseRunMode, validateRunMode } from '../run-modes.js';
 
 const ACTIVE = ['queued', 'preparing', 'running'];
 const VERDICT_STATUSES = new Set(['passed', 'failed']);
@@ -200,6 +202,8 @@ export interface RunRequest {
   requested_workers?: number;
   approved_categories?: string[] | string;
   dry_run?: boolean;
+  /** Run mode: normal (default), fan_out (same case(s) on N workers) or endurance (repeat for a window). See run-modes.ts. */
+  mode?: unknown;
 }
 
 export interface RunOutcome {
@@ -355,6 +359,23 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
   const totalCases = groups.reduce((n, g) => n + g.case_ids.length, 0);
   const workers = await onlineWorkers();
 
+  // Run mode: fan-out and endurance runs use one execution and one identity lane per worker, capped (run-modes.ts).
+  const mode = parseRunMode(r.mode);
+  const laneInfo = await query(
+    `SELECT (SELECT count(*)::int FROM jsonb_object_keys(COALESCE($1::jsonb->'vars', '{}'::jsonb)) k WHERE k ~ '^pool_user_[0-9]+$') AS lanes,
+            (SELECT count(*)::int FROM executions WHERE environment_id = $2 AND status IN ('running','preparing') AND metadata ? 'identity_lane') AS used`,
+    [JSON.stringify(environment.config || {}), environment.id]
+  );
+  const lanes = Number(laneInfo.rows[0]?.lanes || 0);
+  const modeResult = validateRunMode(mode, {
+    onlineWorkers: workers,
+    freeLanes: lanes ? Math.max(0, lanes - Number(laneInfo.rows[0]?.used || 0)) : workers,
+    laneCap: Number((environment.config as any)?.endurance_lane_cap) > 0 ? Number((environment.config as any).endurance_lane_cap) : DEFAULT_LANE_CAP,
+    caseCount: totalCases,
+  });
+  if (!modeResult.ok) return { status: 400, body: { error: modeResult.message } };
+  const fanOut = mode.kind !== 'normal';
+
   // --- Run-SLA planner --------------------------------------------------
   // Compute a projected finish for this run against the 30-minute SLA, so the
   // console (and the operator in CI) can see up-front whether the run will
@@ -390,7 +411,24 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
       : undefined;
   }
 
+  const { rows: medianRows } = await query(
+    `SELECT er.test_case_id, percentile_cont(0.5) WITHIN GROUP (ORDER BY er.duration_ms) AS median_ms
+       FROM execution_results er WHERE er.test_case_id = ANY($1::uuid[]) AND er.status IN ('passed','failed') AND er.duration_ms > 0
+      GROUP BY er.test_case_id`,
+    [[...includedCaseIds]]
+  ).catch(() => ({ rows: [] as any[] }));
+  const medianOf = new Map<string, number>(medianRows.map((m: any) => [m.test_case_id as string, Number(m.median_ms)]));
+  const endurance = (modeResult.metadata as any).endurance as { until: string } | undefined;
+  const estimate = estimateRun({
+    cases: plannerCases.map((c) => ({ key: c.key, medianMs: medianOf.get(c.id) ?? null })),
+    slots: fanOut ? modeResult.workers : parallelSlots(Math.min(workers, runPlan.target_workers), workerMaxConcurrency),
+    window: endurance ? { until: endurance.until } : undefined,
+  });
+
   const planView = {
+    estimate,
+    run_mode: mode.kind,
+    ...(fanOut ? { mode_workers: modeResult.workers } : {}),
     application: application.key,
     environment: environment.key,
     base_url: environment.base_url,
@@ -453,7 +491,31 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
   // every worker that happens to be online.
   const slots = parallelSlots(Math.min(workers, runPlan.target_workers), workerMaxConcurrency);
 
-  for (const g of groups) {
+  if (fanOut) {
+    // One execution per worker, each holding every chosen case; a worker takes at most one of them.
+    const allIds = groups.flatMap((g) => g.case_ids);
+    for (let i = 0; i < modeResult.workers; i++) {
+      const key = `exec-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
+      const label = mode.kind === 'endurance' ? 'Endurance' : 'Same case on all workers';
+      const { rows } = await query(
+        `INSERT INTO executions (key, name, requested_by, test_case_ids, environment_id, execution_location, status, trigger_source, metadata)
+         VALUES ($1,$7,$2,$3,$4,'out_of_container','queued',$5,$6::jsonb) RETURNING id, key, name, status, created_at`,
+        [
+          key, requestedBy, allIds, environment.id, source,
+          JSON.stringify({
+            ...callerMeta, run_group: runId, suite_key: 'fan-out', application_key: application.key, environment_key: environment.key,
+            trigger: { reason: typeof r.reason === 'string' ? r.reason.slice(0, 300) : null, scope },
+            sla_plan: storedPlan, sla_run_started_at: new Date().toISOString(),
+            ...modeResult.metadata, fan_out: { workers: modeResult.workers, index: i + 1 },
+          }),
+          `${label} (worker ${i + 1}/${modeResult.workers}) — ${stamp}`,
+        ]
+      );
+      created.push({ ...rows[0], suite_key: 'fan-out', cases: allIds.length });
+    }
+  }
+
+  for (const g of fanOut ? [] : groups) {
     // A SIT suite is never split: the worker runs each SIT file once for all of its
     // cases in the execution, and SIT executions do not overlap on an environment
     // anyway (executions.ts serialGroupOf), so parts would only repeat each file's

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { query } from '../db/client.js';
 import { reclaimQuietly } from '../execution-reaper.js';
+import { REFUSAL_TEXT, refusals } from '../allocation.js';
 
 export async function workerRoutes(app: FastifyInstance) {
   app.get('/api/v1/workers', async (_req, reply) => {
@@ -13,6 +14,23 @@ export async function workerRoutes(app: FastifyInstance) {
        FROM workers ORDER BY name`
     );
     return reply.send({ data: rows });
+  });
+
+  // Why idle workers are idle: how many are free, how much is queued, and what the refusals of the last minute were.
+  app.get('/api/v1/workers/allocation', async (_req, reply) => {
+    const { rows } = await query(
+      `SELECT
+         (SELECT count(*)::int FROM workers w WHERE w.last_heartbeat > now() - interval '60 seconds'
+            AND NOT EXISTS (SELECT 1 FROM executions e WHERE e.worker_id = w.id AND e.status IN ('running','preparing'))) AS idle,
+         (SELECT count(*)::int FROM executions WHERE status = 'queued') AS queued`
+    );
+    const row = rows[0];
+    const waiting = refusals.snapshot();
+    const top = (Object.entries(waiting) as [keyof typeof REFUSAL_TEXT, number][]).sort((a, b) => b[1] - a[1])[0];
+    const summary = row!.queued > 0 && row!.idle > 0 && top && top[1] > 0
+      ? `${row!.idle} idle — ${row!.queued} queued, ${REFUSAL_TEXT[top[0]]}`
+      : null;
+    return reply.send({ data: { idle: row!.idle, queued: row!.queued, waiting, summary } });
   });
 
   app.post<{ Body: Record<string, unknown> }>('/api/v1/workers/register', async (req, reply) => {
