@@ -9,6 +9,7 @@ import { reclaimQuietly } from '../execution-reaper.js';
 import { RUNNABLE_SQL, leftOutMessage, partitionRunnable, skipSuspendedAtClaim, suspendedRemark } from '../suspension.js';
 import { normaliseClassification } from '../classification.js';
 import { shouldStandAside } from '../claim-spread.js';
+import { LANES_EXHAUSTED_SQL, refusals } from '../allocation.js';
 import { dealCases, parallelSlots, shardCountFor } from '../run-planner.js';
 
 /** "<case name> — <timestamp>" for a single case, "<suite name> — <timestamp>" for many, else "Run — <timestamp>". */
@@ -105,7 +106,7 @@ async function admitExecution(
       [runGroup, workerId]
     );
     const activeWorkers = Number(rows[0]?.n || 0);
-    if (activeWorkers >= workerCap && !rows[0]?.already_on_run) return null;
+    if (activeWorkers >= workerCap && !rows[0]?.already_on_run) { refusals.record('run_worker_cap'); return null; }
   }
   if (!environmentId) return { lane: null, serialGroup: null };
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`claim:${environmentId}`]);
@@ -116,10 +117,10 @@ async function admitExecution(
        WHERE environment_id = $1 AND status IN ('running','preparing') AND metadata->>'serial_group' = $2 LIMIT 1`,
       [environmentId, serialGroup]
     );
-    if (rows.length) return null;
+    if (rows.length) { refusals.record('serial_group'); return null; }
   }
   const lane = await leaseIdentityLane(client, environmentId);
-  if (lane === 'none-free') return null;
+  if (lane === 'none-free') { refusals.record('lane'); return null; }
   return { lane, serialGroup };
 }
 
@@ -637,6 +638,7 @@ export async function executionRoutes(app: FastifyInstance) {
                AND EXISTS (SELECT 1 FROM test_cases tc
                            WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%'))
              )
+             AND NOT ${LANES_EXHAUSTED_SQL}
              AND ($1::boolean OR NOT EXISTS (
                SELECT 1 FROM test_cases tc
                 WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%')))
