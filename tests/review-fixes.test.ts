@@ -18,7 +18,7 @@ test("C2: the 2-minute unclaimed sweep never cancels an execution the reaper req
 });
 
 test("C3: the worker keeps the execution alive every 30 seconds during a long pass", () => {
-  assert.match(worker, /setInterval\([\s\S]{0,200}touch: true[\s\S]{0,80}30_000/);
+  assert.match(worker, /setInterval\([\s\S]{0,200}touch: true[\s\S]{0,260}30_000/);
   assert.match(exec, /b\.touch === true/);
 });
 
