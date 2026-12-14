@@ -188,6 +188,8 @@ export function summarize(runId: string, executions: any[], results: any[], work
         failed: rs.filter((r) => r.status !== 'passed' && r.status !== 'skipped').length,
         started_at: e.started_at,
         finished_at: e.finished_at,
+        // Endurance: live counters (passes, failures, per-case durations) so the run view can show each worker's progress.
+        progress: e.metadata?.endurance_progress ?? null,
       };
     }),
     links: {

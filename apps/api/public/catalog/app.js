@@ -1652,7 +1652,8 @@ function renderWorkersView(){
     }).join('')||'<span class="muted small">No execution assigned</span>';
     return `<div class="card worker-card"><div class="card-head"><h3>${esc(w.name||w.id)}</h3><span class="badge ${w.status==='busy'?'running':'passed'}">${esc(w.status||'online')}</span></div><div class="muted small">${Number(w.current_load||jobs.length)}/${Number(w.max_concurrency||1)} execution slots · heartbeat ${esc(w.last_heartbeat?ago(w.last_heartbeat):'unknown')}</div><div class="hp-body">${work}</div></div>`;
   });
-  el('content').innerHTML=controls+(rows.length?`<div class="${mode==='list'?'worker-list':'worker-grid'}" style="${mode==='list'?'display:flex;flex-direction:column;gap:8px':'display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px'}">${rows.join('')}</div>`:'<div class="card empty">No live workers are reporting heartbeats.</div>');
+  setTimeout(()=>{fetch('/api/v1/workers/allocation').then(r=>r.json()).then(j=>{const b=el('allocBanner');if(b&&j.data&&j.data.summary){b.hidden=false;b.textContent=j.data.summary;}}).catch(()=>{});},0);
+  el('content').innerHTML=`<div id="allocBanner" class="muted small" hidden style="margin-bottom:8px"></div>`+controls+(rows.length?`<div class="${mode==='list'?'worker-list':'worker-grid'}" style="${mode==='list'?'display:flex;flex-direction:column;gap:8px':'display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px'}">${rows.join('')}</div>`:'<div class="card empty">No live workers are reporting heartbeats.</div>');
 }
 function renderHistory(){
   const V=state.view;
@@ -2570,6 +2571,7 @@ function openScheduleForm(preset){
     maxFires:'',
     runType:'run_only',
     workers:1, workersTouched:false,
+    runMode:'normal', modeWorkers:'', windowMinutes:60, stopAfterFailures:50, pauseSeconds:0, maxPasses:'',
     autoFix:false,autoFixMax:1,
     applicationVersion:(state.appVersion||'main'),
     ...(preset||{})
@@ -2614,6 +2616,12 @@ function readSchedForm(){
   if(el('schedMaxFires')){const n=el('schedMaxFires').value.trim();f.maxFires=n?Math.max(1,Math.min(100000,Number(n)||0))||'':'';}
   if(el('schedRunType'))f.runType=el('schedRunType').value;
   if(el('schedWorkers')){const n=Math.floor(Number(el('schedWorkers').value));if(Number.isFinite(n)&&n>=1&&n<=60)f.workers=n;}
+  if(el('schedRunMode'))f.runMode=el('schedRunMode').value;
+  if(el('schedModeWorkers'))f.modeWorkers=el('schedModeWorkers').value.trim();
+  if(el('schedWindowMinutes')){const n=Number(el('schedWindowMinutes').value);if(Number.isFinite(n)&&n>0)f.windowMinutes=n;}
+  if(el('schedStopAfter')){const n=Math.floor(Number(el('schedStopAfter').value));if(Number.isFinite(n)&&n>=1)f.stopAfterFailures=n;}
+  if(el('schedPause')){const n=Math.floor(Number(el('schedPause').value));if(Number.isFinite(n)&&n>=0)f.pauseSeconds=n;}
+  if(el('schedMaxPasses'))f.maxPasses=el('schedMaxPasses').value.trim();
   if(el('schedAutoFix'))f.autoFix=!!el('schedAutoFix').checked;
   if(el('schedAutoFixMax')){const n=Number(el('schedAutoFixMax').value);if(Number.isFinite(n)&&n>=1&&n<=20)f.autoFixMax=Math.round(n);}
   if(el('schedVersion'))f.applicationVersion=el('schedVersion').value.trim()||'main';
@@ -2703,6 +2711,21 @@ function runTypeAllowed(env,type){
   if(env&&env.infra)return true;
   return !!(env&&env.has_deploy_api)&&(type==='deploy_and_run'||type==='deploy_only');
 }
+// Run mode: Normal, the same case(s) on every worker, or an endurance window. The two new modes repeat cases you
+// pick, so they need an explicit selection; they use one sign-in identity per worker (at most 15 of an environment's 20).
+function explicitCaseCount(f){const s=buildRunScope(f);return s&&Array.isArray(s.case_keys)?s.case_keys.length:0;}
+function runModeBody(f){
+  if(f.runMode==='fan_out')return {kind:'fan_out',...(f.modeWorkers?{workers:Number(f.modeWorkers)}:{})};
+  if(f.runMode==='endurance')return {kind:'endurance',duration_seconds:Math.round(Number(f.windowMinutes||60)*60),stop_after_failures:Number(f.stopAfterFailures)||50,pause_seconds:Number(f.pauseSeconds)||0,...(f.modeWorkers?{workers:Number(f.modeWorkers)}:{}),...(f.maxPasses?{max_passes:Number(f.maxPasses)}:{})};
+  return null;
+}
+function runModeRowHtml(f){
+  const ok=explicitCaseCount(f)>0;
+  if(!ok&&f.runMode!=='normal')f.runMode='normal';
+  const opt=(v,l)=>`<option value="${v}"${f.runMode===v?' selected':''}${v!=='normal'&&!ok?' disabled':''}>${esc(l)}</option>`;
+  const more=f.runMode==='normal'?'':`<div style="margin-top:8px"><label class="muted small">Workers <input type="number" id="schedModeWorkers" min="1" max="60" value="${esc(f.modeWorkers)}" placeholder="all allowed" style="width:100px"></label>${f.runMode==='endurance'?` <label class="muted small">Window (minutes) <input type="number" id="schedWindowMinutes" min="1" max="10080" value="${esc(f.windowMinutes)}" style="width:100px"></label> <label class="muted small">Stop after <input type="number" id="schedStopAfter" min="1" value="${esc(f.stopAfterFailures)}" style="width:80px"> failures</label> <label class="muted small">Pause between passes (s) <input type="number" id="schedPause" min="0" value="${esc(f.pauseSeconds)}" style="width:80px"></label> <label class="muted small">Max passes <input type="number" id="schedMaxPasses" min="1" value="${esc(f.maxPasses)}" placeholder="none" style="width:90px"></label>`:''}</div><div class="muted small" style="margin-top:6px">Each worker uses one sign-in identity, so at most 15 of the environment's 20 can be used. <b>Estimated finish:</b> <span id="modeEstimate">…</span></div>`;
+  return `<div class="form-row"><span class="form-label">Run mode</span><div><select id="schedRunMode">${opt('normal','Normal')}${opt('fan_out','Same case(s) on all workers')}${opt('endurance','Endurance window (repeat for a time)')}</select>${ok?'':'<span class="muted small"> Choose one or more cases above to use the other modes.</span>'}${more}</div></div>`;
+}
 function scheduleFormHtml(){
   const f=state.schedForm;
   const env=state.environments.find(e=>e.id===f.envId);
@@ -2766,6 +2789,7 @@ function scheduleFormHtml(){
     <div class="form-row"><span class="form-label">Branch / version</span><div><input type="text" id="schedVersion" list="schedVersionList" value="${esc(f.applicationVersion||'main')}" placeholder="main" style="width:220px" autocomplete="off"><datalist id="schedVersionList">${versionDataList}</datalist><div class="muted small" style="margin-top:4px">Which branch, tag, or version of the app to run against. Stamped on every run queued from this form.</div></div></div>
     <div class="form-row"><span class="form-label">Run type</span><div><select id="schedRunType">${SCHED_RUN_TYPES.map(([v,l])=>`<option value="${esc(v)}"${f.runType===v?' selected':''}${runTypeAllowed(env,v)?'':' disabled'}>${esc(l)}</option>`).join('')}</select><div class="muted small" style="margin-top:4px">"Just run" queues an execution; the others shape the deploy around it. On <b>Run now</b> the loop and clean-cycle options drive the full cycle run API; otherwise the schedule stamps the choice for the scheduler to apply.</div>${runTypeNote?`<div class="muted small" style="margin-top:4px">${esc(runTypeNote)}</div>`:''}</div></div>
     ${isNow&&f.runType==='run_only'?`<div class="form-row"><span class="form-label">Workers</span><div><input type="number" id="schedWorkers" min="1" max="60" step="1" value="${esc(f.workers||1)}" style="width:90px"> <span class="muted small" id="schedWorkersHint">Checking recommended capacity…</span><div class="muted small" style="margin-top:4px">A worker is a runner process. Each worker can take several executions at once; those executions contain the test cases.</div></div></div>`:''}
+    ${isNow&&f.runType==='run_only'?runModeRowHtml(f):''}
     <div class="form-row"><span class="form-label">On failure</span><div><label class="type-check"><input type="checkbox" id="schedAutoFix"${f.autoFix?' checked':''}> Auto-fix loop</label> <span class="muted small">retry up to</span> <input type="number" id="schedAutoFixMax" min="1" max="20" step="1" value="${esc(f.autoFixMax||1)}" style="width:72px"${f.autoFix?'':' disabled'}> <span class="muted small">attempts</span><div class="muted small" style="margin-top:4px">Transient failures retry without redeploying. Real failures redeploy the app (production is the baseline) and rerun the failing cases only. Hitting the cap files a defect and parks the loop.</div></div></div>
     <div class="form-row"><span class="form-label">When</span><div>${whenRadios}${whenPane}</div></div>
     <div class="form-row"><span></span><div><button class="btn primary" data-action="create-run-save">${esc(submitLabel)}</button> <a class="btn" href="#/overview">Cancel</a><div id="schedError" class="field-error" hidden></div></div></div>
@@ -2854,13 +2878,16 @@ async function recommendRunWorkers(){
   const seq=++workerRecommendationSeq;
   const scope=buildRunScope(f),body={application:state.appKey,environment:f.envId,trigger_source:'manual',dry_run:true};
   if(scope)body.scope=scope;
+  const modeBody=runModeBody(f);if(modeBody)body.mode=modeBody;
   try{
     const res=await postJson('/api/v1/runs',body);if(seq!==workerRecommendationSeq||!el('schedWorkers'))return;
+    const est=res.data?.estimate;const estEl=el('modeEstimate');
+    if(estEl&&est)estEl.textContent=new Date(est.finish_at).toLocaleString()+' — '+est.basis+(est.long_cases&&est.long_cases.length?' · long case: '+est.long_cases.map(c=>c.key).join(', '):'');
     const plan=res.data?.sla_plan;if(!plan)return;
     const recommended=Math.max(1,Math.min(60,Number(plan.target_workers)||1));
     hint.textContent=`Recommended: ${recommended} · ${Number(plan.available_workers)||0} online`;
     if(!f.workersTouched){f.workers=recommended;el('schedWorkers').value=String(recommended);}
-  }catch{hint.textContent='Recommendation unavailable; choose a worker count.';}
+  }catch(e){const estEl=el('modeEstimate');if(estEl)estEl.textContent=e.message;hint.textContent='Recommendation unavailable; choose a worker count.';}
 }
 async function saveCreateRun(btn){
   readSchedForm();
@@ -2929,6 +2956,7 @@ async function saveCreateRun(btn){
     const body={ application:state.appKey, environment:envId, trigger_source:'manual' };
     body.requested_workers=Math.max(1,Math.min(60,Number(f.workers)||1));
     if(scope)body.scope=scope;
+    const modeBody=runModeBody(f);if(modeBody)body.mode=modeBody;
     if(nameOverride)body.name=nameOverride;
     const meta={...(version?{application_version:version}:{}),...(af?{auto_fix:af}:{}),...(nameOverride?{name:nameOverride}:{})};
     if(Object.keys(meta).length)body.metadata=meta;
