@@ -27,6 +27,15 @@ export interface ReaperDb {
 }
 
 /** Lease length in seconds from EXECUTION_LEASE_SECONDS; anything that is not a positive number means the default. */
+/** An endurance execution reports progress about every minute, so five silent minutes mean its worker is gone. */
+export const ENDURANCE_LEASE_SECONDS = 300;
+
+/** The lease that applies to one execution: the endurance lease for an endurance run, else the general one (null = no lease). */
+export function leaseFor(metadata: Record<string, unknown> | null | undefined, lease: number | null): number | null {
+  if (lease === null) return null;
+  return metadata && typeof metadata === 'object' && 'endurance' in metadata ? Math.min(lease, ENDURANCE_LEASE_SECONDS) : lease;
+}
+
 export function leaseSeconds(env: Record<string, string | undefined> = process.env): number {
   const n = Number(env.EXECUTION_LEASE_SECONDS);
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_LEASE_SECONDS;
@@ -94,7 +103,8 @@ export async function reclaimStaleExecutions(db: ReaperDb, opts: ReclaimOptions 
     `SELECT e.id, e.key, e.status, e.worker_id, e.started_at::text AS started_marker, e.metadata,
             EXTRACT(EPOCH FROM (now() - GREATEST(
               COALESCE(e.started_at, e.created_at),
-              (SELECT max(r.created_at) FROM execution_results r WHERE r.execution_id = e.id)
+              (SELECT max(r.created_at) FROM execution_results r WHERE r.execution_id = e.id),
+              (e.metadata->>'endurance_progress_at')::timestamptz
             )))::float8 AS idle_seconds
        FROM executions e
       WHERE e.status IN ('running','preparing')${scope}`,
@@ -103,7 +113,7 @@ export async function reclaimStaleExecutions(db: ReaperDb, opts: ReclaimOptions 
 
   const outcomes: ReclaimOutcome[] = [];
   for (const row of rows as InFlightExecution[]) {
-    const decision = decideReclaim({ ...row, idle_seconds: Number(row.idle_seconds) }, lease);
+    const decision = decideReclaim({ ...row, idle_seconds: Number(row.idle_seconds) }, leaseFor(row.metadata, lease));
     if (decision.action === 'keep') continue;
 
     // Guarded on the status and start time we read, so an execution that was claimed, completed or cancelled in the

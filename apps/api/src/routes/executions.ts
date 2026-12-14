@@ -92,6 +92,14 @@ async function admitExecution(
 ): Promise<{ lane: number | null; serialGroup: string | null } | null> {
   const environmentId = execution.environment_id;
   const runGroup = String(execution.metadata?.run_group || '');
+  // Same case(s) on all workers: a worker takes one execution of the run, never a second, so every worker gets its own.
+  if (runGroup && execution.metadata?.fan_out) {
+    const { rows: mine } = await client.query(
+      `SELECT 1 FROM executions WHERE worker_id = $2 AND metadata->>'run_group' = $1 AND status <> 'queued' LIMIT 1`,
+      [runGroup, workerId]
+    );
+    if (mine.length) { refusals.record('run_worker_cap'); return null; }
+  }
   const plan = execution.metadata?.sla_plan as Record<string, unknown> | undefined;
   const workerCap = Math.floor(Number(plan?.target_workers));
   if (runGroup && Number.isFinite(workerCap) && workerCap > 0) {
@@ -147,6 +155,9 @@ export interface RunAllOutcome {
  * one execution carries `metadata.rolling_fail_cancelled`, the guard is quiet.
  */
 async function cancelOnRollingFailure(runGroup: string): Promise<void> {
+  // An endurance run records failures on purpose and has its own stop limit (stop_after_failures): the guard leaves it alone.
+  const endurance = await query(`SELECT 1 FROM executions WHERE metadata->>'run_group' = $1 AND metadata ? 'endurance' LIMIT 1`, [runGroup]);
+  if (endurance.rows.length) return;
   const settings = await query(
     `SELECT rolling_fail_cancel_enabled AS enabled,
             rolling_fail_cancel_window AS window,
@@ -536,6 +547,19 @@ export async function executionRoutes(app: FastifyInstance) {
     return reply.send({ data: rows[0] });
   });
 
+  // An endurance worker reports its counters about every minute: they are kept on the execution so a restart resumes
+  // from them, and the time is the execution's sign of life for the reaper (execution-reaper.ts).
+  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/v1/executions/:id/progress', async (req, reply) => {
+    const b = req.body || {};
+    const { rows } = await query(
+      `UPDATE executions SET metadata = metadata || jsonb_build_object('endurance_progress', $2::jsonb, 'endurance_progress_at', now())
+        WHERE id = $1 AND status IN ('running','preparing') RETURNING id, status`,
+      [req.params.id, JSON.stringify({ passes: Number(b.passes) || 0, failures: Number(b.failures) || 0, durations: b.durations ?? {}, firstFailures: b.firstFailures ?? {}, stopReason: b.stopReason ?? null })]
+    );
+    if (!rows[0]) return reply.status(409).send({ error: 'Execution is not running' });
+    return reply.send({ data: rows[0] });
+  });
+
   app.post<{ Params: { id: string } }>('/api/v1/executions/:id/cancel', async (req, reply) => {
     const { rows } = await query(
       `UPDATE executions SET status = 'cancelled', finished_at = now()
@@ -601,6 +625,14 @@ export async function executionRoutes(app: FastifyInstance) {
       // A worker that came back under the same id (the embedded one always does) keeps heartbeating, so the check above
       // never sees it as gone. An execution with no sign of life for the whole lease is requeued (KAN-2458).
       await reclaimQuietly({ query });
+
+      // A same-case or endurance execution nobody could take within 2 minutes is not left to wait for ever: the run goes
+      // ahead on the workers it got, and the run reports "ran on N of M workers".
+      await query(
+        `UPDATE executions SET status = 'cancelled', finished_at = now(),
+                metadata = metadata || jsonb_build_object('unclaimed_reason', 'no worker free to take it')
+          WHERE status = 'queued' AND metadata ? 'fan_out' AND created_at < now() - interval '2 minutes'`
+      ).catch(() => undefined);
 
       // Work-spreading: a worker that is already busy lets an idle one take the next part of the queue first,
       // so a run split into parts lands on every worker instead of piling onto whichever polled first.
