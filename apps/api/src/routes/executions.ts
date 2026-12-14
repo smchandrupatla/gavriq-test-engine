@@ -8,6 +8,8 @@ import { ingestExecution } from '../defects/service.js';
 import { reclaimQuietly } from '../execution-reaper.js';
 import { RUNNABLE_SQL, leftOutMessage, partitionRunnable, skipSuspendedAtClaim, suspendedRemark } from '../suspension.js';
 import { normaliseClassification } from '../classification.js';
+import { shouldStandAside } from '../claim-spread.js';
+import { dealCases, parallelSlots, shardCountFor } from '../run-planner.js';
 
 /** "<case name> — <timestamp>" for a single case, "<suite name> — <timestamp>" for many, else "Run — <timestamp>". */
 function runName(caseNames: string[], suiteName: string | null, at: Date): string {
@@ -296,9 +298,22 @@ export async function runAllCases(b: Record<string, unknown>, actorId?: string |
   const runGroup = `all-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`;
   const batchAt = new Date();
   const created: any[] = [];
+  // A suite is queued as one execution, and one execution is run by one worker: a big suite would keep a single
+  // worker busy while the rest of the pool sat idle. Split it into parts (dealt, so each part has the same mix of
+  // quick and slow cases) that the whole pool takes at once. SIT suites stay whole: their files share sessions.
+  const online = await query(`SELECT count(*)::int AS c FROM workers WHERE last_heartbeat > now() - interval '60 seconds' AND status <> 'draining'`).catch(() => ({ rows: [{ c: 1 }] as any[] }));
+  const workersOnline = Math.max(1, Number(online.rows[0]?.c || 1));
+  const slots = parallelSlots(workersOnline, Number(process.env.WORKER_MAX_CONCURRENCY || 5));
+  const parts: Array<{ suite_id: string; suite_key: string; suite_name: string; case_ids: string[]; part?: string }> = [];
   for (const p of plan) {
+    const sit = await query(`SELECT 1 FROM test_cases WHERE id = ANY($1::uuid[]) AND (script LIKE 'sit/cases/%' OR script LIKE '%.sit.ts%') LIMIT 1`, [p.case_ids]);
+    const n = sit.rows.length ? 1 : shardCountFor(p.case_ids.length, slots, workersOnline);
+    if (n <= 1) { parts.push(p); continue; }
+    dealCases(p.case_ids, n).forEach((ids, i) => { if (ids.length) parts.push({ ...p, case_ids: ids, part: ` (part ${i + 1}/${n})` }); });
+  }
+  for (const p of parts) {
     const key = `exec-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
-    const name = runName([], p.suite_name, batchAt);
+    const name = runName([], p.suite_name + (p.part || ''), batchAt);
     const { rows } = await query(
       `INSERT INTO executions (
          key, name, requested_by, test_suite_id, test_case_ids, environment_id,
@@ -586,6 +601,23 @@ export async function executionRoutes(app: FastifyInstance) {
       // never sees it as gone. An execution with no sign of life for the whole lease is requeued (KAN-2458).
       await reclaimQuietly({ query });
 
+      // Work-spreading: a worker that is already busy lets an idle one take the next part of the queue first,
+      // so a run split into parts lands on every worker instead of piling onto whichever polled first.
+      const { rows: spread } = await query(
+        `SELECT
+           (SELECT count(*)::int FROM executions WHERE worker_id = $1 AND status IN ('running','preparing')) AS own_running,
+           (SELECT count(*)::int FROM workers w
+             WHERE w.id <> $1 AND w.last_heartbeat > now() - interval '45 seconds'
+               AND NOT EXISTS (SELECT 1 FROM executions e WHERE e.worker_id = w.id AND e.status IN ('running','preparing'))) AS idle_others,
+           COALESCE((SELECT extract(epoch FROM now() - GREATEST(max(started_at), max(finished_at))) * 1000 FROM executions WHERE started_at IS NOT NULL), 1e9) AS since_last_claim_ms`,
+        [workerId]
+      );
+      if (shouldStandAside({
+        ownRunning: Number(spread[0]?.own_running || 0),
+        idleOthers: Number(spread[0]?.idle_others || 0),
+        sinceLastClaimMs: Number(spread[0]?.since_last_claim_ms || 0),
+      })) return reply.status(204).send();
+
       const row = await withTransaction(async (client) => {
         // Spread available workers across suites before piling more shards onto
         // one suite. When every suite has active work, fall back to FIFO within
@@ -615,7 +647,7 @@ export async function executionRoutes(app: FastifyInstance) {
                AND active.status IN ('preparing','running')
            ), q.created_at
            FOR UPDATE OF q SKIP LOCKED
-           LIMIT 10`,
+           LIMIT 60`,
           [workerTakesSit]
         );
         let picked: any = null;

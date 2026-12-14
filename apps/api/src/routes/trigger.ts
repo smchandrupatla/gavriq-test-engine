@@ -20,7 +20,7 @@ import { gateMode } from '../evidence-gate.js';
 import { evidenceUrl } from '../evidence-store.js';
 import { humanDateTime } from '../lib/naming.js';
 import { deployFirstIfDown, queueWorkerScale } from '../infra.js';
-import { observeHistoricalSlotRate, parallelSlots, planRun, shardCountFor, type PlannerCase, type RunPlan } from '../run-planner.js';
+import { dealCases, observeHistoricalSlotRate, parallelSlots, planRun, shardCountFor, type PlannerCase, type RunPlan } from '../run-planner.js';
 import { clampAttempts, fixLoopDefaultMaxAttempts, startFixLoop } from '../run-fix-loop.js';
 import { suspendedRemark } from '../suspension.js';
 
@@ -459,9 +459,9 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
     // anyway (executions.ts serialGroupOf), so parts would only repeat each file's
     // sign-in and browser start once per part.
     const shards = g.sit ? 1 : shardCountFor(g.case_ids.length, slots, runPlan.target_workers);
-    const chunkSize = Math.ceil(g.case_ids.length / shards);
+    const parts = dealCases(g.case_ids, shards);
     for (let i = 0; i < shards; i++) {
-      const chunkIds = g.case_ids.slice(i * chunkSize, (i + 1) * chunkSize);
+      const chunkIds = parts[i] || [];
       if (!chunkIds.length) continue;
       const key = `exec-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
       const shardSuffix = shards > 1 ? ` (part ${i + 1}/${shards})` : '';
