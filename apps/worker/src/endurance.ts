@@ -59,6 +59,8 @@ export async function runEndurance(cfg: EnduranceConfig, resume: EndurancePassSt
     if (before) { state.stopReason = before; break; }
 
     const results = await deps.runPass();
+    // Nothing ran (every case missing or suspended): stop, instead of counting empty passes until the window ends.
+    if (results.length === 0 && !deps.cancelled()) { state.stopReason = 'no runnable cases'; break; }
     state.passes++;
     for (const r of results) {
       const list = (state.durations[r.caseKey] ||= []);

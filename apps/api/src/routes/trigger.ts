@@ -372,7 +372,8 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
   const mode = parseRunMode(r.mode);
   const laneInfo = await query(
     `SELECT (SELECT count(*)::int FROM jsonb_object_keys(COALESCE($1::jsonb->'vars', '{}'::jsonb)) k WHERE k ~ '^pool_user_[0-9]+$') AS lanes,
-            (SELECT count(*)::int FROM executions WHERE environment_id = $2 AND status IN ('running','preparing') AND metadata ? 'identity_lane') AS used`,
+            (SELECT count(*)::int FROM executions WHERE environment_id = $2 AND status IN ('running','preparing') AND metadata ? 'identity_lane') AS used,
+            (SELECT count(*)::int FROM executions WHERE environment_id = $2 AND status IN ('queued','preparing','running') AND metadata ? 'fan_out') AS held`,
     [JSON.stringify(environment.config || {}), environment.id]
   );
   const lanes = Number(laneInfo.rows[0]?.lanes || 0);
@@ -381,6 +382,7 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
     freeLanes: lanes ? Math.max(0, lanes - Number(laneInfo.rows[0]?.used || 0)) : workers,
     laneCap: Number((environment.config as any)?.endurance_lane_cap) > 0 ? Number((environment.config as any).endurance_lane_cap) : DEFAULT_LANE_CAP,
     caseCount: totalCases,
+    heldByModes: Number(laneInfo.rows[0]?.held || 0),
   });
   if (!modeResult.ok) return { status: 400, body: { error: modeResult.message } };
   const fanOut = mode.kind !== 'normal';
@@ -430,7 +432,8 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
   const endurance = (modeResult.metadata as any).endurance as { until: string } | undefined;
   const estimate = estimateRun({
     cases: plannerCases.map((c) => ({ key: c.key, medianMs: medianOf.get(c.id) ?? null })),
-    slots: fanOut ? modeResult.workers : parallelSlots(Math.min(workers, runPlan.target_workers), workerMaxConcurrency),
+    // Every worker runs every case in a same-case run, so the time is the sum of the cases, not divided by the workers.
+    slots: fanOut ? 1 : parallelSlots(Math.min(workers, runPlan.target_workers), workerMaxConcurrency),
     window: endurance ? { until: endurance.until } : undefined,
   });
 

@@ -729,7 +729,9 @@ async function runJob(execution: any) {
     const tcs: any[] = [];
     for (const id of caseIds) tcs.push(await caseOf(id));
     const runnable = tcs.filter((t) => t && !t.suspended_at);
-    if (saved) console.log(`[worker] ${execution.key} resuming endurance at pass ${saved.passes + 1}`);
+    if (saved) { console.log(`[worker] ${execution.key} resuming endurance at pass ${saved.passes + 1}`); gateRemarks.push(`Resumed after a restart at pass ${saved.passes + 1}.`); }
+    // Sign of life every 30 seconds, even in the middle of a pass that takes minutes (the reaper's lease is 5 minutes).
+    const alive = setInterval(() => { api(`/api/v1/executions/${execution.id}/progress`, { method: 'PATCH', body: JSON.stringify({ touch: true }) }).catch((err) => { if (String((err as Error).message).includes('not running')) clearInterval(alive); }); }, 30_000);
     const state = await runEndurance(
       { until: Date.parse(e.until), max_passes: e.max_passes, stop_after_failures: e.stop_after_failures, pause_seconds: e.pause_seconds },
       saved,
@@ -763,6 +765,7 @@ async function runJob(execution: any) {
         },
       },
     );
+    clearInterval(alive);
     if (cancel.signal.aborted) return stopped();
     // One closing result per case: the totals of the whole window.
     for (const tc of runnable) {
@@ -770,7 +773,7 @@ async function runJob(execution: any) {
       const fails = state.firstFailures[tc.key] !== undefined;
       const med = d.length ? d[Math.floor(d.length / 2)]! : 0;
       const summary = `${state.passes} passes of this case${fails ? `, failures seen (first: ${state.firstFailures[tc.key]})` : ', none failed'}; time per pass min ${d[0] ?? 0} ms, median ${med} ms, max ${d[d.length - 1] ?? 0} ms. Stopped: ${state.stopReason}.`;
-      await report(tc.id, tc, new Date().toISOString(), { status: fails ? 'failed' : 'passed', verdict: fails ? 'fail' : 'pass', duration_ms: d.reduce((n, x) => n + x, 0), message: summary, remarks: [`Endurance totals — ${summary}`], metrics: { endurance: { passes: state.passes, failures: state.failures, min_ms: d[0] ?? 0, median_ms: med, max_ms: d[d.length - 1] ?? 0, stop_reason: state.stopReason } } }, true);
+      await report(tc.id, tc, new Date().toISOString(), { status: fails ? 'failed' : 'passed', verdict: fails ? 'fail' : 'pass', duration_ms: med, message: summary, remarks: [`Endurance totals — ${summary}`], metrics: { endurance: { total_ms: d.reduce((n, x) => n + x, 0), passes: state.passes, failures: state.failures, min_ms: d[0] ?? 0, median_ms: med, max_ms: d[d.length - 1] ?? 0, stop_reason: state.stopReason } } }, true);
     }
     await apiDurable(`/api/v1/executions/${execution.id}/complete`, {
       method: 'POST',

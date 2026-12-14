@@ -40,7 +40,8 @@ export function rollupState(executions: RollupExecution[]): Rollup {
   const base = { passes, failures, ran_on: ran.length, requested };
   if (ran.some((e) => ['queued', 'preparing', 'running'].includes(e.status))) return { state: 'running', ...base };
   if (ran.length === 0 || ran.every((e) => e.status === 'cancelled')) return { state: 'cancelled', ...base };
-  if (failures > 0 || ran.some((e) => e.status === 'failed' || e.status === 'error' || e.status === 'timed_out')) return { state: 'failed', ...base };
+  // Anything that is not a pass or a cancel (failed, error, timed out, blocked, skipped) means the run did not pass.
+  if (failures > 0 || ran.some((e) => !['passed', 'cancelled'].includes(e.status))) return { state: 'failed', ...base };
   if (ran.some((e) => e.status === 'cancelled')) return { state: 'completed_with_failures', ...base };
   return { state: 'passed', ...base };
 }

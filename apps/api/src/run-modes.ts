@@ -15,7 +15,11 @@ export const DEFAULT_WINDOW_SECONDS = 86_400;
 export const DEFAULT_STOP_AFTER_FAILURES = 50;
 export const MAX_FAN_OUT_WAIT_SECONDS = 120;
 
-export interface ModeContext { onlineWorkers: number; freeLanes: number; laneCap: number; caseCount: number; now?: number }
+export interface ModeContext {
+  onlineWorkers: number; freeLanes: number; laneCap: number; caseCount: number; now?: number;
+  /** Same-case and endurance executions already queued or running on the environment, from any run: the cap is shared. */
+  heldByModes?: number;
+}
 
 export type ModeResult =
   | { ok: true; workers: number; metadata: Record<string, unknown> }
@@ -38,8 +42,9 @@ export function parseRunMode(raw: unknown): RunMode {
 export function validateRunMode(mode: RunMode, ctx: ModeContext): ModeResult {
   if (mode.kind === 'normal') return { ok: true, workers: 0, metadata: {} };
   if (ctx.caseCount < 1) return { ok: false, message: 'Choose at least one case: this run mode repeats the cases you pick.' };
-  const limit = Math.max(0, Math.min(ctx.onlineWorkers, ctx.freeLanes, ctx.laneCap));
-  const numbers = `${ctx.onlineWorkers} workers online, ${ctx.freeLanes} sign-in identities free, at most ${ctx.laneCap} allowed for one run`;
+  const held = ctx.heldByModes ?? 0;
+  const limit = Math.max(0, Math.min(ctx.onlineWorkers, ctx.freeLanes, ctx.laneCap - held));
+  const numbers = `${ctx.onlineWorkers} workers online, ${ctx.freeLanes} sign-in identities free, at most ${ctx.laneCap} allowed for same-case and endurance runs together${held ? `, ${held} already held by other same-case or endurance runs` : ''}`;
   const workers = mode.workers ?? limit;
   if (!Number.isInteger(workers) || workers < 1) {
     return { ok: false, message: `No worker can take this run now (${numbers}).` };

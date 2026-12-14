@@ -102,7 +102,7 @@ async function admitExecution(
   }
   const plan = execution.metadata?.sla_plan as Record<string, unknown> | undefined;
   const workerCap = Math.floor(Number(plan?.target_workers));
-  if (runGroup && Number.isFinite(workerCap) && workerCap > 0) {
+  if (runGroup && !execution.metadata?.fan_out && Number.isFinite(workerCap) && workerCap > 0) {
     // Serialize distinct-worker admission for this run so simultaneous polls
     // cannot both pass the last available worker slot.
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`run:${runGroup}`]);
@@ -551,6 +551,12 @@ export async function executionRoutes(app: FastifyInstance) {
   // from them, and the time is the execution's sign of life for the reaper (execution-reaper.ts).
   app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/v1/executions/:id/progress', async (req, reply) => {
     const b = req.body || {};
+    // A touch only says the worker is alive (sent every 30 seconds while a long pass runs); counters come with the saves.
+    if (b.touch === true) {
+      const t = await query(`UPDATE executions SET metadata = metadata || jsonb_build_object('endurance_progress_at', now()) WHERE id = $1 AND status IN ('running','preparing') RETURNING id, status`, [req.params.id]);
+      if (!t.rows[0]) return reply.status(409).send({ error: 'Execution is not running' });
+      return reply.send({ data: t.rows[0] });
+    }
     const { rows } = await query(
       `UPDATE executions SET metadata = metadata || jsonb_build_object('endurance_progress', $2::jsonb, 'endurance_progress_at', now())
         WHERE id = $1 AND status IN ('running','preparing') RETURNING id, status`,
@@ -631,7 +637,8 @@ export async function executionRoutes(app: FastifyInstance) {
       await query(
         `UPDATE executions SET status = 'cancelled', finished_at = now(),
                 metadata = metadata || jsonb_build_object('unclaimed_reason', 'no worker free to take it')
-          WHERE status = 'queued' AND metadata ? 'fan_out' AND created_at < now() - interval '2 minutes'`
+          WHERE status = 'queued' AND metadata ? 'fan_out' AND created_at < now() - interval '2 minutes'
+            AND metadata->>'last_reclaimed_at' IS NULL`
       ).catch(() => undefined);
 
       // Work-spreading: a worker that is already busy lets an idle one take the next part of the queue first,
