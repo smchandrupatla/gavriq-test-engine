@@ -55,12 +55,46 @@ function isScreen(url: URL): boolean {
   return url.pathname === "/" || url.pathname.endsWith(".html");
 }
 
-async function crawl(browser: Browser, base: string, start: string[], signIn: (context: BrowserContext) => Promise<void>) {
+/** How a portal signs a browser in, and how to tell that its session has since been ended. */
+type Session = { signIn: (context: BrowserContext) => Promise<void>; ended: (context: BrowserContext) => Promise<boolean> };
+
+/** What a screen reports when the session it was opened with is gone. */
+const saysSignedOut = (problem: string) => problem === "sent back to sign-in although signed in" || problem.startsWith("request failed: 401 ");
+
+/** Opens one screen and says what is wrong with it and which addresses it links to. */
+async function openScreen(context: BrowserContext, url: string, origin: string) {
+  const page = await context.newPage();
+  const problems: string[] = [];
+  let links: string[] = [];
+  let loaded = false;
+  page.on("pageerror", (error) => problems.push(`script error: ${error.message.split("\n")[0]!.slice(0, 160)}`));
+  page.on("response", (res) => {
+    const status = res.status();
+    // 429 and 503 say the stack is busy, not that the screen is wrong.
+    if (status >= 400 && status !== 429 && status !== 503 && res.url().startsWith(origin)) problems.push(`request failed: ${status} ${new URL(res.url()).pathname}`);
+  });
+  try {
+    const response = await page.goto(url, { waitUntil: "load", timeout: 60_000 });
+    loaded = Boolean(response && response.status() < 400);
+    await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => {});
+    if (new URL(page.url()).searchParams.has("next") || new URL(page.url()).pathname === "/login") problems.push("sent back to sign-in although signed in");
+    const found = await page.evaluate(readScreen);
+    for (const control of found.unnamed) problems.push(`no name: ${control}`);
+    links = found.links;
+  } catch (error) {
+    problems.push(`did not open: ${(error as Error).message.split("\n")[0]!.slice(0, 160)}`);
+  } finally {
+    await page.close();
+  }
+  return { problems, links, loaded };
+}
+
+async function crawl(browser: Browser, base: string, start: string[], session: Session) {
   const origin = new URL(base).origin;
   const context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
   // The TypeScript loader wraps functions in a `__name` helper; the page has to have one for readScreen to run there.
   await context.addInitScript("globalThis.__name = (fn) => fn;");
-  await signIn(context);
+  await session.signIn(context);
   const queue = [...new Set(start.map((path) => new URL(path, origin).href))];
   const seen = new Set(queue);
   const linked = new Map<string, string>();
@@ -74,36 +108,29 @@ async function crawl(browser: Browser, base: string, start: string[], signIn: (c
     opened += 1;
     // A whole portal takes a long time; SIT_SWEEP_PROGRESS=1 says where it is and what it has found.
     if (process.env.SIT_SWEEP_PROGRESS) console.log(`screen ${opened}/${opened + queue.length} ${screen} (${findings.length} finding(s) so far)`);
-    const page = await context.newPage();
-    const add = (problem: string) => findings.push({ screen, problem });
-    page.on("pageerror", (error) => add(`script error: ${error.message.split("\n")[0]!.slice(0, 160)}`));
-    page.on("response", (res) => {
-      const status = res.status();
-      // 429 and 503 say the stack is busy, not that the screen is wrong.
-      if (status >= 400 && status !== 429 && status !== 503 && res.url().startsWith(origin)) add(`request failed: ${status} ${new URL(res.url()).pathname}`);
-    });
-    try {
-      const response = await page.goto(url, { waitUntil: "load", timeout: 60_000 });
-      if (response && response.status() < 400) loaded.add(url);
-      await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => {});
-      if (new URL(page.url()).searchParams.has("next") || new URL(page.url()).pathname === "/login") add("sent back to sign-in although signed in");
-      const found = await page.evaluate(readScreen);
-      for (const control of found.unnamed) add(`no name: ${control}`);
-      for (const href of found.links) {
-        if (!linked.has(href)) linked.set(href, screen);
-        const next = new URL(href);
-        if (isScreen(next) && !seen.has(href)) {
-          seen.add(href);
-          queue.push(href);
-        }
+    let visit = await openScreen(context, url, origin);
+    // A tab can die on a loaded machine; a screen that really crashes the browser does it again and is reported.
+    if (visit.problems.some((problem) => problem.includes("Target crashed"))) visit = await openScreen(context, url, origin);
+    // Other cases sign in as the same operator, and the application then ends the oldest session (five per user). A screen
+    // opened on an ended session says nothing about the screen, so sign in again and reopen it.
+    for (let again = 0; again < 3 && visit.problems.some(saysSignedOut) && (await session.ended(context)); again++) {
+      if (process.env.SIT_SWEEP_PROGRESS) console.log("  another sign-in ended this session; signing in again");
+      await session.signIn(context);
+      visit = await openScreen(context, url, origin);
+    }
+    if (visit.loaded) loaded.add(url);
+    for (const problem of visit.problems) findings.push({ screen, problem });
+    if (process.env.SIT_SWEEP_PROGRESS) for (const problem of visit.problems) console.log(`  ${problem}`);
+    for (const href of visit.links) {
+      if (!linked.has(href)) linked.set(href, screen);
+      if (isScreen(new URL(href)) && !seen.has(href)) {
+        seen.add(href);
+        queue.push(href);
       }
-    } catch (error) {
-      add(`did not open: ${(error as Error).message.split("\n")[0]!.slice(0, 160)}`);
-    } finally {
-      if (process.env.SIT_SWEEP_PROGRESS) for (const f of findings.filter((f) => f.screen === screen)) console.log(`  ${f.problem}`);
-      await page.close();
     }
   }
+  // A signed-out visitor is asked to sign in before being told a page is missing, so check links on a live session.
+  if (await session.ended(context)) await session.signIn(context);
   // Every link a screen offers must lead to something: a missing page is a dead link wherever it is clicked.
   for (const [href, from] of linked) {
     if (loaded.has(href)) continue; // already opened as a screen above
@@ -127,11 +154,11 @@ function summarise(findings: Finding[]): string[] {
     .map(([problem, screens]) => `${problem} [${screens.size} screen(s), e.g. ${[...screens].slice(0, 3).join(", ")}]`);
 }
 
-async function run(portal: "web" | "app-assist", base: string, signIn: (context: BrowserContext) => Promise<void>) {
+async function run(portal: "web" | "app-assist", base: string, session: Session) {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.SIT_CHROMIUM_PATH || undefined, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
   try {
     const start = allScreens().filter((s) => s.portal === portal).map((s) => s.shieldPath ?? s.path);
-    const { opened, findings } = await crawl(browser, base, start, signIn);
+    const { opened, findings } = await crawl(browser, base, start, session);
     assert.ok(opened > 0, "no screen was opened");
     const lines = summarise(findings);
     assert.deepEqual(lines, [], `${lines.length} problem(s) on ${opened} ${portal} screen(s):\n${lines.join("\n")}`);
@@ -140,21 +167,42 @@ async function run(portal: "web" | "app-assist", base: string, signIn: (context:
   }
 }
 
+/** The web console session, as the sign-in screen opens it. */
+const webSession: Session = {
+  async signIn(context) {
+    for (let attempt = 0; ; attempt++) {
+      const res = await context.request.post(`${ENV.webBase}/api/v1/session/login`, {
+        headers: { "x-sbe-client": "browser", origin: new URL(ENV.webBase).origin },
+        data: { username: ENV.username, password: ENV.password },
+        timeout: 90_000,
+      });
+      // The application throttles an address that other cases are flooding with wrong passwords: wait as it asks.
+      if (res.status() === 429 && attempt < 3) {
+        await new Promise((r) => setTimeout(r, Math.min(Number(res.headers()["retry-after"]) || 30, 60) * 1000));
+        continue;
+      }
+      assert.equal(res.status(), 200, "sign-in to the web console");
+      return;
+    }
+  },
+  async ended(context) {
+    const res = await context.request.get(`${ENV.webBase}/api/v1/session/page`, { failOnStatusCode: false, timeout: 60_000 });
+    return res.status() === 401;
+  },
+};
+
 test("CTL-01 every control and link on every web console screen is named and leads somewhere", { timeout: 3_600_000 }, async () => {
-  await run("web", ENV.webBase, async (context) => {
-    const res = await context.request.post(`${ENV.webBase}/api/v1/session/login`, {
-      headers: { "x-sbe-client": "browser", origin: new URL(ENV.webBase).origin },
-      data: { username: ENV.username, password: ENV.password },
-      timeout: 90_000,
-    });
-    assert.equal(res.status(), 200, "sign-in to the web console");
-  });
+  await run("web", ENV.webBase, webSession);
 });
 
 test("CTL-02 every control and link on every App Assist screen is named and leads somewhere", { timeout: 3_600_000 }, async () => {
-  await run("app-assist", ENV.appAssistBase, async (context) => {
-    const cookie = await appAssistCookie();
-    const at = cookie.indexOf("=");
-    if (at > 0) await context.addCookies([{ name: cookie.slice(0, at), value: cookie.slice(at + 1), url: ENV.appAssistBase }]);
+  await run("app-assist", ENV.appAssistBase, {
+    async signIn(context) {
+      const cookie = await appAssistCookie();
+      const at = cookie.indexOf("=");
+      if (at > 0) await context.addCookies([{ name: cookie.slice(0, at), value: cookie.slice(at + 1), url: ENV.appAssistBase }]);
+    },
+    // App Assist holds its own session for its service account, which no other case signs in as.
+    ended: async () => false,
   });
 });
