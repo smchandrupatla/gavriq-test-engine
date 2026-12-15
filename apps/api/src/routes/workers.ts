@@ -15,6 +15,38 @@ export async function workerRoutes(app: FastifyInstance) {
     return reply.send({ data: rows });
   });
 
+<<<<<<< ours
+=======
+  // Why idle workers are idle: how many are free, how much is queued, and what the refusals of the last minute were.
+  app.get('/api/v1/workers/allocation', async (_req, reply) => {
+    const { rows } = await query(
+      `SELECT
+         (SELECT count(*)::int FROM workers w WHERE w.last_heartbeat > now() - interval '60 seconds'
+            AND NOT EXISTS (SELECT 1 FROM executions e WHERE e.worker_id = w.id AND e.status IN ('running','preparing'))) AS idle,
+         (SELECT count(*)::int FROM executions WHERE status = 'queued') AS queued`
+    );
+    const row = rows[0];
+    const waiting = refusals.snapshot();
+    const top = (Object.entries(waiting) as [keyof typeof REFUSAL_TEXT, number][]).sort((a, b) => b[1] - a[1])[0];
+    // SIT executions run one at a time on an environment. When one is running and others wait, say so with who holds the slot:
+    // the queue is not stuck and the idle workers are not broken, they wait for that one to finish.
+    const { rows: sit } = await query(
+      `SELECT COALESCE(r.metadata->>'requested_by', r.trigger_source, '?') AS holder,
+              (SELECT count(*)::int FROM executions q WHERE q.status = 'queued' AND q.environment_id = r.environment_id
+                AND EXISTS (SELECT 1 FROM test_cases tc WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%'))) AS waiting
+         FROM executions r WHERE r.status IN ('running','preparing') AND r.metadata->>'serial_group' = 'sit'
+         ORDER BY waiting DESC LIMIT 1`
+    );
+    const sitWait = sit[0] && Number(sit[0].waiting) > 0 ? sit[0] : null;
+    const summary = row!.queued > 0 && row!.idle > 0 && sitWait
+      ? `${row!.idle} idle — ${sitWait.waiting} queued SIT part(s) wait for the one SIT run on the environment to finish (started by ${sitWait.holder}); SIT runs one at a time because its sign-ins end each other's sessions`
+      : row!.queued > 0 && row!.idle > 0 && top && top[1] > 0
+        ? `${row!.idle} idle — ${row!.queued} queued, ${REFUSAL_TEXT[top[0]]}`
+        : null;
+    return reply.send({ data: { idle: row!.idle, queued: row!.queued, waiting, summary } });
+  });
+
+>>>>>>> theirs
   app.post<{ Body: Record<string, unknown> }>('/api/v1/workers/register', async (req, reply) => {
     const b = req.body || {};
     if (!b.id || !b.name) return reply.status(400).send({ error: 'id and name required' });
