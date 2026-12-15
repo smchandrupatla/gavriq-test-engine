@@ -202,7 +202,7 @@ async function getPooledBrowser(
   const browser = await (resolved.engine as any).launch({
     headless: opts.headless,
     channel: resolved.channel,
-    executablePath: resolved.label === 'chromium' ? process.env.CHROME_BIN || undefined : undefined,
+    executablePath: launchExecutable(resolved.label),
     args: resolved.label === 'chromium' || resolved.channel ? ['--no-sandbox', '--disable-dev-shm-usage'] : [],
   });
   browserPool.set(key, browser);
@@ -242,6 +242,15 @@ function resolveBrowser(name: string): { engine: typeof chromium; channel?: 'chr
 }
 
 /**
+ * The browser file a launch is told to use: the image's own Chromium (CHROME_BIN) for chromium cases, otherwise
+ * undefined so Playwright uses its own download. The launch and browserUnavailableReason both ask here, so the
+ * check can never refuse a browser the launch would have started.
+ */
+function launchExecutable(label: string): string | undefined {
+  return label === 'chromium' ? process.env.CHROME_BIN || undefined : undefined;
+}
+
+/**
  * Why the named browser cannot run on this worker, or null when it can. Chrome and Edge need the real product
  * installed; Firefox and WebKit need Playwright's own download. A worker that lacks one reports its cases as
  * skipped (an environment gap) rather than failed (an application fault).
@@ -250,7 +259,7 @@ export function browserUnavailableReason(name: string | undefined): string | nul
   const resolved = resolveBrowser(name || 'chromium');
   if (resolved.channel) return null; // channel browsers are found by Playwright at launch; leave that to the run
   try {
-    const exe = (resolved.engine as any).executablePath?.();
+    const exe = launchExecutable(resolved.label) ?? (resolved.engine as any).executablePath?.();
     if (exe && !existsSync(exe)) return `The ${resolved.label} browser is not installed on this worker`;
   } catch {
     return `The ${resolved.label} browser is not installed on this worker`;
