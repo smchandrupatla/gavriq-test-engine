@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { apiJson } from "../lib/client.ts";
 import { ENV } from "../lib/env.ts";
+import { screenFetch } from "../lib/screens.ts";
 
 // Business case 076 (docs/business-cases/076-bill-of-lading-fraud-detection.md), walked as the
 // write-up's own persona (a trade finance risk officer) would: try to build the duplicate-BoL
@@ -54,7 +55,7 @@ test("BUC76-1 the duplicate-BoL aggregate rule can only be built by a direct API
   assert.match(legacyMap, /node\.kind === 'compare'/);
   assert.doesNotMatch(legacyMap, /aggregate/i, "toLegacyCondition has no aggregate-specific handling -- it falls through to the generic composite branch and drops function/groupBy/window/threshold");
   // Rule Canvas, the other screen this case names, is a stub: no API contract, no persistence.
-  const canvas = await (await fetch(`${ENV.webBase}/rule-canvas.html`, { signal: AbortSignal.timeout(15000) })).text();
+  const canvas = await (await screenFetch(`${ENV.webBase}/rule-canvas.html`, { signal: AbortSignal.timeout(15000) })).text();
   assert.match(canvas, /persistence is not claimed/i, "Rule Canvas must still be the documented stub, not a real authoring surface");
 });
 
