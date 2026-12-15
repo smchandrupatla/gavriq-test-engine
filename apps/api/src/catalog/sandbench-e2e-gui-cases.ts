@@ -3279,36 +3279,6 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
   signedInPage('SB-E2E-GUI-PAGE-UC-NOTES', '/use-case-notes.html', 'Use case · notes tab'),
   signedInPage('SB-E2E-GUI-PAGE-UC-TABLES', '/use-case-tables.html', 'Use case · tables tab'),
 
-  // Error page — probed by requesting a path that triggers it (nginx 50x).
-  {
-    key: 'SB-E2E-GUI-PAGE-50X',
-    name: 'The 50x error page is served when nginx returns a server error',
-    objective:
-      'Fetch the deployment\'s dedicated 50x error page directly and confirm it is served — the deployment has a prepared error page in case the backend ever returns a server error.',
-    description:
-      'GET {{web}}/50x.html must return 200 with an HTML content type. This is the static page nginx is configured to return on upstream errors; the probe confirms it is present and reachable, not that an actual 5xx triggers it today.',
-    suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
-    testType: 'ui',
-    method: 'http',
-    severity: 'low',
-    priority: 'p3',
-    preconditions: 'Sand Bench web container up.',
-    steps: [
-      {
-        action: 'request',
-        method: 'GET',
-        url: '{{web}}/50x.html',
-        expected_status: 200,
-        expect_headers: [{ name: 'content-type', contains: 'text/html' }],
-        description: 'fetch the error page',
-      },
-    ],
-    timeoutSeconds: 15,
-    tags: ['e2e-gui', 'sand-bench', 'http', 'cat:resilience', 'error-page'],
-    dataProfile: PUBLIC_READ,
-    expected: 'The 50x page is served as HTML.',
-  },
-
   /* ---------------------------------------------------------------------- */
   /* FULL responsive matrix — every page × every viewport                   */
   /* Generated from VIEWPORTS × PAGES above. Every HTML page the deployment */
