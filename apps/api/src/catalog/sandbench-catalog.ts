@@ -6,9 +6,10 @@ import { SANDBENCH_EVENT_RT_CASES, SANDBENCH_EVENT_RT_SUITES } from './sandbench
 import { SANDBENCH_PENDING_CASES, SANDBENCH_PENDING_SUITE } from './sandbench-pending-feature-cases.js';
 import { SANDBENCH_RESILIENCE_CASES, SANDBENCH_RESILIENCE_SUITE } from './sandbench-resilience-cases.js';
 import { SANDBENCH_E2E_JOURNEY_CASES, SANDBENCH_E2E_JOURNEY_SUITES } from './sandbench-e2e-journey-cases.js';
+import { withSignInGate } from './sandbench-require-sign-in.js';
 import type { CaseDef, SuiteDef } from './types.js';
 
-export const SANDBENCH_ALL_CASES: CaseDef[] = [
+export const SANDBENCH_ALL_CASES: CaseDef[] = withSignInGate([
   ...SANDBENCH_CASES,
   ...SANDBENCH_PORTAL_CASES,
   ...SANDBENCH_API_COVERAGE_CASES,
@@ -16,7 +17,7 @@ export const SANDBENCH_ALL_CASES: CaseDef[] = [
   ...SANDBENCH_PENDING_CASES,
   ...SANDBENCH_RESILIENCE_CASES,
   ...SANDBENCH_E2E_JOURNEY_CASES,
-];
+]);
 
 export const SANDBENCH_ALL_SUITES: SuiteDef[] = [
   ...SANDBENCH_SUITES,

@@ -92,7 +92,7 @@ const ADMIN_SIGNIN = [
 ];
 
 /** Sign-in steps for a page: the administrator when the page needs one, the lane operator otherwise. */
-function signInFor(admin?: boolean) {
+export function signInFor(admin?: boolean) {
   return admin ? ADMIN_SIGNIN : CONSOLE_SIGNIN;
 }
 

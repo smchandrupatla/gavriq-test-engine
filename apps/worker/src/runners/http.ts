@@ -88,6 +88,8 @@ export interface HttpStep {
   reuse_session?: { check_url: string; token_path?: string };
   allow_failure?: boolean;
   precondition?: boolean;
+  /** False keeps a redirect as the answer, so its status and Location can be asserted. Default: follow it. */
+  follow_redirects?: boolean;
   description?: string;
   /** Plain-language wording of the step (what is done), as the Test cases screen shows it. */
   text?: string;
@@ -280,7 +282,8 @@ async function sendStep(
   signal: AbortSignal
 ): Promise<{ res: Response; text: string; reused: boolean }> {
   const direct = async () => {
-    const { res, text } = await pacedFetch(request.url, { method: request.method, headers: request.headers, body: request.body, signal });
+    const { res, text } = await pacedFetch(request.url, { method: request.method, headers: request.headers, body: request.body, signal,
+      ...(step.follow_redirects === false ? { redirect: 'manual' as const } : {}) });
     return { res, text, reused: false };
   };
   const reuse = step.reuse_session;
