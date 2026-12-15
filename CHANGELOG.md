@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Fixed — MQ portal cases test the desk that exists**
+- Three cases sent over a test hub route and read a `testhub` block that the standalone MQ desk does not have, so they could never pass. They now check that the desk reaches its queue manager, that a send is accepted by IBM MQ and that the send is recorded once.
+
 **Added — The stabilisation feeder can cap how many cases run at once**
 - Twenty browser workers held an 8-processor machine at full CPU, and sign-in steps then timed out at random (about 4% of runs in Chromium, 15–17% in Firefox and WebKit). `scripts/stabilize-suite.mjs --max-busy N` never lets more than N cases be queued or running, counting every submitter. Test: `tests/stability-tiles.test.ts`.
 

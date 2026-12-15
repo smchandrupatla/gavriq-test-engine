@@ -45,7 +45,7 @@ export const SANDBENCH_PORTAL_SUITES: SuiteDef[] = [
     key: 'sb-mq-portal',
     name: 'MQ portal integration',
     description:
-      'The standalone MQ portal (gavriq-mq-desk) answers its own health, reaches Sand Bench\'s testhub, and exchanges messages through the testhub wire.',
+      'The standalone MQ portal (gavriq-mq-desk) answers its own health, reaches its queue manager, and puts messages on the queue.',
     typeKey: 'mqPortalIntegration',
     category: 'qa',
   },
@@ -291,22 +291,23 @@ C.push(
 /* MQ portal                                                                 */
 /* ------------------------------------------------------------------------- */
 
+/** A send as the standalone MQ desk takes it: it has one wire, the queue manager's REST API. */
 const mqSend = (tag: string, description: string) => ({
   action: 'request', method: 'POST', url: '{{mqPortal}}/app/send',
-  body: { target: 'testhub', queue: 'DEV.QUEUE.1', payload: { echo: tag } },
+  body: { queue: 'DEV.QUEUE.1', payload: { echo: tag } },
   expected_status: 200,
   expect_json: [
     { path: 'direction', equals: 'send' },
+    { path: 'channel', equals: 'mq' },
     { path: 'queue', equals: 'DEV.QUEUE.1' },
     { path: 'payload.echo', equals: tag },
-    { path: 'results.0.via', equals: 'testhub' },
-    { path: 'results.0.ok', equals: true },
-    { path: 'results.0.status', equals: 200 },
-    { path: 'results.0.body.captured', equals: true },
+    { path: 'result.via', equals: 'ibm-mq-rest' },
+    { path: 'result.status', equals: 201 },
+    { path: 'accepted', equals: true },
   ],
   description,
   text: 'Ask the message-queue portal to send one message carrying a tag unique to this run',
-  expected: 'The portal sends it over the test hub and reports that the test hub captured it.',
+  expected: 'The portal puts it on the queue and reports that the queue manager accepted it.',
 });
 
 C.push(
@@ -346,18 +347,19 @@ C.push(
   },
   {
     key: 'SB-MQ-PORTAL-SBE-TESTHUB-REACHABLE',
-    name: 'MQ portal can reach the Sand Bench testhub',
-    objective: 'Confirm the MQ portal can talk to the testhub — the wire every send and receive goes through on staging.',
-    description: 'GET {{mqPortal}}/app/status returns 200 and reports testhub.ok true with status 200 against the testhub base it was configured with.',
+    name: 'MQ portal can reach its queue manager',
+    objective: 'Confirm the MQ portal can talk to IBM MQ, which every send and receive goes through. (The key keeps its old name so the run history stays attached.)',
+    description: 'GET {{mqPortal}}/app/status returns 200 with configured true, queue DEV.QUEUE.1 and mqmgr.ok true with status 200.',
     suiteKey: 'sb-mq-portal', testType: 'integration', method: 'http', severity: 'critical', priority: 'p0',
-    preconditions: 'Sand Bench testhub up on {{testhub}}; portal env SBE_STUB_BASE points at it.',
+    preconditions: 'MQ portal and its queue manager up.',
     steps: [
       { action: 'request', method: 'GET', url: '{{mqPortal}}/app/status', expected_status: 200,
-        expect_json: [{ path: 'testhub.ok', equals: true }, { path: 'testhub.status', equals: 200 }], description: 'portal /app/status' },
+        expect_json: [{ path: 'configured', equals: true }, { path: 'queue', equals: 'DEV.QUEUE.1' }, { path: 'mqmgr.ok', equals: true }, { path: 'mqmgr.status', equals: 200 }],
+        description: 'portal /app/status' },
     ],
     tags: ['integration', 'portal', 'mq', 'connectivity', 'needs-broker'],
     dataProfile: READ_ONLY,
-    expected: 'testhub.ok true and testhub.status 200 in /app/status.',
+    expected: 'configured true, mqmgr.ok true and mqmgr.status 200 in /app/status.',
   },
   {
     key: 'SB-MQ-PORTAL-HEADERS-CATALOG',
@@ -392,24 +394,18 @@ C.push(
   },
   {
     key: 'SB-MQ-PORTAL-SEND-ACCEPTED',
-    name: 'MQ portal accepts a well-formed send via testhub',
-    objective: 'Confirm a well-formed send to the testhub wire is accepted, arrives on the testhub, and is recorded once by the portal.',
-    description: 'POST {{mqPortal}}/app/send {target:"testhub",queue:"DEV.QUEUE.1",payload:{echo:<tag>}} answers 200 with the stored row (direction send) and results[0] {via:testhub, ok:true, status:200, body.captured:true}. {{testhub}}/hub/inbox?channel=mq then holds an mq row with that payload on queue DEV.QUEUE.1, and {{mqPortal}}/app/ledger?q=<tag> holds exactly one send row.',
+    name: 'MQ portal accepts a well-formed send',
+    objective: 'Confirm a well-formed send is accepted by the queue manager and recorded once by the portal.',
+    description: 'POST {{mqPortal}}/app/send {queue:"DEV.QUEUE.1",payload:{echo:<tag>}} answers 200 with the stored row (direction send), result {via:ibm-mq-rest, status:201} and accepted true. {{mqPortal}}/app/ledger?q=<tag> then holds exactly one send row.',
     suiteKey: 'sb-mq-portal', testType: 'integration', method: 'http', severity: 'high', priority: 'p1',
-    preconditions: 'MQ portal up; testhub reachable.',
+    preconditions: 'MQ portal and its queue manager up.',
     steps: [
-      mqSend('MQ-RT-{{rand}}-{{ts}}', 'portal /app/send via testhub'),
-      { action: 'request', method: 'GET', url: '{{testhub}}/hub/inbox?channel=mq', expected_status: 200,
-        expect_json: [{ path: 'data', some: { channel: 'mq', queue: 'DEV.QUEUE.1', status: 200, 'payload.echo': 'MQ-RT-{{rand}}-{{ts}}' } }],
-        poll: { timeout_ms: 5000, interval_ms: 500 },
-        description: 'testhub inbox holds the message on queue DEV.QUEUE.1',
-        text: 'Look for that message in the test hub\'s inbox for the message-queue channel',
-        expected: 'The test hub lists the message.' },
+      mqSend('MQ-RT-{{rand}}-{{ts}}', 'portal /app/send'),
       ledgerHasOne('{{mqPortal}}', 'MQ-RT-{{rand}}-{{ts}}', { direction: 'send', queue: 'DEV.QUEUE.1', 'payload.echo': 'MQ-RT-{{rand}}-{{ts}}' }, 'the send'),
     ],
     tags: ['integration', 'portal', 'mq', 'round-trip', 'needs-broker'],
     dataProfile: { profile: 'synthetic', data: 'A disposable MQ payload tagged with a per-run value.', source: 'generated at run time' },
-    expected: 'Send accepted; the message is in the testhub inbox and recorded once in the portal.',
+    expected: 'Send accepted by the queue manager and recorded once in the portal.',
   },
   {
     key: 'SB-MQ-PORTAL-MULTI-SEND-INDEPENDENT',
@@ -417,7 +413,7 @@ C.push(
     objective: 'Confirm two sends in a row both land in the portal\'s record, each keeping its own tag — proof that one send does not clobber or shadow the next.',
     description: 'POST {{mqPortal}}/app/send twice with two distinct per-run tags, each answered 200; {{mqPortal}}/app/ledger?q=<tag> then holds exactly one send row for each tag.',
     suiteKey: 'sb-mq-portal', testType: 'integration', method: 'http', severity: 'high', priority: 'p1',
-    preconditions: 'MQ portal up and testhub reachable.',
+    preconditions: 'MQ portal and its queue manager up.',
     steps: [
       mqSend('MQ-SEQ-A-{{rand}}-{{ts}}', 'first send with tag A'),
       mqSend('MQ-SEQ-B-{{rand}}-{{ts}}', 'second send with tag B'),
@@ -434,7 +430,7 @@ C.push(
     objective: 'Confirm the desk does not crash or send a made-up message on an empty send: it refuses it and says why.',
     description: 'POST {{mqPortal}}/app/send with an empty object answers 422 {"error":"payload must be a JSON object"}.',
     suiteKey: 'sb-mq-portal', testType: 'integration', method: 'http', severity: 'medium', priority: 'p2',
-    preconditions: 'MQ portal up; testhub reachable.',
+    preconditions: 'MQ portal up.',
     steps: [
       { action: 'request', method: 'POST', url: '{{mqPortal}}/app/send', body: {},
         expected_status: 422,
