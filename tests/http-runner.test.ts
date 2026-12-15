@@ -76,6 +76,10 @@ before(async () => {
       res.statusCode = deleted ? 200 : 404;
       return res.end(JSON.stringify({ deleted }));
     }
+    if (req.url === '/gated') {
+      res.writeHead(302, { location: '/?next=/gated' });
+      return res.end();
+    }
     if (req.url === '/fail') {
       res.statusCode = 500;
       return res.end(JSON.stringify({ error: 'expected failure' }));
@@ -116,6 +120,15 @@ describe('http runner', () => {
         assert.deepEqual(policy, savedPolicy);
       } finally { policy = structuredClone(savedPolicy); }
     }
+  });
+
+  // "A visitor is sent to sign-in" can only be proven on the first answer; followed, it looks like a normal page.
+  it('can assert a redirect itself instead of following it', async () => {
+    const step = { action: 'request', method: 'GET', url: '{{base}}/gated', expected_status: 302, expect_headers: [{ name: 'location', contains: '?next=' }] };
+    const held = await runHttp({ baseUrl: base, steps: [{ ...step, follow_redirects: false }] });
+    assert.equal(held.status, 'passed', held.message);
+    const followed = await runHttp({ baseUrl: base, steps: [step] });
+    assert.equal(followed.status, 'failed', 'the default still follows redirects');
   });
 
   it('reports invalid JSON cleanup and still attempts later restoration', async () => {
