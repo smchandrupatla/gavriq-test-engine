@@ -233,3 +233,16 @@ export function shardCountFor(caseCount: number, slots: number, targetWorkers: n
   const bySize = Math.ceil(caseCount / minShardSize);
   return Math.max(1, Math.min(bySize, Math.max(slots, targetWorkers)));
 }
+
+/**
+ * Deal a suite's cases into `parts` parts one at a time, like cards, instead of cutting it into consecutive slices.
+ * Cases arrive ordered fastest-first (orderCasesForFastest), so consecutive slices give one part all the quick HTTP
+ * cases and another all the slow browser cases: the first finishes early and its worker idles while the last grinds on.
+ * Dealing gives every part the same mix, so the parts finish together and no worker waits on another.
+ */
+export function dealCases<T>(items: T[], parts: number): T[][] {
+  const n = Math.max(1, Math.floor(parts));
+  const out: T[][] = Array.from({ length: n }, () => []);
+  items.forEach((item, i) => out[i % n]!.push(item));
+  return out;
+}

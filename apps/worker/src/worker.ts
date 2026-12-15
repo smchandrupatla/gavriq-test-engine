@@ -20,6 +20,7 @@ import { failedJobCompletion } from './job-failure.js';
 import { closeBrowserPool, sweepStaleBrowserTemp } from './runners/playwright.js';
 import { ensureEvidence, evidencePreflight, publishEvidence, secretValues } from './evidence.js';
 import { gateFailure, readWakeUp, wakeAndCheck } from './env-gate.js';
+import { runEndurance, type EndurancePassState } from './endurance.js';
 
 const API = process.env.TEST_ENGINE_API || 'http://127.0.0.1:8787';
 const WORKER_ID = process.env.WORKER_ID || `worker-${randomUUID().slice(0, 8)}`;
@@ -615,10 +616,13 @@ async function runJob(execution: any) {
    * run should do next — carry on, stop because it was cancelled, or stop because
    * too many cases in a row failed.
    */
-  const report = async (caseId: string, tc: any, started: string, result: RunnerResult): Promise<'next' | 'cancelled' | 'circuit'> => {
+  const report = async (caseId: string, tc: any, started: string, result: RunnerResult, endurance = false): Promise<'next' | 'cancelled' | 'circuit'> => {
     if (result.status !== 'passed' && result.status !== 'skipped') anyFailed = true;
-    if (result.status === 'passed') consecutiveFailures = 0;
-    else if (result.status !== 'skipped') consecutiveFailures++;
+    // An endurance run has its own stop limit (stop_after_failures); the consecutive-failure breaker does not apply.
+    if (!endurance) {
+      if (result.status === 'passed') consecutiveFailures = 0;
+      else if (result.status !== 'skipped') consecutiveFailures++;
+    }
 
     const evidence = await publishEvidence(
       ensureEvidence(result, {
@@ -657,7 +661,7 @@ async function runJob(execution: any) {
 
     // N test cases in a row failed — whether at the start of the run or partway through it —
     // so the rest of this execution is stopped rather than burning through a broken build.
-    if (consecutiveFailures >= failureLimit) {
+    if (!endurance && consecutiveFailures >= failureLimit) {
       circuitBroken = true;
       console.log(`[worker] ${execution.key} circuit breaker: ${consecutiveFailures} consecutive failures (limit ${failureLimit}) — stopping`);
       return 'circuit';
@@ -712,9 +716,72 @@ async function runJob(execution: any) {
     return fetched.get(id);
   };
   const done = new Set<string>();
+  let lastPassNo = ((execution?.metadata?.endurance_progress as EndurancePassState | undefined)?.passes) ?? 0;
+  const seenFailures = new Set<string>(Object.entries(((execution?.metadata?.endurance_progress as EndurancePassState | undefined)?.firstFailures) ?? {}).map(([k, v]) => `${k}|${v}`));
   const sitSource = sitSourceRoot(env?.config?.deployment?.commit);
 
   try {
+  // Endurance: this execution repeats its cases until the window ends (endurance.ts). Same-case-on-all-workers
+  // needs nothing special: every worker simply runs its own execution of the same cases.
+  if (execution?.metadata?.endurance) {
+    const e = execution.metadata.endurance as { until: string; max_passes: number | null; stop_after_failures: number; pause_seconds: number };
+    const saved = (execution.metadata.endurance_progress ?? null) as EndurancePassState | null;
+    const tcs: any[] = [];
+    for (const id of caseIds) tcs.push(await caseOf(id));
+    const runnable = tcs.filter((t) => t && !t.suspended_at);
+    if (saved) { console.log(`[worker] ${execution.key} resuming endurance at pass ${saved.passes + 1}`); gateRemarks.push(`Resumed after a restart at pass ${saved.passes + 1}.`); }
+    // Sign of life every 30 seconds, even in the middle of a pass that takes minutes (the reaper's lease is 5 minutes).
+    const alive = setInterval(() => { api(`/api/v1/executions/${execution.id}/progress`, { method: 'PATCH', body: JSON.stringify({ touch: true }) }).catch((err) => { if (String((err as Error).message).includes('not running')) clearInterval(alive); }); }, 30_000);
+    const state = await runEndurance(
+      { until: Date.parse(e.until), max_passes: e.max_passes, stop_after_failures: e.stop_after_failures, pause_seconds: e.pause_seconds },
+      saved,
+      {
+        now: Date.now,
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+        cancelled: () => cancel.signal.aborted,
+        saveProgress: async (st) => { await api(`/api/v1/executions/${execution.id}/progress`, { method: 'PATCH', body: JSON.stringify(st) }).catch(() => undefined); },
+        runPass: async () => {
+          const passNo = (lastPassNo += 1);
+          const out: { caseKey: string; status: 'passed' | 'failed' | 'skipped'; ms: number; message: string }[] = [];
+          for (const tc of runnable) {
+            if (cancel.signal.aborted) break;
+            const started = new Date().toISOString();
+            const deadline = createCaseDeadline(caseLimitMs(settings, tc), { parent: cancel.signal });
+            let result: RunnerResult;
+            try {
+              result = await waitCredit.run(deadline.extend, () => executeCase(tc, baseUrl, env, headlessOverride, deadline.signal, lane));
+            } finally { deadline.dispose(); }
+            if (cancel.signal.aborted) break;
+            const ok = result.status === 'passed' || result.status === 'skipped';
+            out.push({ caseKey: tc.key, status: result.status === 'passed' ? 'passed' : result.status === 'skipped' ? 'skipped' : 'failed', ms: result.duration_ms, message: result.message });
+            // Stored per pass: the first pass and the first occurrence of each distinct failure message.
+            const firstOfKind = !ok && !seenFailures.has(`${tc.key}|${result.message}`);
+            if (!ok) seenFailures.add(`${tc.key}|${result.message}`);
+            if (passNo === 1 || firstOfKind) {
+              await report(tc.id, tc, started, { ...result, remarks: [`Pass ${passNo}: ${result.message}`, ...(result.remarks || [])] }, true);
+            }
+          }
+          return out;
+        },
+      },
+    );
+    clearInterval(alive);
+    if (cancel.signal.aborted) return stopped();
+    // One closing result per case: the totals of the whole window.
+    for (const tc of runnable) {
+      const d = (state.durations[tc.key] || []).slice().sort((a, b) => a - b);
+      const fails = state.firstFailures[tc.key] !== undefined;
+      const med = d.length ? d[Math.floor(d.length / 2)]! : 0;
+      const summary = `${state.passes} passes of this case${fails ? `, failures seen (first: ${state.firstFailures[tc.key]})` : ', none failed'}; time per pass min ${d[0] ?? 0} ms, median ${med} ms, max ${d[d.length - 1] ?? 0} ms. Stopped: ${state.stopReason}.`;
+      await report(tc.id, tc, new Date().toISOString(), { status: fails ? 'failed' : 'passed', verdict: fails ? 'fail' : 'pass', duration_ms: med, message: summary, remarks: [`Endurance totals — ${summary}`], metrics: { endurance: { total_ms: d.reduce((n, x) => n + x, 0), passes: state.passes, failures: state.failures, min_ms: d[0] ?? 0, median_ms: med, max_ms: d[d.length - 1] ?? 0, stop_reason: state.stopReason } } }, true);
+    }
+    await apiDurable(`/api/v1/executions/${execution.id}/complete`, {
+      method: 'POST',
+      body: JSON.stringify({ status: state.failures > 0 ? 'failed' : 'passed', metadata: { endurance_progress: state } }),
+    });
+    console.log(`[worker] completed ${execution.key} endurance → ${state.stopReason} (${state.passes} passes, ${state.failures} failures)`);
+    return;
+  }
   run: for (const caseId of caseIds) {
     if (done.has(caseId)) continue;
     if (cancel.signal.aborted) return stopped();

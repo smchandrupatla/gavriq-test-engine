@@ -243,7 +243,7 @@ test("decideReclaim and attemptsOf read the counter defensively", () => {
 test("the reaper runs at API boot, on every claim and when a worker registers", () => {
   assert.match(readFileSync("apps/api/src/server.ts", "utf8"), /await reclaimQuietly\(\{ query \}\);[\s\S]*registerTargets/);
   const claim = readFileSync("apps/api/src/routes/executions.ts", "utf8");
-  assert.match(claim, /reclaimQuietly\(\{ query \}\);\s*\n\s*const row = await withTransaction/);
+  assert.match(claim, /reclaimQuietly\(\{ query \}\);[\s\S]*?const row = await withTransaction/);
   assert.match(readFileSync("apps/api/src/routes/workers.ts", "utf8"), /reclaimQuietly\(\{ query \}, \{ restartedWorkerId: String\(b\.id\) \}\)/);
 });
 

@@ -8,6 +8,9 @@ import { ingestExecution } from '../defects/service.js';
 import { reclaimQuietly } from '../execution-reaper.js';
 import { RUNNABLE_SQL, leftOutMessage, partitionRunnable, skipSuspendedAtClaim, suspendedRemark } from '../suspension.js';
 import { normaliseClassification } from '../classification.js';
+import { shouldStandAside } from '../claim-spread.js';
+import { LANES_EXHAUSTED_SQL, refusals } from '../allocation.js';
+import { dealCases, parallelSlots, shardCountFor } from '../run-planner.js';
 
 /** "<case name> — <timestamp>" for a single case, "<suite name> — <timestamp>" for many, else "Run — <timestamp>". */
 function runName(caseNames: string[], suiteName: string | null, at: Date): string {
@@ -89,9 +92,17 @@ async function admitExecution(
 ): Promise<{ lane: number | null; serialGroup: string | null } | null> {
   const environmentId = execution.environment_id;
   const runGroup = String(execution.metadata?.run_group || '');
+  // Same case(s) on all workers: a worker takes one execution of the run, never a second, so every worker gets its own.
+  if (runGroup && execution.metadata?.fan_out) {
+    const { rows: mine } = await client.query(
+      `SELECT 1 FROM executions WHERE worker_id = $2 AND metadata->>'run_group' = $1 AND status <> 'queued' LIMIT 1`,
+      [runGroup, workerId]
+    );
+    if (mine.length) { refusals.record('run_worker_cap'); return null; }
+  }
   const plan = execution.metadata?.sla_plan as Record<string, unknown> | undefined;
   const workerCap = Math.floor(Number(plan?.target_workers));
-  if (runGroup && Number.isFinite(workerCap) && workerCap > 0) {
+  if (runGroup && !execution.metadata?.fan_out && Number.isFinite(workerCap) && workerCap > 0) {
     // Serialize distinct-worker admission for this run so simultaneous polls
     // cannot both pass the last available worker slot.
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`run:${runGroup}`]);
@@ -103,7 +114,7 @@ async function admitExecution(
       [runGroup, workerId]
     );
     const activeWorkers = Number(rows[0]?.n || 0);
-    if (activeWorkers >= workerCap && !rows[0]?.already_on_run) return null;
+    if (activeWorkers >= workerCap && !rows[0]?.already_on_run) { refusals.record('run_worker_cap'); return null; }
   }
   if (!environmentId) return { lane: null, serialGroup: null };
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`claim:${environmentId}`]);
@@ -114,10 +125,10 @@ async function admitExecution(
        WHERE environment_id = $1 AND status IN ('running','preparing') AND metadata->>'serial_group' = $2 LIMIT 1`,
       [environmentId, serialGroup]
     );
-    if (rows.length) return null;
+    if (rows.length) { refusals.record('serial_group'); return null; }
   }
   const lane = await leaseIdentityLane(client, environmentId);
-  if (lane === 'none-free') return null;
+  if (lane === 'none-free') { refusals.record('lane'); return null; }
   return { lane, serialGroup };
 }
 
@@ -144,6 +155,9 @@ export interface RunAllOutcome {
  * one execution carries `metadata.rolling_fail_cancelled`, the guard is quiet.
  */
 async function cancelOnRollingFailure(runGroup: string): Promise<void> {
+  // An endurance run records failures on purpose and has its own stop limit (stop_after_failures): the guard leaves it alone.
+  const endurance = await query(`SELECT 1 FROM executions WHERE metadata->>'run_group' = $1 AND metadata ? 'endurance' LIMIT 1`, [runGroup]);
+  if (endurance.rows.length) return;
   const settings = await query(
     `SELECT rolling_fail_cancel_enabled AS enabled,
             rolling_fail_cancel_window AS window,
@@ -296,9 +310,22 @@ export async function runAllCases(b: Record<string, unknown>, actorId?: string |
   const runGroup = `all-${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`;
   const batchAt = new Date();
   const created: any[] = [];
+  // A suite is queued as one execution, and one execution is run by one worker: a big suite would keep a single
+  // worker busy while the rest of the pool sat idle. Split it into parts (dealt, so each part has the same mix of
+  // quick and slow cases) that the whole pool takes at once. SIT suites stay whole: their files share sessions.
+  const online = await query(`SELECT count(*)::int AS c FROM workers WHERE last_heartbeat > now() - interval '60 seconds' AND status <> 'draining'`).catch(() => ({ rows: [{ c: 1 }] as any[] }));
+  const workersOnline = Math.max(1, Number(online.rows[0]?.c || 1));
+  const slots = parallelSlots(workersOnline, Number(process.env.WORKER_MAX_CONCURRENCY || 5));
+  const parts: Array<{ suite_id: string; suite_key: string; suite_name: string; case_ids: string[]; part?: string }> = [];
   for (const p of plan) {
+    const sit = await query(`SELECT 1 FROM test_cases WHERE id = ANY($1::uuid[]) AND (script LIKE 'sit/cases/%' OR script LIKE '%.sit.ts%') LIMIT 1`, [p.case_ids]);
+    const n = sit.rows.length ? 1 : shardCountFor(p.case_ids.length, slots, workersOnline);
+    if (n <= 1) { parts.push(p); continue; }
+    dealCases(p.case_ids, n).forEach((ids, i) => { if (ids.length) parts.push({ ...p, case_ids: ids, part: ` (part ${i + 1}/${n})` }); });
+  }
+  for (const p of parts) {
     const key = `exec-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
-    const name = runName([], p.suite_name, batchAt);
+    const name = runName([], p.suite_name + (p.part || ''), batchAt);
     const { rows } = await query(
       `INSERT INTO executions (
          key, name, requested_by, test_suite_id, test_case_ids, environment_id,
@@ -520,6 +547,25 @@ export async function executionRoutes(app: FastifyInstance) {
     return reply.send({ data: rows[0] });
   });
 
+  // An endurance worker reports its counters about every minute: they are kept on the execution so a restart resumes
+  // from them, and the time is the execution's sign of life for the reaper (execution-reaper.ts).
+  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/v1/executions/:id/progress', async (req, reply) => {
+    const b = req.body || {};
+    // A touch only says the worker is alive (sent every 30 seconds while a long pass runs); counters come with the saves.
+    if (b.touch === true) {
+      const t = await query(`UPDATE executions SET metadata = metadata || jsonb_build_object('endurance_progress_at', now()) WHERE id = $1 AND status IN ('running','preparing') RETURNING id, status`, [req.params.id]);
+      if (!t.rows[0]) return reply.status(409).send({ error: 'Execution is not running' });
+      return reply.send({ data: t.rows[0] });
+    }
+    const { rows } = await query(
+      `UPDATE executions SET metadata = metadata || jsonb_build_object('endurance_progress', $2::jsonb, 'endurance_progress_at', now())
+        WHERE id = $1 AND status IN ('running','preparing') RETURNING id, status`,
+      [req.params.id, JSON.stringify({ passes: Number(b.passes) || 0, failures: Number(b.failures) || 0, durations: b.durations ?? {}, firstFailures: b.firstFailures ?? {}, stopReason: b.stopReason ?? null })]
+    );
+    if (!rows[0]) return reply.status(409).send({ error: 'Execution is not running' });
+    return reply.send({ data: rows[0] });
+  });
+
   app.post<{ Params: { id: string } }>('/api/v1/executions/:id/cancel', async (req, reply) => {
     const { rows } = await query(
       `UPDATE executions SET status = 'cancelled', finished_at = now()
@@ -586,6 +632,32 @@ export async function executionRoutes(app: FastifyInstance) {
       // never sees it as gone. An execution with no sign of life for the whole lease is requeued (KAN-2458).
       await reclaimQuietly({ query });
 
+      // A same-case or endurance execution nobody could take within 2 minutes is not left to wait for ever: the run goes
+      // ahead on the workers it got, and the run reports "ran on N of M workers".
+      await query(
+        `UPDATE executions SET status = 'cancelled', finished_at = now(),
+                metadata = metadata || jsonb_build_object('unclaimed_reason', 'no worker free to take it')
+          WHERE status = 'queued' AND metadata ? 'fan_out' AND created_at < now() - interval '2 minutes'
+            AND metadata->>'last_reclaimed_at' IS NULL`
+      ).catch(() => undefined);
+
+      // Work-spreading: a worker that is already busy lets an idle one take the next part of the queue first,
+      // so a run split into parts lands on every worker instead of piling onto whichever polled first.
+      const { rows: spread } = await query(
+        `SELECT
+           (SELECT count(*)::int FROM executions WHERE worker_id = $1 AND status IN ('running','preparing')) AS own_running,
+           (SELECT count(*)::int FROM workers w
+             WHERE w.id <> $1 AND w.last_heartbeat > now() - interval '45 seconds'
+               AND NOT EXISTS (SELECT 1 FROM executions e WHERE e.worker_id = w.id AND e.status IN ('running','preparing'))) AS idle_others,
+           COALESCE((SELECT extract(epoch FROM now() - GREATEST(max(started_at), max(finished_at))) * 1000 FROM executions WHERE started_at IS NOT NULL), 1e9) AS since_last_claim_ms`,
+        [workerId]
+      );
+      if (shouldStandAside({
+        ownRunning: Number(spread[0]?.own_running || 0),
+        idleOthers: Number(spread[0]?.idle_others || 0),
+        sinceLastClaimMs: Number(spread[0]?.since_last_claim_ms || 0),
+      })) return reply.status(204).send();
+
       const row = await withTransaction(async (client) => {
         // Spread available workers across suites before piling more shards onto
         // one suite. When every suite has active work, fall back to FIFO within
@@ -605,6 +677,7 @@ export async function executionRoutes(app: FastifyInstance) {
                AND EXISTS (SELECT 1 FROM test_cases tc
                            WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%'))
              )
+             AND NOT ${LANES_EXHAUSTED_SQL}
              AND ($1::boolean OR NOT EXISTS (
                SELECT 1 FROM test_cases tc
                 WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%')))
@@ -615,7 +688,7 @@ export async function executionRoutes(app: FastifyInstance) {
                AND active.status IN ('preparing','running')
            ), q.created_at
            FOR UPDATE OF q SKIP LOCKED
-           LIMIT 10`,
+           LIMIT 60`,
           [workerTakesSit]
         );
         let picked: any = null;

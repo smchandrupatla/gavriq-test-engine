@@ -1,0 +1,51 @@
+/**
+ * Why a worker that asked for work was refused, counted so the console can say it
+ * ("5 idle — 312 queued waiting for a free sign-in") instead of leaving workers idle with no explanation.
+ */
+export type Refusal = 'lane' | 'serial_group' | 'capability' | 'run_worker_cap';
+
+export const REFUSAL_TEXT: Record<Refusal, string> = {
+  lane: 'waiting for a free sign-in on the environment',
+  serial_group: 'another SIT file is running on the environment',
+  capability: 'no online worker has the capability',
+  run_worker_cap: "the run's worker limit is reached",
+};
+
+const WINDOW_MS = 60_000;
+
+export interface RefusalCounter {
+  record(reason: Refusal, at?: number): void;
+  snapshot(at?: number): Record<Refusal, number>;
+}
+
+export function createRefusalCounter(): RefusalCounter {
+  const events: { reason: Refusal; at: number }[] = [];
+  const prune = (now: number) => { while (events.length && events[0]!.at < now - WINDOW_MS) events.shift(); };
+  return {
+    record(reason, at = Date.now()) { events.push({ reason, at }); prune(at); },
+    snapshot(at = Date.now()) {
+      prune(at);
+      const out: Record<Refusal, number> = { lane: 0, serial_group: 0, capability: 0, run_worker_cap: 0 };
+      for (const e of events) out[e.reason]++;
+      return out;
+    },
+  };
+}
+
+/** The one counter the claim route writes and the allocation endpoint reads. */
+export const refusals = createRefusalCounter();
+
+/**
+ * SQL for the claim's candidate query (alias `q` = the queued execution): true when every identity lane of the
+ * execution's environment is in use, so it cannot start and must not occupy a slot among the first candidates.
+ * An environment with no pool_user_N variables has no lanes and is never exhausted.
+ */
+export const LANES_EXHAUSTED_SQL = `(
+  EXISTS (SELECT 1 FROM environments env WHERE env.id = q.environment_id AND jsonb_typeof(env.config->'vars') = 'object')
+  AND (SELECT count(*) FROM environments env, jsonb_object_keys(env.config->'vars') k
+        WHERE env.id = q.environment_id AND k ~ '^pool_user_[0-9]+$') > 0
+  AND (SELECT count(*) FROM environments env, jsonb_object_keys(env.config->'vars') k
+        WHERE env.id = q.environment_id AND k ~ '^pool_user_[0-9]+$')
+      <= (SELECT count(*) FROM executions r
+           WHERE r.environment_id = q.environment_id AND r.status IN ('running','preparing') AND r.metadata ? 'identity_lane')
+)`;
