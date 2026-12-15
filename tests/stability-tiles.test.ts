@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyStability, summariseStability, STABILITY_WINDOW, CONFIRM_PASSES } from '../apps/api/src/dashboard/stability.ts';
-import { classify, rank, pickBatch, refusedPort, createRecord, AUTH_ABUSE } from '../scripts/stabilize-suite.mjs';
+import { classify, rank, pickBatch, refusedPort, createRecord, freeCapacity, AUTH_ABUSE } from '../scripts/stabilize-suite.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -118,6 +118,20 @@ describe('what the feeder re-runs, and when', () => {
     assert.equal(picked.some((c: { key: string }) => c.key.startsWith('SIT-73')), false);
     assert.equal(picked.some((c: { key: string }) => c.key === 'SB-API-X'), true);
     assert.equal(pickBatch([sit('65', 0)], { size: 5, allowSit: false }).length, 0);
+  });
+});
+
+describe('how much the feeder may send at once', () => {
+  // Twenty browser workers on an 8-processor machine made sign-in steps time out at random, so the owner capped it at 10.
+  it('never takes the engine above the cap, counting everyone\'s queued and running cases', () => {
+    assert.equal(freeCapacity({ slots: 20, queued: 0, running: 0, maxBusy: 10 }), 10);
+    assert.equal(freeCapacity({ slots: 18, queued: 0, running: 2, maxBusy: 10 }), 8);
+    assert.equal(freeCapacity({ slots: 8, queued: 3, running: 12, maxBusy: 10 }), 0);
+  });
+
+  it('is limited by the workers free when no cap is set', () => {
+    assert.equal(freeCapacity({ slots: 20, queued: 4, running: 0 }), 16);
+    assert.equal(freeCapacity({ slots: 2, queued: 5, running: 18, maxBusy: 30 }), 0);
   });
 });
 

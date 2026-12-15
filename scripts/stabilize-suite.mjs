@@ -2,7 +2,7 @@
 /**
  * Stabilisation feeder: keeps idle workers busy re-running cases until each has a clean record of its last 10 runs.
  *
- *   node scripts/stabilize-suite.mjs --app sand-bench --env sand-bench-local [--once] [--dry-run] [--max-batch 60]
+ *   node scripts/stabilize-suite.mjs --app sand-bench --env sand-bench-local [--once] [--dry-run] [--max-batch 60] [--max-busy 10]
  *
  * Why: the owner wants a baseline regression suite (2026-12-15). A case is STABLE when each of its last 10 results
  * passed, FLAKY when it passed and failed within those 10 (apps/api/src/dashboard/stability.ts is the same rule and
@@ -13,7 +13,8 @@
  * logs/stabilize/results.jsonl and judges stability from that record. It appends what it submitted to
  * logs/stabilize/ledger.jsonl and writes logs/stabilize/state.json plus a snapshot of every case's last 10 results.
  *
- * It submits only into free worker capacity (workers with a fresh heartbeat, minus what is already queued), one SIT
+ * It submits only into free worker capacity (workers with a fresh heartbeat, minus what is already queued, and never
+ * more than --max-busy cases queued or running in all), one SIT
  * file group at a time (SIT cases run one after another on an environment), and it pauses when most recent results
  * are sign-in or connection failures (the application is down or throttling, and more load would only hide the cause).
  * Needs: the engine API (TEST_ENGINE_API, default http://127.0.0.1:8797) and docker for the database container.
@@ -96,6 +97,15 @@ export function createRecord() {
   };
 }
 
+/**
+ * How many cases may be sent now: the workers not already spoken for, and never more than `maxBusy` queued or running
+ * across every submitter. The cap exists because more browsers than the machine can carry makes sign-in steps time out
+ * at random, which no number of reruns can turn into a stable result.
+ */
+export function freeCapacity({ slots, queued, running, maxBusy = Infinity }) {
+  return Math.max(0, Math.min(slots - queued, maxBusy - queued - running));
+}
+
 /** Splits a candidate list into one SIT group (cases of the same SIT file, which run serially) and the rest. */
 export function pickBatch(candidates, { size, allowSit }) {
   const batch = [];
@@ -125,6 +135,7 @@ async function main() {
   const API = String(flag('api', process.env.TEST_ENGINE_API || 'http://127.0.0.1:8797')).replace(/\/$/, '');
   const DB = flag('db-container', 'gavriq-test-engine-sit-console-db-1');
   const MAX_BATCH = Number(flag('max-batch', 60)), MIN_GAP = Number(flag('min-gap', 8)), TICK_MS = Number(flag('tick', 20)) * 1000;
+  const MAX_BUSY = Number(flag('max-busy', Infinity));
   const ONCE = args.includes('--once'), DRY = args.includes('--dry-run');
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const DIR = resolve(ROOT, 'logs/stabilize');
@@ -147,7 +158,8 @@ async function main() {
     const [[slots]] = q(`select coalesce(sum(greatest(coalesce(max_concurrency,1)-coalesce(current_load,0),0)),0)::int from test_engine.workers where last_heartbeat > now()-interval '60 seconds' and status <> 'offline'`);
     const [[queued]] = q(`select count(*)::int from test_engine.executions where status = 'queued'`);
     const [[running]] = q(`select count(*)::int from test_engine.executions where status in ('preparing','running')`);
-    return { slots: Number(slots), queued: Number(queued), running: Number(running), free: Number(slots) - Number(queued), quiet: Number(queued) + Number(running) === 0 };
+    const now = { slots: Number(slots), queued: Number(queued), running: Number(running) };
+    return { ...now, free: freeCapacity({ ...now, maxBusy: MAX_BUSY }), quiet: now.queued + now.running === 0 };
   };
 
   /** True when most results of the last 10 minutes are sign-in or connection failures. */
@@ -240,7 +252,7 @@ async function main() {
     return { counts, confirmed, patterns };
   };
 
-  log(`stabilize-suite on ${APP}/${ENV}: window ${WINDOW}, batch up to ${MAX_BATCH}${DRY ? ', dry run' : ''}`);
+  log(`stabilize-suite on ${APP}/${ENV}: window ${WINDOW}, batch up to ${MAX_BATCH}${Number.isFinite(MAX_BUSY) ? `, at most ${MAX_BUSY} busy` : ''}${DRY ? ', dry run' : ''}`);
   let lastSnapshot = 0, pausedUntil = 0;
   for (;;) {
     try {

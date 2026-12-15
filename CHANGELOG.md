@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Added — The stabilisation feeder can cap how many cases run at once**
+- Twenty browser workers held an 8-processor machine at full CPU, and sign-in steps then timed out at random (about 4% of runs in Chromium, 15–17% in Firefox and WebKit). `scripts/stabilize-suite.mjs --max-busy N` never lets more than N cases be queued or running, counting every submitter. Test: `tests/stability-tiles.test.ts`.
+
 **Fixed — Run retention no longer deletes the history that stability is judged on**
 - The hourly sweep kept only a case's two most recent runs once it had more than three, so no case could collect ten results and be shown as stable. It now keeps the runs holding each case's last 10 pass or fail results in each environment (`apps/api/src/run-retention.ts`); the day-based retention window is unchanged. More runs, and their evidence, are kept than before. Test: `tests/run-retention.test.ts` (needs `TEST_DATABASE_URL`). Takes effect when the engine API is rebuilt.
 - `scripts/stabilize-suite.mjs` also keeps its own copy of every result (`logs/stabilize/results.jsonl`), so its counts no longer depend on what the engine has deleted.
