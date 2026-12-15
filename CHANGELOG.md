@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Fixed — Cases that never ran are no longer crowded out by a few that keep skipping**
+- A skipped, blocked or dropped case leaves no pass or fail, so the stabilisation feeder kept treating it as due and re-sent it on every cycle: four cases took 2,123 of 2,459 SIT submissions. `scripts/stabilize-suite.mjs` now times every rest from when a case was last sent, retries a case with nothing to show after 3 hours, and puts never-run cases first. Test: `tests/stability-tiles.test.ts`.
+
 **Fixed — Browser cases no longer lock every worker out of Sand Bench**
 - A screen loaded without a session calls the API on load; those calls answer 401 and Sand Bench counts each against the client address (60 a minute). All workers share one address, so a burst of refusal cases made unrelated cases fail with 429 "Too many failed sign-in attempts". The sign-in screen does this too, so every browser case now sends its own `x-forwarded-for`, as cases that fail a sign-in on purpose already did. Test: `tests/sandbench-catalog-sign-in.test.ts`.
 
