@@ -63,19 +63,19 @@ test("Rule Bench: creating a rule from the console UI persists it, and the datab
   assert.equal(persisted?.severity, "medium");
 });
 
-test("Test Runs: starting a run from the console UI persists it with the fields the console actually submitted", async () => {
+test("Drill runs: starting a run from the console UI persists it with the fields the console actually submitted", async () => {
   const before = await readAllRows<{ id: string }>("test_runs");
   const beforeIds = new Set((before.body.data || []).map((row) => row.id));
 
   const runName = correlationId("sit-ui-run");
   const toast = await withDriver(async (driver) => {
     await openConsole(driver);
-    await openNav(driver, "Test Runs", "New test run");
+    await openNav(driver, "Drill runs", "New drill run");
     await setFieldText(driver, "Run name", runName);
     await clickButtonByLabel(driver, "Start run");
     return waitForToast(driver);
   });
-  assert.equal(toast, "Test run started", "the console did not report the run as started");
+  assert.equal(toast, "Drill run started", "the console did not report the run as started");
 
   const after = await pollUntil(
     () => readAllRows<{ id: string; message_type_code: string; channel: string }>("test_runs"),

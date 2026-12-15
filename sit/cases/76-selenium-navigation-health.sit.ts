@@ -177,40 +177,40 @@ test("NAV17 Data Feeders -> New feeder opens with its title, highlights its side
 test("NAV18 Data Feeders -> All feeders opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
   await screen(t, { id: "nav18", navKey: "dataFeeders", label: "All feeders", url: "/data-feeders.html", title: "All feeders" });
 });
-test("NAV19 Test Cases header opens its group, and its page opens with its title and no script errors", async (t) => {
-  await screen(t, { id: "nav19", group: "Test Cases", label: "Test Cases", url: "/?page=testCases", title: "Test cases", header: ["Browse test cases", "New test case"], active: "Browse test cases", finalUrl: "/test-cases.html" });
+test("NAV19 Drills header opens its group, and its page opens with its title and no script errors", async (t) => {
+  await screen(t, { id: "nav19", group: "Drills", label: "Drills", url: "/?page=testCases", title: "Drills", header: ["Browse drills", "New drill"], active: "Browse drills", finalUrl: "/test-cases.html" });
 });
-test("NAV20 Test Cases -> Browse test cases opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav20", group: "Test Cases", label: "Browse test cases", url: "/test-cases.html", title: "Test cases" });
+test("NAV20 Drills -> Browse drills opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav20", group: "Drills", label: "Browse drills", url: "/test-cases.html", title: "Drills" });
 });
-test("NAV21 Test Cases -> New test case opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav21", group: "Test Cases", label: "New test case", url: "/test-case-form.html", title: "New test case" });
+test("NAV21 Drills -> New drill opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav21", group: "Drills", label: "New drill", url: "/test-case-form.html", title: "New drill" });
 });
-test("NAV22 Test Suites header opens its group, and its page opens with its title and no script errors", async (t) => {
-  await screen(t, { id: "nav22", group: "Test Suites", label: "Test Suites", url: "/?page=testSuites", title: "Test suites", header: ["All test suites", "New test suite"], active: "All test suites", finalUrl: "/test-suites.html" });
+test("NAV22 Drill sets header opens its group, and its page opens with its title and no script errors", async (t) => {
+  await screen(t, { id: "nav22", group: "Drill sets", label: "Drill sets", url: "/?page=testSuites", title: "Drill sets", header: ["All drill sets", "New drill set"], active: "All drill sets", finalUrl: "/test-suites.html" });
 });
-test("NAV23 Test Suites -> All test suites opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav23", group: "Test Suites", label: "All test suites", url: "/test-suites.html", title: "Test suites" });
+test("NAV23 Drill sets -> All drill sets opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav23", group: "Drill sets", label: "All drill sets", url: "/test-suites.html", title: "Drill sets" });
 });
-test("NAV24 Test Suites -> New test suite opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav24", group: "Test Suites", label: "New test suite", url: "/test-suite-form.html", title: "New test suite" });
+test("NAV24 Drill sets -> New drill set opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav24", group: "Drill sets", label: "New drill set", url: "/test-suite-form.html", title: "New drill set" });
 });
 // NAV25-28 (AI Authoring -> Generate from story/use case/Drafts/Review queue) removed: the group
 // no longer exists in this console (KAN-2215, IMP-ASSIST003, 2026-11-25 -- relocated apps/web ->
 // apps/app-assist). App Assist's equivalent sidebar coverage is
 // tests/gui/ai-authoring-menu-live.spec.ts; live proxy coverage is sit/cases/136-app-assist-
 // portal.sit.ts's APPASSIST8.
-test("NAV29 Test Runs -> Active runs opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav29", group: "Test Runs", label: "Active runs", url: "/test-runs-active.html", title: "Active runs" });
+test("NAV29 Drill runs -> Active runs opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav29", group: "Drill runs", label: "Active runs", url: "/test-runs-active.html", title: "Active runs" });
 });
-test("NAV30 Test Runs -> All test runs opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav30", group: "Test Runs", label: "All test runs", url: "/test-runs-all.html", title: "All test runs" });
+test("NAV30 Drill runs -> All drill runs opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav30", group: "Drill runs", label: "All drill runs", url: "/test-runs-all.html", title: "All drill runs" });
 });
-test("NAV31 Test Runs -> Run history opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav31", group: "Test Runs", label: "Run history", url: "/?page=trHistory", title: "Run history", clickTitle: "All test runs", clickActive: "All test runs" });
+test("NAV31 Drill runs -> Run history opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav31", group: "Drill runs", label: "Run history", url: "/?page=trHistory", title: "Run history", clickTitle: "All drill runs", clickActive: "All drill runs" });
 });
-test("NAV32 Test Runs -> New test run opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
-  await screen(t, { id: "nav32", group: "Test Runs", label: "New test run", url: "/test-runs-new.html", title: "New test run" });
+test("NAV32 Drill runs -> New drill run opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
+  await screen(t, { id: "nav32", group: "Drill runs", label: "New drill run", url: "/test-runs-new.html", title: "New drill run" });
 });
 test("NAV33 Schedules -> Upcoming schedules opens with its title, highlights its sidebar entry and has no script errors", async (t) => {
   await screen(t, { id: "nav33", group: "Schedules", label: "Upcoming schedules", url: "/schedules-upcoming.html", title: "Upcoming schedules" });
@@ -407,10 +407,10 @@ test("PG32 reference.html opens with its title and no script errors", async (t) 
   await staticPage(t, { id: "pg32", url: "/reference.html", title: "ISO 20022 family reference" });
 });
 test("PG33 reports-runs.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg33", url: "/reports-runs.html", title: "Test run reports" });
+  await staticPage(t, { id: "pg33", url: "/reports-runs.html", title: "Drill run reports" });
 });
 test("PG34 reports-suites.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg34", url: "/reports-suites.html", title: "Test suite reports" });
+  await staticPage(t, { id: "pg34", url: "/reports-suites.html", title: "Drill set reports" });
 });
 test("PG35 rule-canvas.html opens with its title and no script errors", async (t) => {
   await staticPage(t, { id: "pg35", url: "/rule-canvas.html", title: "Rule Canvas" });
@@ -428,7 +428,7 @@ test("PG39 suite-evidence.html opens with its title and no script errors", async
   await staticPage(t, { id: "pg39", url: "/suite-evidence.html", title: "Suite evidence pack" });
 });
 test("PG40 test-suite-new.html opens with its title and no script errors", async (t) => {
-  await staticPage(t, { id: "pg40", url: "/test-suite-new.html", title: "New test suite" });
+  await staticPage(t, { id: "pg40", url: "/test-suite-new.html", title: "New drill set" });
 });
 // PG41 to PG55 (use-case.html and the use-case-*.html section pages) moved to App Assist: AAPG41 to AAPG55 in
 // 76b-selenium-app-assist-navigation-health.sit.ts.

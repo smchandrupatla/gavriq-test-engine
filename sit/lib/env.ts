@@ -6,10 +6,6 @@ export const ENV = {
   apiBase: trimSlash(process.env.SIT_API_BASE || "http://api:8787"),
   testhubBase: trimSlash(process.env.SIT_TESTHUB_BASE || "http://testhub:8091"),
   webBase: trimSlash(process.env.SIT_WEB_BASE || "http://web:80"),
-  // Sand Bench Aurora: a separate portal, its own service in docker-compose.yml, sharing
-  // the same backend API. Kept as its own ENV entry so Aurora cases never fall back to
-  // the existing console's webBase if this is ever left unset.
-  auroraBase: trimSlash(process.env.SIT_AURORA_BASE || "http://web-aurora:80"),
   dbviewerBase: trimSlash(process.env.SIT_DBVIEWER_BASE || "http://dbviewer:8090"),
   // KAN-2422: every DB viewer route except /health needs its shared secret. SIT_DBVIEWER_TOKEN, or DBVIEWER_TOKEN so a
   // hosted service in the same env group needs no second variable. Empty sends no credential (the viewer then answers 401/503).

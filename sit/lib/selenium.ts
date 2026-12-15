@@ -147,7 +147,7 @@ export async function openNav(driver: WebDriver, topLabel: string, subLabel?: st
 export async function pageTitle(driver: WebDriver): Promise<string> {
   const els = await driver.findElements(By.css(".opsc-pagehead-title, .opsc-hero-title"));
   if (els.length) return ((await els[0]!.getText()) || "").trim();
-  // Screens that moved to their own document (Saved datasets, Test cases, ...) title themselves
+  // Screens that moved to their own document (Saved datasets, Drills, ...) title themselves
   // with an <h1>. The console's own <h1> is the brand ("SAND BENCH"), which is not a page title.
   const headings: WebElement[] = await driver.findElements(By.css("h1"));
   for (const heading of headings) {

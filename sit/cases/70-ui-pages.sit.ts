@@ -7,12 +7,12 @@ import { newDriver, openConsole, openNav, pageTitle } from "../lib/selenium.ts";
 // sidebar (apps/web/public/js/ops-console-preview.js CONFIG.nav) is navigated to the
 // same way a person would — clicking the real nav item, and the real sub-item under it
 // — and asserted to render its own real page header. This is the "every page in the
-// application gets a test case" phase; sit/cases/80-ui-workflows.sit.ts goes further
+// application gets a drill" phase; sit/cases/80-ui-workflows.sit.ts goes further
 // for the pages backed by a real, database-writing workflow.
 //
 // One browser session is shared across every test in this file (module-level
 // before/after) purely for run time: opening ~26 pages in a fresh browser each would
-// dominate the SIT run. Each page still gets its own node:test case with a static
+// dominate the SIT run. Each page still gets its own node:drill with a static
 // string name — deliberately not built in a loop from a data table, because both the
 // Test Hub coverage catalog (dev/scripts/generate-testhub-catalog.mjs) and this
 // engine's own console (sit/console.mjs) discover case names by scanning source for a
@@ -88,29 +88,29 @@ test("the Datasets page renders its own real page header", async () => {
   await assertPage("Datasets", "Saved datasets", "Saved datasets");
 });
 
-test("the Test Cases page renders its own real page header", async () => {
-  await assertPage("Test Cases", "Browse test cases", "Test cases");
+test("the Drills page renders its own real page header", async () => {
+  await assertPage("Drills", "Browse drills", "Drills");
 });
 
-test("the Test Suites page renders its own real page header", async () => {
-  await assertPage("Test Suites", "All test suites", "Test suites");
+test("the Drill sets page renders its own real page header", async () => {
+  await assertPage("Drill sets", "All drill sets", "Drill sets");
 });
 
-test("the Test Runs → Active runs page renders its own real page header", async () => {
-  await assertPage("Test Runs", "Active runs", "Active runs");
+test("the Drill runs → Active runs page renders its own real page header", async () => {
+  await assertPage("Drill runs", "Active runs", "Active runs");
 });
 
-test("the Test Runs → All test runs page renders its own real page header", async () => {
-  await assertPage("Test Runs", "All test runs", "All test runs");
+test("the Drill runs → All drill runs page renders its own real page header", async () => {
+  await assertPage("Drill runs", "All drill runs", "All drill runs");
 });
 
-test("the Test Runs → Run history page renders its own real page header", async () => {
-  // Run history shares the All test runs document (apps/web/public/js/app-nav.js DOCUMENTS).
-  await assertPage("Test Runs", "Run history", "All test runs");
+test("the Drill runs → Run history page renders its own real page header", async () => {
+  // Run history shares the All drill runs document (apps/web/public/js/app-nav.js DOCUMENTS).
+  await assertPage("Drill runs", "Run history", "All drill runs");
 });
 
-test("the Test Runs → New test run page renders its own real page header", async () => {
-  await assertPage("Test Runs", "New test run", "New test run");
+test("the Drill runs → New drill run page renders its own real page header", async () => {
+  await assertPage("Drill runs", "New drill run", "New drill run");
 });
 
 test("the Schedules → Upcoming schedules page renders its own real page header", async () => {

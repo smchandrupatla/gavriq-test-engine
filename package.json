@@ -51,6 +51,7 @@
     "@anthropic-ai/sdk": "^0.129.0",
     "@aws-sdk/client-s3": "^3.864.0",
     "@e2e-dev/web": "^0.17.0",
+    "@xmldom/xmldom": "^0.9.12",
     "ai": "^7.0.137",
     "e2e": "^0.25.0",
     "fastify": "^5.2.1",

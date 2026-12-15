@@ -36,6 +36,7 @@ export const SYNCED = [
   "tests/helpers/e2e-business-catalog.mjs",
   "tests/helpers/r1.mjs",
   "tests/fixtures/r1",
+  "tests/fixtures/iso20022",
 ];
 
 export const MANIFEST = "sit/SYNCED-FROM-SANDBENCH.json";
@@ -44,7 +45,7 @@ export const MANIFEST = "sit/SYNCED-FROM-SANDBENCH.json";
 const LEGACY_STALE_FILES = ["sit/cases/71-selenium-screen-coverage.sit.ts"];
 
 /**
- * @typedef {{ label: string, commit: string | null, list: (rel: string) => string[], read: (file: string) => Buffer }} Source
+ * @typedef {{ label: string, commit: string | null, list: (rel: string) => string[], read: (file: string) => Buffer, has: (file: string) => boolean }} Source
  */
 
 /** Line endings differ between checkouts on Windows; hash content with LF only. */
@@ -65,7 +66,8 @@ export function dirSource(root) {
     if (statSync(abs).isFile()) return [rel];
     return readdirSync(abs, { withFileTypes: true }).flatMap((d) => list(path.posix.join(rel, d.name)));
   };
-  return { label: root, commit: null, list, read: (file) => readFileSync(path.join(root, file)) };
+  const has = (/** @type {string} */ file) => { const abs = path.join(root, file); return existsSync(abs) && statSync(abs).isFile(); };
+  return { label: root, commit: null, list, read: (file) => readFileSync(path.join(root, file)), has };
 }
 
 /**
@@ -78,7 +80,10 @@ export function gitSource(repo, ref) {
   const git = (/** @type {string[]} */ args) =>
     execFileSync("git", ["-C", repo, ...args], { maxBuffer: 64 * 1024 * 1024 });
   const commit = git(["rev-parse", "--verify", `${ref}^{commit}`]).toString().trim();
+  /** @type {Set<string> | undefined} */
+  let all;
   return {
+    has: (file) => (all ??= new Set(git(["ls-tree", "-r", "--name-only", commit]).toString().split("\n"))).has(file),
     label: `${ref} (${commit.slice(0, 8)})`,
     commit,
     list: (rel) => git(["ls-tree", "-r", "--name-only", commit, "--", rel]).toString().split("\n").filter(Boolean),
@@ -88,6 +93,29 @@ export function gitSource(repo, ref) {
 
 /** @param {string | Source} src @returns {Source} */
 const asSource = (src) => (typeof src === "string" ? dirSource(src) : src);
+
+const RELATIVE_IMPORT = /(?:\bfrom\s+|\bimport\(\s*|^\s*import\s+)["'](\.{1,2}\/[^"']+)["']/gm;
+
+/**
+ * The synced files plus every file they reach through a relative import: cases import application code (the rule
+ * engine, the message generator), and a copy without it cannot run. `SYNCED` stays the list of what is copied whole.
+ * @param {Source} source
+ * @param {string[]} synced
+ * @returns {string[]}
+ */
+function filesToCopy(source, synced) {
+  const files = new Set(synced.flatMap((rel) => source.list(rel)));
+  for (const file of files) { // the set grows while it is walked, which follows imports of imports
+    if (!/\.(ts|mjs|js)$/.test(file)) continue;
+    for (const [, spec] of source.read(file).toString("utf8").matchAll(RELATIVE_IMPORT)) {
+      const base = path.posix.join(path.posix.dirname(file), /** @type {string} */ (spec));
+      if (base.startsWith("..")) continue;
+      const found = [base, base.replace(/\.js$/, ".ts"), `${base}.ts`, `${base}.mjs`, `${base}.js`, `${base}/index.ts`].find((c) => source.has(c));
+      if (found) files.add(found);
+    }
+  }
+  return [...files];
+}
 
 /**
  * Hash every synced file in `src`, keyed by posix relative path.
@@ -99,7 +127,7 @@ export function snapshot(src, synced = SYNCED) {
   const source = asSource(src);
   /** @type {Record<string, string>} */
   const out = {};
-  for (const rel of synced) for (const file of source.list(rel)) out[file] = hashContent(source.read(file));
+  for (const file of filesToCopy(source, synced)) out[file] = hashContent(source.read(file));
   return out;
 }
 
@@ -135,14 +163,12 @@ export function sync({ src, dest, synced = SYNCED, sourceCommit }) {
   const previous = readManifest(dest)?.files ?? {};
   /** @type {Record<string, string>} */
   const files = {};
-  for (const rel of synced) {
-    for (const file of source.list(rel)) {
-      const body = source.read(file);
-      files[file] = hashContent(body);
-      const target = path.join(dest, file);
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, body);
-    }
+  for (const file of filesToCopy(source, synced)) {
+    const body = source.read(file);
+    files[file] = hashContent(body);
+    const target = path.join(dest, file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, body);
   }
   const deleted = [...new Set([
     ...Object.keys(previous).filter((f) => !(f in files)),

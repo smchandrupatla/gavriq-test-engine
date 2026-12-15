@@ -87,7 +87,7 @@ test("stub detail page, History & notes tab: the edit shows with its diff, a not
     // Versions: Restore the first version (the create).
     await sess.exec("[...document.querySelectorAll('#dr-activity .sbe-aa-tab')].find(b=>b.dataset.tab==='versions').click();");
     await waitFor(async () => (await count(sess, "#dr-activity .sbe-aa-version")) > 0, { message: "at least one version" });
-    await sess.exec("window.confirm=()=>true;const rows=[...document.querySelectorAll('#dr-activity .sbe-aa-version')];const created=rows.find(r=>/Created with name/.test(r.textContent));(created||rows[rows.length-1]).querySelector(\"[data-role='version-restore']\").click();");
+    await sess.exec("window.confirm=()=>true;const rows=[...document.querySelectorAll('#dr-activity .sbe-aa-version')];const created=rows.find(r=>/Created with name/.test(r.textContent));const tile=(created||rows[rows.length-1]);tile.querySelector(\"[data-role='tile-toggle']\").click();tile.querySelector(\"[data-role='version-restore']\").click();");
     await waitFor(async () => {
       const now = await apiJson<Stub>(`/api/v1/data-responders/${encodeURIComponent(stub.id)}`);
       return now.body.topic === "activity.gui.original";
