@@ -60,11 +60,14 @@ function dbKpis(d){
   const k=d.kpis,lr=k.last_run;
   const lifecycle=[`${k.active_cases} active`,k.draft_cases?`${k.draft_cases} draft`:'',k.suspended_cases?`${k.suspended_cases} suspended`:'',k.archived_cases?`${k.archived_cases} archived`:''].filter(Boolean).join(' · ');
   const autoPct=k.active_cases?Math.round(k.automated_cases/k.active_cases*100):0;
+  const st=d.stability||{window:10,stable:0,flaky:0,stabilising:0,confirmed:0};
   return '<div class="kpi-grid">'+
     kpi('Test cases',k.total_cases,esc(lifecycle))+
     kpi('Automated',k.automated_cases,`${autoPct}% of active · ${k.manual_cases} manual`)+
     kpi('Latest pass rate',dbPct(k.latest_pass_rate),`${k.passing_cases} passing · ${k.failing_cases} failing`,k.latest_pass_rate==null?'':k.latest_pass_rate>=95?'green':k.latest_pass_rate<70?'red':'amber')+
     kpi('Never run',k.never_run_cases,'active cases with no result yet',k.never_run_cases?'amber':'')+
+    kpi('Stable test cases',st.stable,`passed each of their last ${st.window} runs · ${st.stabilising} still building the streak (${st.confirmed} past 5 in a row)`,st.stable?'green':'')+
+    kpi('Flaky test cases',st.flaky,`failed at least once in their last ${st.window} runs, and passed at least once`,st.flaky?'amber':'')+
     kpi('Runs, last 24 hours',k.runs_last_24h,`${k.results_last_24h} case results${k.runs_in_progress?` · ${k.runs_in_progress} running now`:''}`,k.runs_in_progress?'blue':'')+
     kpi('Runs, last 7 days',k.runs_last_7d,`${k.results_last_7d} results · ${dbPct(k.pass_rate_last_7d)} passed`)+
     kpi('Last run',lr?`<a href="#/run/${esc(lr.id)}">${badge(lr.status)}</a>`:'—',lr?`${esc(lr.name)}<br>${esc(when(lr.created_at))} · ${esc(ago(lr.created_at))}`:'no run recorded')+

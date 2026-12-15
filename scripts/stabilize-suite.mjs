@@ -1,0 +1,201 @@
+#!/usr/bin/env node
+/**
+ * Stabilisation feeder: keeps idle workers busy re-running cases until each has a clean record of its last 10 runs.
+ *
+ *   node scripts/stabilize-suite.mjs --app sand-bench --env sand-bench-local [--once] [--dry-run] [--max-batch 60]
+ *
+ * Why: the owner wants a baseline regression suite (2026-12-15). A case is STABLE when each of its last 10 results
+ * passed, FLAKY when it passed and failed within those 10 (apps/api/src/dashboard/stability.ts is the same rule and
+ * drives the dashboard tiles). A worker with a free slot gets cases in this order: cases edited since their last
+ * result (a fix to confirm), cases that never ran, cases passing but with fewer than 10 results, flaky cases, stable
+ * cases not seen for a while, and last of all failing cases that have had a rest. Nothing is fixed or edited here;
+ * the history stays in the engine's database (execution_results), and this script appends what it submitted to
+ * logs/stabilize/ledger.jsonl and writes logs/stabilize/state.json plus a snapshot of every case's last 10 results.
+ *
+ * It submits only into free worker capacity (workers with a fresh heartbeat, minus what is already queued), one SIT
+ * file group at a time (SIT cases run one after another on an environment), and it pauses when most recent results
+ * are sign-in or connection failures (the application is down or throttling, and more load would only hide the cause).
+ * Needs: the engine API (TEST_ENGINE_API, default http://127.0.0.1:8797) and docker for the database container.
+ */
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+export const WINDOW = 10;
+export const CONFIRM = 5;
+
+/** Same rule as classifyStability() in apps/api/src/dashboard/stability.ts; hist is 'P'/'F' per result, newest first. */
+export function classify(hist) {
+  const n = hist.length, passed = [...hist].filter((c) => c === 'P').length;
+  if (!n) return 'not_run';
+  if (!passed) return 'failing';
+  if (passed < n) return 'flaky';
+  return n >= WINDOW ? 'stable' : 'stabilising';
+}
+
+/**
+ * Cases that deliberately fail sign-ins (brute-force, lock-out, throttle and reset checks). The application throttles by
+ * caller address and every worker shares one, so while these run every other case's sign-in is refused (429): they run
+ * only when the engine is otherwise idle, and never in the same batch as ordinary cases.
+ */
+export const AUTH_ABUSE = /^SIT-(80|86|87|98B?|124|181|185|187|188|191|192|193|210|212|213|214|237)_|^SB-PT-LOGIN|^SBE-EV-BIZ-SESSION-LOGIN/i;
+
+/** Lower number = run sooner; null = leave alone for now. `c` carries hist, minutes since the last result, and whether the case was edited after it. */
+export function rank(c, { minGap = 8, recheckHours = 12, failRestMinutes = 45, quiet = false } = {}) {
+  if (AUTH_ABUSE.test(c.key) && !quiet) return null;
+  const kind = classify(c.hist);
+  const idle = c.minutesSinceLast ?? Infinity;
+  if (kind === 'not_run') return 1;
+  if (c.editedSinceLast && kind !== 'stable') return idle >= 1 ? 0 : null;
+  if (kind === 'stabilising') return idle >= minGap ? 2 + c.hist.length / 100 : null;
+  if (kind === 'flaky') return idle >= minGap ? 3 : null;
+  if (kind === 'stable') return idle >= recheckHours * 60 ? 4 : null;
+  if (kind === 'failing') return idle >= failRestMinutes ? 5 : null;
+  return null;
+}
+
+/** Message patterns that mean the application, not the case, is the problem right now. */
+const APP_TROUBLE = /sign in|#gate|429|too many|ERR_EMPTY_RESPONSE|ERR_CONNECTION|ECONNREFUSED|ECONNRESET|net::ERR/i;
+
+/** Splits a candidate list into one SIT group (cases of the same SIT file, which run serially) and the rest. */
+export function pickBatch(candidates, { size, allowSit }) {
+  const batch = [];
+  let sitFile = null, abusive = null;
+  for (const c of candidates) {
+    if (batch.length >= size) break;
+    const abuse = AUTH_ABUSE.test(c.key);
+    if (abusive !== null && abuse !== abusive) continue;
+    const sit = /^SIT-/.test(c.key);
+    if (sit) {
+      if (!allowSit) continue;
+      const file = c.key.split('-')[1];
+      if (sitFile && file !== sitFile) continue;
+      if (batch.filter((b) => /^SIT-/.test(b.key)).length >= 8) continue;
+      sitFile = file;
+    }
+    abusive = abuse;
+    batch.push(c);
+  }
+  return batch;
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const flag = (n, d) => { const i = args.indexOf(`--${n}`); return i === -1 ? d : args[i + 1]; };
+  const APP = flag('app', 'sand-bench'), ENV = flag('env', 'sand-bench-local');
+  const API = String(flag('api', process.env.TEST_ENGINE_API || 'http://127.0.0.1:8797')).replace(/\/$/, '');
+  const DB = flag('db-container', 'gavriq-test-engine-sit-console-db-1');
+  const MAX_BATCH = Number(flag('max-batch', 60)), MIN_GAP = Number(flag('min-gap', 8)), TICK_MS = Number(flag('tick', 20)) * 1000;
+  const ONCE = args.includes('--once'), DRY = args.includes('--dry-run');
+  const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const DIR = resolve(ROOT, 'logs/stabilize');
+  mkdirSync(DIR, { recursive: true });
+  const LEDGER = resolve(DIR, 'ledger.jsonl'), STATE = resolve(DIR, 'state.json');
+  const state = existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : { startedAt: new Date().toISOString(), submittedRuns: 0, submittedCases: 0, pauses: 0 };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const log = (m) => console.log(`${new Date().toISOString().slice(11, 19)} ${m}`);
+  const q = (sql) => execFileSync('docker', ['exec', '-i', DB, 'psql', '-U', 'sitconsole', '-d', 'sitconsole', '-At', '-F', '\t', '-c', sql], { encoding: 'utf8', maxBuffer: 128 << 20 }).split('\n').filter(Boolean).map((l) => l.split('\t'));
+  const call = async (path, init = {}) => {
+    try {
+      const r = await fetch(API + path, { ...init, headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(60000) });
+      return { status: r.status, body: await r.json().catch(() => ({})) };
+    } catch (e) { return { status: 0, body: { error: String(e) } }; }
+  };
+  const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
+
+  /** Free worker slots now: fresh-heartbeat capacity minus executions already waiting for one. */
+  const freeSlots = () => {
+    const [[slots]] = q(`select coalesce(sum(greatest(coalesce(max_concurrency,1)-coalesce(current_load,0),0)),0)::int from test_engine.workers where last_heartbeat > now()-interval '60 seconds' and status <> 'offline'`);
+    const [[queued]] = q(`select count(*)::int from test_engine.executions where status = 'queued'`);
+    const [[running]] = q(`select count(*)::int from test_engine.executions where status in ('preparing','running')`);
+    return { slots: Number(slots), queued: Number(queued), running: Number(running), free: Number(slots) - Number(queued), quiet: Number(queued) + Number(running) === 0 };
+  };
+
+  /** True when most results of the last 10 minutes are sign-in or connection failures. */
+  const appInTrouble = () => {
+    const rows = q(`select r.status::text, coalesce(r.message,'') from test_engine.execution_results r where r.finished_at > now()-interval '10 minutes' and r.status::text in ('passed','failed','timed_out','error') limit 400`);
+    if (rows.length < 30) return false;
+    const trouble = rows.filter(([st, msg]) => st !== 'passed' && APP_TROUBLE.test(msg)).length;
+    return trouble / rows.length > 0.5;
+  };
+
+  /** Every live automated case with its last WINDOW results, newest first ('P' / 'F'), and when it last ran. */
+  const histories = () => q(`
+    with res as (
+      select r.test_case_id, r.status::text st, r.created_at,
+             row_number() over (partition by r.test_case_id order by r.created_at desc) rn
+        from test_engine.execution_results r
+        join test_engine.executions e on e.id = r.execution_id
+        join test_engine.environments v on v.id = e.environment_id
+       where v.key = ${lit(ENV)} and r.status::text in ('passed','failed','timed_out','error') and r.created_at > now() - interval '60 days')
+    select c.key, coalesce(string_agg(case when res.st = 'passed' then 'P' else 'F' end, '' order by res.rn) filter (where res.rn <= ${WINDOW}), ''),
+           coalesce(round(extract(epoch from (now() - max(res.created_at)))/60)::text, ''),
+           (c.updated_at > max(res.created_at))::text
+      from test_engine.test_cases c join test_engine.applications a on a.id = c.application_id and a.key = ${lit(APP)}
+      left join res on res.test_case_id = c.id
+     where c.lifecycle not in ('archived','deprecated') and c.suspended_at is null and c.false_positive_at is null
+       and c.automation_status::text in ('automated','partially_automated')
+     group by c.id, c.key, c.updated_at`)
+    .map(([key, hist, mins, edited]) => ({ key, hist, minutesSinceLast: mins === '' ? null : Number(mins), editedSinceLast: edited === 'true' }));
+
+  /** Keys already waiting in, or inside, an execution: they are not queued twice. */
+  const inFlight = () => new Set(q(`select c.key from test_engine.executions e join test_engine.test_cases c on c.id = any(e.test_case_ids) where e.status in ('queued','preparing','running')`).map((r) => r[0]));
+
+  /** Counts per stability class, the latest failure patterns of the cases that are not passing, and a per-case snapshot file. */
+  const snapshot = (cases) => {
+    const counts = { stable: 0, stabilising: 0, flaky: 0, failing: 0, not_run: 0 };
+    for (const c of cases) counts[classify(c.hist)]++;
+    const confirmed = cases.filter((c) => classify(c.hist) === 'stabilising' && /^P{5,}$/.test(c.hist)).length;
+    const patterns = q(`
+      select left(regexp_replace(regexp_replace(coalesce(x.message,'(none)'),'[0-9a-f]{8}-[0-9a-f-]{27}','<id>','g'),'\\s+',' ','g'), 110), count(*)::text
+        from (select distinct on (r.test_case_id) r.test_case_id, r.status::text st, r.message
+                from test_engine.execution_results r join test_engine.executions e on e.id = r.execution_id join test_engine.environments v on v.id = e.environment_id
+               where v.key = ${lit(ENV)} and r.status::text in ('passed','failed','timed_out','error') and r.created_at > now() - interval '60 days'
+               order by r.test_case_id, r.created_at desc) x
+       where x.st <> 'passed' group by 1 order by count(*) desc limit 12`);
+    const at = new Date().toISOString();
+    writeFileSync(resolve(DIR, `snapshot-${at.slice(0, 16).replace(/[:T]/g, '')}.json`), JSON.stringify({ at, app: APP, env: ENV, counts, confirmed, failurePatterns: patterns.map(([p, n]) => ({ pattern: p, cases: Number(n) })), cases: Object.fromEntries(cases.map((c) => [c.key, c.hist])) }));
+    return { counts, confirmed, patterns };
+  };
+
+  log(`stabilize-suite on ${APP}/${ENV}: window ${WINDOW}, batch up to ${MAX_BATCH}${DRY ? ', dry run' : ''}`);
+  let lastSnapshot = 0, pausedUntil = 0;
+  for (;;) {
+    try {
+      if (Date.now() < pausedUntil) { await sleep(TICK_MS); continue; }
+      const cap = freeSlots();
+      const cases = histories();
+      if (Date.now() - lastSnapshot > 30 * 60_000 || ONCE) {
+        const s = snapshot(cases); lastSnapshot = Date.now();
+        log(`state: stable ${s.counts.stable}, stabilising ${s.counts.stabilising} (${s.confirmed} with 5 in a row), flaky ${s.counts.flaky}, failing ${s.counts.failing}, never run ${s.counts.not_run}`);
+        for (const [p, n] of s.patterns.slice(0, 6)) log(`  not passing: ${n} × ${p}`);
+      }
+      if (cap.free <= 0) { if (ONCE) break; await sleep(TICK_MS); continue; }
+      if (!DRY && statfsSync('C:\\').bavail * statfsSync('C:\\').bsize < 300 * 1048576) { log('paused: C: has under 300 MB free'); await sleep(60000); continue; }
+      if (appInTrouble()) { state.pauses++; pausedUntil = Date.now() + 3 * 60_000; log('paused 3 min: most recent results are sign-in or connection failures; the application needs a look first'); writeFileSync(STATE, JSON.stringify(state, null, 1)); continue; }
+      const busy = inFlight();
+      const sitRunning = q(`select count(*)::int from test_engine.executions e where e.status in ('queued','preparing','running') and e.requested_by = 'stabilize-suite' and exists (select 1 from test_engine.test_cases c where c.id = any(e.test_case_ids) and c.key like 'SIT-%')`)[0][0] !== '0';
+      const ranked = cases.filter((c) => !busy.has(c.key)).map((c) => ({ ...c, r: rank(c, { minGap: MIN_GAP, quiet: cap.quiet }) })).filter((c) => c.r !== null).sort((a, b) => a.r - b.r || (b.minutesSinceLast ?? 1e9) - (a.minutesSinceLast ?? 1e9));
+      const batch = pickBatch(ranked, { size: Math.min(MAX_BATCH, Math.max(2, cap.free * 3)), allowSit: !sitRunning });
+      if (!batch.length) { if (ONCE) { log('nothing to submit'); break; } await sleep(TICK_MS * 3); continue; }
+      const workers = Math.max(1, Math.min(cap.free, batch.length));
+      const kinds = batch.reduce((m, c) => (m[classify(c.hist)] = (m[classify(c.hist)] || 0) + 1, m), {});
+      if (DRY) { log(`would submit ${batch.length} cases to ${workers} workers (${JSON.stringify(kinds)}): ${batch.slice(0, 5).map((c) => c.key).join(', ')}…`); break; }
+      const res = await call('/api/v1/runs', { method: 'POST', body: JSON.stringify({ application: APP, environment: ENV, scope: { case_keys: batch.map((c) => c.key) }, requested_workers: workers, trigger_source: 'stabilize-suite', requested_by: 'stabilize-suite' }) });
+      if (res.status !== 202 && res.status !== 200) { log(`not queued: HTTP ${res.status} ${JSON.stringify(res.body).slice(0, 160)}`); await sleep(60000); continue; }
+      const runId = res.body.data?.run_id;
+      state.submittedRuns++; state.submittedCases += batch.length; writeFileSync(STATE, JSON.stringify(state, null, 1));
+      appendFileSync(LEDGER, JSON.stringify({ at: new Date().toISOString(), runId, workers, kinds, keys: batch.map((c) => c.key) }) + '\n');
+      log(`run ${runId}: ${batch.length} cases on ${workers} free workers ${JSON.stringify(kinds)} (free ${cap.free} of ${cap.slots} slots)`);
+      if (ONCE) break;
+      await sleep(15000);
+    } catch (e) {
+      log(`cycle failed: ${String(e).slice(0, 200)}`);
+      if (ONCE) throw e;
+      await sleep(30000);
+    }
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

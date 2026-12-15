@@ -16,6 +16,7 @@ import { query } from '../db/client.js';
 import { defaultTimeZone } from '../cron.js';
 import { getClassifyCache } from '../routes/ui.js';
 import { describeDaily, listDaily, seedDailyInsights } from '../insights/daily.js';
+import { STABILITY_WINDOW, summariseStability, type StabilityCase } from './stability.js';
 import {
   emptyTally, headlineOf, insightSummary, kpisOf, passRate, suiteResult, tallyBy, typeRows,
   type Bucket, type Tally,
@@ -56,6 +57,36 @@ export async function resolveDashboardApplication(ref: string): Promise<{ id: st
     [ref]
   );
   return rows[0] ?? null;
+}
+
+/** Short cache of each application's stability counts: the window scan reads many result rows and the tiles do not need second-by-second freshness. */
+const stabilityCache = new Map<string, { at: number; value: Promise<StabilityCase[]> }>();
+
+/**
+ * Per live case: how many of its last STABILITY_WINDOW results exist, how many passed, and the pass streak from the newest.
+ * Reads results of the last 60 days only (a case that has not run for two months has no recent stability to report).
+ * Cached for 30 seconds per application; callers fold the rows with summariseStability().
+ */
+async function loadStabilityCases(appId: string, live: string): Promise<StabilityCase[]> {
+  const hit = stabilityCache.get(appId);
+  if (hit && Date.now() - hit.at < 30_000) return hit.value;
+  const value = query<any>(
+    `WITH r AS (
+       SELECT er.test_case_id, er.status = 'passed' AS ok,
+              row_number() OVER (PARTITION BY er.test_case_id ORDER BY er.created_at DESC) AS rn
+       FROM execution_results er JOIN test_cases tc ON tc.id = er.test_case_id
+       WHERE tc.application_id = $1 AND ${live} AND er.status IN ('passed','failed','error','timed_out')
+         AND er.created_at > now() - interval '60 days'
+     ),
+     w AS (SELECT * FROM r WHERE rn <= $2)
+     SELECT tc.id, tc.key, tc.name, count(*)::int AS n, count(*) FILTER (WHERE w.ok)::int AS passed,
+            COALESCE(min(w.rn) FILTER (WHERE NOT w.ok) - 1, count(*))::int AS streak
+     FROM w JOIN test_cases tc ON tc.id = w.test_case_id GROUP BY tc.id`,
+    [appId, STABILITY_WINDOW]
+  ).then((res) => res.rows as StabilityCase[]);
+  stabilityCache.set(appId, { at: Date.now(), value });
+  value.catch(() => stabilityCache.delete(appId));
+  return value;
 }
 
 export async function loadApplicationDashboard(app: { id: string; key: string; name: string; description?: string | null; types?: unknown }, opts: { days?: unknown; runs?: unknown } = {}) {
@@ -242,6 +273,7 @@ export async function loadApplicationDashboard(app: { id: string; key: string; n
   ]);
 
   const cat = catalog.rows[0] || {};
+  const stabilityCases = await loadStabilityCases(app.id, LIVE).catch(() => [] as StabilityCase[]);
   const byLifecycle: Record<string, number> = {};
   for (const r of lifecycle.rows) byLifecycle[r.lifecycle] = r.n;
 
@@ -290,6 +322,7 @@ export async function loadApplicationDashboard(app: { id: string; key: string; n
     kpis,
     by_lifecycle: byLifecycle,
     latest_status: { passed: live.passed, failed: live.failed, other: live.other, not_run: live.not_run },
+    stability: summariseStability(stabilityCases, live.not_run),
     by_type: consoleTypes,
     by_test_type: storedTypes,
     trend: trend.rows.map((t: any) => ({ ...t, pass_rate: passRate(t) })),
