@@ -214,6 +214,8 @@
     "sit/cases/236-account-switch.sit.ts": "f2251e1a525e6473b05b6972c2c4f70474f0211fb7b8f0da0eb42d4c44d17525",
     "sit/cases/237-login-page-review-gaps.sit.ts": "779ea06ccce0457a09ac224408328d96e11d78f01ac635e7f584ca3b1ddb7f6d",
     "sit/cases/238-screens-need-a-session.sit.ts": "4c776686c29885df8607c4016b5fe9cdb866e4c8adff212478e1edbdc2060c13",
+    "sit/cases/239-every-screen-controls-and-links.sit.ts": "3664b8c67ed2bfb50721c4c86e8d0f5a3e5bbb2efaeb79997532cb581ed9e726",
+    "sit/cases/240-rule-canvas-use-case.sit.ts": "bde6b5389d396929b2c99a4def3248c40b4a5af663d440a9f7c6053e92a37c7e",
     "sit/cases/30-api-round-trip.sit.ts": "5c3f95cfa508d7c95cc62f75413b1158d42ad61320416b52dc5a42378d54e783",
     "sit/cases/40-worker-job.sit.ts": "98acf969ed138bfb05964e92df82100214bb9763697a77dcd16954af54d7ba9f",
     "sit/cases/50-dbviewer-cross-check.sit.ts": "5b8ff1d5d5ac25b3e8088a54aeb09628f74a84322dd51401f199091cae8fdcae",
