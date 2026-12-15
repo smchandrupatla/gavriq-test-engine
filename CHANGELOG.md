@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+**Added — Stable and Flaky test case tiles, and a feeder that keeps idle workers building each case's record**
+- The application Dashboard has two new tiles: **Stable test cases** (each of the case's last 10 results passed) and **Flaky test cases** (passed and failed within its last 10 results). `GET /api/v1/dashboard/applications/:key` returns the counts and the ten flakiest cases in a new `stability` block (`apps/api/src/dashboard/stability.ts`).
+- `scripts/stabilize-suite.mjs` submits runs only into free worker capacity: edited cases first, then never-run ones, then passing cases with fewer than 10 results, flaky cases, and stable cases not seen for 12 hours. It pauses when most recent results are sign-in or connection failures, runs cases that fail sign-ins on purpose only when the engine is otherwise idle, and keeps a ledger and snapshots in `logs/stabilize/`.
+
 **Changed — Render is only a target; the engine and workers run in the local Docker**
 
 - The Render Blueprint (`render.yaml`) is removed: the engine is no longer deployed to Render. Choosing `sand-bench-render` in the console runs the cases from the local workers against the hosted Sand Bench.

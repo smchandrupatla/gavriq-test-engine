@@ -1,0 +1,118 @@
+/**
+ * Proves the "Stable test cases" and "Flaky test cases" dashboard tiles and the stabilisation feeder agree.
+ *
+ * Owner rule (2026-12-15): a case is stable when each of its last 10 results passed and flaky when it passed and
+ * failed within those 10. The rule exists twice (apps/api/src/dashboard/stability.ts for the dashboard,
+ * scripts/stabilize-suite.mjs for deciding what to re-run), so this file runs both on the same table of histories,
+ * and checks that the console actually draws the two tiles from the dashboard's `stability` block.
+ */
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { classifyStability, summariseStability, STABILITY_WINDOW, CONFIRM_PASSES } from '../apps/api/src/dashboard/stability.ts';
+import { classify, rank, pickBatch, AUTH_ABUSE } from '../scripts/stabilize-suite.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+/** Newest-first 'P'/'F' history → the counts the SQL returns (results, passes, pass streak from the newest). */
+const counts = (hist: string) => ({ n: hist.length, passed: [...hist].filter((c) => c === 'P').length, streak: hist.indexOf('F') === -1 ? hist.length : hist.indexOf('F') });
+
+describe('stability rule', () => {
+  const table: Array<[string, string]> = [
+    ['', 'not_run'],
+    ['F', 'failing'],
+    ['FFFFFFFFFF', 'failing'],
+    ['P', 'stabilising'],
+    ['PPPPPPPPP', 'stabilising'],
+    ['PPPPPPPPPP', 'stable'],
+    ['PPPPPPPPPF', 'flaky'],
+    ['FPPPPPPPPP', 'flaky'],
+    ['PF', 'flaky'],
+  ];
+
+  it('names each history the same way in the dashboard and in the feeder', () => {
+    for (const [hist, want] of table) {
+      assert.equal(classifyStability(counts(hist)), want, `dashboard: ${hist || '(none)'}`);
+      assert.equal(classify(hist), want, `feeder: ${hist || '(none)'}`);
+    }
+  });
+
+  it('uses a window of ten results and five passes in a row to confirm', () => {
+    assert.equal(STABILITY_WINDOW, 10);
+    assert.equal(CONFIRM_PASSES, 5);
+  });
+});
+
+describe('summariseStability', () => {
+  const mk = (key: string, hist: string) => ({ id: `id-${key}`, key, name: `Case ${key}`, ...counts(hist) });
+
+  it('counts stable, flaky, failing and stabilising cases, and how many young ones have five passes in a row', () => {
+    const s = summariseStability([
+      mk('a', 'PPPPPPPPPP'), mk('b', 'PPPPPPPPPP'),
+      mk('c', 'PPFPPPPPPP'), mk('d', 'FFFFFPPPPP'), mk('e', 'FFFF'),
+      mk('f', 'PPPPPP'), mk('g', 'PPP'),
+    ], 4);
+    assert.deepEqual({ stable: s.stable, flaky: s.flaky, failing: s.failing, stabilising: s.stabilising, confirmed: s.confirmed, not_run: s.not_run }, { stable: 2, flaky: 2, failing: 1, stabilising: 2, confirmed: 1, not_run: 4 });
+    assert.equal(s.tracked, 11);
+    assert.equal(s.window, 10);
+  });
+
+  it('lists the flakiest cases first', () => {
+    const s = summariseStability([mk('a', 'PFPPPPPPPP'), mk('b', 'PFFFPPPPPP'), mk('c', 'PFFPPPPPPP')], 0);
+    assert.deepEqual(s.flaky_cases.map((c) => [c.key, c.failed]), [['b', 3], ['c', 2], ['a', 1]]);
+  });
+});
+
+describe('what the feeder re-runs, and when', () => {
+  const base = { key: 'SB-API-X', editedSinceLast: false };
+
+  it('runs never-run and edited cases first, then young passing cases, then flaky, then stable ones after a long rest', () => {
+    assert.equal(rank({ ...base, hist: '', minutesSinceLast: null }), 1);
+    assert.equal(rank({ ...base, hist: 'FFF', minutesSinceLast: 5, editedSinceLast: true }), 0);
+    assert.ok((rank({ ...base, hist: 'PPP', minutesSinceLast: 30 }) as number) > 2);
+    assert.equal(rank({ ...base, hist: 'PFP', minutesSinceLast: 30 }), 3);
+    assert.equal(rank({ ...base, hist: 'PPPPPPPPPP', minutesSinceLast: 60 }), null);
+    assert.equal(rank({ ...base, hist: 'PPPPPPPPPP', minutesSinceLast: 13 * 60 }), 4);
+  });
+
+  it('gives a case a rest between runs so a streak spans real time', () => {
+    assert.equal(rank({ ...base, hist: 'PP', minutesSinceLast: 2 }), null);
+    assert.notEqual(rank({ ...base, hist: 'PP', minutesSinceLast: 9 }), null);
+    assert.equal(rank({ ...base, hist: 'FF', minutesSinceLast: 10 }), null, 'a failing case rests longer');
+  });
+
+  it('keeps cases that fail sign-ins on purpose out unless the engine is idle, and alone in their batch', () => {
+    const abuse = { key: 'SIT-192_ADMIN_LOGIN_BACKOFF-A-BUILT-IN', editedSinceLast: false, hist: '', minutesSinceLast: null };
+    assert.ok(AUTH_ABUSE.test(abuse.key));
+    assert.equal(rank(abuse), null);
+    assert.equal(rank(abuse, { quiet: true }), 1);
+    const batch = pickBatch([abuse, { ...base, hist: '' }, { ...abuse, key: 'SIT-192_ADMIN_LOGIN_BACKOFF-B' }], { size: 10, allowSit: true });
+    assert.deepEqual(batch.map((c: { key: string }) => c.key), ['SIT-192_ADMIN_LOGIN_BACKOFF-A-BUILT-IN', 'SIT-192_ADMIN_LOGIN_BACKOFF-B']);
+  });
+
+  it('sends one SIT file at a time, a few cases of it, because SIT cases run one after another', () => {
+    const sit = (f: string, i: number) => ({ key: `SIT-${f}_SELENIUM-CASE-${i}`, editedSinceLast: false, hist: '', minutesSinceLast: null });
+    const picked = pickBatch([...Array.from({ length: 12 }, (_, i) => sit('65', i)), sit('73', 0), { ...base, hist: '' }], { size: 30, allowSit: true });
+    assert.equal(picked.filter((c: { key: string }) => c.key.startsWith('SIT-65')).length, 8);
+    assert.equal(picked.some((c: { key: string }) => c.key.startsWith('SIT-73')), false);
+    assert.equal(picked.some((c: { key: string }) => c.key === 'SB-API-X'), true);
+    assert.equal(pickBatch([sit('65', 0)], { size: 5, allowSit: false }).length, 0);
+  });
+});
+
+describe('the console shows both tiles', () => {
+  const dash = readFileSync(path.join(here, '..', 'apps/api/public/catalog/dashboard.js'), 'utf8');
+  const load = readFileSync(path.join(here, '..', 'apps/api/src/dashboard/load.ts'), 'utf8');
+
+  it('draws "Stable test cases" and "Flaky test cases" from the dashboard stability block', () => {
+    assert.match(dash, /kpi\('Stable test cases',st\.stable/);
+    assert.match(dash, /kpi\('Flaky test cases',st\.flaky/);
+    assert.match(dash, /d\.stability/);
+  });
+
+  it('puts the stability block in the dashboard payload', () => {
+    assert.match(load, /stability: summariseStability\(/);
+  });
+});
