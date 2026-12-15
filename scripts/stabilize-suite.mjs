@@ -6,8 +6,8 @@
  *
  * Why: the owner wants a baseline regression suite (2026-12-15). A case is STABLE when each of its last 10 results
  * passed, FLAKY when it passed and failed within those 10 (apps/api/src/dashboard/stability.ts is the same rule and
- * drives the dashboard tiles). A worker with a free slot gets cases in this order: cases edited since their last
- * result (a fix to confirm), cases that never ran, cases passing but with fewer than 10 results, flaky cases, stable
+ * drives the dashboard tiles). A worker with a free slot gets cases in this order: cases that never ran or were edited since
+ * they were last sent (a fix to confirm), cases passing but with fewer than 10 results, flaky cases, stable
  * cases not seen for a while, and last of all failing cases that have had a rest. Nothing is fixed or edited here;
  * the history stays in the engine's database (execution_results), and this script appends what it submitted to
  * logs/stabilize/ledger.jsonl and writes logs/stabilize/state.json plus a snapshot of every case's last 10 results.
@@ -42,14 +42,20 @@ export function classify(hist) {
  */
 export const AUTH_ABUSE = /^SIT-(80|86|87|98B?|124|181|185|187|188|191|192|193|210|212|213|214|237)_|^SB-PT-LOGIN|^SBE-EV-BIZ-SESSION-LOGIN/i;
 
-/** Lower number = run sooner; null = leave alone for now. `c` carries hist, minutes since the last result, and whether the case was edited after it. */
-export function rank(c, { minGap = 8, recheckHours = 12, failRestMinutes = 45, quiet = false, closedPorts = new Set() } = {}) {
+/**
+ * Decides when a case is re-sent: a lower number runs sooner, null leaves it alone for now.
+ * `c` carries hist, minutes since the last pass or fail, minutes since it was last sent to a worker, and whether it was
+ * edited after that. The rest periods are timed from the last time it was sent: a skipped, blocked or dropped case
+ * leaves no pass or fail behind, and timing from results alone re-sent the same few cases on every cycle.
+ */
+export function rank(c, { minGap = 8, recheckHours = 12, failRestMinutes = 45, noResultRestMinutes = 180, quiet = false, closedPorts = new Set() } = {}) {
   if (AUTH_ABUSE.test(c.key) && !quiet) return null;
   // Its last result says a service it needs refused the connection and that service still is not listening: nothing to learn by running it.
   if (c.hist.startsWith('F') && closedPorts.has(refusedPort(c.lastMessage))) return c.editedSinceLast ? 0 : null;
   const kind = classify(c.hist);
-  const idle = c.minutesSinceLast ?? Infinity;
-  if (kind === 'not_run') return 1;
+  const idle = c.minutesSinceAttempt ?? c.minutesSinceLast ?? Infinity;
+  // Never sent, or sent long enough ago with nothing to show for it: ahead of everything else.
+  if (kind === 'not_run') return idle === Infinity || idle >= (c.editedSinceLast ? 1 : noResultRestMinutes) ? 0 : null;
   if (c.editedSinceLast && kind !== 'stable') return idle >= 1 ? 0 : null;
   if (kind === 'stabilising') return idle >= minGap ? 2 + c.hist.length / 100 : null;
   if (kind === 'flaky') return idle >= minGap ? 3 : null;
@@ -129,9 +135,14 @@ async function main() {
     return trouble / rows.length > 0.5;
   };
 
-  /** Every live automated case with its last WINDOW results, newest first ('P' / 'F'), and when it last ran. */
+  /** Every live automated case with its last WINDOW results, newest first ('P' / 'F'), when it last passed or failed, and when it was last sent. */
   const histories = () => q(`
-    with res as (
+    with att as (
+      select t.id as test_case_id, max(e.created_at) as at
+        from test_engine.executions e join test_engine.environments v on v.id = e.environment_id, unnest(e.test_case_ids) as t(id)
+       where v.key = ${lit(ENV)} and e.status::text <> 'cancelled' and e.created_at > now() - interval '60 days'
+       group by t.id),
+    res as (
       select r.test_case_id, r.status::text st, r.created_at, regexp_replace(left(coalesce(r.message,''),300), '[\t\r\n]+', ' ', 'g') msg,
              row_number() over (partition by r.test_case_id order by r.created_at desc) rn
         from test_engine.execution_results r
@@ -140,14 +151,16 @@ async function main() {
        where v.key = ${lit(ENV)} and r.status::text in ('passed','failed','timed_out','error') and r.created_at > now() - interval '60 days')
     select c.key, coalesce(string_agg(case when res.st = 'passed' then 'P' else 'F' end, '' order by res.rn) filter (where res.rn <= ${WINDOW}), ''),
            coalesce(round(extract(epoch from (now() - max(res.created_at)))/60)::text, ''),
-           (c.updated_at > max(res.created_at))::text,
-           coalesce((array_agg(res.msg order by res.rn))[1], '')
+           (c.updated_at > att.at)::text,
+           coalesce((array_agg(res.msg order by res.rn))[1], ''),
+           coalesce(round(extract(epoch from (now() - att.at))/60)::text, '')
       from test_engine.test_cases c join test_engine.applications a on a.id = c.application_id and a.key = ${lit(APP)}
+      left join att on att.test_case_id = c.id
       left join res on res.test_case_id = c.id
      where c.lifecycle not in ('archived','deprecated') and c.suspended_at is null and c.false_positive_at is null
        and c.automation_status::text in ('automated','partially_automated')
-     group by c.id, c.key, c.updated_at`)
-    .map(([key, hist, mins, edited, lastMessage]) => ({ key, hist, minutesSinceLast: mins === '' ? null : Number(mins), editedSinceLast: edited === 'true', lastMessage: lastMessage || '' }));
+     group by c.id, c.key, c.updated_at, att.at`)
+    .map(([key, hist, mins, edited, lastMessage, sent]) => ({ key, hist, minutesSinceLast: mins === '' ? null : Number(mins), editedSinceLast: edited === 'true', lastMessage: lastMessage || '', minutesSinceAttempt: sent ? Number(sent) : null }));
 
   /** Which of these ports nothing is listening on, probed from this machine (a worker reaches the host's services through its own address). */
   const probeClosed = async (ports) => {
@@ -199,7 +212,7 @@ async function main() {
       const closedPorts = await probeClosed(new Set(cases.filter((c) => c.hist.startsWith('F')).map((c) => refusedPort(c.lastMessage)).filter((x) => x)));
       const busy = inFlight();
       const sitRunning = q(`select count(*)::int from test_engine.executions e where e.status in ('queued','preparing','running') and e.requested_by = 'stabilize-suite' and exists (select 1 from test_engine.test_cases c where c.id = any(e.test_case_ids) and c.key like 'SIT-%')`)[0][0] !== '0';
-      const ranked = cases.filter((c) => !busy.has(c.key)).map((c) => ({ ...c, r: rank(c, { minGap: MIN_GAP, quiet: cap.quiet, closedPorts }) })).filter((c) => c.r !== null).sort((a, b) => a.r - b.r || (b.minutesSinceLast ?? 1e9) - (a.minutesSinceLast ?? 1e9));
+      const ranked = cases.filter((c) => !busy.has(c.key)).map((c) => ({ ...c, r: rank(c, { minGap: MIN_GAP, quiet: cap.quiet, closedPorts }) })).filter((c) => c.r !== null).sort((a, b) => a.r - b.r || (b.minutesSinceAttempt ?? b.minutesSinceLast ?? 1e9) - (a.minutesSinceAttempt ?? a.minutesSinceLast ?? 1e9));
       const batch = pickBatch(ranked, { size: Math.min(MAX_BATCH, Math.max(2, cap.free * 3)), allowSit: !sitRunning });
       if (!batch.length) { if (ONCE) { log('nothing to submit'); break; } await sleep(TICK_MS * 3); continue; }
       const workers = Math.max(1, Math.min(cap.free, batch.length));

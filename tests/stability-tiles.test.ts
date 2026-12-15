@@ -69,7 +69,7 @@ describe('what the feeder re-runs, and when', () => {
   const base = { key: 'SB-API-X', editedSinceLast: false };
 
   it('runs never-run and edited cases first, then young passing cases, then flaky, then stable ones after a long rest', () => {
-    assert.equal(rank({ ...base, hist: '', minutesSinceLast: null }), 1);
+    assert.equal(rank({ ...base, hist: '', minutesSinceLast: null }), 0);
     assert.equal(rank({ ...base, hist: 'FFF', minutesSinceLast: 5, editedSinceLast: true }), 0);
     assert.ok((rank({ ...base, hist: 'PPP', minutesSinceLast: 30 }) as number) > 2);
     assert.equal(rank({ ...base, hist: 'PFP', minutesSinceLast: 30 }), 3);
@@ -87,9 +87,19 @@ describe('what the feeder re-runs, and when', () => {
     const abuse = { key: 'SIT-192_ADMIN_LOGIN_BACKOFF-A-BUILT-IN', editedSinceLast: false, hist: '', minutesSinceLast: null };
     assert.ok(AUTH_ABUSE.test(abuse.key));
     assert.equal(rank(abuse), null);
-    assert.equal(rank(abuse, { quiet: true }), 1);
+    assert.equal(rank(abuse, { quiet: true }), 0);
     const batch = pickBatch([abuse, { ...base, hist: '' }, { ...abuse, key: 'SIT-192_ADMIN_LOGIN_BACKOFF-B' }], { size: 10, allowSit: true });
     assert.deepEqual(batch.map((c: { key: string }) => c.key), ['SIT-192_ADMIN_LOGIN_BACKOFF-A-BUILT-IN', 'SIT-192_ADMIN_LOGIN_BACKOFF-B']);
+  });
+
+  it('rests a case that was sent but came back with no pass or fail, so it cannot hold the front of the queue', () => {
+    // A skipped, blocked or dropped case adds nothing to the history: without this it was re-sent on every cycle.
+    const skipped = { ...base, hist: '', minutesSinceLast: null, minutesSinceAttempt: 2 };
+    assert.equal(rank(skipped), null);
+    assert.equal(rank({ ...skipped, minutesSinceAttempt: 181 }), 0, 'tried again once it has rested');
+    assert.equal(rank({ ...skipped, editedSinceLast: true }), 0, 'an edit is worth an immediate retry');
+    const skippedSincePassing = { ...base, hist: 'PPP', minutesSinceLast: 900, minutesSinceAttempt: 2 };
+    assert.equal(rank(skippedSincePassing), null, 'the rest is timed from the last time it was sent, not the last pass');
   });
 
   it('does not spend a worker on a case whose required service is not listening, until the case is edited', () => {
