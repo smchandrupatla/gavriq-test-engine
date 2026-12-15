@@ -34,7 +34,7 @@ import { ENGINE_CASES, ENGINE_SUITES, ENGINE_TYPES } from './catalog/engine-case
 import { RECORD_AND_PLAY_TYPE, recordAndPlaySuite } from './catalog/record-and-play-cases.js';
 import type { CaseDef, SuiteDef, TypeMeta } from './catalog/types.js';
 import { screenFields, type AppContext } from './catalog/plain-language.js';
-import { annotateAppendOnlyCases, autoAttachCleanups, poolDefaults, poolSecretEnvDefaults } from './catalog/user-pool.js';
+import { annotateAppendOnlyCases, autoAttachCleanups, dedicatedOperatorPool, operatorLanesFrom, poolDefaults, poolSecretEnvDefaults } from './catalog/user-pool.js';
 import { applySandbenchIdentityRules } from './catalog/sandbench-identity.js';
 import { keepEdited, type EditableColumn } from './catalog/user-edits.js';
 
@@ -73,6 +73,18 @@ const APP_CONTEXT: Record<string, AppContext> = {
 // pool_admin_0..M) is seeded alongside — once Sand Bench side carries the
 // matching N pool identities, cases built with userLoginStep(key) / pickUser
 // get a distinct slot per case and run safely in parallel. See docs/USER-POOL.md.
+// The local stack's own operators: te-worker-user-0 … N-1, created on the local Sand Bench by
+// scripts/seed-sandbench-pool.mjs, one per identity lane, so no two cases running at the same time are signed in as
+// the same person. SB_LOCAL_POOL_OPERATORS (compose.yaml) says how many were created; unset or 0 means none were, and
+// every lane then falls back to the single demo operator below. Their password never comes here: the worker reads it
+// from SB_POOL_PASSWORD. See docs/USER-POOL.md ("The pool on the local stack").
+const LOCAL_POOL = dedicatedOperatorPool(operatorLanesFrom(process.env.SB_LOCAL_POOL_OPERATORS), 'te-worker-user-', 'SB_POOL_PASSWORD');
+const HAS_LOCAL_POOL = Object.keys(LOCAL_POOL.vars).length > 0;
+// With a dedicated pool the demo operator is on no lane at all: a lane left on the fallback would share it again.
+const LOCAL_POOL_VARS = HAS_LOCAL_POOL
+  ? { ...Object.fromEntries(Object.entries(poolDefaults('analyst', 'admin')).filter(([name]) => !name.startsWith('pool_user_'))), ...LOCAL_POOL.vars }
+  : poolDefaults('analyst', 'admin');
+
 const HOST_VARS = {
   web: 'http://127.0.0.1:8080',
   api: 'http://127.0.0.1:8787',
@@ -92,10 +104,9 @@ const HOST_VARS = {
   // (TE-COMP-SECRETS-BY-REFERENCE checks this stays empty).
   password: '',
   admin_username: 'admin',
-  // Until the Sand Bench side ships the extra pool identities, every pool slot
-  // falls back to the single existing demo user — parallel runs still collide,
-  // but every pool-aware case is wire-ready for the day the pool exists.
-  ...poolDefaults('analyst', 'admin'),
+  // One distinct operator per lane when the local pool was created (LOCAL_POOL above); otherwise every lane falls
+  // back to the single demo user and cases that overlap still collide.
+  ...LOCAL_POOL_VARS,
 };
 
 // The hosted Sand Bench on Render. The engine and its workers stay in the local Docker; selecting this environment
@@ -139,6 +150,11 @@ const SECRET_ENV = {
   admin_password: 'SB_DEMO_ADMIN_PASSWORD',
   ...poolSecretEnvDefaults('SB_DEMO_PASSWORD', 'SB_DEMO_ADMIN_PASSWORD'),
 };
+
+// The local environments read each lane's password from the pool's own variable when the pool exists.
+const HOST_SECRET_ENV = HAS_LOCAL_POOL
+  ? { ...Object.fromEntries(Object.entries(SECRET_ENV).filter(([name]) => !name.startsWith('pool_pass_'))), ...LOCAL_POOL.secretEnv }
+  : SECRET_ENV;
 
 const SAFETY = {
   functional_smoke: 'allowed',
@@ -403,7 +419,7 @@ async function main() {
       'Sand Bench enterprise deployment under test (web console, API, testhub, DB viewer).',
       [...SANDBENCH_TYPES, RECORD_AND_PLAY_TYPE], allSuites, allCases
     );
-    await upsertEnvironment('sand-bench-local', 'Sand Bench · local Docker (development)', 'docker', HOST_VARS.web, HOST_VARS, ['sand-bench']);
+    await upsertEnvironment('sand-bench-local', 'Sand Bench · local Docker (development)', 'docker', HOST_VARS.web, HOST_VARS, ['sand-bench'], { secret_env: HOST_SECRET_ENV });
     await upsertEnvironment('sand-bench-render', 'Sand Bench · Render (hosted)', 'remote', RENDER_VARS.web, RENDER_VARS, ['sand-bench'], { application_key: 'sand-bench', wake_up: RENDER_WAKE_UP });
     const sbCount = await seedSuitesAndCases(sbId, 'sand-bench', allSuites, allCases);
     console.log(`Seeded ${sbCount} Sand Bench cases across ${allSuites.length} ${grouping}.`);
@@ -415,7 +431,7 @@ async function main() {
       'The test engine itself as an application under test: control-plane API, console, worker protocol, scheduler and evidence store.',
       [...ENGINE_TYPES, RECORD_AND_PLAY_TYPE], engineSuites, ENGINE_CASES
     );
-    await upsertEnvironment('engine-local', 'Test Engine · local Docker (development)', 'docker', HOST_VARS.engine, HOST_VARS, ['gavriq-test-engine']);
+    await upsertEnvironment('engine-local', 'Test Engine · local Docker (development)', 'docker', HOST_VARS.engine, HOST_VARS, ['gavriq-test-engine'], { secret_env: HOST_SECRET_ENV });
     const teCount = await seedSuitesAndCases(teId, 'gavriq-test-engine', engineSuites, ENGINE_CASES);
     console.log(`Seeded ${teCount} Test Engine self-test cases across ${engineSuites.length} ${grouping}.`);
   }

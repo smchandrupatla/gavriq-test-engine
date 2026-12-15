@@ -1504,13 +1504,13 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
   retiredPage('SB-E2E-GUI-SIGNED-IN-AGENTS', '/agents.html', 'Agents', { signedIn: true }),
   // Scheme definitions moved from its own document into the console.
   signedInPage('SB-E2E-GUI-SIGNED-IN-SCHEME-DEFINITIONS', '/?page=schemeDefinitions', 'Scheme Definitions'),
-  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-CASES', '/test-cases.html', 'Test cases'),
-  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-CASE-FORM', '/test-case-form.html', 'Test case form'),
-  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-SUITES', '/test-suites.html', 'Test suites'),
+  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-CASES', '/test-cases.html', 'Drills'),
+  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-CASE-FORM', '/test-case-form.html', 'New drill'),
+  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-SUITES', '/test-suites.html', 'Drill sets'),
   signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-SUITE-FORM', '/test-suite-form.html', 'Test suite form'),
-  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-RUNS-ALL', '/test-runs-all.html', 'All test runs'),
+  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-RUNS-ALL', '/test-runs-all.html', 'All drill runs'),
   signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-RUNS-ACTIVE', '/test-runs-active.html', 'Active test runs'),
-  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-RUNS-NEW', '/test-runs-new.html', 'New test run'),
+  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-RUNS-NEW', '/test-runs-new.html', 'New drill run'),
   signedInPage('SB-E2E-GUI-SIGNED-IN-MESSAGE-DESIGNER', '/message-designer.html', 'Message Designer'),
   signedInPage('SB-E2E-GUI-SIGNED-IN-DATASETS', '/datasets.html', 'Datasets'),
 
@@ -1518,9 +1518,9 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
   /* Negative: anonymous visitors are blocked at the gate                   */
   /* ---------------------------------------------------------------------- */
 
-  anonymousBlockedFrom('SB-E2E-GUI-ANON-BLOCKED-TEST-CASES', '/test-cases.html', 'Test cases'),
-  anonymousBlockedFrom('SB-E2E-GUI-ANON-BLOCKED-TEST-SUITES', '/test-suites.html', 'Test suites'),
-  anonymousBlockedFrom('SB-E2E-GUI-ANON-BLOCKED-TEST-RUNS-ALL', '/test-runs-all.html', 'All test runs'),
+  anonymousBlockedFrom('SB-E2E-GUI-ANON-BLOCKED-TEST-CASES', '/test-cases.html', 'Drills'),
+  anonymousBlockedFrom('SB-E2E-GUI-ANON-BLOCKED-TEST-SUITES', '/test-suites.html', 'Drill sets'),
+  anonymousBlockedFrom('SB-E2E-GUI-ANON-BLOCKED-TEST-RUNS-ALL', '/test-runs-all.html', 'All drill runs'),
   anonymousBlockedFrom('SB-E2E-GUI-ANON-BLOCKED-MESSAGE-DESIGNER', '/message-designer.html', 'Message Designer'),
   anonymousBlockedFrom('SB-E2E-GUI-ANON-BLOCKED-DATASETS', '/datasets.html', 'Datasets'),
 
@@ -3196,13 +3196,13 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
 
   // Test cases / suites / runs (deployment uses /test-* URLs)
   ucGuiAvailability('UC-tcPool', '/test-cases.html', 'Test case pool (/test-cases.html)'),
-  ucGuiAvailability('UC-tcNew', '/test-case-form.html', 'New test case'),
+  ucGuiAvailability('UC-tcNew', '/test-case-form.html', 'New drill'),
   ucGuiAvailability('UC-tsAll', '/test-suites.html', 'Test suites · All'),
   ucGuiAvailability('UC-tsNew', '/test-suite-new.html', 'New test suite'),
   ucGuiAvailability('UC-trAll', '/test-runs-all.html', 'Test runs · All'),
   ucGuiAvailability('UC-trActive', '/test-runs-active.html', 'Test runs · Active'),
   ucGuiAvailability('UC-trHistory', '/test-runs-all.html', 'Test runs · History (surfaced in the All test runs page as the history view)'),
-  ucGuiAvailability('UC-trNew', '/test-runs-new.html', 'New test run'),
+  ucGuiAvailability('UC-trNew', '/test-runs-new.html', 'New drill run'),
 
   // Use case editing / review / templates
   ucGuiAvailability('UC-useCaseEditor', '/use-case.html', 'Use case editor (served under /use-case.html)', { controls: 1 }),
