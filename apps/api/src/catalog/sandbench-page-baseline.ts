@@ -114,7 +114,7 @@ const PAGE_IDENTITIES: Record<string, { title: string; selector: string; text: s
   "/schema-canvas.html": {"title":"Schema canvas — Sand Bench","selector":"h1:visible","text":"Schema canvas"},
   "/schema-converter.html": {"title":"Sand Bench · Schema Converter","selector":"h1:visible","text":"Schema Converter"},
   "/schema-tree.html": {"title":"Sand Bench · Schema and file tree","selector":".opsc-pagehead-title:visible","text":"Import schema"},
-  "/security.html": {"title":"Security & access","selector":"h1:visible","text":"Security & access"},
+  "/security.html": {"title":"Sand Bench security","selector":"h1:visible","text":"Security & cryptography"},
   "/shell-demo.html": {"title":"Shell demo — Sand Bench","selector":"h1:visible","text":"Application shell demo"},
   "/suite-evidence.html": {"title":"Drill set evidence pack","selector":"h1:visible","text":"Drill set evidence pack"},
   "/test-case-form.html": {"title":"Drill form","selector":"h1:visible","text":"New drill"},
