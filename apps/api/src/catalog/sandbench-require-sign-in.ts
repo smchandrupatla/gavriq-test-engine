@@ -122,11 +122,12 @@ function refusalCase(path: string, suiteKey: string): CaseDef {
 }
 
 /**
- * A browser case with no session brings its own client address. The screen's scripts call the API on load, those calls
- * answer 401, and Sand Bench counts every 401 against the address: sixty in a minute refuses every case that shares it.
+ * A browser case is its own client, with its own address. A screen loaded without a session (the sign-in screen
+ * included) calls the API, those calls answer 401, and Sand Bench counts every 401 against the address: sixty in a
+ * minute refuses every case that shares it.
  */
 function fromOwnAddress(c: CaseDef): CaseDef {
-  if (c.method !== 'playwright' || !(c.tags ?? []).includes('anonymous')) return c;
+  if (c.method !== 'playwright') return c;
   const rules = (c.validationRules ?? {}) as { extra_http_headers?: Record<string, string> };
   if (rules.extra_http_headers?.['x-forwarded-for']) return c;
   return { ...c, validationRules: { ...rules, extra_http_headers: { ...rules.extra_http_headers, 'x-forwarded-for': syntheticClientAddress(c.key) } } };

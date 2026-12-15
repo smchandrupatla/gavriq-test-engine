@@ -2,8 +2,8 @@
 
 ## [Unreleased]
 
-**Fixed — Anonymous browser cases no longer lock every worker out of Sand Bench**
-- A screen loaded without a session calls the API on load; those calls answer 401 and Sand Bench counts each against the client address (60 a minute). All workers share one address, so a burst of refusal cases made unrelated cases fail with 429 "Too many failed sign-in attempts". Each anonymous browser case now sends its own `x-forwarded-for`, as cases that fail a sign-in on purpose already did. Test: `tests/sandbench-catalog-sign-in.test.ts`.
+**Fixed — Browser cases no longer lock every worker out of Sand Bench**
+- A screen loaded without a session calls the API on load; those calls answer 401 and Sand Bench counts each against the client address (60 a minute). All workers share one address, so a burst of refusal cases made unrelated cases fail with 429 "Too many failed sign-in attempts". The sign-in screen does this too, so every browser case now sends its own `x-forwarded-for`, as cases that fail a sign-in on purpose already did. Test: `tests/sandbench-catalog-sign-in.test.ts`.
 
 **Added — Stable and Flaky test case tiles, and a feeder that keeps idle workers building each case's record**
 - The application Dashboard has two new tiles: **Stable test cases** (each of the case's last 10 results passed) and **Flaky test cases** (passed and failed within its last 10 results). `GET /api/v1/dashboard/applications/:key` returns the counts and the ten flakiest cases in a new `stability` block (`apps/api/src/dashboard/stability.ts`).
