@@ -44,6 +44,17 @@ describe('Sand Bench catalogue and the screen sign-in gate', () => {
     assert.deepEqual([...screens].filter((p) => !refused.has(p)), []);
   });
 
+  // A screen loaded without a session calls the API on load, and Sand Bench counts each 401 against the client
+  // address: sixty in a minute locks out every case that shares it. So each anonymous browser case brings its own.
+  it('gives every anonymous browser case a client address of its own', () => {
+    const anonymous = SANDBENCH_ALL_CASES.filter((c) => c.method === 'playwright' && (c.tags ?? []).includes('anonymous'));
+    assert.ok(anonymous.length > 90, `only ${anonymous.length} anonymous browser cases found`);
+    const addressOf = (c: (typeof anonymous)[number]) =>
+      String((c.validationRules as { extra_http_headers?: Record<string, string> } | undefined)?.extra_http_headers?.['x-forwarded-for'] ?? '');
+    assert.deepEqual(anonymous.filter((c) => !/^198\.(18|19)\.\d+\.\d+$/.test(addressOf(c))).map((c) => c.key).slice(0, 10), []);
+    assert.equal(new Set(anonymous.map(addressOf)).size, anonymous.length, 'two cases share an address');
+  });
+
   it('keeps every case key unique', () => {
     const keys = SANDBENCH_ALL_CASES.map((c) => c.key);
     assert.equal(new Set(keys).size, keys.length);
