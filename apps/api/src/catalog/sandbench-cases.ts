@@ -871,10 +871,8 @@ C.push(
   staticScreen('SB-SCR-STATIC-PITCH', '/pitch.html', 'Sand Bench — public URLs', 'Good rules survive bad data.'),
   staticScreen('SB-SCR-STATIC-SECURITY', '/security.html', 'Sand Bench security', 'Security'),
   staticScreen('SB-SCR-STATIC-NAMING', '/naming.html', 'Naming conventions', 'Naming conventions'),
-  staticScreen('SB-SCR-STATIC-FEATURE-IDS', '/feature-ids.html', 'Feature IDs', 'Feature IDs'),
   staticScreen('SB-SCR-STATIC-REFERENCE', '/reference.html', 'ISO 20022 family reference', 'ISO 20022'),
   staticScreen('SB-SCR-STATIC-PG-INVENTORY', '/postgres-inventory.html', 'Postgres inventory', 'Postgres inventory'),
-  staticScreen('SB-SCR-STATIC-USE-CASE', '/use-case.html', 'Sand Bench — Use case sections', 'Use case'),
   staticScreen('SB-SCR-STATIC-AUTHENTICATOR', '/authenticator.html', 'Authenticator login', 'Authenticator login'),
   staticScreen('SB-SCR-STATIC-LOGGING', '/logging.html', 'System logging', 'System logging')
 );
@@ -1587,10 +1585,8 @@ C.push(
   seleniumStatic('TC-SB-PITCH-PAGE', '/pitch.html', 'Good rules survive bad data.', 'Baseline: public-URLs pitch page renders'),
   seleniumStatic('TC-SB-SECURITY-PAGE', '/security.html', 'Security', 'Baseline: security page renders'),
   seleniumStatic('TC-SB-NAMING-PAGE', '/naming.html', 'Naming conventions', 'Baseline: naming-conventions page renders'),
-  seleniumStatic('TC-SB-FEATURE-IDS-PAGE', '/feature-ids.html', 'Feature IDs', 'Baseline: feature-IDs page renders'),
   seleniumStatic('TC-SB-REFERENCE-PAGE', '/reference.html', 'ISO 20022', 'Baseline: ISO family reference page renders'),
   seleniumStatic('TC-SB-PG-INVENTORY-PAGE', '/postgres-inventory.html', 'Postgres inventory', 'Baseline: Postgres inventory page renders'),
-  seleniumStatic('TC-SB-USE-CASE-PAGE', '/use-case.html', 'Use case', 'Baseline: use-case sections page renders'),
   {
     key: 'TC-SB-CAPABILITIES',
     name: 'API: capabilities endpoint (baseline)',
