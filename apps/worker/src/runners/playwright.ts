@@ -10,6 +10,7 @@
  * step log (what was done to which selector, how long it took, what broke).
  */
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { workerMayChangePasswordOf, passwordChangeRefusal } from './owned-accounts.js';
 import { chromium, firefox, webkit, type Browser, type Page } from 'playwright';
 import { redact, secretValues, writeEvidence, writeJsonEvidence, type EvidenceItem } from '../evidence.js';
 import { runSandbenchUpload } from './sandbench-upload.js';
@@ -618,6 +619,8 @@ async function execute(input: PlaywrightRunInput, log: RunLog): Promise<Playwrig
                   forcedCard.waitFor({ state: 'visible', timeout: gateTimeout }),
                 ]);
                 if (await forcedCard.isVisible().catch(() => false)) {
+                  // Never choose a new password for an account the workers do not own (see owned-accounts.ts).
+                  if (!workerMayChangePasswordOf(username)) throw new Error(passwordChangeRefusal(username));
                   const newPassword = `${password}-Reset1!`.padEnd(12, '0');
                   await page!.locator('#forced-new-password').fill(newPassword);
                   await page!.locator('#forced-confirm-password').fill(newPassword);
