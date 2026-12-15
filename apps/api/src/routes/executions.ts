@@ -9,6 +9,7 @@ import { reclaimQuietly } from '../execution-reaper.js';
 import { RUNNABLE_SQL, leftOutMessage, partitionRunnable, skipSuspendedAtClaim, suspendedRemark } from '../suspension.js';
 import { normaliseClassification } from '../classification.js';
 import { shouldStandAside } from '../claim-spread.js';
+import { PREEMPT_AFTER_SECONDS, PREEMPT_CHECK_EVERY_MS, PREEMPT_FILLER_SQL } from '../filler-priority.js';
 import { LANES_EXHAUSTED_SQL, refusals } from '../allocation.js';
 import { dealCases, parallelSlots, shardCountFor } from '../run-planner.js';
 
@@ -39,6 +40,7 @@ function runName(caseNames: string[], suiteName: string | null, at: Date): strin
  * environment's claim lock, so two workers claiming at once cannot be handed the
  * same lane.
  */
+let lastPreemptCheck = 0;
 type ClaimClient = { query: (text: string, params?: unknown[]) => Promise<{ rows: any[] }> };
 
 async function leaseIdentityLane(client: ClaimClient, environmentId: string): Promise<number | null | 'none-free'> {
@@ -632,6 +634,12 @@ export async function executionRoutes(app: FastifyInstance) {
       // never sees it as gone. An execution with no sign of life for the whole lease is requeued (KAN-2458).
       await reclaimQuietly({ query });
 
+      // A demanded run never waits behind a filler run: a filler SIT execution holding the SIT slot is cancelled once a demanded one has waited for it.
+      if (Date.now() - lastPreemptCheck > PREEMPT_CHECK_EVERY_MS) {
+        lastPreemptCheck = Date.now();
+        await query(PREEMPT_FILLER_SQL, [PREEMPT_AFTER_SECONDS]).catch(() => undefined);
+      }
+
       // A same-case or endurance execution nobody could take within 2 minutes is not left to wait for ever: the run goes
       // ahead on the workers it got, and the run reports "ran on N of M workers".
       await query(
@@ -717,7 +725,14 @@ export async function executionRoutes(app: FastifyInstance) {
           serialGroup = admitted.serialGroup;
           break;
         }
-        if (!picked) return null;
+        if (!picked) {
+          // Executions held back by the SIT slot are left out of the candidates above, so say so here: the console shows why workers stay idle.
+          const { rows: heldBySit } = await client.query(
+            `SELECT 1 FROM executions q WHERE q.status = 'queued' AND EXISTS (SELECT 1 FROM executions r WHERE r.environment_id = q.environment_id AND r.status IN ('running','preparing') AND r.metadata->>'serial_group' = 'sit') AND EXISTS (SELECT 1 FROM test_cases tc WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%')) LIMIT 1`
+          );
+          if (heldBySit.length) refusals.record('serial_group');
+          return null;
+        }
         // The run records the build it is about to test: the commit registered on the
         // environment (config.deployment) at the moment a worker starts. A build the
         // caller passed in metadata.build (a deploy pipeline knows best) is kept.
