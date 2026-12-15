@@ -1,4 +1,4 @@
-// Sand Bench serves no screen without a signed-in session (KAN-2769), apart from the sign-in, legal and not-found
+// Sand Bench serves no screen without a signed-in session (KAN-2769), apart from the sign-in and legal
 // pages. This proves the catalogue agrees: no case relies on anonymous access, and every screen has a refusal case.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
@@ -14,6 +14,7 @@ describe('Sand Bench catalogue and the screen sign-in gate', () => {
   it('knows which addresses are screens that need a session', () => {
     assert.equal(gatedScreen({ value: '{{web}}/help.html' }), '/help.html');
     assert.equal(gatedScreen({ url: '{{web}}/rule-canvas/' }), '/rule-canvas/');
+    assert.equal(gatedScreen({ value: '{{web}}/not-found.html' }), '/not-found.html');
     for (const open of ['{{web}}/', '{{web}}/?page=schemeDefinitions', '{{web}}/legal.html', '{{web}}/favicon.svg', '{{api}}/api/v1/x']) {
       assert.equal(gatedScreen({ value: open }), null, open);
     }
