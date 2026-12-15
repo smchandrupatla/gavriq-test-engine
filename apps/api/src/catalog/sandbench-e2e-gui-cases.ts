@@ -3237,6 +3237,23 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
   ucGuiAvailability('UC-testCasesDesk', '/test-cases.html', 'Drills'),
   ucGuiAvailability('UC-testCoverage', '/test-coverage.html', 'Test coverage'),
   ucGuiAvailability('UC-testSuitesDesk', '/test-suites.html', 'Drill sets'),
+  // KAN-2770 batch 2: use cases whose screen is in the page baseline (so its heading is verified against the live
+  // screen) and that had no browser case of their own. Each is one signed-in deep link to the screen the use case is
+  // run from; the use-case-specific controls are exercised by the flow cases.
+  ucGuiAvailability('UC-appConfigDefaults', '/configuration-environment-defaults.html', 'Configuration · Environment defaults'),
+  ucGuiAvailability('UC-appConfigEvents', '/configuration-eventing.html', 'Configuration · Eventing'),
+  ucGuiAvailability('UC-appConfigLists', '/configuration-app-configs.html', 'Configuration · App configs'),
+  ucGuiAvailability('UC-appConfigSecurity', '/configuration-api-access.html', 'Configuration · API access'),
+  ucGuiAvailability('UC-connectionsKafka', '/connections.html', 'Connections · Kafka'),
+  ucGuiAvailability('UC-isoFamilyReference', '/reference.html', 'ISO 20022 family reference'),
+  ucGuiAvailability('UC-ANL-empty-state-no-runs', '/analytics-dashboard.html', 'Analytics dashboard'),
+  ucGuiAvailability('UC-ANL-export-analytics-csv', '/analytics-dashboard.html', 'Analytics dashboard'),
+  ucGuiAvailability('UC-ANL-flaky-case-detector', '/analytics-dashboard.html', 'Analytics dashboard'),
+  ucGuiAvailability('UC-ANL-env-comparison-pass-rate', '/analytics-env-compare.html', 'Environment pass-rate comparison'),
+  ucGuiAvailability('UC-ANL-pass-fail-heatmap', '/analytics-pass-fail-heatmap.html', 'Pass/fail heatmap by day of week'),
+  ucGuiAvailability('UC-msgImportDefinition', '/message-designer-import-definition.html', 'Import message definition'),
+  ucGuiAvailability('UC-entityActivity', '/rule-bench-detail.html', 'Rule detail'),
+  ucGuiAvailability('UC-listFramework', '/data-responders.html', 'Test stubs'),
   ucGuiAvailability('UC-trAll', '/test-runs-all.html', 'Test runs · All'),
   ucGuiAvailability('UC-trActive', '/test-runs-active.html', 'Test runs · Active'),
   ucGuiAvailability('UC-trHistory', '/test-runs-all.html', 'Test runs · History (surfaced in the All test runs page as the history view)'),
