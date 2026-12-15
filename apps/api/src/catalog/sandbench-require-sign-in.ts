@@ -3,6 +3,7 @@
 // agrees: cases that used to open a screen anonymously sign in first (or, over plain HTTP, expect to be refused), and
 // every screen gets a case proving a visitor is sent to sign-in. Applied once, in sandbench-catalog.ts.
 import { signInFor } from './sandbench-e2e-gui-cases.js';
+import { syntheticClientAddress } from './sandbench-identity.js';
 import { pageIdentity, pageIdentitySteps } from './sandbench-page-baseline.js';
 import type { CaseDef } from './types.js';
 
@@ -120,6 +121,17 @@ function refusalCase(path: string, suiteKey: string): CaseDef {
   } as CaseDef;
 }
 
+/**
+ * A browser case with no session brings its own client address. The screen's scripts call the API on load, those calls
+ * answer 401, and Sand Bench counts every 401 against the address: sixty in a minute refuses every case that shares it.
+ */
+function fromOwnAddress(c: CaseDef): CaseDef {
+  if (c.method !== 'playwright' || !(c.tags ?? []).includes('anonymous')) return c;
+  const rules = (c.validationRules ?? {}) as { extra_http_headers?: Record<string, string> };
+  if (rules.extra_http_headers?.['x-forwarded-for']) return c;
+  return { ...c, validationRules: { ...rules, extra_http_headers: { ...rules.extra_http_headers, 'x-forwarded-for': syntheticClientAddress(c.key) } } };
+}
+
 /** The catalogue as the gated application needs it: signed-in cases, plus a refusal case per screen. */
 export function withSignInGate(cases: CaseDef[]): CaseDef[] {
   const screens = new Map<string, string>();
@@ -136,5 +148,6 @@ export function withSignInGate(cases: CaseDef[]): CaseDef[] {
     return checksHeaders ? [] : [asBrowserCheck(c)];
   });
   const suite = screens.values().next().value;
-  return suite === undefined ? adapted : [...adapted, ...[...screens].map(([path, key]) => refusalCase(path, key)), REFUSAL_HEADERS_CASE(suite)];
+  const all = suite === undefined ? adapted : [...adapted, ...[...screens].map(([path, key]) => refusalCase(path, key)), REFUSAL_HEADERS_CASE(suite)];
+  return all.map(fromOwnAddress);
 }
