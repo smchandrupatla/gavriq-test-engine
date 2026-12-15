@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+**Fixed — Run retention no longer deletes the history that stability is judged on**
+- The hourly sweep kept only a case's two most recent runs once it had more than three, so no case could collect ten results and be shown as stable. It now keeps the runs holding each case's last 10 pass or fail results in each environment (`apps/api/src/run-retention.ts`); the day-based retention window is unchanged. More runs, and their evidence, are kept than before. Test: `tests/run-retention.test.ts` (needs `TEST_DATABASE_URL`). Takes effect when the engine API is rebuilt.
+- `scripts/stabilize-suite.mjs` also keeps its own copy of every result (`logs/stabilize/results.jsonl`), so its counts no longer depend on what the engine has deleted.
+
 **Fixed — Cases that never ran are no longer crowded out by a few that keep skipping**
 - A skipped, blocked or dropped case leaves no pass or fail, so the stabilisation feeder kept treating it as due and re-sent it on every cycle: four cases took 2,123 of 2,459 SIT submissions. `scripts/stabilize-suite.mjs` now times every rest from when a case was last sent, retries a case with nothing to show after 3 hours, and puts never-run cases first. Test: `tests/stability-tiles.test.ts`.
 
