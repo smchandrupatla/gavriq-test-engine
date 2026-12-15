@@ -13,8 +13,7 @@ import { screensOf, baseFor } from "../lib/pentest/inventory.ts";
 // commit-gate time from the raw files. This case instead fetches the deployed, server-
 // rendered HTML, so it also catches a build/bundling step that drops the script tags.
 //
-// Scoped to the web portal (web-aurora is a separate portal this change did not touch;
-// see AGENTS.md's client-acceptance-loop note on Aurora scoping).
+// Scoped to the web portal (other portals, such as App Assist, carry their own help).
 test("every deployed web screen serves the help-icon and generated-help-content scripts", async () => {
   const failures: string[] = [];
   for (const screen of screensOf("web")) {

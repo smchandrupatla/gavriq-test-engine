@@ -44,7 +44,7 @@ async function navSnapshot(sess: any) {
 // (KAN-2215, IMP-ASSIST001 to IMP-ASSIST003), whose own, flat menu is covered by 76b-selenium-app-assist-navigation-health.sit.ts.
 const EXPECTED_WORKSPACE_HEADERS = [
   "Overview", "Patterns", "Rule Bench", "Message Designer", "Message Schemes", "Datasets",
-  "Data feeder", "Test stubs", "Test Cases", "Test Suites", "Test Runs",
+  "Data feeder", "Test stubs", "Drills", "Drill sets", "Drill runs",
   "Schedules", "Reports",
 ];
 

@@ -1,4 +1,4 @@
-// Business flows for the test-authoring screens: Test suites (TS) and Test cases (TC).
+// Business flows for the test-authoring screens: Drill sets (TS) and Drills (TC).
 // Standalone documents opened after console sign-in; every case is a GUI action followed by an
 // INDEPENDENT API confirmation (/api/v1/test-suites, /api/v1/test-cases). Names are unique per run.
 import { after, test } from "node:test";
@@ -36,7 +36,7 @@ async function suiteForm(sess: any, o: { name?: string; filter?: string; pick?: 
   if (o.submit !== false) await click(sess, "#create-btn");
 }
 
-test("TS1 create a test suite with two selected cases: it is stored with exactly those cases and listed", async (t) => {
+test("TS1 create a drill set with two selected cases: it is stored with exactly those cases and listed", async (t) => {
   await gui("ts1", t, async (sess) => {
     const a = await makeTestCase(uniqueName("SitTsA"));
     const b = await makeTestCase(uniqueName("SitTsB"));
@@ -45,7 +45,7 @@ test("TS1 create a test suite with two selected cases: it is stored with exactly
     const row = await waitByName("/api/v1/test-suites", name);
     assert.deepEqual([...row.case_ids].sort(), [a.id, b.id].sort());
     assert.equal(row.status, "active");
-    await waitFor(async () => (await sess.url()).endsWith("/test-suites.html"), { message: "redirect to Test suites" });
+    await waitFor(async () => (await sess.url()).endsWith("/test-suites.html"), { message: "redirect to Drill sets" });
     await waitFor(async () => (await count(sess, `#suite-rows tr[data-id="${row.id}"]`)) === 1, { message: "the suite in the list" });
     assert.match(await raw(sess, `#suite-rows tr[data-id="${row.id}"]`), /2 cases/);
   });
@@ -56,7 +56,7 @@ test("TS2 a suite needs a name: the page says so and stores nothing", async (t) 
     const c = await makeTestCase(uniqueName("SitTsNoName"));
     const before = (await listOf("/api/v1/test-suites")).length;
     await suiteForm(sess, { filter: c.id, pick: [c.id] });
-    await waitFor(async () => (await raw(sess, "#status-msg")) === "Suite name is required.", { message: "name required message" });
+    await waitFor(async () => (await raw(sess, "#status-msg")) === "Drill set name is required.", { message: "name required message" });
     assert.ok((await sess.url()).includes("/test-suite-form.html"));
     await sleep(400);
     assert.equal((await listOf("/api/v1/test-suites")).length, before);
@@ -126,7 +126,7 @@ test("TS6 cases ticked before changing the filter stay selected and are saved", 
   });
 });
 
-test("TS7 Test suites search finds the new suite and clearing restores the list", async (t) => {
+test("TS7 Drill sets search finds the new suite and clearing restores the list", async (t) => {
   await gui("ts7", t, async (sess) => {
     const c = await makeTestCase(uniqueName("SitTsSrchCase"));
     const s = await makeSuite(uniqueName("SitSuiteSearch"), [c.id]);
@@ -161,7 +161,7 @@ test("TS9 the suite form is refused an unknown case id with a validation error r
 });
 
 // IMP-PLAT001 (Universal History, Notes & Versioning): the suite detail panel on All test
-// suites mounts the same shared asset-activity-panel.js widget Test Cases and Rule Bench use,
+// suites mounts the same shared asset-activity-panel.js widget Drills and Rule Bench use,
 // against registerTestSuites.ts' new registerAssetActivityRoutes() call. GUI action followed
 // by an independent API confirmation, same pattern as every other case in this file.
 test("TS10 the suite detail panel's History, Versions & Notes widget adds a note (seen in both Notes and History) and a save produces a real version snapshot", async (t) => {
@@ -209,7 +209,7 @@ async function newCase(sess: any, o: { title: string; priority?: string; visibil
 async function saveDraft(sess: any, id: string) {
   await click(sess, SAVE_DRAFT);
   await tcWaitStatus(sess, new RegExp(`Saved ${id}`));
-  return waitFor(() => apiTestCase(id), { message: `test case ${id} in the API` });
+  return waitFor(() => apiTestCase(id), { message: `drill ${id} in the API` });
 }
 
 test("TC1 a title alone is enough for Save as draft: the case is stored as a draft with the defaults", async (t) => {
@@ -391,7 +391,7 @@ test("TC14 a dependency that matches no case is refused with a message and adds 
   await gui("tc14", t, async (sess) => {
     const id = await newCase(sess, { title: uniqueName("SitTcDepBad") });
     await typeInto(sess, "#f-dep-input", "no-such-case-zzz" + ENTER);
-    await tcWaitStatus(sess, /No matching test case found/);
+    await tcWaitStatus(sess, /No matching drill found/);
     assert.equal(await count(sess, "#deps-row .tag-chip"), 0);
     const row = await saveDraft(sess, id);
     assert.deepEqual(row.dependency_ids, []);
@@ -496,7 +496,7 @@ test("TC21 a case cannot be saved without a title, by any of the three save butt
   });
 });
 
-test("TC22 Save and close stores the case as active, returns to Browse test cases and lists it", async (t) => {
+test("TC22 Save and close stores the case as active, returns to Browse drills and lists it", async (t) => {
   await gui("tc22", t, async (sess) => {
     const title = uniqueName("SitTcClose");
     const id = await newCase(sess, { title, priority: "High" });
@@ -606,7 +606,7 @@ test("TC29 Clone opens the form with the source values and a ' copy' title, and 
   });
 });
 
-test("TC30 Browse test cases lists a new case and its search narrows to it and clears", async (t) => {
+test("TC30 Browse drills lists a new case and its search narrows to it and clears", async (t) => {
   await gui("tc30", t, async (sess) => {
     const c = await makeTestCase(uniqueName("SitTcBrowse"), { priority: "Low" });
     await browser.open("/test-cases.html");
@@ -629,7 +629,7 @@ test("TC31 the owner is pre-filled with the signed-in user on a new case", async
   });
 });
 
-test("TC32 a draft saved from the form is listed in Browse test cases", async (t) => {
+test("TC32 a draft saved from the form is listed in Browse drills", async (t) => {
   await gui("tc32", t, async (sess) => {
     const title = uniqueName("SitTcDraftListed");
     const id = await newCase(sess, { title });

@@ -35,6 +35,23 @@ describe('sync-sandbench-sit', () => {
     assert.equal(check({ src, dest, synced }).clean, true);
   });
 
+  // Cases import application code (the rule engine, the generator). Without those files the case cannot even load,
+  // and it reports as a product failure.
+  it('copies the application files the synced cases import, and theirs, and removes them when no longer imported', () => {
+    put(src, 'sit/cases/80-rules.sit.ts', "import { a } from '../../apps/api/src/modules/a.ts';\nconst x = await import('../../scripts/b.mjs');\n");
+    put(src, 'apps/api/src/modules/a.ts', "export { c } from './c.js';\n");
+    put(src, 'apps/api/src/modules/c.ts', 'export const c = 1;\n');
+    put(src, 'scripts/b.mjs', 'export const b = 1;\n');
+    put(src, 'apps/api/src/modules/unused.ts', 'export const u = 1;\n');
+    sync({ src, dest, synced: SYNCED });
+    for (const f of ['apps/api/src/modules/a.ts', 'apps/api/src/modules/c.ts', 'scripts/b.mjs']) assert.ok(existsSync(path.join(dest, f)), f);
+    assert.equal(existsSync(path.join(dest, 'apps/api/src/modules/unused.ts')), false);
+    assert.equal(check({ src, dest, synced: SYNCED }).clean, true);
+    rmSync(path.join(src, 'sit/cases/80-rules.sit.ts'));
+    sync({ src, dest, synced: SYNCED });
+    assert.equal(existsSync(path.join(dest, 'apps/api/src/modules/c.ts')), false);
+  });
+
   it('copies synced files and keeps engine-only cases', () => {
     const r = sync({ src, dest, synced: SYNCED, sourceCommit: 'abc' });
     assert.equal(r.copied, 3);
