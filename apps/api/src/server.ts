@@ -59,6 +59,7 @@ import { webhookRoutes } from './routes/webhook.js';
 import { securityScanRoutes } from './routes/security-scans.js';
 import { startTestImprovementTicker } from './test-improvement-agent.js';
 import { resolveActorAsync, requirePermission } from './middleware/rbac.js';
+import { ROUTER_OPTIONS } from './router-options.js';
 
 const port = Number(process.env.PORT || process.env.TEST_ENGINE_PORT || 8787);
 const host = process.env.HOST || '0.0.0.0';
@@ -133,6 +134,7 @@ async function main() {
   const app = Fastify({
     logger: true,
     requestTimeout: 120_000,
+    routerOptions: ROUTER_OPTIONS,
     bodyLimit: 8 * 1024 * 1024,
   });
 
