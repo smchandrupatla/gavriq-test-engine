@@ -3132,7 +3132,7 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
   ucGuiAvailability('UC-help', '/help.html', 'Help', { publicPage: true }),
   ucGuiAvailability('UC-naming', '/naming.html', 'Naming conventions', { publicPage: true }),
   ucGuiAvailability('UC-featureIds', '/feature-ids.html', 'Feature IDs', { publicPage: true }),
-  ucGuiAvailability('UC-security', '/security.html', 'Security & access', { admin: true }),
+  ucGuiAvailability('UC-security', '/security.html', 'Security & cryptography', { admin: true }),
 
   // Workspace & overview
   ucGuiAvailability('UC-overview', '/overview.html', 'Overview'),
