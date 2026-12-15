@@ -2740,11 +2740,11 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
 
   {
     key: 'SB-E2E-GUI-NAV-404-ON-UNKNOWN-PATH',
-    name: 'An unknown path answers with a 404 status',
+    name: 'An unknown path asks a visitor to sign in and says nothing about whether it exists',
     objective:
-      'Fetch a path that does not exist on the Sand Bench web container and confirm the server answers with the standard "not found" status — the server does not silently serve the gate for every URL.',
+      'Fetch a path that does not exist, as a visitor, and confirm the answer is the sign-in screen: a visitor cannot learn which pages exist (KAN-2769). A signed-in person gets the not-found page, covered by the Page not found screen cases.',
     description:
-      'GET {{web}}/this-page-does-not-exist-' + Date.now() + '.html must return 404 — unknown paths get an error status, not a 200.',
+      'GET {{web}}/this-page-does-not-exist-sb-e2e-gui.html without a session is answered with a redirect to sign-in, never with the not-found page.',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'http',
@@ -2752,12 +2752,12 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     priority: 'p2',
     preconditions: 'Sand Bench web container up.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/this-page-does-not-exist-sb-e2e-gui.html', expected_status: 404, description: 'fetch a non-existent path' },
+      { action: 'request', method: 'GET', url: '{{web}}/this-page-does-not-exist-sb-e2e-gui.html', expected_status: [200, 302], follow_redirects: false, expected_body_not_contains: 'Page not found', description: 'fetch a non-existent path as a visitor' },
     ],
     timeoutSeconds: 20,
     tags: ['e2e-gui', 'sand-bench', 'http', 'cat:nav', 'routing', '404'],
     dataProfile: PUBLIC_READ,
-    expected: 'The unknown path answers with a 404 status.',
+    expected: 'The visitor is sent to sign in and is not told whether the page exists.',
   },
   {
     key: 'SB-E2E-GUI-NAV-GATE-REDIRECTS-TO-SIGNIN',

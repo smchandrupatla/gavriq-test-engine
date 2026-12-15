@@ -2399,21 +2399,25 @@ C.push(
 /* vulnerabilityScanning                                                     */
 /* ------------------------------------------------------------------------ */
 
+// Sand Bench sends a visitor to sign in before it says anything about a path (KAN-2769): the redirect (or the
+// sign-in page, when a runner follows it) or a plain 404 are the only answers, and never the file itself.
+const VISITOR_REFUSED = { expected_status: [200, 302, 404], follow_redirects: false };
+
 C.push(
   {
     key: 'SB-VS-ENV-FILE',
     name: 'No environment file disclosure on web tier',
     objective: 'Make sure the environment configuration file cannot be read through the web tier (no database addresses, passwords or secrets in the answer).',
-    description: 'GET {{web}}/.env — whatever the router does with the path (the SPA serves its shell), the response must never contain environment-file markers (DATABASE_URL=, PASSWORD=, SECRET). Verified live: the SPA fallback serves index.html, so the assertion is on content, not status.',
+    description: 'GET {{web}}/.env from a visitor is answered with the sign-in screen or a 404 — the response must never contain environment-file markers (DATABASE_URL=, PASSWORD=, SECRET).',
     suiteKey: 'sb-vuln-scan', testType: 'security', method: 'http', severity: 'critical', priority: 'p0',
     preconditions: 'Web tier deployed.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/.env', expected_status: 404, expected_body_not_contains: 'DATABASE_URL=', description: '.env probe' },
-      { action: 'request', method: 'GET', url: '{{web}}/.env', expected_status: 404, expected_body_not_contains: 'PASSWORD=', description: '.env probe (2)' },
+      { action: 'request', method: 'GET', url: '{{web}}/.env', ...VISITOR_REFUSED, expected_body_not_contains: 'DATABASE_URL=', description: '.env probe' },
+      { action: 'request', method: 'GET', url: '{{web}}/.env', ...VISITOR_REFUSED, expected_body_not_contains: 'PASSWORD=', description: '.env probe (2)' },
     ],
     tags: ['security', 'vuln-scan', 'sand-bench', 'disclosure'],
     dataProfile: { profile: 'probe (read-only)', data: 'Two GETs for the well-known secret filename.', source: 'n/a' },
-    expected: '404 (the branded not-found page) and no env-file content in any response.',
+    expected: 'Sign-in is asked for (or 404) and no env-file content is in any response.',
   },
   {
     key: 'SB-VS-GIT-DIR',
@@ -2422,10 +2426,10 @@ C.push(
     description: 'GET {{web}}/.git/config must never return git config content ("[core]" / "repositoryformatversion").',
     suiteKey: 'sb-vuln-scan', testType: 'security', method: 'http', severity: 'critical', priority: 'p0',
     preconditions: 'Web tier deployed.',
-    steps: [{ action: 'request', method: 'GET', url: '{{web}}/.git/config', expected_status: 404, expected_body_not_contains: 'repositoryformatversion', description: '.git probe' }],
+    steps: [{ action: 'request', method: 'GET', url: '{{web}}/.git/config', ...VISITOR_REFUSED, expected_body_not_contains: 'repositoryformatversion', description: '.git probe' }],
     tags: ['security', 'vuln-scan', 'sand-bench', 'disclosure'],
     dataProfile: { profile: 'probe (read-only)', data: 'One GET for the well-known git metadata path.', source: 'n/a' },
-    expected: '404 and no git metadata in the response.',
+    expected: 'Sign-in is asked for (or 404) and no git metadata is in the response.',
   },
   {
     key: 'SB-VS-TRAVERSAL',
@@ -2519,13 +2523,13 @@ C.push(
     key: 'SB-VS-PACKAGE-JSON-NOT-LEAKED',
     name: 'No package.json source disclosure on web tier',
     objective: 'Make sure the dependency manifest cannot be read through the web tier.',
-    description: 'GET {{web}}/package.json falls through to the SPA shell (verified live: 200 text/html, not the real manifest) — the response must never contain dependency-manifest markers ("dependencies", "\"name\":\"").',
+    description: 'GET {{web}}/package.json from a visitor is answered with the sign-in screen — the response must never contain dependency-manifest markers ("dependencies", "\"name\":\"").',
     suiteKey: 'sb-vuln-scan', testType: 'security', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Web tier deployed.',
-    steps: [{ action: 'request', method: 'GET', url: '{{web}}/package.json', expected_status: 404, expected_body_not_contains: '"dependencies"', description: 'package.json probe' }],
+    steps: [{ action: 'request', method: 'GET', url: '{{web}}/package.json', ...VISITOR_REFUSED, expected_body_not_contains: '"dependencies"', description: 'package.json probe' }],
     tags: ['security', 'vuln-scan', 'sand-bench', 'disclosure'],
     dataProfile: { profile: 'probe (read-only)', data: 'One GET for the well-known manifest filename.', source: 'n/a' },
-    expected: '404 and no dependency-manifest content in the response.',
+    expected: 'Sign-in is asked for (or 404) and no dependency-manifest content is in the response.',
   },
   {
     key: 'SB-VS-DOCKER-COMPOSE-NOT-LEAKED',
@@ -2534,10 +2538,10 @@ C.push(
     description: 'GET {{web}}/docker-compose.yml must never return real compose-file content ("services:" mapping to container definitions) — infrastructure topology must not be disclosable through the web tier.',
     suiteKey: 'sb-vuln-scan', testType: 'security', method: 'http', severity: 'high', priority: 'p1',
     preconditions: 'Web tier deployed.',
-    steps: [{ action: 'request', method: 'GET', url: '{{web}}/docker-compose.yml', expected_status: 404, expected_body_not_contains: 'services:', description: 'docker-compose probe' }],
+    steps: [{ action: 'request', method: 'GET', url: '{{web}}/docker-compose.yml', ...VISITOR_REFUSED, expected_body_not_contains: 'services:', description: 'docker-compose probe' }],
     tags: ['security', 'vuln-scan', 'sand-bench', 'disclosure'],
     dataProfile: { profile: 'probe (read-only)', data: 'One GET for the well-known compose filename.', source: 'n/a' },
-    expected: '404 and no compose-file content in the response.',
+    expected: 'Sign-in is asked for (or 404) and no compose-file content is in the response.',
   },
   {
     key: 'SB-VS-BACKUP-FILE-NOT-LEAKED',
@@ -2546,10 +2550,10 @@ C.push(
     description: 'GET {{web}}/index.html.bak must never return raw unminified source markers distinct from the real deployed shell — a common editor/deploy artefact that leaks pre-build source.',
     suiteKey: 'sb-vuln-scan', testType: 'security', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Web tier deployed.',
-    steps: [{ action: 'request', method: 'GET', url: '{{web}}/index.html.bak', expected_status: 404, expected_body_not_contains: '<!-- SOURCE', description: '.bak probe' }],
+    steps: [{ action: 'request', method: 'GET', url: '{{web}}/index.html.bak', ...VISITOR_REFUSED, expected_body_not_contains: '<!-- SOURCE', description: '.bak probe' }],
     tags: ['security', 'vuln-scan', 'sand-bench', 'disclosure'],
     dataProfile: { profile: 'probe (read-only)', data: 'One GET for the well-known backup-file suffix.', source: 'n/a' },
-    expected: '404 and no raw-source marker in the response.',
+    expected: 'Sign-in is asked for (or 404) and no raw-source marker is in the response.',
   },
   {
     key: 'SB-VS-DBVIEWER-READ-ONLY-SURFACE',
