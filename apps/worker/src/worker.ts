@@ -17,7 +17,7 @@ import { waitCredit } from './runners/rate-limit.js';
 import { createCaseDeadline } from './case-deadline.js';
 import { caseLimitMs } from './case-limit.js';
 import { failedJobCompletion } from './job-failure.js';
-import { closeBrowserPool } from './runners/playwright.js';
+import { closeBrowserPool, sweepStaleBrowserTemp } from './runners/playwright.js';
 import { ensureEvidence, evidencePreflight, publishEvidence, secretValues } from './evidence.js';
 import { gateFailure, readWakeUp, wakeAndCheck } from './env-gate.js';
 
@@ -890,6 +890,11 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     closeBrowserPool().finally(() => process.exit(0));
   });
 }
+
+// Browser profile folders of crashed browsers and killed workers are cleared at start and every 5 minutes; a live browser's folder is never touched.
+const sweepTemp = () => { try { const n = sweepStaleBrowserTemp(); if (n) console.log(`[temp] removed ${n} stale browser folder(s)`); } catch { /* best effort */ } };
+sweepTemp();
+setInterval(sweepTemp, 5 * 60_000).unref();
 
 pollLoop().catch((err) => {
   console.error(err);

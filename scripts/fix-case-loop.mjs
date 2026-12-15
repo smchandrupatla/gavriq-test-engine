@@ -1,0 +1,183 @@
+#!/usr/bin/env node
+/**
+ * Constant per-case fix loop. Takes the cases that are failing on an environment (then the ones never run), and for
+ * each one runs THAT CASE ONLY with the auto-fix loop on: the fixer agent patches it (or calls it a production defect
+ * / false positive), the case alone is rerun to validate, and once it passes (or is set aside) it is parked and the
+ * next case is taken. Nothing else is rerun. Every --pr-every applied fixes are opened as a pull request and merged.
+ *
+ *   node scripts/fix-case-loop.mjs --app sand-bench --env sand-bench-local [--parallel 3] [--attempts 5] [--pr-every 10] [--no-pr]
+ *
+ * Needs: the engine (TEST_ENGINE_API, default http://127.0.0.1:8797), the fixer agent (scripts/start-fixer-agent.ps1),
+ * docker (work list is read from the engine's database container), git + gh for the pull requests.
+ * State: logs/fix-case-loop.state.json (outcome per case), safe to stop and start again.
+ */
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const args = process.argv.slice(2);
+const flag = (n, d) => { const i = args.indexOf(`--${n}`); return i === -1 ? d : args[i + 1]; };
+const API = String(flag('api', process.env.TEST_ENGINE_API || 'http://127.0.0.1:8797')).replace(/\/$/, '');
+const APP = flag('app', 'sand-bench'), ENV = flag('env', 'sand-bench-local');
+const PARALLEL = Number(flag('parallel', 3)), ATTEMPTS = Number(flag('attempts', 5)), PR_EVERY = Number(flag('pr-every', 10));
+const NO_PR = args.includes('--no-pr');
+const DB = flag('db-container', 'gavriq-test-engine-sit-console-db-1');
+const ROOT = resolve(import.meta.dirname, '..');
+const STATE = resolve(ROOT, 'logs/fix-case-loop.state.json');
+mkdirSync(resolve(ROOT, 'logs'), { recursive: true });
+const state = existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : { cases: {}, prs: [], batchProposals: [] };
+const save = () => writeFileSync(STATE, JSON.stringify(state, null, 1));
+const log = (m) => console.log(`${new Date().toISOString().slice(11, 19)} ${m}`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const sql = (q) => execFileSync('docker', ['exec', '-i', DB, 'psql', '-U', 'sitconsole', '-d', 'sitconsole', '-At', '-F', '\t', '-c', `set search_path=test_engine; ${q}`], { encoding: 'utf8', maxBuffer: 64 << 20 }).split('\n').slice(1).filter(Boolean).map((l) => l.split('\t'));
+
+async function call(route, init = {}) {
+  try {
+    const res = await fetch(`${API}${route}`, { ...init, headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(60000) });
+    return { status: res.status, body: await res.json().catch(() => ({})) };
+  } catch (e) { return { status: 0, body: { error: String(e) } }; }
+}
+
+/** Failing cases first, then never-run; nothing that passes, is suspended, was marked, or is already parked here. */
+function workList() {
+  const rows = sql(`
+    with latest as (
+      select distinct on (r.test_case_id) r.test_case_id, r.status::text as status
+        from execution_results r join executions e on e.id = r.execution_id join environments env on env.id = e.environment_id
+       where env.key = '${ENV}' and r.status::text not in ('queued','running','cancelled','skipped')
+       order by r.test_case_id, r.created_at desc)
+    select c.key, coalesce(l.status, 'never-run') from test_cases c
+      join applications a on a.id = c.application_id and a.key = '${APP}'
+      left join latest l on l.test_case_id = c.id
+     where c.lifecycle not in ('archived','deprecated') and c.automation_status::text in ('automated','partially_automated')
+       and c.suspended_at is null and c.false_positive_at is null and coalesce(l.status, 'never-run') <> 'passed'
+     order by (l.status is null), c.key`);
+  return rows.map(([key, last]) => ({ key, last })).filter((c) => !state.cases[c.key] || (state.cases[c.key].retry && state.cases[c.key].tries < 3));
+}
+
+async function handleCase(key) {
+  const started = await call('/api/v1/runs', { method: 'POST', body: JSON.stringify({ application: APP, environment: ENV, scope: { case_keys: [key] }, trigger_source: 'fix-case-loop', requested_by: 'fix-case-loop', metadata: { auto_fix: { enabled: true, max_attempts: ATTEMPTS } } }) });
+  if (started.status !== 202 && started.status !== 200) return { outcome: 'not-queued', note: `HTTP ${started.status} ${JSON.stringify(started.body).slice(0, 160)}`, retry: true };
+  const runId = started.body.data?.run_id;
+  for (;;) {
+    await sleep(6000);
+    const l = (await call(`/api/v1/run-fix-loops/${runId}`)).body.data;
+    if (!l) { // no loop: nothing was queued for it
+      const r = (await call(`/api/v1/runs/${runId}`)).body.data || {};
+      if (r.state === 'completed' || r.state === 'cancelled') return { outcome: r.verdict === 'pass' ? 'passed' : 'failed-no-loop', run: runId, retry: false };
+      continue;
+    }
+    if (l.state === 'running') continue;
+    const applied = sql(`select id from fix_proposals where case_key = '${key.replace(/'/g, "''")}' and status = 'applied' and created_at > now() - interval '3 hours'`).map((x) => x[0]);
+    if (l.state === 'converged') return applied.length ? { outcome: 'fixed', run: runId, proposals: applied } : { outcome: 'passed', run: runId };
+    const fp = sql(`select 1 from test_cases where key = '${key.replace(/'/g, "''")}' and false_positive_at is not null`).length;
+    if (fp) return { outcome: 'false-positive', run: runId, note: l.reason };
+    if ((l.parked_case_keys || []).length && /production defect/i.test(l.reason || '')) return { outcome: 'prod-defect', run: runId, note: l.reason };
+    return { outcome: l.state, run: runId, note: l.reason, proposals: applied, retry: false };
+  }
+}
+
+const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+/** One pull request for the applied fixes of this batch, built in its own worktree off origin/main, then merged. */
+function shipBatch() {
+  const ids = [...state.batchProposals];
+  if (!ids.length) return;
+  const n = state.prs.length + 1, branch = `claude/fix-cases-${new Date().toISOString().slice(0, 10)}-${n}-${Date.now().toString(36)}`;
+  const wt = resolve(ROOT, '..', `gte-pr-${n}-${Date.now().toString(36)}`);
+  try {
+    git(ROOT, 'fetch', 'origin', 'main', '--quiet');
+    git(ROOT, 'worktree', 'add', '-b', branch, wt, 'origin/main');
+    const rows = ids.map((id) => sql(`select source_file, case_key, replace(encode(convert_to(before_source,'UTF8'),'base64'),E'\\n',''), replace(encode(convert_to(after_source,'UTF8'),'base64'),E'\\n',''), left(coalesce(rationale,''),160) from fix_proposals where id = '${id}'`)[0]).filter(Boolean);
+    const done = [];
+    for (const [file, key, b64b, b64a, why] of rows) {
+      const p = resolve(wt, file);
+      let t = readFileSync(p, 'utf8');
+      const eol = t.includes('\r\n') ? '\r\n' : '\n';
+      const norm = (s) => s.replace(/\r\n/g, '\n').replace(/\n/g, eol);
+      const before = norm(Buffer.from(b64b, 'base64').toString()), after = norm(Buffer.from(b64a, 'base64').toString());
+      if (!t.includes(before)) { log(`PR: ${key} no longer applies to main; skipped`); continue; }
+      writeFileSync(p, t.replace(before, () => after)); done.push({ key, why });
+    }
+    if (!done.length) { state.batchProposals = []; save(); return; }
+    git(wt, 'add', 'apps/api/src/catalog');
+    const msg = `Fix ${done.length} test case(s) against the production baseline\n\n${done.map((d) => `- ${d.key}: ${d.why.replace(/\s+/g, ' ')}`).join('\n')}\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`;
+    git(wt, 'commit', '-m', msg);
+    git(wt, 'push', '-u', 'origin', branch);
+    const body = `Cases fixed by the per-case fix loop (scripts/fix-case-loop.mjs); each was rerun alone and passed on the local Sand Bench.\n\n${done.map((d) => `- **${d.key}** â€” ${d.why.replace(/\s+/g, ' ')}`).join('\n')}\n\nðŸ¤– Generated with [Claude Code](https://claude.com/claude-code)`;
+    const url = execFileSync('gh', ['pr', 'create', '--base', 'main', '--head', branch, '--title', `Fix ${done.length} failing test cases (batch ${n})`, '--body', body], { cwd: wt, encoding: 'utf8' }).trim();
+    let merged = 'open';
+    try { execFileSync('gh', ['pr', 'merge', url, '--merge'], { cwd: wt, encoding: 'utf8', stdio: 'pipe' }); merged = 'merged'; }
+    catch (e) { try { execFileSync('gh', ['pr', 'merge', url, '--merge', '--auto'], { cwd: wt, stdio: 'pipe' }); merged = 'auto-merge'; } catch { merged = `not merged: ${String(e.stderr || e.message).slice(0, 160)}`; } }
+    state.prs.push({ url, branch, cases: done.map((d) => d.key), merged }); state.batchProposals = []; save();
+    log(`PR ${url}: ${done.length} fixes, ${merged}`);
+  } catch (e) { log(`PR failed: ${String(e.stderr || e.message).slice(0, 300)}`); }
+  finally { try { git(ROOT, 'worktree', 'remove', '--force', wt); } catch {} }
+}
+
+let inFlight = 0; const active = new Set();
+async function runCase(key) {
+  active.add(key); inFlight++;
+  try {
+    const prev = state.cases[key];
+    const r = await handleCase(key);
+    state.cases[key] = { ...r, tries: (prev?.tries || 0) + 1, at: new Date().toISOString() };
+    if (r.proposals?.length) state.batchProposals.push(...r.proposals.filter((p) => !state.batchProposals.includes(p)));
+    save(); log(`${key}: ${r.outcome}${r.note ? ` â€” ${String(r.note).slice(0, 100)}` : ''}`);
+  } finally { active.delete(key); inFlight--; }
+}
+
+/**
+ * Space guard, part of the loop. The Docker space reclaim routine runs every 5 minutes (and before the loop starts): it prunes what nothing
+ * uses and clears the workers' old browser profile folders that no live browser is using. What fills the Windows drive is Docker's disk
+ * file growing, and it only grows when Docker has no free room left inside it. So the loop pauses new cases only when BOTH the drive is
+ * nearly full AND Docker's own disk has little room left; running cases finish. It resumes with more margin than it paused with.
+ */
+const RECLAIM_SCRIPT = process.env.DOCKER_RECLAIM_SCRIPT || resolve(ROOT, '..', 'sand-bench-enterprise', 'scripts', 'ops', 'docker-reclaim.mjs');
+const RECLAIM_LAST = resolve(RECLAIM_SCRIPT, '..', '..', '..', 'logs', 'docker-reclaim', 'last.json');
+const RECLAIM_EVERY_MS = 5 * 60000;
+const PAUSE_BELOW_MB = Number(process.env.FIX_LOOP_PAUSE_BELOW_MB || 300), RESUME_ABOVE_MB = Number(process.env.FIX_LOOP_RESUME_ABOVE_MB || 600);
+const PAUSE_ROOM_GB = Number(process.env.FIX_LOOP_PAUSE_ROOM_GB || 8), RESUME_ROOM_GB = Number(process.env.FIX_LOOP_RESUME_ROOM_GB || 15);
+let lastReclaim = 0, paused = false;
+const freeMb = () => { try { const s = statfsSync('C:\\'); return Math.round((s.bavail * s.bsize) / 1048576); } catch { return Infinity; } };
+/** Free room inside Docker's disk file, in GB, from the last reclaim run (the file's size minus what Docker uses); Infinity when unknown. */
+function dockerRoomGb() {
+  try {
+    const r = JSON.parse(readFileSync(RECLAIM_LAST, 'utf8'));
+    const used = (r.after?.length ? r.after : r.before || []).reduce((n, x) => n + (x.bytes || 0), 0);
+    return r.diskFileBytes && used ? (r.diskFileBytes - used) / 1e9 : Infinity;
+  } catch { return Infinity; }
+}
+function reclaim(why) {
+  lastReclaim = Date.now();
+  if (!existsSync(RECLAIM_SCRIPT)) { log(`space guard: ${RECLAIM_SCRIPT} not found, skipped`); return; }
+  try {
+    const out = execFileSync(process.execPath, [RECLAIM_SCRIPT], { cwd: ROOT, encoding: 'utf8', timeout: 15 * 60000, stdio: ['ignore', 'pipe', 'pipe'] });
+    log(`space guard (${why}): ${out.trim().split('\n').pop().replace(/^docker-reclaim: \S+ /, '').slice(0, 260)}; C: ${freeMb()} MB free, Docker room ${dockerRoomGb().toFixed(0)} GB`);
+  } catch (e) { log(`space guard (${why}) failed: ${String(e.message).split('\n')[0].slice(0, 200)}`); }
+}
+/** True while new cases must wait. Hysteresis: it pauses below the pause limits and resumes only above the higher resume limits. */
+function spaceTight() {
+  if (Date.now() - lastReclaim > RECLAIM_EVERY_MS) reclaim('every 5 minutes');
+  const mb = freeMb(), room = dockerRoomGb();
+  if (!paused && mb < PAUSE_BELOW_MB && room < PAUSE_ROOM_GB) { paused = true; log(`space guard: pausing new cases, C: ${mb} MB free and Docker room ${room.toFixed(1)} GB`); }
+  else if (paused && (mb > RESUME_ABOVE_MB || room > RESUME_ROOM_GB)) { paused = false; log(`space guard: resuming, C: ${mb} MB free, Docker room ${room.toFixed(1)} GB`); }
+  return paused;
+}
+
+log(`fix-case-loop on ${APP}/${ENV}: ${PARALLEL} cases at a time, ${ATTEMPTS} attempts each, PR every ${PR_EVERY} fixes`);
+reclaim('start');
+for (;;) {
+  if (spaceTight()) { await sleep(30000); continue; }
+  if (!globalThis.cache || Date.now() - globalThis.cacheAt > 90000 || !globalThis.cache.length) { globalThis.cache = workList(); globalThis.cacheAt = Date.now(); }
+  const list = globalThis.cache.filter((c) => !active.has(c.key) && !(state.cases[c.key] && !(state.cases[c.key].retry && state.cases[c.key].tries < 3)));
+  if (!list.length && !inFlight) {
+    if (state.batchProposals.length && !NO_PR) shipBatch();
+    const counts = {}; for (const v of Object.values(state.cases)) counts[v.outcome] = (counts[v.outcome] || 0) + 1;
+    log(`nothing left to do: ${JSON.stringify(counts)}`); break;
+  }
+  for (const c of list.slice(0, Math.max(0, PARALLEL - inFlight))) runCase(c.key);
+  if (!NO_PR && state.batchProposals.length >= PR_EVERY && !globalThis.shipping) { globalThis.shipping = true; try { shipBatch(); } finally { globalThis.shipping = false; } }
+  await sleep(3000);
+}

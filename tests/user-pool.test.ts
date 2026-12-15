@@ -10,7 +10,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { POOL_SIZE, ADMIN_POOL_SIZE, pickUser, pickAdmin, pickUserForWorker, pickAdminForWorker } from '../apps/api/src/catalog/user-pool.ts';
+import { POOL_SIZE, ADMIN_POOL_SIZE, pickUser, pickAdmin, pickUserForWorker, pickAdminForWorker, dedicatedOperatorPool, operatorLanesFrom } from '../apps/api/src/catalog/user-pool.ts';
 
 describe('user pool slot picker', () => {
   it('pickUser returns stable usernameVar / passwordVar / tokenVar / slot for the same case key', () => {
@@ -77,5 +77,39 @@ describe('user pool slot picker', () => {
       assert.ok(p1.slot >= 0 && p1.slot < POOL_SIZE);
       assert.ok(p2.slot >= 0 && p2.slot < POOL_SIZE);
     });
+  });
+});
+
+// A lane only keeps two running cases apart when it is a different person. The local Sand Bench used to list the
+// one demo operator on every lane: parallel cases ended each other's sessions and the refusals that followed got the
+// workers' address blocked (HTTP 429) for every other case.
+describe('dedicated operator pool of an environment', () => {
+  it('names one distinct operator per lane and reads every password from one worker variable', () => {
+    const pool = dedicatedOperatorPool(20, 'te-worker-user-', 'SB_POOL_PASSWORD');
+    const users = Object.entries(pool.vars).filter(([k]) => /^pool_user_\d+$/.test(k));
+    assert.strictEqual(users.length, 20);
+    assert.strictEqual(new Set(users.map(([, v]) => v)).size, 20, 'no two lanes share an identity');
+    assert.strictEqual(pool.vars.pool_user_0, 'te-worker-user-0');
+    assert.strictEqual(pool.vars.pool_user_19, 'te-worker-user-19');
+    for (let i = 0; i < 20; i++) assert.strictEqual(pool.secretEnv[`pool_pass_${i}`], 'SB_POOL_PASSWORD');
+  });
+
+  it('holds no password itself: only the name of the variable the worker reads', () => {
+    const pool = dedicatedOperatorPool(3, 'te-worker-user-', 'SB_POOL_PASSWORD');
+    assert.deepStrictEqual(Object.keys(pool.vars).sort(), ['pool_user_0', 'pool_user_1', 'pool_user_2']);
+    assert.deepStrictEqual(Object.values(pool.secretEnv), ['SB_POOL_PASSWORD', 'SB_POOL_PASSWORD', 'SB_POOL_PASSWORD']);
+  });
+
+  it('with no operators asked for adds nothing, so the environment keeps what it had', () => {
+    for (const none of [0, -1, NaN, undefined as unknown as number]) {
+      assert.deepStrictEqual(dedicatedOperatorPool(none, 'te-worker-user-', 'SB_POOL_PASSWORD'), { vars: {}, secretEnv: {} });
+    }
+  });
+
+  it('reads the lane count from a setting and ignores anything that is not a whole number of lanes', () => {
+    assert.strictEqual(operatorLanesFrom('20'), 20);
+    assert.strictEqual(operatorLanesFrom(' 8 '), 8);
+    for (const bad of [undefined, '', '0', '-3', '2.5', 'many']) assert.strictEqual(operatorLanesFrom(bad), 0);
+    assert.strictEqual(operatorLanesFrom('5000'), 64, 'capped: a typo must not register thousands of lanes');
   });
 });
