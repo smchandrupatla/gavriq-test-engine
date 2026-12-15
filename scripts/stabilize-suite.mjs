@@ -18,6 +18,7 @@
  * Needs: the engine API (TEST_ENGINE_API, default http://127.0.0.1:8797) and docker for the database container.
  */
 import { execFileSync } from 'node:child_process';
+import { connect } from 'node:net';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -42,8 +43,10 @@ export function classify(hist) {
 export const AUTH_ABUSE = /^SIT-(80|86|87|98B?|124|181|185|187|188|191|192|193|210|212|213|214|237)_|^SB-PT-LOGIN|^SBE-EV-BIZ-SESSION-LOGIN/i;
 
 /** Lower number = run sooner; null = leave alone for now. `c` carries hist, minutes since the last result, and whether the case was edited after it. */
-export function rank(c, { minGap = 8, recheckHours = 12, failRestMinutes = 45, quiet = false } = {}) {
+export function rank(c, { minGap = 8, recheckHours = 12, failRestMinutes = 45, quiet = false, closedPorts = new Set() } = {}) {
   if (AUTH_ABUSE.test(c.key) && !quiet) return null;
+  // Its last result says a service it needs refused the connection and that service still is not listening: nothing to learn by running it.
+  if (c.hist.startsWith('F') && closedPorts.has(refusedPort(c.lastMessage))) return c.editedSinceLast ? 0 : null;
   const kind = classify(c.hist);
   const idle = c.minutesSinceLast ?? Infinity;
   if (kind === 'not_run') return 1;
@@ -53,6 +56,12 @@ export function rank(c, { minGap = 8, recheckHours = 12, failRestMinutes = 45, q
   if (kind === 'stable') return idle >= recheckHours * 60 ? 4 : null;
   if (kind === 'failing') return idle >= failRestMinutes ? 5 : null;
   return null;
+}
+
+/** The port a failure message says was refused ("ECONNREFUSED 192.168.65.254:18093"), or null. The host's address from a worker is this machine's own. */
+export function refusedPort(message) {
+  const m = /ECONNREFUSED [\d.]+:(\d+)/.exec(message || '');
+  return m ? Number(m[1]) : null;
 }
 
 /** Message patterns that mean the application, not the case, is the problem right now. */
@@ -123,7 +132,7 @@ async function main() {
   /** Every live automated case with its last WINDOW results, newest first ('P' / 'F'), and when it last ran. */
   const histories = () => q(`
     with res as (
-      select r.test_case_id, r.status::text st, r.created_at,
+      select r.test_case_id, r.status::text st, r.created_at, regexp_replace(left(coalesce(r.message,''),300), '[\t\r\n]+', ' ', 'g') msg,
              row_number() over (partition by r.test_case_id order by r.created_at desc) rn
         from test_engine.execution_results r
         join test_engine.executions e on e.id = r.execution_id
@@ -131,13 +140,26 @@ async function main() {
        where v.key = ${lit(ENV)} and r.status::text in ('passed','failed','timed_out','error') and r.created_at > now() - interval '60 days')
     select c.key, coalesce(string_agg(case when res.st = 'passed' then 'P' else 'F' end, '' order by res.rn) filter (where res.rn <= ${WINDOW}), ''),
            coalesce(round(extract(epoch from (now() - max(res.created_at)))/60)::text, ''),
-           (c.updated_at > max(res.created_at))::text
+           (c.updated_at > max(res.created_at))::text,
+           coalesce((array_agg(res.msg order by res.rn))[1], '')
       from test_engine.test_cases c join test_engine.applications a on a.id = c.application_id and a.key = ${lit(APP)}
       left join res on res.test_case_id = c.id
      where c.lifecycle not in ('archived','deprecated') and c.suspended_at is null and c.false_positive_at is null
        and c.automation_status::text in ('automated','partially_automated')
      group by c.id, c.key, c.updated_at`)
-    .map(([key, hist, mins, edited]) => ({ key, hist, minutesSinceLast: mins === '' ? null : Number(mins), editedSinceLast: edited === 'true' }));
+    .map(([key, hist, mins, edited, lastMessage]) => ({ key, hist, minutesSinceLast: mins === '' ? null : Number(mins), editedSinceLast: edited === 'true', lastMessage: lastMessage || '' }));
+
+  /** Which of these ports nothing is listening on, probed from this machine (a worker reaches the host's services through its own address). */
+  const probeClosed = async (ports) => {
+    const closed = new Set();
+    await Promise.all([...ports].map((port) => new Promise((done) => {
+      const sock = connect({ host: '127.0.0.1', port, timeout: 1500 });
+      sock.once('connect', () => { sock.destroy(); done(); });
+      sock.once('timeout', () => { sock.destroy(); closed.add(port); done(); });
+      sock.once('error', () => { closed.add(port); done(); });
+    })));
+    return closed;
+  };
 
   /** Keys already waiting in, or inside, an execution: they are not queued twice. */
   const inFlight = () => new Set(q(`select c.key from test_engine.executions e join test_engine.test_cases c on c.id = any(e.test_case_ids) where e.status in ('queued','preparing','running')`).map((r) => r[0]));
@@ -169,14 +191,15 @@ async function main() {
       if (Date.now() - lastSnapshot > 30 * 60_000 || ONCE) {
         const s = snapshot(cases); lastSnapshot = Date.now();
         log(`state: stable ${s.counts.stable}, stabilising ${s.counts.stabilising} (${s.confirmed} with 5 in a row), flaky ${s.counts.flaky}, failing ${s.counts.failing}, never run ${s.counts.not_run}`);
-        for (const [p, n] of s.patterns.slice(0, 6)) log(`  not passing: ${n} × ${p}`);
+        for (const [p, n] of s.patterns.slice(0, 6)) log(`  not passing: ${n} x ${p}`);
       }
       if (cap.free <= 0) { if (ONCE) break; await sleep(TICK_MS); continue; }
       if (!DRY && statfsSync('C:\\').bavail * statfsSync('C:\\').bsize < 300 * 1048576) { log('paused: C: has under 300 MB free'); await sleep(60000); continue; }
       if (appInTrouble()) { state.pauses++; pausedUntil = Date.now() + 3 * 60_000; log('paused 3 min: most recent results are sign-in or connection failures; the application needs a look first'); writeFileSync(STATE, JSON.stringify(state, null, 1)); continue; }
+      const closedPorts = await probeClosed(new Set(cases.filter((c) => c.hist.startsWith('F')).map((c) => refusedPort(c.lastMessage)).filter((x) => x)));
       const busy = inFlight();
       const sitRunning = q(`select count(*)::int from test_engine.executions e where e.status in ('queued','preparing','running') and e.requested_by = 'stabilize-suite' and exists (select 1 from test_engine.test_cases c where c.id = any(e.test_case_ids) and c.key like 'SIT-%')`)[0][0] !== '0';
-      const ranked = cases.filter((c) => !busy.has(c.key)).map((c) => ({ ...c, r: rank(c, { minGap: MIN_GAP, quiet: cap.quiet }) })).filter((c) => c.r !== null).sort((a, b) => a.r - b.r || (b.minutesSinceLast ?? 1e9) - (a.minutesSinceLast ?? 1e9));
+      const ranked = cases.filter((c) => !busy.has(c.key)).map((c) => ({ ...c, r: rank(c, { minGap: MIN_GAP, quiet: cap.quiet, closedPorts }) })).filter((c) => c.r !== null).sort((a, b) => a.r - b.r || (b.minutesSinceLast ?? 1e9) - (a.minutesSinceLast ?? 1e9));
       const batch = pickBatch(ranked, { size: Math.min(MAX_BATCH, Math.max(2, cap.free * 3)), allowSit: !sitRunning });
       if (!batch.length) { if (ONCE) { log('nothing to submit'); break; } await sleep(TICK_MS * 3); continue; }
       const workers = Math.max(1, Math.min(cap.free, batch.length));

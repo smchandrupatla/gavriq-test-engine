@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyStability, summariseStability, STABILITY_WINDOW, CONFIRM_PASSES } from '../apps/api/src/dashboard/stability.ts';
-import { classify, rank, pickBatch, AUTH_ABUSE } from '../scripts/stabilize-suite.mjs';
+import { classify, rank, pickBatch, refusedPort, AUTH_ABUSE } from '../scripts/stabilize-suite.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -90,6 +90,15 @@ describe('what the feeder re-runs, and when', () => {
     assert.equal(rank(abuse, { quiet: true }), 1);
     const batch = pickBatch([abuse, { ...base, hist: '' }, { ...abuse, key: 'SIT-192_ADMIN_LOGIN_BACKOFF-B' }], { size: 10, allowSit: true });
     assert.deepEqual(batch.map((c: { key: string }) => c.key), ['SIT-192_ADMIN_LOGIN_BACKOFF-A-BUILT-IN', 'SIT-192_ADMIN_LOGIN_BACKOFF-B']);
+  });
+
+  it('does not spend a worker on a case whose required service is not listening, until the case is edited', () => {
+    assert.equal(refusedPort('fetch failed (ECONNREFUSED 192.168.65.254:18093)'), 18093);
+    assert.equal(refusedPort('expected status 200 got 429'), null);
+    const down = { ...base, hist: 'FF', minutesSinceLast: 120, lastMessage: 'fetch failed (ECONNREFUSED 192.168.65.254:8090)' };
+    assert.equal(rank(down, { closedPorts: new Set([8090]) }), null);
+    assert.equal(rank({ ...down, editedSinceLast: true }, { closedPorts: new Set([8090]) }), 0);
+    assert.equal(rank(down, { closedPorts: new Set() }), 5, 'once the service listens again the case runs again');
   });
 
   it('sends one SIT file at a time, a few cases of it, because SIT cases run one after another', () => {
