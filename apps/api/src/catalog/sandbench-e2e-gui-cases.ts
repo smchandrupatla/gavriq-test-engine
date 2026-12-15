@@ -558,8 +558,10 @@ const ELEMENT_CHECKS: Array<{ code: string; name: string; description: string; s
   {
     code: 'ANCHORS-HREF',
     name: 'every anchor has an href',
-    description: 'every <a> element on the page has a non-empty href attribute — no dead links in the markup',
-    step: { action: 'assert_every_selector_has_attribute', selector: 'a', value: 'href', timeout_ms: 10000, description: 'every anchor carries an href' },
+    description: 'every <a> element on the page that is not marked disabled has a non-empty href attribute — no dead links in the markup',
+    // A link the screen has switched off (aria-disabled, no address yet, such as the Redpanda Console link before the
+    // console answers) is correct markup, so it is not a dead link.
+    step: { action: 'assert_every_selector_has_attribute', selector: 'a:not([aria-disabled="true"])', value: 'href', timeout_ms: 10000, description: 'every anchor that is switched on carries an href' },
   },
 ];
 
