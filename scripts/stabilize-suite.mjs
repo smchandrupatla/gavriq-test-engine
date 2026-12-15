@@ -8,8 +8,9 @@
  * passed, FLAKY when it passed and failed within those 10 (apps/api/src/dashboard/stability.ts is the same rule and
  * drives the dashboard tiles). A worker with a free slot gets cases in this order: cases that never ran or were edited since
  * they were last sent (a fix to confirm), cases passing but with fewer than 10 results, flaky cases, stable
- * cases not seen for a while, and last of all failing cases that have had a rest. Nothing is fixed or edited here;
- * the history stays in the engine's database (execution_results), and this script appends what it submitted to
+ * cases not seen for a while, and last of all failing cases that have had a rest. Nothing is fixed or edited here.
+ * History: the engine's run retention deletes older results every hour, so this script copies each one into
+ * logs/stabilize/results.jsonl and judges stability from that record. It appends what it submitted to
  * logs/stabilize/ledger.jsonl and writes logs/stabilize/state.json plus a snapshot of every case's last 10 results.
  *
  * It submits only into free worker capacity (workers with a fresh heartbeat, minus what is already queued), one SIT
@@ -73,6 +74,28 @@ export function refusedPort(message) {
 /** Message patterns that mean the application, not the case, is the problem right now. */
 const APP_TROUBLE = /sign in|#gate|429|too many|ERR_EMPTY_RESPONSE|ERR_CONNECTION|ECONNREFUSED|ECONNRESET|net::ERR/i;
 
+/**
+ * The feeder's own record of every result, so a case's last WINDOW results survive the engine deleting them: its run
+ * retention removes all but a case's latest runs every hour (apps/api/src/run-retention.ts).
+ * A row is {id, key, st: 'P'|'F', at: epoch ms, msg}. add() returns false for a row already recorded.
+ */
+export function createRecord() {
+  const seen = new Set(), byKey = new Map();
+  return {
+    add(row) {
+      if (seen.has(row.id)) return false;
+      seen.add(row.id);
+      const rows = byKey.get(row.key) ?? [];
+      rows.push(row);
+      rows.sort((a, b) => b.at - a.at);
+      byKey.set(row.key, rows.slice(0, WINDOW));
+      return true;
+    },
+    hist: (key) => (byKey.get(key) ?? []).map((r) => r.st).join(''),
+    latest: (key) => byKey.get(key)?.[0],
+  };
+}
+
 /** Splits a candidate list into one SIT group (cases of the same SIT file, which run serially) and the rest. */
 export function pickBatch(candidates, { size, allowSit }) {
   const batch = [];
@@ -135,32 +158,56 @@ async function main() {
     return trouble / rows.length > 0.5;
   };
 
-  /** Every live automated case with its last WINDOW results, newest first ('P' / 'F'), when it last passed or failed, and when it was last sent. */
-  const histories = () => q(`
-    with att as (
-      select t.id as test_case_id, max(e.created_at) as at
-        from test_engine.executions e join test_engine.environments v on v.id = e.environment_id, unnest(e.test_case_ids) as t(id)
-       where v.key = ${lit(ENV)} and e.status::text <> 'cancelled' and e.created_at > now() - interval '60 days'
-       group by t.id),
-    res as (
-      select r.test_case_id, r.status::text st, r.created_at, regexp_replace(left(coalesce(r.message,''),300), '[\t\r\n]+', ' ', 'g') msg,
-             row_number() over (partition by r.test_case_id order by r.created_at desc) rn
+  const RECORD = resolve(DIR, 'results.jsonl');
+  const record = createRecord();
+  /** When each case was last sent by this feeder: the engine also deletes executions, and with them that fact. */
+  const submitted = new Map();
+  const noteSubmitted = (keys, at) => { for (const k of keys) submitted.set(k, Math.max(at, submitted.get(k) ?? 0)); };
+  const jsonLines = (file) => (existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }) : []);
+  for (const run of jsonLines(LEDGER)) noteSubmitted(run.keys ?? [], Date.parse(run.at));
+  let newest = 0;
+  for (const row of jsonLines(RECORD)) { record.add(row); newest = Math.max(newest, row.at); }
+
+  /** Copies results the record does not hold yet out of the database. The overlap covers rows committed out of order. */
+  const collect = () => {
+    const fresh = q(`
+      select r.id, c.key, case when r.status::text = 'passed' then 'P' else 'F' end, round(extract(epoch from r.created_at)*1000)::text,
+             regexp_replace(left(coalesce(r.message,''),300), '[\t\r\n]+', ' ', 'g')
         from test_engine.execution_results r
         join test_engine.executions e on e.id = r.execution_id
         join test_engine.environments v on v.id = e.environment_id
-       where v.key = ${lit(ENV)} and r.status::text in ('passed','failed','timed_out','error') and r.created_at > now() - interval '60 days')
-    select c.key, coalesce(string_agg(case when res.st = 'passed' then 'P' else 'F' end, '' order by res.rn) filter (where res.rn <= ${WINDOW}), ''),
-           coalesce(round(extract(epoch from (now() - max(res.created_at)))/60)::text, ''),
-           (c.updated_at > att.at)::text,
-           coalesce((array_agg(res.msg order by res.rn))[1], ''),
-           coalesce(round(extract(epoch from (now() - att.at))/60)::text, '')
-      from test_engine.test_cases c join test_engine.applications a on a.id = c.application_id and a.key = ${lit(APP)}
-      left join att on att.test_case_id = c.id
-      left join res on res.test_case_id = c.id
-     where c.lifecycle not in ('archived','deprecated') and c.suspended_at is null and c.false_positive_at is null
-       and c.automation_status::text in ('automated','partially_automated')
-     group by c.id, c.key, c.updated_at, att.at`)
-    .map(([key, hist, mins, edited, lastMessage, sent]) => ({ key, hist, minutesSinceLast: mins === '' ? null : Number(mins), editedSinceLast: edited === 'true', lastMessage: lastMessage || '', minutesSinceAttempt: sent ? Number(sent) : null }));
+        join test_engine.test_cases c on c.id = r.test_case_id
+        join test_engine.applications a on a.id = c.application_id and a.key = ${lit(APP)}
+       where v.key = ${lit(ENV)} and r.status::text in ('passed','failed','timed_out','error') and r.created_at > to_timestamp(${Math.max(0, newest - 10 * 60_000) / 1000})
+       order by r.created_at`)
+      .map(([id, key, st, at, msg]) => ({ id, key, st, at: Number(at), msg: msg || '' }))
+      .filter((row) => record.add(row));
+    for (const row of fresh) newest = Math.max(newest, row.at);
+    if (fresh.length && !DRY) appendFileSync(RECORD, fresh.map((row) => JSON.stringify(row)).join('\n') + '\n');
+  };
+
+  /** Every live automated case with its last WINDOW results, newest first ('P' / 'F'), when it last passed or failed, and when it was last sent. */
+  const histories = () => {
+    collect();
+    const now = Date.now();
+    return q(`
+      with att as (
+        select t.id as test_case_id, max(e.created_at) as at
+          from test_engine.executions e join test_engine.environments v on v.id = e.environment_id, unnest(e.test_case_ids) as t(id)
+         where v.key = ${lit(ENV)} and e.status::text <> 'cancelled' and e.created_at > now() - interval '60 days'
+         group by t.id)
+      select c.key, coalesce(round(extract(epoch from att.at)*1000)::text, ''), round(extract(epoch from c.updated_at)*1000)::text
+        from test_engine.test_cases c join test_engine.applications a on a.id = c.application_id and a.key = ${lit(APP)}
+        left join att on att.test_case_id = c.id
+       where c.lifecycle not in ('archived','deprecated') and c.suspended_at is null and c.false_positive_at is null
+         and c.automation_status::text in ('automated','partially_automated')`)
+      .map(([key, queued, updated]) => {
+        const last = record.latest(key);
+        const sent = Math.max(Number(queued) || 0, submitted.get(key) ?? 0, last?.at ?? 0) || null;
+        const minutesSince = (at) => (at ? (now - at) / 60_000 : null);
+        return { key, hist: record.hist(key), minutesSinceLast: minutesSince(last?.at), editedSinceLast: sent !== null && Number(updated) > sent, lastMessage: last?.msg ?? '', minutesSinceAttempt: minutesSince(sent) };
+      });
+  };
 
   /** Which of these ports nothing is listening on, probed from this machine (a worker reaches the host's services through its own address). */
   const probeClosed = async (ports) => {
@@ -182,13 +229,12 @@ async function main() {
     const counts = { stable: 0, stabilising: 0, flaky: 0, failing: 0, not_run: 0 };
     for (const c of cases) counts[classify(c.hist)]++;
     const confirmed = cases.filter((c) => classify(c.hist) === 'stabilising' && /^P{5,}$/.test(c.hist)).length;
-    const patterns = q(`
-      select left(regexp_replace(regexp_replace(coalesce(x.message,'(none)'),'[0-9a-f]{8}-[0-9a-f-]{27}','<id>','g'),'\\s+',' ','g'), 110), count(*)::text
-        from (select distinct on (r.test_case_id) r.test_case_id, r.status::text st, r.message
-                from test_engine.execution_results r join test_engine.executions e on e.id = r.execution_id join test_engine.environments v on v.id = e.environment_id
-               where v.key = ${lit(ENV)} and r.status::text in ('passed','failed','timed_out','error') and r.created_at > now() - interval '60 days'
-               order by r.test_case_id, r.created_at desc) x
-       where x.st <> 'passed' group by 1 order by count(*) desc limit 12`);
+    const failures = new Map();
+    for (const c of cases.filter((x) => x.hist.startsWith('F'))) {
+      const pattern = (c.lastMessage || '(none)').replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<id>').replace(/\s+/g, ' ').slice(0, 110);
+      failures.set(pattern, (failures.get(pattern) ?? 0) + 1);
+    }
+    const patterns = [...failures].sort((a, b) => b[1] - a[1]).slice(0, 12);
     const at = new Date().toISOString();
     writeFileSync(resolve(DIR, `snapshot-${at.slice(0, 16).replace(/[:T]/g, '')}.json`), JSON.stringify({ at, app: APP, env: ENV, counts, confirmed, failurePatterns: patterns.map(([p, n]) => ({ pattern: p, cases: Number(n) })), cases: Object.fromEntries(cases.map((c) => [c.key, c.hist])) }));
     return { counts, confirmed, patterns };
@@ -223,6 +269,7 @@ async function main() {
       const runId = res.body.data?.run_id;
       state.submittedRuns++; state.submittedCases += batch.length; writeFileSync(STATE, JSON.stringify(state, null, 1));
       appendFileSync(LEDGER, JSON.stringify({ at: new Date().toISOString(), runId, workers, kinds, keys: batch.map((c) => c.key) }) + '\n');
+      noteSubmitted(batch.map((c) => c.key), Date.now());
       log(`run ${runId}: ${batch.length} cases on ${workers} free workers ${JSON.stringify(kinds)} (free ${cap.free} of ${cap.slots} slots)`);
       if (ONCE) break;
       await sleep(15000);

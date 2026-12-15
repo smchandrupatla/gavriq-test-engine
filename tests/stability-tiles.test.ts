@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyStability, summariseStability, STABILITY_WINDOW, CONFIRM_PASSES } from '../apps/api/src/dashboard/stability.ts';
-import { classify, rank, pickBatch, refusedPort, AUTH_ABUSE } from '../scripts/stabilize-suite.mjs';
+import { classify, rank, pickBatch, refusedPort, createRecord, AUTH_ABUSE } from '../scripts/stabilize-suite.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -118,6 +118,33 @@ describe('what the feeder re-runs, and when', () => {
     assert.equal(picked.some((c: { key: string }) => c.key.startsWith('SIT-73')), false);
     assert.equal(picked.some((c: { key: string }) => c.key === 'SB-API-X'), true);
     assert.equal(pickBatch([sit('65', 0)], { size: 5, allowSit: false }).length, 0);
+  });
+});
+
+describe('the feeder keeps its own record of results', () => {
+  // The engine's run retention deletes all but a case's latest runs every hour, so ten in a row could never be counted
+  // from the database alone.
+  const row = (id: string, ok: string, at: number) => ({ id, key: 'SB-API-X', st: ok, at, msg: ok === 'P' ? '' : `failed ${id}` });
+
+  it('still counts a result after the database has deleted it', () => {
+    const record = createRecord();
+    record.add(row('r1', 'P', 1));
+    record.add(row('r2', 'P', 2));
+    record.add(row('r3', 'P', 3)); // the next read of the database returns only r3
+    assert.equal(record.hist('SB-API-X'), 'PPP');
+  });
+
+  it('counts a result once however often it is read, and keeps the newest ten, newest first', () => {
+    const record = createRecord();
+    assert.equal(record.add(row('r0', 'F', 0)), true);
+    assert.equal(record.add(row('r0', 'F', 0)), false);
+    for (let i = 1; i <= 10; i++) record.add(row(`r${i}`, 'P', i));
+    assert.equal(record.hist('SB-API-X'), 'PPPPPPPPPP');
+    assert.equal(record.latest('SB-API-X')?.at, 10);
+    record.add(row('late', 'F', 5.5)); // arrives after newer ones: placed by time, not by arrival
+    assert.equal(record.hist('SB-API-X'), 'PPPPPFPPPP');
+    assert.equal(record.hist('NEVER-RUN'), '');
+    assert.equal(record.latest('NEVER-RUN'), undefined);
   });
 });
 
