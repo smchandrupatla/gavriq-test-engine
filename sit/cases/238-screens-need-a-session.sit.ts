@@ -9,15 +9,19 @@ import { screenFetch } from "../lib/screens.ts";
 import { allScreens } from "../lib/pentest/inventory.ts";
 
 const OPEN = ["/", "/legal.html", "/terms.html", "/privacy.html", "/cookies.html"];
-const CLOSED = ["/not-found.html", "/api-keys.html", "/connections.html", "/no-such-screen.html"];
+// The last row is the desks the web server passes on to other services; they need a sign-in like any screen.
+const CLOSED = ["/not-found.html", "/api-keys.html", "/connections.html", "/no-such-screen.html",
+  "/kafka-desk/", "/mq-desk/", "/api-desk/", "/swagger/", "/rule-canvas-desk/", "/security-desk/", "/docs-desk/", "/testhub/", "/test-engine/"];
 const get = (path: string, headers: Record<string, string> = {}) =>
   fetch(`${ENV.webBase}${path}`, { headers, redirect: "manual", signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
 
-// A screen name is first swapped for its shielded address; follow that hop to reach the answer the visitor gets.
+// A screen name is first swapped for its shielded address; follow that hop to reach the answer the visitor gets. A
+// refusal whose ?next= names a shielded address is already that answer, so only the address path counts.
+const isShieldHop = (location: string) => location.startsWith("/v/");
 async function asVisitor(path: string, headers: Record<string, string> = {}) {
   let res = await get(path, headers);
   const shielded = res.headers.get("location") || "";
-  if (res.status === 302 && shielded.includes("/v/")) res = await get(new URL(shielded, ENV.webBase).pathname, headers);
+  if (res.status === 302 && isShieldHop(shielded)) res = await get(new URL(shielded, ENV.webBase).pathname, headers);
   return res;
 }
 
@@ -81,7 +85,7 @@ test("PG-05 no screen of either portal is served to a visitor", { timeout: 600_0
     const base = onAppAssist ? ENV.appAssistBase : ENV.webBase;
     let res = await fetch(`${base}${screen.shieldPath ?? screen.path}`, { redirect: "manual", signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
     const next = res.headers.get("location") || "";
-    if (next.includes("/v/")) res = await fetch(`${base}${new URL(next, base).pathname}`, { redirect: "manual", signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
+    if (isShieldHop(next)) res = await fetch(`${base}${new URL(next, base).pathname}`, { redirect: "manual", signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
     const to = res.headers.get("location") || "";
     if (!(res.status === 302 && /(\/\?next=|\/login\?next=)/.test(to))) served.push(`${screen.portal}${screen.path} -> ${res.status}`);
   }

@@ -6,21 +6,40 @@ import { ENV } from "./env.ts";
 
 let session: Promise<string> | null = null;
 
+/** One sign-in. Empty against a build that has no sign-in screen; undefined when the portal could not reach the API. */
+async function signIn(): Promise<string | undefined> {
+  const res = await fetch(`${ENV.appAssistBase}/login`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ username: ENV.username, password: ENV.password }).toString(),
+    signal: AbortSignal.timeout(Math.max(ENV.requestTimeoutMs, 90_000)),
+  });
+  const cookie = (res.headers.get("set-cookie") || "").split(";")[0] || "";
+  if (res.status === 303 && cookie) return cookie;
+  if (res.status === 404) return "";
+  // 502 is "the API did not answer in time" and 429 is "too many attempts just now": both pass with a short wait.
+  if (res.status === 502 || res.status === 429) return undefined;
+  throw new Error(`App Assist sign-in failed for ${ENV.username}: ${res.status}`);
+}
+
+async function signInPatiently(): Promise<string> {
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    const cookie = await signIn();
+    if (cookie !== undefined) return cookie;
+    await new Promise((done) => setTimeout(done, attempt * 3000));
+  }
+  throw new Error(`App Assist sign-in failed for ${ENV.username}: the portal could not complete it in four attempts`);
+}
+
 /** The `aa_session` cookie pair of the suite's operator. Empty against a build that has no sign-in screen. */
 export function appAssistCookie(): Promise<string> {
-  return (session ??= (async () => {
-    const res = await fetch(`${ENV.appAssistBase}/login`, {
-      method: "POST",
-      redirect: "manual",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ username: ENV.username, password: ENV.password }).toString(),
-      signal: AbortSignal.timeout(Math.max(ENV.requestTimeoutMs, 30_000)),
-    });
-    const cookie = (res.headers.get("set-cookie") || "").split(";")[0] || "";
-    if (res.status === 303 && cookie) return cookie;
-    if (res.status === 404) return "";
-    throw new Error(`App Assist sign-in failed for ${ENV.username}: ${res.status}`);
-  })());
+  // A failed sign-in is not remembered: the next caller tries again instead of failing with the first one's error.
+  session ??= signInPatiently().catch((error) => {
+    session = null;
+    throw error;
+  });
+  return session;
 }
 
 /** fetch against App Assist as the signed-in operator. */
