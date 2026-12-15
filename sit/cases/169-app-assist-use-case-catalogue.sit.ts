@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ENV } from "../lib/env.ts";
+import { appAssistFetch } from "../lib/appAssist.ts";
 
 async function get(path: string) {
-  const response = await fetch(`${ENV.appAssistBase}${path}`, { signal: AbortSignal.timeout(15000) });
+  const response = await appAssistFetch(`${ENV.appAssistBase}${path}`, { signal: AbortSignal.timeout(15000) });
   const text = await response.text();
   return { response, text };
 }

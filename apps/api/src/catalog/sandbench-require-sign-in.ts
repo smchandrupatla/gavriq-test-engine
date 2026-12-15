@@ -8,8 +8,8 @@ import type { CaseDef } from './types.js';
 
 type Step = { action?: string; url?: string; value?: unknown; selector?: string; follow_redirects?: boolean; [key: string]: unknown };
 
-/** The pages the application serves to someone with no session: sign-in, the legal pages it links to, not-found. */
-const OPEN_PAGES = new Set(['/index.html', '/legal.html', '/terms.html', '/privacy.html', '/cookies.html', '/not-found.html']);
+/** The pages the application serves to someone with no session: sign-in and the legal pages it links to. */
+const OPEN_PAGES = new Set(['/index.html', '/legal.html', '/terms.html', '/privacy.html', '/cookies.html']);
 
 const NO_SESSION_DATA: CaseDef['dataProfile'] = { profile: 'none (read-only)', data: 'No input data; the request carries no session.', source: 'n/a' };
 

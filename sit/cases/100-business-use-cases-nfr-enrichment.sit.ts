@@ -22,6 +22,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { withConsolePage } from "../lib/ui.ts";
 import { ENV } from "../lib/env.ts";
+import { signInToAppAssist } from "../lib/appAssist.ts";
 
 // workflowStep is nullable: the "accessible console UI" theme genuinely has no workflow tab
 // step to check (the `if (theme.workflowStep)` guard below skips it for exactly that reason).
@@ -68,9 +69,10 @@ const THEMES: Theme[] = [
 
 test("Business Use Cases: reachable with full left-hand nav and full dataset", { timeout: 60000 }, async () => {
   await withConsolePage(async (page) => {
-    // App Assist's dashboard: one tile per screen, no sign-in in front of it.
+    // App Assist's dashboard: one tile per screen, behind its sign-in (KAN-2771).
+    await signInToAppAssist(page);
     await page.goto(`${ENV.appAssistBase}/index.html`, { waitUntil: "domcontentloaded", timeout: 30000 });
-    assert.equal(await page.locator("#username, #gate").count(), 0, "App Assist never asks for a sign-in");
+    assert.equal(await page.locator("#username, #gate").count(), 0, "a signed-in operator is not asked again");
     const tile = page.locator('a.aa-tile[href="/business-use-cases.html"]');
     await tile.waitFor({ state: "visible", timeout: 10000 });
     assert.match((await tile.textContent()) || "", /Business Use Cases/);
@@ -90,6 +92,7 @@ test("Business Use Cases: reachable with full left-hand nav and full dataset", {
 for (const theme of THEMES) {
   test(`Business Use Cases: ${theme.case} shows its enriched capability/workflow/outcomes content`, { timeout: 60000 }, async () => {
     await withConsolePage(async (page) => {
+      await signInToAppAssist(page);
       await page.goto(`${ENV.appAssistBase}/business-use-cases.html`, { waitUntil: "domcontentloaded", timeout: 30000 });
       await page.waitForSelector("#buc-list .buc-item", { timeout: 15000 });
 

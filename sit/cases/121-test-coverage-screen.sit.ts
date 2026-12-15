@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { apiJson } from "../lib/client.ts";
 import { ENV } from "../lib/env.ts";
+import { screenFetch } from "../lib/screens.ts";
 
 // Test coverage screen (IMP-TCG007), live: the standalone page is served with its landmarks and
 // script, its read API answers an administrator and refuses anyone without a session. The
@@ -9,7 +10,7 @@ import { ENV } from "../lib/env.ts";
 // against a mocked matrix is tests/gui/test-coverage.spec.ts.
 
 test("TCG-SCR1 the Test coverage page is served with its heatmap landmarks and script", async () => {
-  const res = await fetch(`${ENV.webBase}/test-coverage.html`, { signal: AbortSignal.timeout(15000) });
+  const res = await screenFetch(`${ENV.webBase}/test-coverage.html`, { signal: AbortSignal.timeout(15000) });
   assert.equal(res.status, 200);
   const html = await res.text();
   assert.match(html, /data-sbe-page="testCoverage"/);
@@ -29,7 +30,7 @@ test("TCG-SCR2 the screen's read API answers an administrator and refuses no ses
 });
 
 test("TCG-SCR3 the gap register tab is served and its API answers an administrator and refuses no session", async () => {
-  const html = await (await fetch(`${ENV.webBase}/test-coverage.html`, { signal: AbortSignal.timeout(15000) })).text();
+  const html = await (await screenFetch(`${ENV.webBase}/test-coverage.html`, { signal: AbortSignal.timeout(15000) })).text();
   for (const id of ["tc-tab-gaps", "tc-panel-gaps", "tc-gap-rows", "tc-wf-form", "tc-wf-reason", "tc-wf-approver", "tc-wf-expires"]) assert.ok(html.includes(`id="${id}"`), id);
   const gaps = await apiJson<{ data: unknown[]; total: number }>("/api/v1/test-coverage/gaps");
   assert.equal(gaps.status, 200);

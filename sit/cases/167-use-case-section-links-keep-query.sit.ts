@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import type { Page } from "playwright";
 import { withConsolePage } from "../lib/ui.ts";
 import { ENV } from "../lib/env.ts";
+import { signInToAppAssist } from "../lib/appAssist.ts";
 
 const SECTION = "/use-case-steps.html";
 const SECTIONS = [
@@ -22,6 +23,7 @@ const SECTIONS = [
 ];
 
 async function sidebar(page: Page, query: string) {
+  await signInToAppAssist(page);
   await page.goto(`${ENV.appAssistBase}${SECTION}${query}`, { waitUntil: "domcontentloaded", timeout: 30000 });
   await page.waitForSelector('aside.opsc-sidebar a.opsc-navitem[title="Back to the section index"]', { timeout: 20000 });
   return page.evaluate(() => ({

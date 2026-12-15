@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { apiJson } from "../lib/client.ts";
 import { ENV } from "../lib/env.ts";
+import { screenFetch } from "../lib/screens.ts";
 
 // KAN-2635: the installation's one support email. An administrator sets it under Application configuration > App configs
 // (Support email, PATCH /api/v1/settings/application-configs); GET /api/v1/support-contact is public on purpose, so a crashed
@@ -46,7 +47,7 @@ test("SUP-1 the public read needs no session and returns the address only; an ad
 
 test("SUP-2 the Help pages, the crash banner script and the configuration field are served, and none hard-codes an address", async () => {
   const get = async (path: string) => {
-    const res = await fetch(`${ENV.webBase}${path}`, { signal: AbortSignal.timeout(15000) });
+    const res = await screenFetch(`${ENV.webBase}${path}`, { signal: AbortSignal.timeout(15000) });
     assert.equal(res.status, 200, path);
     return res.text();
   };
