@@ -171,6 +171,28 @@ export function dedicatedOperatorPool(operators: number, usernamePrefix: string,
 }
 
 /**
+ * Administrators that exist only for the test workers (`<prefix>0` … `<prefix>N-1`), all signing in with one password
+ * variable of the worker's own. The built-in `admin` is the owner's account and cannot be suspended or deleted, so the
+ * workers must not use it: every sign-in a worker gets wrong extends that account's back-off (login_throttle
+ * `acctbo:admin`), and the owner is then refused with the right password. `admin_username`/`admin_password` — the
+ * identity the browser and SIT sign-in steps use — point at the first of them, and `pool_admin_N` at the rest.
+ * With no administrators asked for it adds nothing and the environment keeps the built-in admin.
+ */
+export function dedicatedAdminPool(admins: number, usernamePrefix: string, passwordEnvName: string): { vars: Record<string, string>; secretEnv: Record<string, string> } {
+  const vars: Record<string, string> = {};
+  const secretEnv: Record<string, string> = {};
+  const count = Number.isInteger(admins) && admins > 0 ? Math.min(MAX_OPERATOR_LANES, admins) : 0;
+  if (count === 0) return { vars, secretEnv };
+  vars.admin_username = `${usernamePrefix}0`;
+  secretEnv.admin_password = passwordEnvName;
+  for (let i = 0; i < count; i++) {
+    vars[`pool_admin_${i}`] = `${usernamePrefix}${i}`;
+    secretEnv[`pool_adminpass_${i}`] = passwordEnvName;
+  }
+  return { vars, secretEnv };
+}
+
+/**
  * Append-only audit-log endpoints that have no delete route by design. A case
  * whose main writes land here is atomic in the sense that nothing it does is
  * reversible — the server-side design is append-only. The seed-time
