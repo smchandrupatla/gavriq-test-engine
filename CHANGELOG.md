@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+**Changed — The stabilisation feeder finishes the cases closest to stable first**
+- It ran cases by class, so hardly any reached 10 passes in a row. It now runs the longest run of passes first, gives cases whose newest result failed one slot in four, and no longer lets a catalogue reload reorder the queue.
+- Timing cases and cases that fail sign-ins on purpose disturb, or are disturbed by, everything else. They now run one at a time in a window at the start of every 40 minutes (`--solo-every`, `--solo-for`). Before, they waited for an idle engine that rarely came. Test: `tests/stability-tiles.test.ts`.
+
 **Fixed — Browser and App Assist cases no longer fail because the machine is busy or an address is missing**
 - Browser steps gave up after 15 to 30 seconds, less than a page load on a loaded host. Waits now have floors (sign-in 90 s, other steps 45 s); what each step checks is unchanged.
 - The local environment had no `appAssist` address, so every case that signs in to the App Assist portal failed with `fetch failed`. The seed now sets it.
