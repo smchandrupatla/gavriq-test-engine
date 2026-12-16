@@ -3,12 +3,15 @@
  * Stabilisation feeder: keeps idle workers busy re-running cases until each has a clean record of its last 10 runs.
  *
  *   node scripts/stabilize-suite.mjs --app sand-bench --env sand-bench-local [--once] [--dry-run] [--max-batch 60] [--max-busy 10]
+ *        [--solo-every 40] [--solo-for 10]
  *
  * Why: the owner wants a baseline regression suite (2026-12-15). A case is STABLE when each of its last 10 results
  * passed, FLAKY when it passed and failed within those 10 (apps/api/src/dashboard/stability.ts is the same rule and
- * drives the dashboard tiles). A worker with a free slot gets cases in this order: cases that never ran or were edited since
- * they were last sent (a fix to confirm), cases passing but with fewer than 10 results, flaky cases, stable
- * cases not seen for a while, and last of all failing cases that have had a rest. Nothing is fixed or edited here.
+ * drives the dashboard tiles). A worker with a free slot gets cases in this order: cases that never ran or whose failing
+ * definition was edited (a fix to confirm), then cases with the longest run of passes short of 10, then cases whose newest
+ * result failed, then stable cases not seen for a while. Failed cases also get one slot in four so they are not starved.
+ * Timing cases and cases that fail sign-ins on purpose run alone, in a window set aside at the start of every period
+ * (--solo-every, --solo-for minutes). Nothing is fixed or edited here.
  * History: the engine's run retention deletes older results every hour, so this script copies each one into
  * logs/stabilize/results.jsonl and judges stability from that record. It appends what it submitted to
  * logs/stabilize/ledger.jsonl and writes logs/stabilize/state.json plus a snapshot of every case's last 10 results.
@@ -44,6 +47,21 @@ export function classify(hist) {
  */
 export const AUTH_ABUSE = /^SIT-(80|86|87|98B?|124|181|185|187|188|191|192|193|210|212|213|214|237)_|^SB-PT-LOGIN|^SBE-EV-BIZ-SESSION-LOGIN/i;
 
+/** Passes in a row counting back from the newest result. */
+const passStreak = (hist) => { const i = hist.indexOf('F'); return i === -1 ? hist.length : i; };
+
+/** Cases that need the engine to themselves: they disturb others (sign-in abuse) or are disturbed by them (timing limits). */
+export const isAlone = (key) => AUTH_ABUSE.test(key) || key.startsWith('SB-PERF');
+
+/**
+ * True during the first `forMinutes` of every `everyMinutes` since `startedAt`: the time set aside for the cases that run
+ * alone. Without a set time they never ran, because a feeder that keeps workers busy never finds the engine idle.
+ */
+export function inSoloWindow(now, startedAt, { everyMinutes = 40, forMinutes = 10 } = {}) {
+  if (!(everyMinutes > 0) || !(forMinutes > 0)) return false;
+  return (now - startedAt) % (everyMinutes * 60_000) < forMinutes * 60_000;
+}
+
 /**
  * Decides when a case is re-sent: a lower number runs sooner, null leaves it alone for now.
  * `c` carries hist, minutes since the last pass or fail, minutes since it was last sent to a worker, and whether it was
@@ -51,19 +69,21 @@ export const AUTH_ABUSE = /^SIT-(80|86|87|98B?|124|181|185|187|188|191|192|193|2
  * leaves no pass or fail behind, and timing from results alone re-sent the same few cases on every cycle.
  */
 export function rank(c, { minGap = 8, recheckHours = 12, failRestMinutes = 45, noResultRestMinutes = 180, quiet = false, closedPorts = new Set() } = {}) {
-  if (AUTH_ABUSE.test(c.key) && !quiet) return null;
+  if (isAlone(c.key) && !quiet) return null;
   // Its last result says a service it needs refused the connection and that service still is not listening: nothing to learn by running it.
   if (c.hist.startsWith('F') && closedPorts.has(refusedPort(c.lastMessage))) return c.editedSinceLast ? 0 : null;
   const kind = classify(c.hist);
   const idle = c.minutesSinceAttempt ?? c.minutesSinceLast ?? Infinity;
   // Never sent, or sent long enough ago with nothing to show for it: ahead of everything else.
   if (kind === 'not_run') return idle === Infinity || idle >= (c.editedSinceLast ? 1 : noResultRestMinutes) ? 0 : null;
-  if (c.editedSinceLast && kind !== 'stable') return idle >= 1 ? 0 : null;
-  if (kind === 'stabilising') return idle >= minGap ? 2 + c.hist.length / 100 : null;
-  if (kind === 'flaky') return idle >= minGap ? 3 : null;
   if (kind === 'stable') return idle >= recheckHours * 60 ? 4 : null;
-  if (kind === 'failing') return idle >= failRestMinutes ? 5 : null;
-  return null;
+  const streak = passStreak(c.hist);
+  // Building a run of passes: the nearer to WINDOW, the sooner. An edit does not move these, because a catalogue
+  // reload marks every case as edited and would flatten the order.
+  if (streak > 0) return idle >= minGap ? 2 + (WINDOW - streak) / 100 : null;
+  // The newest result failed. An edit since then is a fix to confirm; otherwise a case that has never passed rests longer.
+  if (c.editedSinceLast) return idle >= 1 ? 0 : null;
+  return idle >= (kind === 'failing' ? failRestMinutes : minGap) ? 3 : null;
 }
 
 /** The port a failure message says was refused ("ECONNREFUSED 192.168.65.254:18093"), or null. The host's address from a worker is this machine's own. */
@@ -106,23 +126,34 @@ export function freeCapacity({ slots, queued, running, maxBusy = Infinity }) {
   return Math.max(0, Math.min(slots - queued, maxBusy - queued - running));
 }
 
-/** Splits a candidate list into one SIT group (cases of the same SIT file, which run serially) and the rest. */
-export function pickBatch(candidates, { size, allowSit }) {
+/**
+ * Fills a batch from the ranked candidates. Cases whose newest result failed get one slot in `every`: ranked purely by
+ * streak they would not be reached while thousands of passing cases still need runs, so a fix (or a failure that has
+ * since gone) would not show for hours. `sent` is how many cases went before this batch, so the turn carries across
+ * batches smaller than `every`. SIT cases come from one file only (they run one after another), at most 8, and a case
+ * that runs alone is never put beside one that does not.
+ */
+export function pickBatch(candidates, { size, allowSit, every = 4, sent = 0 }) {
+  const failedLane = candidates.filter((c) => c.hist.startsWith('F'));
+  const otherLane = candidates.filter((c) => !c.hist.startsWith('F'));
   const batch = [];
-  let sitFile = null, abusive = null;
-  for (const c of candidates) {
-    if (batch.length >= size) break;
-    const abuse = AUTH_ABUSE.test(c.key);
-    if (abusive !== null && abuse !== abusive) continue;
-    const sit = /^SIT-/.test(c.key);
-    if (sit) {
-      if (!allowSit) continue;
-      const file = c.key.split('-')[1];
-      if (sitFile && file !== sitFile) continue;
-      if (batch.filter((b) => /^SIT-/.test(b.key)).length >= 8) continue;
-      sitFile = file;
-    }
-    abusive = abuse;
+  let sitFile = null, solo = null;
+  const fits = (c) => {
+    if (solo !== null && isAlone(c.key) !== solo) return false;
+    if (!/^SIT-/.test(c.key)) return true;
+    if (!allowSit || (sitFile && c.key.split('-')[1] !== sitFile)) return false;
+    return batch.filter((b) => /^SIT-/.test(b.key)).length < 8;
+  };
+  const next = (lane) => {
+    while (lane.length) { const c = lane.shift(); if (fits(c)) return c; }
+    return null;
+  };
+  while (batch.length < size) {
+    const failedTurn = (sent + batch.length) % every === every - 1;
+    const c = failedTurn ? next(failedLane) ?? next(otherLane) : next(otherLane) ?? next(failedLane);
+    if (!c) break;
+    solo = isAlone(c.key);
+    if (/^SIT-/.test(c.key)) sitFile = c.key.split('-')[1];
     batch.push(c);
   }
   return batch;
@@ -136,6 +167,8 @@ async function main() {
   const DB = flag('db-container', 'gavriq-test-engine-sit-console-db-1');
   const MAX_BATCH = Number(flag('max-batch', 60)), MIN_GAP = Number(flag('min-gap', 8)), TICK_MS = Number(flag('tick', 20)) * 1000;
   const MAX_BUSY = Number(flag('max-busy', Infinity));
+  const SOLO = { everyMinutes: Number(flag('solo-every', 40)), forMinutes: Number(flag('solo-for', 10)) };
+  const startedAt = Date.now();
   const ONCE = args.includes('--once'), DRY = args.includes('--dry-run');
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const DIR = resolve(ROOT, 'logs/stabilize');
@@ -270,10 +303,17 @@ async function main() {
       const closedPorts = await probeClosed(new Set(cases.filter((c) => c.hist.startsWith('F')).map((c) => refusedPort(c.lastMessage)).filter((x) => x)));
       const busy = inFlight();
       const sitRunning = q(`select count(*)::int from test_engine.executions e where e.status in ('queued','preparing','running') and e.requested_by = 'stabilize-suite' and exists (select 1 from test_engine.test_cases c where c.id = any(e.test_case_ids) and c.key like 'SIT-%')`)[0][0] !== '0';
-      const ranked = cases.filter((c) => !busy.has(c.key)).map((c) => ({ ...c, r: rank(c, { minGap: MIN_GAP, quiet: cap.quiet, closedPorts }) })).filter((c) => c.r !== null).sort((a, b) => a.r - b.r || (b.minutesSinceAttempt ?? b.minutesSinceLast ?? 1e9) - (a.minutesSinceAttempt ?? a.minutesSinceLast ?? 1e9));
-      const batch = pickBatch(ranked, { size: Math.min(MAX_BATCH, Math.max(2, cap.free * 3)), allowSit: !sitRunning });
-      if (!batch.length) { if (ONCE) { log('nothing to submit'); break; } await sleep(TICK_MS * 3); continue; }
-      const workers = Math.max(1, Math.min(cap.free, batch.length));
+      const due = (alone) => cases.filter((c) => !busy.has(c.key) && isAlone(c.key) === alone).map((c) => ({ ...c, r: rank(c, { minGap: MIN_GAP, quiet: alone, closedPorts }) })).filter((c) => c.r !== null).sort((a, b) => a.r - b.r || (b.minutesSinceAttempt ?? b.minutesSinceLast ?? 1e9) - (a.minutesSinceAttempt ?? a.minutesSinceLast ?? 1e9));
+      // In the window for cases that run alone nothing is sent until the engine is empty. With none of them due, the
+      // window is not spent waiting.
+      const alone = inSoloWindow(Date.now(), startedAt, SOLO) ? due(true) : [];
+      const solo = alone.length > 0;
+      if (solo && !cap.quiet) { if (ONCE) break; await sleep(TICK_MS); continue; }
+      const ranked = solo ? alone : due(false);
+      const batch = pickBatch(ranked, { size: solo ? 6 : Math.min(MAX_BATCH, Math.max(2, cap.free * 3)), allowSit: !sitRunning, sent: state.submittedCases });
+      if (!batch.length) { if (ONCE) { log('nothing to submit'); break; } await sleep(TICK_MS * (solo ? 1 : 3)); continue; }
+      // One worker for the cases that run alone, so they also do not run beside each other.
+      const workers = solo ? 1 : Math.max(1, Math.min(cap.free, batch.length));
       const kinds = batch.reduce((m, c) => (m[classify(c.hist)] = (m[classify(c.hist)] || 0) + 1, m), {});
       if (DRY) { log(`would submit ${batch.length} cases to ${workers} workers (${JSON.stringify(kinds)}): ${batch.slice(0, 5).map((c) => c.key).join(', ')}…`); break; }
       const res = await call('/api/v1/runs', { method: 'POST', body: JSON.stringify({ application: APP, environment: ENV, scope: { case_keys: batch.map((c) => c.key) }, requested_workers: workers, trigger_source: 'stabilize-suite', requested_by: 'stabilize-suite' }) });
@@ -282,7 +322,7 @@ async function main() {
       state.submittedRuns++; state.submittedCases += batch.length; writeFileSync(STATE, JSON.stringify(state, null, 1));
       appendFileSync(LEDGER, JSON.stringify({ at: new Date().toISOString(), runId, workers, kinds, keys: batch.map((c) => c.key) }) + '\n');
       noteSubmitted(batch.map((c) => c.key), Date.now());
-      log(`run ${runId}: ${batch.length} cases on ${workers} free workers ${JSON.stringify(kinds)} (free ${cap.free} of ${cap.slots} slots)`);
+      log(`run ${runId}: ${batch.length} cases on ${workers} free workers${solo ? ' (running alone)' : ''} ${JSON.stringify(kinds)} (free ${cap.free} of ${cap.slots} slots)`);
       if (ONCE) break;
       await sleep(15000);
     } catch (e) {

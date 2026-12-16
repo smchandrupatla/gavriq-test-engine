@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyStability, summariseStability, STABILITY_WINDOW, CONFIRM_PASSES } from '../apps/api/src/dashboard/stability.ts';
-import { classify, rank, pickBatch, refusedPort, createRecord, freeCapacity, AUTH_ABUSE } from '../scripts/stabilize-suite.mjs';
+import { classify, rank, pickBatch, refusedPort, createRecord, freeCapacity, isAlone, inSoloWindow, AUTH_ABUSE } from '../scripts/stabilize-suite.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -68,13 +68,26 @@ describe('summariseStability', () => {
 describe('what the feeder re-runs, and when', () => {
   const base = { key: 'SB-API-X', editedSinceLast: false };
 
-  it('runs never-run and edited cases first, then young passing cases, then flaky, then stable ones after a long rest', () => {
+  it('runs never-run and just-fixed cases first, then passing streaks, then failures, then stable ones after a long rest', () => {
     assert.equal(rank({ ...base, hist: '', minutesSinceLast: null }), 0);
     assert.equal(rank({ ...base, hist: 'FFF', minutesSinceLast: 5, editedSinceLast: true }), 0);
-    assert.ok((rank({ ...base, hist: 'PPP', minutesSinceLast: 30 }) as number) > 2);
-    assert.equal(rank({ ...base, hist: 'PFP', minutesSinceLast: 30 }), 3);
+    const building = rank({ ...base, hist: 'PPP', minutesSinceLast: 30 }) as number;
+    assert.ok(building > 2 && building < 3);
+    assert.equal(rank({ ...base, hist: 'FPP', minutesSinceLast: 30 }), 3);
     assert.equal(rank({ ...base, hist: 'PPPPPPPPPP', minutesSinceLast: 60 }), null);
     assert.equal(rank({ ...base, hist: 'PPPPPPPPPP', minutesSinceLast: 13 * 60 }), 4);
+  });
+
+  it('takes the case nearest to ten passes in a row first, whether or not it failed longer ago', () => {
+    const at = (hist: string) => rank({ ...base, hist, minutesSinceLast: 30 }) as number;
+    assert.ok(at('PPPPPPPPPF') < at('PPPPPP'), 'nine in a row beats six');
+    assert.ok(at('PPPPPP') < at('PFP'), 'six in a row beats one');
+    assert.equal(at('PPPFPPPPPP'), at('PPP'), 'only the passes since the last failure count');
+  });
+
+  it('does not let an edit put a passing case ahead: a catalogue reload marks every case as edited', () => {
+    const c = { ...base, hist: 'PPPP', minutesSinceLast: 30 };
+    assert.equal(rank({ ...c, editedSinceLast: true }), rank(c));
   });
 
   it('gives a case a rest between runs so a streak spans real time', () => {
@@ -108,7 +121,7 @@ describe('what the feeder re-runs, and when', () => {
     const down = { ...base, hist: 'FF', minutesSinceLast: 120, lastMessage: 'fetch failed (ECONNREFUSED 192.168.65.254:8090)' };
     assert.equal(rank(down, { closedPorts: new Set([8090]) }), null);
     assert.equal(rank({ ...down, editedSinceLast: true }, { closedPorts: new Set([8090]) }), 0);
-    assert.equal(rank(down, { closedPorts: new Set() }), 5, 'once the service listens again the case runs again');
+    assert.equal(rank(down, { closedPorts: new Set() }), 3, 'once the service listens again the case runs again');
   });
 
   it('sends one SIT file at a time, a few cases of it, because SIT cases run one after another', () => {
@@ -118,6 +131,49 @@ describe('what the feeder re-runs, and when', () => {
     assert.equal(picked.some((c: { key: string }) => c.key.startsWith('SIT-73')), false);
     assert.equal(picked.some((c: { key: string }) => c.key === 'SB-API-X'), true);
     assert.equal(pickBatch([sit('65', 0)], { size: 5, allowSit: false }).length, 0);
+  });
+});
+
+describe('cases whose newest result failed keep a share of the workers', () => {
+  const c = (key: string, hist: string) => ({ key, hist });
+  const passing = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'].map((k) => c(k, 'PP'));
+  const failed = ['f1', 'f2', 'f3'].map((k) => c(k, 'FP'));
+  const pick = (list: Array<{ key: string; hist: string }>, opts: { size?: number; allowSit?: boolean; sent?: number } = {}) =>
+    pickBatch(list, { size: 9, allowSit: true, ...opts }).map((x: { key: string }) => x.key);
+
+  it('gives them one slot in four, keeping each group in its own order', () => {
+    assert.deepEqual(pick([...passing, ...failed]), ['p1', 'p2', 'p3', 'f1', 'p4', 'p5', 'p6', 'f2', 'f3']);
+  });
+
+  it('carries the turn across batches, so small batches do not starve them', () => {
+    // Three cases already sent: the next one is the fourth slot, which belongs to a failed case.
+    assert.deepEqual(pick([...passing, ...failed], { size: 3, sent: 3 }), ['f1', 'p1', 'p2']);
+  });
+
+  it('gives the slot to the next failed case that can run when the first one cannot', () => {
+    // A SIT case waits while SIT cases are already running; it must not use up the failed cases' turn.
+    assert.deepEqual(pick([...passing, c('SIT-65_X', 'FP'), c('f1', 'FP')], { size: 4, allowSit: false }), ['p1', 'p2', 'p3', 'f1']);
+  });
+});
+
+describe('cases that run with nothing else on the engine', () => {
+  const perf = { key: 'SB-PERF-API-HEALTH', hist: '', editedSinceLast: false, minutesSinceLast: null };
+
+  it('holds back timing cases as well as sign-in abuse cases until the engine is idle', () => {
+    assert.equal(isAlone('SB-PERF-API-HEALTH'), true);
+    assert.equal(isAlone('SB-PT-LOGIN-EMPTY'), true);
+    assert.equal(isAlone('SB-API-GET-ACTIONS'), false);
+    assert.equal(rank(perf), null);
+    assert.equal(rank(perf, { quiet: true }), 0);
+  });
+
+  it('sets aside the first minutes of every period for them', () => {
+    const opts = { everyMinutes: 40, forMinutes: 10 };
+    assert.equal(inSoloWindow(0, 0, opts), true);
+    assert.equal(inSoloWindow(9 * 60_000, 0, opts), true);
+    assert.equal(inSoloWindow(11 * 60_000, 0, opts), false);
+    assert.equal(inSoloWindow(41 * 60_000, 0, opts), true);
+    assert.equal(inSoloWindow(0, 0, { everyMinutes: 40, forMinutes: 0 }), false, 'can be switched off');
   });
 });
 
