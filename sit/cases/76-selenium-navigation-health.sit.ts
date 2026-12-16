@@ -561,7 +561,8 @@ test("AUTH1 Sign out returns to the sign-in gate, removes the session from the b
     const cookie = await realSessionCookie(s);
     assert.equal(await replayStatus(cookie, "/api/v1/datasets"), 200, "the real session cookie works before sign-out");
     await enterConsole(s.sess);
-    await click(s.sess, "button.opsc-signout");
+    // The account switcher next to it shares the .opsc-signout style class and comes first.
+    await click(s.sess, "button.opsc-signout:not(.opsc-switch)");
     await waitFor(() => gateShown(s.sess), { timeout: 20000, message: "the sign-in gate" });
     assert.deepEqual(await storedTokens(s.sess), { session: null, local: null });
     assert.equal(await s.sess.exec("return !document.getElementById('signed-out-note').classList.contains('hidden');"), true, "the 'You have been signed out' note is shown");
