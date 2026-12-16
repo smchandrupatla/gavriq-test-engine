@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+**Fixed — Round-trip and inbound cases describe what Sand Bench does today**
+- The MQ and Kafka round trips expected a second copy sent over the test hub; the application now sends over the real transport only. They assert that one acknowledged delivery, and Kafka is read back from the topic.
+- The FTP round trip expected a simulated delivery. With a file-transfer server it now asserts the real file on the FTP portal, and is tagged `needs-broker` for hosts that have no server.
+- The four inbound cases looked for an anonymous test hub message in the signed-in operator’s list. The application files it under the public simulator tenant by design, so they now check the returned record and that the operator cannot see it.
+
 **Fixed — MQ portal cases test the desk that exists**
 - Three cases sent over a test hub route and read a `testhub` block that the standalone MQ desk does not have, so they could never pass. They now check that the desk reaches its queue manager, that a send is accepted by IBM MQ and that the send is recorded once.
 

@@ -9,6 +9,8 @@ import { SANDBENCH_ALL_CASES, SANDBENCH_ALL_SUITES } from '../apps/api/src/catal
 //  2. SBE-RT-MQ-END-TO-END and SBE-RT-KAFKA-END-TO-END need a real broker the free environment does not have
 //     (operator decision 2026-12-05). They carry the existing `needs-broker` tag (KAN-2391 convention).
 // No assertion, expected status or step changes.
+// KAN-2770: SBE-RT-FTP-END-TO-END was upgraded from a simulated run to a real file transfer, as its own note asked
+// for once a file-transfer server existed. The free host has none, so it carries `needs-broker` too.
 
 function find(key: string): any {
   const c = (SANDBENCH_ALL_CASES as any[]).find((x) => x.key === key);
@@ -26,7 +28,7 @@ for (const key of ['SB-INT-EXTERNAL-SYSTEM-DUMMY-PING', 'SBE-EV-TEC-DELIVERY-SUC
   });
 }
 
-for (const key of ['SBE-RT-MQ-END-TO-END', 'SBE-RT-KAFKA-END-TO-END']) {
+for (const key of ['SBE-RT-MQ-END-TO-END', 'SBE-RT-KAFKA-END-TO-END', 'SBE-RT-FTP-END-TO-END']) {
   test(`${key}: is tagged needs-broker and keeps its suite`, () => {
     const c = find(key);
     assert.ok((c.tags || []).includes('needs-broker'), `tags: ${c.tags}`);
@@ -34,10 +36,8 @@ for (const key of ['SBE-RT-MQ-END-TO-END', 'SBE-RT-KAFKA-END-TO-END']) {
   });
 }
 
-test('the file and API round trips are not tagged needs-broker (they need no broker)', () => {
-  for (const key of ['SBE-RT-API-END-TO-END', 'SBE-RT-FTP-END-TO-END']) {
-    assert.ok(!(find(key).tags || []).includes('needs-broker'), key);
-  }
+test('the API round trip is not tagged needs-broker (it needs no broker)', () => {
+  assert.ok(!(find('SBE-RT-API-END-TO-END').tags || []).includes('needs-broker'));
 });
 
 test('the moved cases keep their assertions (only the suite moved)', () => {

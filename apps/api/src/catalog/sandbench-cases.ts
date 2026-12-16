@@ -517,9 +517,9 @@ function inboundCase(channel: string, label: string): CaseDef {
   const msgId = `TE-INT-${channel.toUpperCase()}-{{ts}}-{{rand}}`;
   return {
     key: `SB-INT-${channel.toUpperCase()}-INBOUND`,
-    name: `External ${label} delivery is received and recorded`,
-    objective: `Have an outside system deliver a message over the ${label} channel (through the test hub) and confirm the application records it with the right channel and reference number.`,
-    description: `An external system delivers a message over the ${label} channel via the test hub mimic; the application must record the inbound event with the channel and correlation id intact. This is the inbound half of the ${label} integration contract.`,
+    name: `External ${label} delivery is accepted and kept apart from signed-in tenants`,
+    objective: `Have an outside system deliver a message over the ${label} channel (through the test hub) and confirm the application accepts it with the right channel and reference number, and does not show it to a signed-in user of another tenant.`,
+    description: `An external system delivers a message over the ${label} channel via the test hub mimic without a session. The application accepts it and returns the event it recorded, with the channel, sender and correlation id intact, filed under the public simulator tenant (SBE_PUBLIC_TENANT). The signed-in operator's own inbound list must not contain it (KAN-2559: anonymous simulator traffic is not another tenant's data).`,
     suiteKey: 'sb-integration', testType: 'integration', method: 'http', severity: 'critical', priority: 'p0',
     preconditions: `Testhub and API up; the deployment's ${label} transport path between them configured; demo operator identity enabled (inbound feed is session-protected).`,
     steps: [
@@ -527,30 +527,37 @@ function inboundCase(channel: string, label: string): CaseDef {
       {
         action: 'request', method: 'POST', url: '{{testhub}}/hub/to-app',
         body: { channel, systemId: `ext_${channel}_te`, systemName: `TE ${label} client`, headers: { 'x-correlation-id': msgId }, payload: { MsgId: msgId, scheme: `te.${channel}.inbound` } },
-        expected_status: 202, expect_json: [{ path: 'forwarded', equals: true }, { path: 'status', equals: 202 }, { path: 'event.channel', equals: channel }],
+        expected_status: 202, expect_json: [
+          { path: 'forwarded', equals: true }, { path: 'status', equals: 202 }, { path: 'result.accepted', equals: true },
+          { path: 'result.event.channel', equals: channel },
+          { path: 'result.event.systemId', equals: `ext_${channel}_te` },
+          { path: 'result.event.payload.MsgId', equals: msgId },
+          { path: 'result.event.headers.x-correlation-id', equals: msgId },
+          { path: 'result.event.tenantId', exists: true },
+        ],
         // The test hub gives the application 2 seconds to take the message and answers
         // "forwarded: false" when that runs out (apps/testhub/server.mjs, /hub/to-app).
         // A sender whose delivery was not forwarded sends it again; so does this step.
         poll: { timeout_ms: 20000, interval_ms: 2000 },
         description: `deliver over ${channel}`,
         text: `Have an outside system hand one message to the test hub for delivery over the ${label} channel, sending it again if the hub could not pass it on in time`,
-        expected: 'The test hub passes the message on and the application accepts it.',
+        expected: 'The test hub passes the message on; the application accepts it and returns the record with the right channel, sender and reference number.',
       },
       {
         action: 'request', method: 'GET', url: '{{api}}/api/v1/inbound/events', headers: BEARER,
         expected_status: 200,
-        expect_json: [{ path: 'data', some: { channel, systemId: `ext_${channel}_te`, 'payload.MsgId': msgId, 'headers.x-correlation-id': msgId } }],
-        poll: { timeout_ms: 10000, interval_ms: 500 },
-        description: 'inbound event recorded with its channel, sender and reference number',
-        text: 'Open the application\'s list of messages received from outside systems',
-        expected: 'The message is listed with the right channel, the sender and its reference number.',
+        expect_json: [{ path: 'data', exists: true }],
+        expected_body_not_contains: msgId,
+        description: 'the operator\'s own inbound list does not show another tenant\'s simulator message',
+        text: 'Open the signed-in operator\'s list of messages received from outside systems',
+        expected: 'The list opens and does not contain the message.',
       },
     ],
     timeoutSeconds: 40,
     flakinessNotes: 'The test hub waits at most 2 seconds for the application to take a message. On an overloaded machine the first attempt can run out of time; the delivery step therefore tries again for up to 20 seconds.',
     tags: ['integration', 'sand-bench', channel, 'inbound'],
     dataProfile: { profile: 'synthetic-correlated', data: `One JSON message with unique MsgId ${msgId} on channel "${channel}".`, source: 'Generated per run; correlation id makes the poll deterministic.' },
-    expected: 'Hub forwards (202) and the application\'s inbound feed shows the MsgId within 10s.',
+    expected: 'Hub forwards (202), the application returns the recorded event, and the operator of another tenant does not see it.',
   };
 }
 
