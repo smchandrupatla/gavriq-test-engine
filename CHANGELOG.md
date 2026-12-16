@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Fixed — A long SIT file run is no longer taken for lost and run twice**
+- A SIT file reports its results only when it ends, and the engine hands an execution with no result for 10 minutes to another worker. The feeder now sends only as many cases of a file as usually take 4 minutes (by each case’s median time), so a file is no longer run by two workers at once.
+
 **Changed — The stabilisation feeder feeds SIT cases a whole file at a time**
 - SIT cases run one execution at a time on an environment, and the feeder sent at most eight of a file when nothing else of its own was running: about 150 results an hour for 2,100 cases. It now sends every due case of one file and keeps one more run waiting behind it. Test: `tests/stability-tiles.test.ts`.
 

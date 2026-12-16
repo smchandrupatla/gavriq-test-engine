@@ -132,14 +132,25 @@ export function freeCapacity({ slots, queued, running, maxBusy = Infinity }) {
  * One SIT run: every due case of one file, because the worker runs the file once for all the cases of an execution.
  * The file is that of the best-ranked case; every `every`-th `turn` it is that of the best-ranked failed case, so a
  * file whose cases all fail is not starved.
+ *
+ * The run is also limited by time: a SIT file reports its results only when it ends, and the engine takes an execution
+ * with no result for 10 minutes to be lost and hands it to a second worker. `ms` is what a case usually takes; the
+ * default budget leaves more than half of the 10 minutes spare.
  */
-export function pickSitFile(candidates, { turn = 0, every = 4, size = 60 } = {}) {
+export function pickSitFile(candidates, { turn = 0, every = 4, size = 60, budgetMs = 240_000, unknownMs = 20_000 } = {}) {
   const sit = candidates.filter((c) => /^SIT-/.test(c.key));
   if (!sit.length) return [];
   const failed = sit.find((c) => c.hist.startsWith('F'));
   const lead = (turn % every === every - 1 && failed) || sit.find((c) => !c.hist.startsWith('F')) || failed;
   const file = lead.key.split('-')[1];
-  return sit.filter((c) => c.key.split('-')[1] === file).slice(0, size);
+  const chosen = [];
+  let used = 0;
+  for (const c of sit.filter((x) => x.key.split('-')[1] === file)) {
+    used += c.ms ?? unknownMs;
+    if (chosen.length && (chosen.length >= size || used > budgetMs)) break;
+    chosen.push(c);
+  }
+  return chosen;
 }
 
 /**
@@ -257,17 +268,24 @@ async function main() {
         select t.id as test_case_id, max(e.created_at) as at
           from test_engine.executions e join test_engine.environments v on v.id = e.environment_id, unnest(e.test_case_ids) as t(id)
          where v.key = ${lit(ENV)} and e.status::text <> 'cancelled' and e.created_at > now() - interval '60 days'
-         group by t.id)
-      select c.key, coalesce(round(extract(epoch from att.at)*1000)::text, ''), round(extract(epoch from c.updated_at)*1000)::text
+         group by t.id),
+      took as (
+        -- What a SIT case usually takes; the median, so one run that was killed does not count for every later one.
+        select r.test_case_id, round(percentile_cont(0.5) within group (order by r.duration_ms))::text as ms
+          from test_engine.execution_results r join test_engine.test_cases s on s.id = r.test_case_id and s.key like 'SIT-%'
+         where r.duration_ms > 0
+         group by r.test_case_id)
+      select c.key, coalesce(round(extract(epoch from att.at)*1000)::text, ''), round(extract(epoch from c.updated_at)*1000)::text, coalesce(took.ms, '')
         from test_engine.test_cases c join test_engine.applications a on a.id = c.application_id and a.key = ${lit(APP)}
         left join att on att.test_case_id = c.id
+        left join took on took.test_case_id = c.id
        where c.lifecycle not in ('archived','deprecated') and c.suspended_at is null and c.false_positive_at is null
          and c.automation_status::text in ('automated','partially_automated')`)
-      .map(([key, queued, updated]) => {
+      .map(([key, queued, updated, ms]) => {
         const last = record.latest(key);
         const sent = Math.max(Number(queued) || 0, submitted.get(key) ?? 0, last?.at ?? 0) || null;
         const minutesSince = (at) => (at ? (now - at) / 60_000 : null);
-        return { key, hist: record.hist(key), minutesSinceLast: minutesSince(last?.at), editedSinceLast: sent !== null && Number(updated) > sent, lastMessage: last?.msg ?? '', minutesSinceAttempt: minutesSince(sent) };
+        return { key, hist: record.hist(key), minutesSinceLast: minutesSince(last?.at), editedSinceLast: sent !== null && Number(updated) > sent, lastMessage: last?.msg ?? '', minutesSinceAttempt: minutesSince(sent), ms: ms ? Number(ms) : undefined };
       });
   };
 
