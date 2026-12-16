@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+**Fixed — Browser and App Assist cases no longer fail because the machine is busy or an address is missing**
+- Browser steps gave up after 15 to 30 seconds, less than a page load on a loaded host. Waits now have floors (sign-in 90 s, other steps 45 s); what each step checks is unchanged.
+- The local environment had no `appAssist` address, so every case that signs in to the App Assist portal failed with `fetch failed`. The seed now sets it.
+
 **Fixed — Round-trip and inbound cases describe what Sand Bench does today**
 - The MQ and Kafka round trips expected a second copy sent over the test hub; the application now sends over the real transport only. They assert that one acknowledged delivery, and Kafka is read back from the topic.
 - The FTP round trip expected a simulated delivery. With a file-transfer server it now asserts the real file on the FTP portal, and is tagged `needs-broker` for hosts that have no server.

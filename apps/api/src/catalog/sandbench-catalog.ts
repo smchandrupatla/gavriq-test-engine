@@ -8,9 +8,10 @@ import { SANDBENCH_RESILIENCE_CASES, SANDBENCH_RESILIENCE_SUITE } from './sandbe
 import { SANDBENCH_E2E_JOURNEY_CASES, SANDBENCH_E2E_JOURNEY_SUITES } from './sandbench-e2e-journey-cases.js';
 import { SANDBENCH_DBVIEWER_ACCESS_CASES } from './sandbench-dbviewer-access-cases.js';
 import { withSignInGate } from './sandbench-require-sign-in.js';
+import { withPatientTimeouts } from './patient-timeouts.js';
 import type { CaseDef, SuiteDef } from './types.js';
 
-export const SANDBENCH_ALL_CASES: CaseDef[] = withSignInGate([
+export const SANDBENCH_ALL_CASES: CaseDef[] = withPatientTimeouts(withSignInGate([
   ...SANDBENCH_CASES,
   ...SANDBENCH_PORTAL_CASES,
   ...SANDBENCH_API_COVERAGE_CASES,
@@ -19,7 +20,7 @@ export const SANDBENCH_ALL_CASES: CaseDef[] = withSignInGate([
   ...SANDBENCH_RESILIENCE_CASES,
   ...SANDBENCH_E2E_JOURNEY_CASES,
   ...SANDBENCH_DBVIEWER_ACCESS_CASES,
-]);
+]));
 
 export const SANDBENCH_ALL_SUITES: SuiteDef[] = [
   ...SANDBENCH_SUITES,
