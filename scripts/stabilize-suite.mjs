@@ -134,7 +134,7 @@ export function freeCapacity({ slots, queued, running, maxBusy = Infinity }) {
  * file whose cases all fail is not starved.
  *
  * The run is also limited by time: a SIT file reports its results only when it ends, and the engine takes an execution
- * with no result for 10 minutes to be lost and hands it to a second worker. `ms` is what a case usually takes; the
+ * with no result for 10 minutes to be lost and hands it to a second worker. `ms` is the longest a case has taken; the
  * default budget leaves more than half of the 10 minutes spare.
  */
 export function pickSitFile(candidates, { turn = 0, every = 4, size = 60, budgetMs = 240_000, unknownMs = 20_000 } = {}) {
@@ -270,10 +270,11 @@ async function main() {
          where v.key = ${lit(ENV)} and e.status::text <> 'cancelled' and e.created_at > now() - interval '60 days'
          group by t.id),
       took as (
-        -- What a SIT case usually takes; the median, so one run that was killed does not count for every later one.
-        select r.test_case_id, round(percentile_cont(0.5) within group (order by r.duration_ms))::text as ms
+        -- The longest a SIT case has taken. A run that fails early is much shorter than one that passes, so an average
+        -- let too many long journeys into one run. Killed cases are left out: their time is the whole run's.
+        select r.test_case_id, max(r.duration_ms)::text as ms
           from test_engine.execution_results r join test_engine.test_cases s on s.id = r.test_case_id and s.key like 'SIT-%'
-         where r.duration_ms > 0
+         where r.duration_ms > 0 and r.classification::text is distinct from 'timeout'
          group by r.test_case_id)
       select c.key, coalesce(round(extract(epoch from att.at)*1000)::text, ''), round(extract(epoch from c.updated_at)*1000)::text, coalesce(took.ms, '')
         from test_engine.test_cases c join test_engine.applications a on a.id = c.application_id and a.key = ${lit(APP)}
