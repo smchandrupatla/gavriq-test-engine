@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyStability, summariseStability, STABILITY_WINDOW, CONFIRM_PASSES } from '../apps/api/src/dashboard/stability.ts';
-import { classify, rank, pickBatch, refusedPort, createRecord, freeCapacity, isAlone, inSoloWindow, AUTH_ABUSE } from '../scripts/stabilize-suite.mjs';
+import { classify, rank, pickBatch, pickSitFile, refusedPort, createRecord, freeCapacity, isAlone, inSoloWindow, AUTH_ABUSE } from '../scripts/stabilize-suite.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -153,6 +153,25 @@ describe('cases whose newest result failed keep a share of the workers', () => {
   it('gives the slot to the next failed case that can run when the first one cannot', () => {
     // A SIT case waits while SIT cases are already running; it must not use up the failed cases' turn.
     assert.deepEqual(pick([...passing, c('SIT-65_X', 'FP'), c('f1', 'FP')], { size: 4, allowSit: false }), ['p1', 'p2', 'p3', 'f1']);
+  });
+});
+
+describe('SIT cases are fed a whole file at a time', () => {
+  const c = (key: string, hist: string) => ({ key, hist });
+  const ranked = [c('SIT-73_WORK-A', 'PPP'), c('SB-API-X', 'PP'), c('SIT-65_SCREENS-A', 'PP'), c('SIT-73_WORK-B', 'P'), c('SIT-65_SCREENS-B', 'FF'), c('SIT-90_OTHER-A', 'FF'), c('SIT-73_WORK-C', 'FP')];
+  const keys = (turn: number, size?: number) => pickSitFile(ranked, { turn, size }).map((x: { key: string }) => x.key);
+
+  it('takes every due case of the best-ranked file, failed ones included, and nothing that is not SIT', () => {
+    assert.deepEqual(keys(0), ['SIT-73_WORK-A', 'SIT-73_WORK-B', 'SIT-73_WORK-C']);
+    assert.deepEqual(keys(0, 2), ['SIT-73_WORK-A', 'SIT-73_WORK-B']);
+  });
+
+  it('gives every fourth turn to the file of the best-ranked failed case, so a file that only fails is not starved', () => {
+    assert.deepEqual(keys(3), ['SIT-65_SCREENS-A', 'SIT-65_SCREENS-B']);
+  });
+
+  it('sends nothing when no SIT case is due', () => {
+    assert.deepEqual(pickSitFile([c('SB-API-X', 'P')]), []);
   });
 });
 

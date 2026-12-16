@@ -12,14 +12,15 @@
  * result failed, then stable cases not seen for a while. Failed cases also get one slot in four so they are not starved.
  * Timing cases and cases that fail sign-ins on purpose run one at a time, with none of this script's other cases beside
  * them, in a window set aside at the start of every period (--solo-every, --solo-for minutes). Other submitters' runs
- * cannot be held back, and waiting for a fully idle engine meant these cases never ran. Nothing is fixed or edited here.
+ * cannot be held back, and waiting for a fully idle engine meant these cases never ran. SIT cases have their own lane:
+ * the engine runs them one execution at a time per environment, so each run carries a whole file and one more waits
+ * behind it. Nothing is fixed or edited here.
  * History: the engine's run retention deletes older results every hour, so this script copies each one into
  * logs/stabilize/results.jsonl and judges stability from that record. It appends what it submitted to
  * logs/stabilize/ledger.jsonl and writes logs/stabilize/state.json plus a snapshot of every case's last 10 results.
  *
- * It submits only into free worker capacity (workers with a fresh heartbeat, minus what is already queued, and never
- * more than --max-busy cases queued or running in all), one SIT
- * file group at a time (SIT cases run one after another on an environment), and it pauses when most recent results
+ * Ordinary cases go only into free worker capacity (workers with a fresh heartbeat, minus what is already queued, and
+ * never more than --max-busy executions queued or running in all). It pauses when most recent results
  * are sign-in or connection failures (the application is down or throttling, and more load would only hide the cause).
  * Needs: the engine API (TEST_ENGINE_API, default http://127.0.0.1:8797) and docker for the database container.
  */
@@ -125,6 +126,20 @@ export function createRecord() {
  */
 export function freeCapacity({ slots, queued, running, maxBusy = Infinity }) {
   return Math.max(0, Math.min(slots - queued, maxBusy - queued - running));
+}
+
+/**
+ * One SIT run: every due case of one file, because the worker runs the file once for all the cases of an execution.
+ * The file is that of the best-ranked case; every `every`-th `turn` it is that of the best-ranked failed case, so a
+ * file whose cases all fail is not starved.
+ */
+export function pickSitFile(candidates, { turn = 0, every = 4, size = 60 } = {}) {
+  const sit = candidates.filter((c) => /^SIT-/.test(c.key));
+  if (!sit.length) return [];
+  const failed = sit.find((c) => c.hist.startsWith('F'));
+  const lead = (turn % every === every - 1 && failed) || sit.find((c) => !c.hist.startsWith('F')) || failed;
+  const file = lead.key.split('-')[1];
+  return sit.filter((c) => c.key.split('-')[1] === file).slice(0, size);
 }
 
 /**
@@ -299,34 +314,47 @@ async function main() {
         log(`state: stable ${s.counts.stable}, stabilising ${s.counts.stabilising} (${s.confirmed} with 5 in a row), flaky ${s.counts.flaky}, failing ${s.counts.failing}, never run ${s.counts.not_run}`);
         for (const [p, n] of s.patterns.slice(0, 6)) log(`  not passing: ${n} x ${p}`);
       }
-      if (cap.free <= 0) { if (ONCE) break; await sleep(TICK_MS); continue; }
       if (!DRY && statfsSync('C:\\').bavail * statfsSync('C:\\').bsize < 300 * 1048576) { log('paused: C: has under 300 MB free'); await sleep(60000); continue; }
       if (appInTrouble()) { state.pauses++; pausedUntil = Date.now() + 3 * 60_000; log('paused 3 min: most recent results are sign-in or connection failures; the application needs a look first'); writeFileSync(STATE, JSON.stringify(state, null, 1)); continue; }
       const closedPorts = await probeClosed(new Set(cases.filter((c) => c.hist.startsWith('F')).map((c) => refusedPort(c.lastMessage)).filter((x) => x)));
       const busy = inFlight();
-      const sitRunning = q(`select count(*)::int from test_engine.executions e where e.status in ('queued','preparing','running') and e.requested_by = 'stabilize-suite' and exists (select 1 from test_engine.test_cases c where c.id = any(e.test_case_ids) and c.key like 'SIT-%')`)[0][0] !== '0';
+      // SIT executions of this feeder that are running or waiting. The engine runs them one at a time.
+      const sitInFlight = Number(q(`select count(*)::int from test_engine.executions e where e.status in ('queued','preparing','running') and e.requested_by = 'stabilize-suite' and exists (select 1 from test_engine.test_cases c where c.id = any(e.test_case_ids) and c.key like 'SIT-%')`)[0][0]);
       const due = (alone) => cases.filter((c) => !busy.has(c.key) && isAlone(c.key) === alone).map((c) => ({ ...c, r: rank(c, { minGap: MIN_GAP, quiet: alone, closedPorts }) })).filter((c) => c.r !== null).sort((a, b) => a.r - b.r || (b.minutesSinceAttempt ?? b.minutesSinceLast ?? 1e9) - (a.minutesSinceAttempt ?? a.minutesSinceLast ?? 1e9));
-      // In the window for cases that run alone nothing is sent until this feeder's own runs have finished. With none of
-      // them due, the window is not spent waiting.
+
+      /** Posts one run and records it. False when the engine refused it (or on a dry run, where nothing is posted). */
+      const submit = async (batch, workers, note = '') => {
+        const kinds = batch.reduce((m, c) => (m[classify(c.hist)] = (m[classify(c.hist)] || 0) + 1, m), {});
+        if (DRY) { log(`would submit ${batch.length} cases to ${workers} workers${note} (${JSON.stringify(kinds)}): ${batch.slice(0, 5).map((c) => c.key).join(', ')}…`); return false; }
+        const res = await call('/api/v1/runs', { method: 'POST', body: JSON.stringify({ application: APP, environment: ENV, scope: { case_keys: batch.map((c) => c.key) }, requested_workers: workers, trigger_source: 'stabilize-suite', requested_by: 'stabilize-suite' }) });
+        if (res.status !== 202 && res.status !== 200) { log(`not queued: HTTP ${res.status} ${JSON.stringify(res.body).slice(0, 160)}`); await sleep(60000); return false; }
+        const runId = res.body.data?.run_id;
+        state.submittedRuns++; state.submittedCases += batch.length; writeFileSync(STATE, JSON.stringify(state, null, 1));
+        appendFileSync(LEDGER, JSON.stringify({ at: new Date().toISOString(), runId, workers, kinds, keys: batch.map((c) => c.key) }) + '\n');
+        noteSubmitted(batch.map((c) => c.key), Date.now());
+        log(`run ${runId}: ${batch.length} cases on ${workers} free workers${note} ${JSON.stringify(kinds)} (free ${cap.free} of ${cap.slots} slots)`);
+        return true;
+      };
+
+      // In the window for cases that run alone nothing else is sent, and they start once this feeder's own runs have
+      // finished. With none of them due, the window is not spent waiting.
       const alone = inSoloWindow(Date.now(), startedAt, SOLO) ? due(true) : [];
-      const solo = alone.length > 0;
-      if (solo && !cap.drained) { if (ONCE) break; await sleep(TICK_MS); continue; }
-      const ranked = solo ? alone : due(false);
-      const batch = pickBatch(ranked, { size: solo ? 6 : Math.min(MAX_BATCH, Math.max(2, cap.free * 3)), allowSit: !sitRunning, sent: state.submittedCases });
-      if (!batch.length) { if (ONCE) { log('nothing to submit'); break; } await sleep(TICK_MS * (solo ? 1 : 3)); continue; }
-      // One worker for the cases that run alone, so they also do not run beside each other.
-      const workers = solo ? 1 : Math.max(1, Math.min(cap.free, batch.length));
-      const kinds = batch.reduce((m, c) => (m[classify(c.hist)] = (m[classify(c.hist)] || 0) + 1, m), {});
-      if (DRY) { log(`would submit ${batch.length} cases to ${workers} workers (${JSON.stringify(kinds)}): ${batch.slice(0, 5).map((c) => c.key).join(', ')}…`); break; }
-      const res = await call('/api/v1/runs', { method: 'POST', body: JSON.stringify({ application: APP, environment: ENV, scope: { case_keys: batch.map((c) => c.key) }, requested_workers: workers, trigger_source: 'stabilize-suite', requested_by: 'stabilize-suite' }) });
-      if (res.status !== 202 && res.status !== 200) { log(`not queued: HTTP ${res.status} ${JSON.stringify(res.body).slice(0, 160)}`); await sleep(60000); continue; }
-      const runId = res.body.data?.run_id;
-      state.submittedRuns++; state.submittedCases += batch.length; writeFileSync(STATE, JSON.stringify(state, null, 1));
-      appendFileSync(LEDGER, JSON.stringify({ at: new Date().toISOString(), runId, workers, kinds, keys: batch.map((c) => c.key) }) + '\n');
-      noteSubmitted(batch.map((c) => c.key), Date.now());
-      log(`run ${runId}: ${batch.length} cases on ${workers} free workers${solo ? ' (running alone)' : ''} ${JSON.stringify(kinds)} (free ${cap.free} of ${cap.slots} slots)`);
+      let sent = false;
+      if (alone.length) {
+        // One worker, so they also do not run beside each other.
+        if (cap.drained && cap.free > 0) sent = await submit(pickBatch(alone, { size: 6, allowSit: true, sent: state.submittedCases }), 1, ' (running alone)');
+      } else {
+        const ranked = due(false);
+        // The SIT lane: one file running and one waiting, whatever the ordinary cases are doing.
+        const file = sitInFlight < 2 ? pickSitFile(ranked, { turn: state.sitRuns ?? 0 }) : [];
+        if (file.length && await submit(file, 1, ' (SIT file)')) { state.sitRuns = (state.sitRuns ?? 0) + 1; sent = true; }
+        if (cap.free > 0) {
+          const batch = pickBatch(ranked, { size: Math.min(MAX_BATCH, Math.max(2, cap.free * 3)), allowSit: false, sent: state.submittedCases });
+          if (batch.length && await submit(batch, Math.max(1, Math.min(cap.free, batch.length)))) sent = true;
+        }
+      }
       if (ONCE) break;
-      await sleep(15000);
+      await sleep(sent ? 15000 : TICK_MS);
     } catch (e) {
       log(`cycle failed: ${String(e).slice(0, 200)}`);
       if (ONCE) throw e;
