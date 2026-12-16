@@ -10,8 +10,9 @@
  * drives the dashboard tiles). A worker with a free slot gets cases in this order: cases that never ran or whose failing
  * definition was edited (a fix to confirm), then cases with the longest run of passes short of 10, then cases whose newest
  * result failed, then stable cases not seen for a while. Failed cases also get one slot in four so they are not starved.
- * Timing cases and cases that fail sign-ins on purpose run alone, in a window set aside at the start of every period
- * (--solo-every, --solo-for minutes). Nothing is fixed or edited here.
+ * Timing cases and cases that fail sign-ins on purpose run one at a time, with none of this script's other cases beside
+ * them, in a window set aside at the start of every period (--solo-every, --solo-for minutes). Other submitters' runs
+ * cannot be held back, and waiting for a fully idle engine meant these cases never ran. Nothing is fixed or edited here.
  * History: the engine's run retention deletes older results every hour, so this script copies each one into
  * logs/stabilize/results.jsonl and judges stability from that record. It appends what it submitted to
  * logs/stabilize/ledger.jsonl and writes logs/stabilize/state.json plus a snapshot of every case's last 10 results.
@@ -191,8 +192,9 @@ async function main() {
     const [[slots]] = q(`select coalesce(sum(greatest(coalesce(max_concurrency,1)-coalesce(current_load,0),0)),0)::int from test_engine.workers where last_heartbeat > now()-interval '60 seconds' and status <> 'offline'`);
     const [[queued]] = q(`select count(*)::int from test_engine.executions where status = 'queued'`);
     const [[running]] = q(`select count(*)::int from test_engine.executions where status in ('preparing','running')`);
+    const [[own]] = q(`select count(*)::int from test_engine.executions where status in ('queued','preparing','running') and requested_by = 'stabilize-suite'`);
     const now = { slots: Number(slots), queued: Number(queued), running: Number(running) };
-    return { ...now, free: freeCapacity({ ...now, maxBusy: MAX_BUSY }), quiet: now.queued + now.running === 0 };
+    return { ...now, free: freeCapacity({ ...now, maxBusy: MAX_BUSY }), drained: own === '0' };
   };
 
   /** True when most results of the last 10 minutes are sign-in or connection failures. */
@@ -304,11 +306,11 @@ async function main() {
       const busy = inFlight();
       const sitRunning = q(`select count(*)::int from test_engine.executions e where e.status in ('queued','preparing','running') and e.requested_by = 'stabilize-suite' and exists (select 1 from test_engine.test_cases c where c.id = any(e.test_case_ids) and c.key like 'SIT-%')`)[0][0] !== '0';
       const due = (alone) => cases.filter((c) => !busy.has(c.key) && isAlone(c.key) === alone).map((c) => ({ ...c, r: rank(c, { minGap: MIN_GAP, quiet: alone, closedPorts }) })).filter((c) => c.r !== null).sort((a, b) => a.r - b.r || (b.minutesSinceAttempt ?? b.minutesSinceLast ?? 1e9) - (a.minutesSinceAttempt ?? a.minutesSinceLast ?? 1e9));
-      // In the window for cases that run alone nothing is sent until the engine is empty. With none of them due, the
-      // window is not spent waiting.
+      // In the window for cases that run alone nothing is sent until this feeder's own runs have finished. With none of
+      // them due, the window is not spent waiting.
       const alone = inSoloWindow(Date.now(), startedAt, SOLO) ? due(true) : [];
       const solo = alone.length > 0;
-      if (solo && !cap.quiet) { if (ONCE) break; await sleep(TICK_MS); continue; }
+      if (solo && !cap.drained) { if (ONCE) break; await sleep(TICK_MS); continue; }
       const ranked = solo ? alone : due(false);
       const batch = pickBatch(ranked, { size: solo ? 6 : Math.min(MAX_BATCH, Math.max(2, cap.free * 3)), allowSit: !sitRunning, sent: state.submittedCases });
       if (!batch.length) { if (ONCE) { log('nothing to submit'); break; } await sleep(TICK_MS * (solo ? 1 : 3)); continue; }
