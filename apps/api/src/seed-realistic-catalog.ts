@@ -94,6 +94,7 @@ const HOST_VARS = {
   api: 'http://127.0.0.1:8787',
   testhub: 'http://127.0.0.1:8091',
   dbviewer: 'http://127.0.0.1:8090',
+  appAssist: 'http://127.0.0.1:8103',
   engine: 'http://127.0.0.1:8797',
   // The standalone portals (deploy/portals/deploy.mjs), not Sand Bench's built-in
   // mocks on 8092/8093/8095/8102: the portal suites assert the real desks'
