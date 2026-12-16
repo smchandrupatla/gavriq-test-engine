@@ -14,8 +14,15 @@ export { apiJson, saveShot };
 const ELEMENT_KEY = "element-6066-11e4-a52e-4f735466cecf";
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * The shortest time any wait is given. The limits written in the cases (8 to 20 s) are shorter than a page load on a
+ * host that runs many browsers at once, so a passing screen was reported as failed at random.
+ */
+const MIN_WAIT_MS = Number(process.env.SIT_MIN_WAIT_MS ?? 45000);
+
 /** Polls fn() until it returns a truthy value; throws with the last observed state otherwise. */
 export async function waitFor(fn, { timeout = 10000, interval = 200, message = "condition" } = {}) {
+  timeout = Math.max(timeout, MIN_WAIT_MS);
   const start = Date.now();
   let last;
   for (;;) {

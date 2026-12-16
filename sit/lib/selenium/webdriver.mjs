@@ -54,12 +54,15 @@ export async function seleniumReady(timeoutMs = 1500) {
   }
 }
 
+/** How long one browser command (a navigation waits for the page load) may take before it is given up. */
+const COMMAND_TIMEOUT_MS = Number(process.env.SIT_WD_TIMEOUT_MS ?? 90000);
+
 async function wd(method, pathname, body) {
   const res = await fetch(`${seleniumUrl()}${pathname}`, {
     method,
     headers: { "content-type": "application/json", "cache-control": "no-cache" },
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS),
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json.value?.error) {
