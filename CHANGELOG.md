@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+**Changed — The stabilisation feeder feeds SIT cases a whole file at a time**
+- SIT cases run one execution at a time on an environment, and the feeder sent at most eight of a file when nothing else of its own was running: about 150 results an hour for 2,100 cases. It now sends every due case of one file and keeps one more run waiting behind it. Test: `tests/stability-tiles.test.ts`.
+
 **Changed — The stabilisation feeder finishes the cases closest to stable first**
 - It ran cases by class, so hardly any reached 10 passes in a row. It now runs the longest run of passes first, gives cases whose newest result failed one slot in four, and no longer lets a catalogue reload reorder the queue.
 - Timing cases and cases that fail sign-ins on purpose disturb, or are disturbed by, everything else. They now run one at a time, with none of the feeder’s other cases beside them, in a window at the start of every 40 minutes (`--solo-every`, `--solo-for`). Before, they waited for an idle engine that rarely came. Test: `tests/stability-tiles.test.ts`.
