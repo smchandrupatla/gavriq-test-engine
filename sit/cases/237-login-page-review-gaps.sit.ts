@@ -155,7 +155,7 @@ test("LG-F11 reloading a signed-in page keeps the person in, and an ended sessio
 test("LG-S03 the sign-in page works with the keyboard alone, in order, with a visible focus mark", async () => {
   await withPage(async (page) => {
     await openGate(page);
-    const expected = ["username", "password", "password-reveal", "signin-code", "use-backup-code", "login", "forgot-password-link", "signup-link"];
+    const expected = ["username", "password", "password-reveal", "signin-code-info", "signin-code", "use-backup-code", "login", "forgot-password-link", "signup-link"];
     const seen: string[] = [];
     const unmarked: string[] = [];
     const mark = () => page.evaluate(() => {
@@ -172,7 +172,7 @@ test("LG-S03 the sign-in page works with the keyboard alone, in order, with a vi
       seen.push(now.id);
       if (!now.visible) unmarked.push(now.id);
     }
-    assert.deepEqual(seen, expected, "Tab visits Username, Password, Show, Code, Use a backup code, Sign in, Forgot password, Create an account");
+    assert.deepEqual(seen, expected, "Tab visits Username, Password, Show, About the code, Code, Use a backup code, Sign in, Forgot password, Create an account");
     assert.deepEqual(unmarked, [], "every stop has a visible focus mark");
 
     // Enter on a link works, and the backup-code swap works from the keyboard too.
