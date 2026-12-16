@@ -170,6 +170,13 @@ describe('SIT cases are fed a whole file at a time', () => {
     assert.deepEqual(keys(3), ['SIT-65_SCREENS-A', 'SIT-65_SCREENS-B']);
   });
 
+  it('stops a run before it would outlast the 10 minutes after which the engine takes it for lost', () => {
+    const slow = ['A', 'B', 'C', 'D'].map((n) => ({ ...c(`SIT-64_UI-${n}`, 'P'), ms: 100_000 }));
+    assert.equal(pickSitFile(slow).length, 2);
+    // One case longer than the whole budget still runs, on its own.
+    assert.equal(pickSitFile([{ ...c('SIT-91_SOAK-A', 'P'), ms: 900_000 }, c('SIT-91_SOAK-B', 'P')]).length, 1);
+  });
+
   it('sends nothing when no SIT case is due', () => {
     assert.deepEqual(pickSitFile([c('SB-API-X', 'P')]), []);
   });
