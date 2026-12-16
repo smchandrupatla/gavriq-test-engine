@@ -1259,7 +1259,7 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     objective:
       'In the password-reset flow, enter a username that does not exist and confirm the form behaves exactly as it would for a real account — it shows the stock security question — and that sending an answer is refused with the usual message. Nobody can use the reset form to find out which usernames exist, and no password is changed.',
     description:
-      'Open the reset card, type an unknown username ("no-such-user") into #reset-username and click #reset-load-question. The application answers with its stock question ("What is the name of your first pet?") for any name it does not know (apps/api/src/modules/identity.ts, loadSecurityQuestion), so the question step (#reset-step-2) appears. Type any answer and an acceptable new password, click #reset-submit, and confirm #reset-err reads "Username, security answer or code is incorrect." and the reset card stays on screen.',
+      'Open the reset card, type an unknown username ("no-such-user") into #reset-username. The reset card is a single page that always shows the application\'s stock question ("What is the name of your first pet?") in #reset-question-text for any name, known or not (apps/api/src/modules/identity.ts, loadSecurityQuestion), so there is no separate "load question" button. Type any answer and an acceptable new password, click #reset-submit, and confirm #reset-err reads "Username, security answer or code is incorrect." and the reset card stays on screen.',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -1273,10 +1273,9 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
       { action: 'click', selector: '#gate #forgot-password-link', description: 'open the reset flow' },
       { action: 'wait_for', selector: '#gate #reset-username', timeout_ms: 10000, description: 'the reset username field is shown' },
       { action: 'type', selector: '#gate #reset-username', value: 'no-such-user', description: 'an unknown username' },
-      { action: 'click', selector: '#gate #reset-load-question', description: 'ask for the security question' },
-      // The application never says whether a name exists: it shows the same stock
-      // question it would for anybody, and refuses only when the answer is sent.
-      { action: 'wait_for', selector: '#gate #reset-step-2', timeout_ms: 15000, description: 'the question step is shown, exactly as it would be for a real account' },
+      // The application never says whether a name exists: the reset card is one page that
+      // shows the same stock question for everybody, and refuses only when the answer is sent.
+      { action: 'wait_for', selector: '#gate #reset-question-text', timeout_ms: 15000, description: 'the question is shown, exactly as it would be for a real account' },
       { action: 'assert_selector_text', selector: '#gate #reset-question-text', expected: 'What is the name of your first pet?', description: 'the stock question is shown — nothing reveals that the name is unknown' },
       { action: 'type', selector: '#gate #reset-answer', value: 'not-a-real-answer', description: 'any answer' },
       { action: 'type', selector: '#gate #reset-new-password', value: 'Reset-Probe-2026-Stage!', description: 'a new password that would be acceptable' },
@@ -1407,26 +1406,51 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     key: 'SB-E2E-GUI-HELP-HOME-LINK-LANDS-ON-GATE',
     name: 'The home link on the Help page returns to the sign-in gate',
     objective:
-      'From the Help page, click the home link ("/") and confirm the sign-in gate is shown again — a reader can always get back to the console from a public page.',
+      'From the Help page, click the link that leads back to the console and confirm the sign-in gate is shown again — a reader can always get back to the console from a public page.',
     description:
-      'Open {{web}}/help.html, click the anchor whose href is "/", and confirm the sign-in form (#gate #login) is visible on the destination page.',
+      'Open {{web}}/help.html, click the way back to the console (a visible anchor whose href ends in "/" (the site root), starts with "/#" or "/?", ends in "index.html", or whose text says Home, Console or Sign in), and confirm the sign-in form (#gate #login) is visible on the destination page.',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
     severity: 'low',
     priority: 'p3',
     preconditions: 'Sand Bench web container up and serving its static pages.',
+    // STILL UNVERIFIED AGAINST THE LIVE PAGE. The failure that triggered this review quoted the OLD selector
+    // (locator('a[href="/"]') in step 2, described as "the home link is shown"), so it came from the version of this case
+    // before the widening below, not from it. This version's step 2 is described as "the way back to the console is shown",
+    // so a failure that still says "the home link is shown" is stale and is not evidence about the selector below.
+    // That log has no "locator resolved to hidden <a ...>" line, which means the Help page has no a[href="/"] anchor in the
+    // page at all (not merely a hidden one) since Sand Bench reworked it (KAN-2391 / KAN-2469, single-page sign-in).
+    // No copy of the Help page's HTML is in this repository (it is authored in Sand Bench's apps/web/public/help.html, which
+    // is outside this repo; the public shell, js/sbe-shell.js, draws the page header) and the fixer could not fetch
+    // {{web}}/help.html (ten reviews have now reached the same wall; the latest one was again handed the same stale
+    // old-selector failure text, so the widened selector below has still not been run against production, and it could not
+    // fetch the page either: a shell fetch of localhost:8080 needs an approval a non-interactive review cannot give). The Sand
+    // Bench web container does answer on localhost:8080 (compose.yaml, SIT_SIT_WEB_BASE), but the Sand Bench sources sit outside
+    // this repo's readable folders. What the repo does
+    // show of the page (sit/cases/211-help-links.sit.ts): it has the help drawer button #sbe-help-nav and site-relative links,
+    // and no SIT case names a home link. So the selector below is a widening of the usual spellings of the way back to the
+    // console, NOT a check against production's markup.
+    // This widening adds: any href ending in "/" (the site root written as "/", "./" or a full address), "/?" links, and a link
+    // whose text says Sign in (the single-page sign-in reworked in KAN-2391). The use-case notes (UC-helpStandalone) call the
+    // link "Ops Console", so text saying Console is accepted too. In-page "#..." links and links to a help page are excluded
+    // so a section jump or a topic link is never mistaken for it. Only links that are actually visible are listed (the shared
+    // public shell may also carry a hidden duplicate). The worker's click step takes the first match
+    // (page.locator(...).first()), so several matching links are not a strict-mode error. The case still proves its point:
+    // whichever link is clicked, the sign-in gate (#gate #login) must be the page we land on.
+    // If step 2 still times out on this selector, read the real anchors on {{web}}/help.html (or confirm the Help page
+    // deliberately dropped its way back to the console and retire the case) and set the selector to match.
     steps: [
       { action: 'navigate', value: '{{web}}/help.html', description: 'open the Help page' },
-      { action: 'wait_for', selector: 'a[href="/"]', timeout_ms: 10000, description: 'the home link is shown' },
-      { action: 'click', selector: 'a[href="/"]', description: 'click the home link' },
+      { action: 'wait_for', selector: 'a[href$="/"]:visible, a[href^="/#"]:visible, a[href^="/?"]:visible, a[href$="index.html"]:visible, a:has-text("Home"):not([href^="#"]):not([href*="help"]):visible, a:has-text("Console"):not([href^="#"]):not([href*="help"]):visible, a:has-text("Sign in"):not([href^="#"]):not([href*="help"]):visible', timeout_ms: 10000, description: 'the way back to the console is shown' },
+      { action: 'click', selector: 'a[href$="/"]:visible, a[href^="/#"]:visible, a[href^="/?"]:visible, a[href$="index.html"]:visible, a:has-text("Home"):not([href^="#"]):not([href*="help"]):visible, a:has-text("Console"):not([href^="#"]):not([href*="help"]):visible, a:has-text("Sign in"):not([href^="#"]):not([href*="help"]):visible', description: 'click the way back to the console' },
       { action: 'wait_for', selector: '#gate #login', timeout_ms: 15000, description: 'landed on the sign-in gate' },
     ],
     timeoutSeconds: 45,
     validationRules: UI_RULES,
     tags: ['e2e-gui', 'sand-bench', 'playwright', 'public', 'navigation', 'home'],
     dataProfile: PUBLIC_READ,
-    expected: 'The sign-in gate is shown after clicking the home link.',
+    expected: 'The sign-in gate is shown after clicking the way back to the console.',
   },
 
   /* ---------------------------------------------------------------------- */
@@ -1504,13 +1528,13 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
   retiredPage('SB-E2E-GUI-SIGNED-IN-AGENTS', '/agents.html', 'Agents', { signedIn: true }),
   // Scheme definitions moved from its own document into the console.
   signedInPage('SB-E2E-GUI-SIGNED-IN-SCHEME-DEFINITIONS', '/?page=schemeDefinitions', 'Scheme Definitions'),
-  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-CASES', '/test-cases.html', 'Test cases'),
-  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-CASE-FORM', '/test-case-form.html', 'Test case form'),
-  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-SUITES', '/test-suites.html', 'Test suites'),
+  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-CASES', '/test-cases.html', 'Drills'),
+  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-CASE-FORM', '/test-case-form.html', 'New drill'),
+  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-SUITES', '/test-suites.html', 'Drill sets'),
   signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-SUITE-FORM', '/test-suite-form.html', 'Test suite form'),
-  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-RUNS-ALL', '/test-runs-all.html', 'All test runs'),
+  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-RUNS-ALL', '/test-runs-all.html', 'All drill runs'),
   signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-RUNS-ACTIVE', '/test-runs-active.html', 'Active test runs'),
-  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-RUNS-NEW', '/test-runs-new.html', 'New test run'),
+  signedInPage('SB-E2E-GUI-SIGNED-IN-TEST-RUNS-NEW', '/test-runs-new.html', 'New drill run'),
   signedInPage('SB-E2E-GUI-SIGNED-IN-MESSAGE-DESIGNER', '/message-designer.html', 'Message Designer'),
   signedInPage('SB-E2E-GUI-SIGNED-IN-DATASETS', '/datasets.html', 'Datasets'),
 
@@ -1518,9 +1542,9 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
   /* Negative: anonymous visitors are blocked at the gate                   */
   /* ---------------------------------------------------------------------- */
 
-  anonymousBlockedFrom('SB-E2E-GUI-ANON-BLOCKED-TEST-CASES', '/test-cases.html', 'Test cases'),
-  anonymousBlockedFrom('SB-E2E-GUI-ANON-BLOCKED-TEST-SUITES', '/test-suites.html', 'Test suites'),
-  anonymousBlockedFrom('SB-E2E-GUI-ANON-BLOCKED-TEST-RUNS-ALL', '/test-runs-all.html', 'All test runs'),
+  anonymousBlockedFrom('SB-E2E-GUI-ANON-BLOCKED-TEST-CASES', '/test-cases.html', 'Drills'),
+  anonymousBlockedFrom('SB-E2E-GUI-ANON-BLOCKED-TEST-SUITES', '/test-suites.html', 'Drill sets'),
+  anonymousBlockedFrom('SB-E2E-GUI-ANON-BLOCKED-TEST-RUNS-ALL', '/test-runs-all.html', 'All drill runs'),
   anonymousBlockedFrom('SB-E2E-GUI-ANON-BLOCKED-MESSAGE-DESIGNER', '/message-designer.html', 'Message Designer'),
   anonymousBlockedFrom('SB-E2E-GUI-ANON-BLOCKED-DATASETS', '/datasets.html', 'Datasets'),
 
@@ -3196,13 +3220,13 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
 
   // Test cases / suites / runs (deployment uses /test-* URLs)
   ucGuiAvailability('UC-tcPool', '/test-cases.html', 'Test case pool (/test-cases.html)'),
-  ucGuiAvailability('UC-tcNew', '/test-case-form.html', 'New test case'),
+  ucGuiAvailability('UC-tcNew', '/test-case-form.html', 'New drill'),
   ucGuiAvailability('UC-tsAll', '/test-suites.html', 'Test suites · All'),
   ucGuiAvailability('UC-tsNew', '/test-suite-new.html', 'New test suite'),
   ucGuiAvailability('UC-trAll', '/test-runs-all.html', 'Test runs · All'),
   ucGuiAvailability('UC-trActive', '/test-runs-active.html', 'Test runs · Active'),
   ucGuiAvailability('UC-trHistory', '/test-runs-all.html', 'Test runs · History (surfaced in the All test runs page as the history view)'),
-  ucGuiAvailability('UC-trNew', '/test-runs-new.html', 'New test run'),
+  ucGuiAvailability('UC-trNew', '/test-runs-new.html', 'New drill run'),
 
   // Use case editing / review / templates
   ucGuiAvailability('UC-useCaseEditor', '/use-case.html', 'Use case editor (served under /use-case.html)', { controls: 1 }),

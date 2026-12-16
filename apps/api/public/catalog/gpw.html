@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QA briefing · GAVRIQ</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#edf2f6;color:#182e41;font:16px/1.55 system-ui,sans-serif}
+main,nav{width:min(1040px,94%);margin:auto}
+nav{display:flex;gap:20px;align-items:center;padding:22px 0;flex-wrap:wrap}
+nav a:first-child{margin-right:auto}
+a{color:#075da6;text-underline-offset:3px}
+button{cursor:pointer;background:#123e63;color:#fff;border:none;border-radius:6px;padding:10px 18px;font:inherit}
+section{border-top:5px solid #147a73;background:#fff;padding:clamp(22px,5vw,68px);margin-bottom:26px;min-height:440px;overflow-wrap:anywhere}
+h1,h2{line-height:1.1;font-size:clamp(28px,5vw,52px);letter-spacing:-.035em;margin:.6em 0}
+h3{margin:0}.label{font-size:13px;letter-spacing:.09em;text-transform:uppercase;color:#147a73;font-weight:700}
+dl{display:flex;flex-wrap:wrap;gap:24px;margin:28px 0}dt{font-size:14px;color:#48657a}dd{font-weight:650;font-size:34px;margin:0}
+article{padding:16px 0;border-top:1px solid #dce4ea;break-inside:avoid}
+p{margin:8px 0}.muted{color:#526c7e;font-size:14px}
+@page{size:landscape;margin:12mm}
+@media print{body{background:white;font-size:13px}nav{display:none}main{width:100%}section{break-before:page;min-height:0;padding:20px 0;margin:0}section:first-child{break-before:auto}}
+</style>
+</head>
+<body>
+<nav><a id="run">← Open run</a><a id="data">Report JSON</a><button disabled>Print or save PDF</button></nav>
+<main aria-live="polite">Loading the QA briefing…</main>
+<script>
+const main=document.querySelector('main');
+const id=encodeURIComponent(new URLSearchParams(location.search).get('run')||'');
+const endpoint='/api/v1/gpw/runs/'+id;
+document.querySelector('#run').href='/#/run/'+id;
+document.querySelector('#data').href=endpoint;
+function add(parent,tag,text,cls){
+  const node=document.createElement(tag);
+  if(cls)node.className=cls;
+  if(text!=null)node.textContent=text;
+  parent.appendChild(node);
+  return node;
+}
+function slide(label,title){
+  const section=add(main,'section');
+  add(section,'div','GAVRIQ   /   QA briefing   /   '+label,'label');
+  add(section,'h2',title);
+  return section;
+}
+function render(report){
+  main.replaceChildren();
+  const title=report.application||'Test execution';
+  document.title=title+' · '+report.run_id+' · QA briefing';
+  const summary=slide('01   Scope',title);
+  add(summary,'h3',[report.environment||report.environment_id,report.run_id].filter(Boolean).join(' · '));
+  add(summary,'p',report.state+' · '+report.assessment.replaceAll('_',' '));
+  const counts=add(summary,'dl');
+  for(const [key,n] of Object.entries({Planned:report.totals.cases,Reported:report.totals.reported,Passed:report.totals.passed,Failed:report.failures,Reviewed:report.reviewed,Recurring:report.repeats})){
+    const group=add(counts,'div'); add(group,'dt',key);add(group,'dd',n);
+  }
+  add(summary,'p',report.totals.skipped+' skipped · '+report.totals.without_evidence+' verdicts missing evidence · '+report.executions.length+(report.executions.length===1?' execution':' executions'));
+  add(summary,'p','Snapshot taken '+new Date().toLocaleString()+'. Reload for new results.','muted');
+  const failures=report.items.filter(x=>['failed','timed_out','error'].includes(x.status));
+  const issues=slide('02   Findings',report.failures+' failed · '+report.repeats+' recurring');
+  if(!failures.length)add(issues,'p','No failed cases were recorded in this snapshot.');
+  for(const item of failures.slice(0,10)){
+    const row=add(issues,'article');
+    add(row,'a',item.case_key+' · '+item.case_name).href='/#/run/'+encodeURIComponent(item.execution_id);
+    add(row,'p',item.finding?.observation||item.classification||item.status);
+    const f=item.finding;
+    add(row,'p',f?.matches.length
+      ? 'Matches in '+f.matches.length+' of '+f.compared+' earlier runs. Match confidence is '+f.confidence+'.'
+      : f?.summary||'Review '+item.review_status,'muted');
+    add(row,'a','Steps and evidence').href='/api/v1/execution-results/'+encodeURIComponent(item.result_id)+'/steps';
+  }
+  if(failures.length>10)add(issues,'p','Showing 10 of '+failures.length+'. Open the run for all results.');
+  const actions=slide('03   Follow-up','Recommended checks');
+  for(const item of report.focus){
+    const row=add(actions,'article');
+    add(row,'h3',item.case_key);add(row,'p',item.action);add(row,'p',item.acceptance,'muted');
+  }
+  const suggestions=[...new Set(report.items.flatMap(i=>i.finding?.suggestions||[]))];
+  if(suggestions.length){
+    add(actions,'h3','Test improvements');
+    const list=add(actions,'ul');
+    for(const suggestion of suggestions.slice(0,8))add(list,'li',suggestion);
+  }else if(!report.focus.length)add(actions,'p','No follow-up recorded in the completed reviews.');
+  const print=document.querySelector('button');print.disabled=false;print.onclick=()=>window.print();
+}
+fetch(endpoint).then(res=>{if(!res.ok)throw new Error();return res.json();})
+  .then(({data})=>render(data)).catch(()=>{main.textContent='Could not load this run. Check the run link and reload.';});
+</script>
+</body>
+</html>

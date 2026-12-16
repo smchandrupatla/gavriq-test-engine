@@ -19,7 +19,8 @@ import { audit } from '../middleware/rbac.js';
 import { gateMode } from '../evidence-gate.js';
 import { evidenceUrl } from '../evidence-store.js';
 import { humanDateTime } from '../lib/naming.js';
-import { deployFirstIfDown, queueWorkerScale } from '../infra.js';
+import { deployFirstIfDown, queueWorkerScale, environmentState, infraConfig } from '../infra.js';
+import { authorize, blocked } from '../gpw-context.js';
 import { dealCases, observeHistoricalSlotRate, parallelSlots, planRun, shardCountFor, type PlannerCase, type RunPlan } from '../run-planner.js';
 import { clampAttempts, fixLoopDefaultMaxAttempts, startFixLoop } from '../run-fix-loop.js';
 import { suspendedRemark } from '../suspension.js';
@@ -98,6 +99,7 @@ export async function loadRun(runId: string) {
             er.id, er.execution_id, er.test_case_id, er.status, er.verdict, er.classification,
             er.message, er.duration_ms, er.finished_at,
             tc.key AS case_key, tc.name AS case_name, tc.execution_method,
+            (SELECT a.key FROM applications a WHERE a.id=tc.application_id) AS application_key,
             (SELECT count(*)::int FROM evidence ev WHERE ev.execution_result_id = er.id) AS evidence_count
      FROM execution_results er
      JOIN test_cases tc ON tc.id = er.test_case_id
@@ -230,7 +232,9 @@ export interface RunOutcome {
  * policy and grouping. Never throws for a caller mistake: the outcome carries
  * the HTTP status and body to answer with.
  */
-export async function queueRun(r: RunRequest, actorId?: string | null): Promise<RunOutcome> {
+export async function queueRun(r: RunRequest, actorId?: string | null, mission?: {
+  db: import('pg').PoolClient; revision:string; expected:number;
+}): Promise<RunOutcome> {
   const appRef = typeof r.application === 'string' ? r.application : '';
   const envRef = typeof r.environment === 'string' ? r.environment : '';
   if (!appRef || !envRef) {
@@ -251,6 +255,22 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
     return { status: 409, body: { error: `Environment is ${environment.status}`, environment: environment.key } };
   }
 
+  // Resolve keys from the database before checking the policy, including a
+  // schedule firing or a request being replayed after a managed deployment.
+  const governed = r.trigger_source==='app-assist' || r.metadata?.gpw===true;
+  let revision:string|undefined;
+  if (governed) {
+    const decision=await authorize(application.key,r.dry_run?'plan':'run');
+    if (!decision.ok) return {status:403,body:decision};
+    revision=decision.context.revision;
+    if (mission && revision!==mission.revision) return {status:409,body:blocked('Application changed during planning.')};
+    if (r.metadata?.gpw===true && !decision.context.actions.includes('schedule')) {
+      return {status:403,body:blocked('GPW scheduling is disabled for this application.')};
+    }
+    if (!r.dry_run && infraConfig(environment) && ['down','failed','deploying'].includes(environmentState(environment))) {
+      return {status:403,body:blocked('The environment needs a separate approved deployment before GPW checks can start.')};
+    }
+  }
   // A managed stack that is down is deployed first; this same request is replayed when the deploy succeeds.
   if (r.dry_run !== true) {
     const { dry_run: _dryRun, ...replay } = r;
@@ -438,6 +458,7 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
   });
 
   const planView = {
+    ...(revision ? {context_revision:revision} : {}),
     estimate,
     run_mode: mode.kind,
     ...(fanOut ? { mode_workers: modeResult.workers } : {}),
@@ -453,6 +474,9 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
   };
 
   if (r.dry_run === true) return { status: 200, body: { data: planView } };
+  if (mission && totalCases!==mission.expected) return {status:409,body:{error:'The selected case scope has changed.'}};
+  // Commit the mission state and every associated shard atomically.
+  const insert = mission ? mission.db.query.bind(mission.db) : query;
   if (!totalCases) {
     return { status: 422, body: { error: 'No runnable cases match this application, environment and scope', data: planView } };
   }
@@ -477,7 +501,8 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
     }
   }
   const source = typeof r.trigger_source === 'string' && /^[\w-]{1,40}$/.test(r.trigger_source) ? r.trigger_source : 'api';
-  const callerMeta = r.metadata && typeof r.metadata === 'object' ? r.metadata : {};
+  const callerMeta = {...(r.metadata && typeof r.metadata === 'object' ? r.metadata : {}),
+    ...(revision ? {gpw_revision:revision} : {})};
   const created: any[] = [];
   // Display name, same shape as console-queued runs: "<what> — <timestamp>".
   const stamp = humanDateTime(new Date());
@@ -509,7 +534,7 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
     for (let i = 0; i < modeResult.workers; i++) {
       const key = `exec-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
       const label = mode.kind === 'endurance' ? 'Endurance' : 'Same case on all workers';
-      const { rows } = await query(
+      const { rows } = await insert(
         `INSERT INTO executions (key, name, requested_by, test_case_ids, environment_id, execution_location, status, trigger_source, metadata)
          VALUES ($1,$7,$2,$3,$4,'out_of_container','queued',$5,$6::jsonb) RETURNING id, key, name, status, created_at`,
         [
@@ -542,7 +567,7 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
       const what = scheduleName
         ? (groups.length > 1 ? `${scheduleName} · ${g.suite_name}${shardSuffix}` : `${scheduleName}${shardSuffix}`)
         : `${g.suite_name}${shardSuffix}`;
-      const { rows } = await query(
+      const { rows } = await insert(
         `INSERT INTO executions (
            key, name, requested_by, test_suite_id, test_case_ids, environment_id,
            execution_location, status, trigger_source, metadata

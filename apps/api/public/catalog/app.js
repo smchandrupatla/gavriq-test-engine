@@ -38,7 +38,7 @@ const TERMINAL=new Set(['passed','failed','skipped','blocked','cancelled','error
 // failures when grouping outcomes.
 const TIMED_OUT=new Set(['timed_out']);
 const ACTIVE=new Set(['queued','preparing','running','claiming']);
-const FAILED=new Set(['failed','error']);
+const FAILED=new Set(['failed','error','timed_out']);
 const ROWS=100;                            // case-table rows rendered before "Show more"
 const POLL_ACTIVE=3000,POLL_IDLE=15000,POLL_HIDDEN=60000;
 // KAN-2463: the Overview reloads its rollup this often while it is open and the tab is visible (a finished run reloads it at once).
@@ -385,21 +385,24 @@ async function pollLive(){
   if(polling)return;
   polling=true;clearTimeout(pollTimer);
   try{
-    const env=state.envId;
+    const env=state.envId,appKey=state.appKey;
     const res=await api('/api/v1/ui/live'+appQuery()+'&limit=200'+envQuery()+(state.since?'&since='+encodeURIComponent(state.since):''));
     const d=res.data||{};
     // A poll answered after the environment changed carries the previous one's statuses.
-    if(env!==state.envId)d.changed=[];
+    if(env!==state.envId||appKey!==state.appKey)return;
     await applyLive(d);
   }catch(e){/* keep the last frame; the health pill shows reachability */}
   finally{
     polling=false;
-    const hot=activeRuns().some(e=>!isStalled(e));
+    const hot=state.view==='workers'||activeRuns().some(e=>!isStalled(e))||
+      (state.view==='run'&&state.run?.results?.some(x=>['queued','reviewing'].includes(x.review_status)));
     pollTimer=setTimeout(pollLive,document.hidden?POLL_HIDDEN:hot?POLL_ACTIVE:POLL_IDLE);
   }
 }
 async function applyLive(d){
   const before=new Map(state.executions.map(e=>[e.id,e.status]));
+  const guidanceChanged=state.gpwContext?.revision!==d.gpw_context?.revision||state.gpwContext?.reason!==d.gpw_context?.reason;
+  state.gpwContext=d.gpw_context;
   if(d.now){state.skew=ms(d.now)-Date.now();state.since=d.now;}
   state.executions=d.executions||[];state.activeElsewhere=d.active_elsewhere||[];state.workers=d.workers||[];state.liveLoaded=true;state.lastPoll=d.now||new Date().toISOString();
   let dirty=false;
@@ -438,12 +441,13 @@ async function applyLive(d){
   }
   if(state.catalogSig&&d.catalog_sig&&d.catalog_sig!==state.catalogSig){await loadSummary();dirty=true;}
   if(d.catalog_sig)state.catalogSig=d.catalog_sig;
-  if(state.view==='run'&&state.run&&!state.run.error&&ACTIVE.has(String(state.run.status))){
+  if(state.view==='run'&&state.run&&!state.run.error&&(ACTIVE.has(String(state.run.status))||
+      state.run.results?.some(x=>['queued','reviewing'].includes(x.review_status)||x.publication_status==='pending'))){
     const prev=JSON.stringify(state.run);await loadRun(state.runId);
     if(JSON.stringify(state.run)!==prev)dirty=true;
   }
-  const sig=JSON.stringify([state.executions.map(e=>[e.id,e.status,e.done,e.current_case_id,isStalled(e)]),state.workers.map(workerFresh)]);
-  if(sig!==state.liveSig){state.liveSig=sig;dirty=true;}
+  const sig=JSON.stringify([state.executions.map(e=>[e.id,e.worker_id,e.status,e.done,e.current_case_id,isStalled(e)]),state.workers.map(w=>[w.id,workerFresh(w),w.status,w.current_load,w.reviewing])]);
+  if(sig!==state.liveSig||guidanceChanged){state.liveSig=sig;dirty=true;}
   renderWorkerPill();renderBanner();
   // Form screens show no live data; re-rendering them on a poll would wipe what is being typed.
   if(dirty){renderSideNav();if(!FORM_VIEWS.has(state.view))renderCurrentView();}
@@ -455,8 +459,8 @@ async function loadRun(id){
       api('/api/v1/ui/executions/'+encodeURIComponent(id)),
       api('/api/v1/executions/'+encodeURIComponent(id)+'/evidence').catch(()=>({data:[]})),
     ]);
-    state.run={...run.data,evidence:ev.data||[]};
-  }catch(e){state.run={id,error:e.message};}
+    if(state.runId===id)state.run={...run.data,evidence:ev.data||[]};
+  }catch(e){if(state.runId===id)state.run={id,error:e.message};}
 }
 async function loadCaseDetail(id){
   try{
@@ -1094,6 +1098,7 @@ function renderOverview(){
       kpiRun('Passing',all.passed,'latest result passed',all.passed?'green':'','passed')+
       kpiRun('Failing',all.failed,'latest result failed',all.failed?'red':'','failed')+
       kpiRun('Never run',all.never,'no result on '+esc(envName()),'','never_run')+
+      gpwWorkerTile()+
       kpi('Active runs',hot,`${state.stats.runs_7d||0} runs in the last 7 days`,hot?'amber':'')+
       kpi('Last build',b?esc(String(b.build_id).slice(0,14)):'—',b?`${b.passed} passed · ${b.failed} failed (in-container)`:'no CI results yet','sm'+(b&&b.failed?' red':''))+
     '</div>';
@@ -1635,25 +1640,85 @@ function runsTableHtml(){
     :`<div class="more"><span class="muted small">${plural(rl.total,'run')} total</span>${sizePicker}</div>`;
   return `${batchBar}<div class="table-wrap"><table><thead><tr><th><input type="checkbox" data-run-pickall="1"${allChecked?' checked':''} aria-label="Select all shown runs"></th><th>Run</th><th>Status</th><th>Progress</th><th>Results</th><th>Application</th><th>App version</th><th>Environment</th><th>Trigger</th><th>Created</th><th>Ended</th><th>Duration</th></tr></thead><tbody>${rows}</tbody></table></div>${more}`;
 }
+function gpwWorkerTile(){
+  const live=state.workers.filter(workerFresh);
+  const assigned=new Set(state.executions.filter(e=>e.status==='running'||e.status==='preparing').map(e=>e.worker_id));
+  const busy=live.filter(w=>assigned.has(w.id)).length;
+  return `<a href="#/workers" class="kpi gpw-tile"><div class="kpi-label">Workers</div><div class="kpi-value blue">${state.liveLoaded?busy:'—'}</div><div class="kpi-sub">Running here · ${live.length} online in pool</div></a>`;
+}
+// Reuse the form node across live refreshes so a heartbeat never discards
+// the operator's draft. The application and revision scope the assignment.
+const gpwPanels=new Map();
+function showGpwPanel(){
+  const c=state.gpwContext;
+  if(!c||c.application!==state.appKey)return;
+  const old=gpwPanels.get(c.application);
+  if(old&&old.revision===c.revision&&old.reason===c.reason){
+    el('content').prepend(old.panel);
+    return;
+  }
+  const panel=document.createElement('section');
+  panel.className='card';
+  gpwPanels.set(c.application,{panel,revision:c.revision,reason:c.reason});
+  el('content').prepend(panel);
+  if(!c.ready){
+    panel.innerHTML='<div class="hp-body"><b>GPW work blocked</b> · '+esc(c.reason)+'</div>';
+    return;
+  }
+  panel.innerHTML='<div class="card-head"><h3>Application guidance</h3><a class="btn primary" href="/assist/'+encodeURIComponent(c.application)+'/">Manage GPW team</a><details><summary>'+c.sources.length+' sources · '+esc(c.revision.slice(0,12))+'</summary><ul>'+
+    c.sources.map(s=>'<li>'+esc(s.kind)+' · '+esc(s.path)+'</li>').join('')+'</ul></details></div>'+
+    '<div class="hp-body"><p class="muted small">Prepare a read-only brief using the application’s rules and code.</p>'+
+    '<form class="hp-actions"><select aria-label="Worker role">'+c.roles.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.title)+'</option>').join('')+'</select>'+
+    '<input type="text" aria-label="Assignment objective" style="flex:1;min-width:210px" required minlength="3" maxlength="1000" placeholder="What should the worker investigate?">'+
+    '<button type="submit" class="btn primary">Prepare brief</button></form><div role="status"></div></div>';
+  const out=panel.querySelector('[role=status]'),button=panel.querySelector('button');
+  panel.querySelector('form').onsubmit=async event=>{
+    event.preventDefault();
+    const role=panel.querySelector('select').value,objective=panel.querySelector('input').value.trim();
+    button.disabled=true;
+    out.textContent='Requesting a worker…';
+    try{
+      let job=(await postJson('/api/v1/gpw/assignments',{application:c.application,role,objective})).data;
+      while(['queued','working'].includes(job.status)){
+        out.textContent='Assignment '+job.status+' · '+job.id;
+        await new Promise(resolve=>setTimeout(resolve,2500));
+        if(gpwPanels.get(c.application)?.panel!==panel)return;
+        job=(await api('/api/v1/gpw/assignments/'+encodeURIComponent(job.id))).data;
+      }
+      const b=job.brief;
+      if(!b){out.textContent=job.blocked_reason||job.status;return;}
+      out.innerHTML='<h3>'+esc(b.deliverable)+'</h3><p>'+esc(b.objective)+' · '+esc(job.worker_id)+'</p>'+
+        '<ol>'+b.steps.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ol>'+
+        '<h4>Application requirements</h4><ul>'+b.requirements.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ul>'+
+        '<h4>Relevant implementation</h4><ul>'+b.code.map(s=>'<li>'+esc(s.path)+(s.symbols.length?' · ':'')+esc(s.symbols.map(x=>x.name+' (line '+x.line+')').join(', '))+'</li>').join('')+'</ul>'+
+        b.documents.map(s=>'<details><summary>'+esc(s.path)+' · '+esc(s.heading||s.kind)+' (line '+s.line+')</summary><p>'+esc(s.extract)+'</p></details>').join('')+
+        '<p class="muted small">'+b.limits.map(s=>esc(s)).join(' ')+'</p>';
+    }catch(e){out.textContent=e.message;}
+    finally{button.disabled=false;}
+  };
+}
 function renderWorkersView(){
-  el('viewTitle').textContent='Workers View';
+  el('viewTitle').textContent='Workers View · '+envName();
   const workers=(state.workers||[]).filter(workerFresh);
-  const executions=(state.executions||[]).filter(e=>e.status==='running'&&e.worker_id);
+  const executions=(state.executions||[]).filter(e=>['running','preparing'].includes(e.status)&&e.worker_id);
   const byWorker=new Map();for(const e of executions){if(!byWorker.has(e.worker_id))byWorker.set(e.worker_id,[]);byWorker.get(e.worker_id).push(e);}
   const mode=state.workersViewMode||'list';
-  const controls=`<div class="group-head first"><div><h2>Workers View</h2><span class="muted small">${workers.filter(w=>w.status==='busy').length} busy · ${workers.filter(w=>w.status!=='busy').length} idle · ${workers.length} online</span></div><div class="hp-actions"><button class="btn${mode==='list'?' primary':''}" data-action="workers-view-mode" data-mode="list">List</button><button class="btn${mode==='cards'?' primary':''}" data-action="workers-view-mode" data-mode="cards">Cards</button></div></div>`;
+  const controls=`<div class="group-head first"><div><h2>Workers View</h2><span class="muted small">${workers.filter(w=>byWorker.has(w.id)).length} running here · ${workers.filter(w=>w.reviewing).length} reviewing in pool · ${workers.length} online</span></div><div class="hp-actions"><button class="btn${mode==='list'?' primary':''}" data-action="workers-view-mode" data-mode="list">List</button><button class="btn${mode==='cards'?' primary':''}" data-action="workers-view-mode" data-mode="cards">Cards</button></div></div>`;
   const rows=workers.map(w=>{
     const jobs=byWorker.get(w.id)||[];
     const work=jobs.map(e=>{
       const title=e.current_case_name||e.current_case_key||'Starting next case';
       let avg=Number(e.current_case_avg_ms||0);const estimated=String(e.current_case_estimated_duration||'').match(/(\d+(?:\.\d+)?)\s*(ms|msec|s|sec|secs|second|seconds|min|mins|minute|minutes|m)\b/i);if(!avg&&estimated){const n=Number(estimated[1]),u=estimated[2].toLowerCase();avg=n*(u==='ms'||u==='msec'?1:['m','min','mins','minute','minutes'].includes(u)?60000:1000);}const started=e.current_case_started_at;
       const finish=avg>60000&&started?new Date(Date.parse(started)+avg).toISOString():null;
-      return `<div class="worker-job"><a href="#/run/${esc(e.run_id||e.id)}"><b>${esc(title)}</b></a>${e.current_case_key&&e.current_case_name?` <span class="muted small">${esc(e.current_case_key)}</span>`:''}<div class="muted small">${esc(e.current_case_method||'')} · ${Number(e.done||0)}/${Number(e.total||0)} cases complete${finish?` · estimated finish ${esc(when(finish))}`:''}</div></div>`;
-    }).join('')||'<span class="muted small">No execution assigned</span>';
-    return `<div class="card worker-card"><div class="card-head"><h3>${esc(w.name||w.id)}</h3><span class="badge ${w.status==='busy'?'running':'passed'}">${esc(w.status||'online')}</span></div><div class="muted small">${Number(w.current_load||jobs.length)}/${Number(w.max_concurrency||1)} execution slots · heartbeat ${esc(w.last_heartbeat?ago(w.last_heartbeat):'unknown')}</div><div class="hp-body">${work}</div></div>`;
+      return `<div class="worker-job"><a href="#/run/${encodeURIComponent(e.id)}"><b>${esc(e.run_id||e.key)} · ${esc(title)}</b></a>${e.current_case_key&&e.current_case_name?` <span class="muted small">${esc(e.current_case_key)}</span>`:''}<div class="muted small">${esc(e.current_case_method||'')} · ${Number(e.done||0)}/${Number(e.total||0)} cases complete${finish?` · estimated finish ${esc(when(finish))}`:''}</div></div>`;
+    }).join('')||`<span class="muted small">${w.status==='busy'?'Working outside this selection':'No execution assigned'}</span>`;
+    const name=esc(w.name||w.id),status=jobs.length?'running':w.reviewing?'reviewing':w.status;
+    const link=jobs.length?`<a href="#/run/${encodeURIComponent(jobs[0].id)}">${name}</a>`:name;
+    return `<div class="card worker-card"><div class="card-head"><h3>${link}</h3>${badge(status)}</div><div class="muted small">${Number(w.current_load||jobs.length)}/${Number(w.max_concurrency||1)} execution slots · heartbeat ${esc(w.last_heartbeat?ago(w.last_heartbeat):'unknown')}${w.gpw?' · QA/QC':''}${w.reviewing?' · reviewing '+plural(w.reviewing,'result'):''}</div><div class="hp-body">${work}</div></div>`;
   });
   setTimeout(()=>{fetch('/api/v1/workers/allocation').then(r=>r.json()).then(j=>{const b=el('allocBanner');if(b&&j.data&&j.data.summary){b.hidden=false;b.textContent=j.data.summary;}}).catch(()=>{});},0);
   el('content').innerHTML=`<div id="allocBanner" class="muted small" hidden style="margin-bottom:8px"></div>`+controls+(rows.length?`<div class="${mode==='list'?'worker-list':'worker-grid'}" style="${mode==='list'?'display:flex;flex-direction:column;gap:8px':'display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px'}">${rows.join('')}</div>`:'<div class="card empty">No live workers are reporting heartbeats.</div>');
+  showGpwPanel();
 }
 function renderHistory(){
   const V=state.view;
@@ -1737,6 +1802,52 @@ function rvLoadSteps(resultId){
     .catch(e=>{S.rvSteps.set(resultId,{error:e.message});})
     .then(()=>{if(state.view==='run'&&state.runTab!=='order')renderCurrentView();});
 }
+function gpwNote(x){
+  if(['blocked','stale'].includes(x.review_status))return '<p class="muted small">GPW review · '+esc(x.review_status)+'</p>';
+  const f=x.gpw;
+  const ai=x.gpw_diagnosis;
+  if(!f)return x.review_status?`<p class="muted small">GPW review · ${esc(x.review_status)}</p>`:'';
+  const history=f.matches.map(m=>`<li><a href="#/run/${encodeURIComponent(m.execution_id)}">${esc(m.execution_key)}</a> · ${m.identical_evidence?'identical evidence':m.same_step?'same recorded step':'matching message'} · <a href="/api/v1/execution-results/${encodeURIComponent(m.result_id)}/steps" target="_blank" rel="noopener">Steps and evidence</a></li>`).join('');
+  const page=/^https:\/\//.test(x.gpw_url||'')?` · <a href="${esc(x.gpw_url)}" target="_blank" rel="noopener">Confluence report</a>`:'';
+  return `<section class="gpw-note"><b>GPW QA/QC</b> · ${esc(x.reviewer)} · ${f.compared} earlier runs, ${f.failures} failures
+    ${f.quality_reference?'<div class="muted small">Quality guidance · '+esc(f.quality_reference.path)+' (line '+esc(f.quality_reference.line)+')</div>':''}
+    <div>${esc(f.summary)} ${f.matches.length?'Match confidence '+esc(f.confidence)+'.':''}</div>
+    <div class="muted">${esc(f.observation)}${f.baseline_ms?' · median pass '+esc(secs(f.baseline_ms)):''}</div>
+    ${history?'<ul>'+history+'</ul>':''}${esc(f.next_step)}
+    ${f.suggestions.length?'<ul>'+f.suggestions.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ul>':''}
+    ${x.publication_status?'Confluence · '+esc(x.publication_status):''}${page}
+    ${ai?`<div><b>Analyst hypothesis</b> · ${esc(ai.hypothesis)}</div>
+      ${[['Supporting facts',ai.supporting_facts],['Missing information',ai.missing_information],['Next checks',ai.next_checks]].map(([label,items])=>items.length?`<b>${label}</b><ul>${items.map(i=>'<li>'+esc(i)+'</li>').join('')}</ul>`:'').join('')}`:''}
+    ${FAILED.has(x.status)?`<div class="hp-actions">
+      ${state.run.gpw_ai&&!ai?`<button class="btn" data-action="gpw-diagnose" data-id="${esc(x.id)}">Request AI diagnosis</button>`:''}
+      ${state.run.gpw_publishing&&(!x.publication_status||x.publication_status==='failed')?`<button class="btn" data-action="gpw-publish" data-id="${esc(x.id)}">Publish to Confluence</button>`:''}
+      ${state.run.gpw_proposals?`<button class="btn" data-action="gpw-propose" data-id="${esc(x.id)}">Request a test fix proposal</button>`:''}</div>`:''}</section>`;
+}
+function gpwProgress(r,ids,names,results,active){
+  const done=new Set(results.map(x=>x.test_case_id)),remaining=ids.filter(id=>!done.has(id));
+  const reviewed=results.filter(x=>x.review_status==='reviewed').length,repeats=results.filter(x=>x.review_status==='reviewed'&&x.gpw?.outcome==='repeat').length;
+  const retry=r.gpw_context?.ready&&results.some(x=>!x.review_status||['failed','stale'].includes(x.review_status));
+  const current=active&&r.execution_count===1&&r.status==='running'?remaining[0]:null;
+  return `<div class="card"><div class="card-head"><h2>GPW QA/QC</h2><span class="muted small">${reviewed} of ${results.length} reviewed · ${repeats} recurring</span>
+    <div class="hp-actions">${retry?`<button class="btn" data-action="gpw-review" data-id="${esc(r.id)}">Review missing results</button>`:''}
+    <a class="btn" href="/catalog/gpw.html?run=${encodeURIComponent(r.id)}" target="_blank" rel="noopener">Open briefing</a></div></div>
+    <div class="hp-body">${esc(r.gpw_blocked||r.gpw_context?.reason||r.worker_id||'Waiting for a worker')} · ${done.size}/${ids.length} cases reported
+      ${r.gpw_context?.ready?' · Application guidance '+esc(r.gpw_context.revision.slice(0,12)):''}
+      ${active&&remaining.length&&r.execution_count===1?`<div class="gpw-queue">${remaining.map(id=>`<div class="gpw-case"><a href="#/case/${encodeURIComponent(id)}">${esc(names.get(id)?.name||id)}</a>${badge(id===current?'running':'queued')}</div>`).join('')}</div>`:''}
+    </div></div>`;
+}
+async function requestGpw(node,action){
+  node.disabled=true;
+  try{
+    const id=encodeURIComponent(node.dataset.id),runId=state.runId;
+    const path=action==='review'?'runs/'+id+'/review':'results/'+id+'/'+action;
+    const res=await postJson('/api/v1/gpw/'+path,{});
+    if(action==='propose'){toast('Test fix proposal requested','#/fixes');return;}
+    if(action==='review')toast(plural(res.data.queued,'review')+' queued');
+    if(action==='publish')toast('Confluence report requested');
+    if(state.runId===runId){await loadRun(runId);renderCurrentView();}
+  }catch(e){toast(e.message);}finally{node.disabled=false;}
+}
 function rvCaseHtml(x,idx,c,evList){
   const S=rvState();
   const open=S.rvOpen.has(x.id);
@@ -1754,7 +1865,7 @@ function rvCaseHtml(x,idx,c,evList){
       <span class="rv-caret">${open?'▼':'▶'}</span>
       <div><div class="rv-case-title"><a href="#/case/${esc(x.test_case_id)}" title="Open the test case">${esc(c.name||x.test_case_id)}</a> <span class="key small">${esc(c.key||'')}</span></div>${remark?`<div class="rv-msg">${esc(remark)}</div>`:''}</div>
       <div class="rv-case-meta">${badge(x.status)}<span class="muted small">${x.duration_ms!=null?esc(secs(x.duration_ms)):'—'}</span><span class="muted small">${esc(evTxt)}</span></div>
-    </div>${body}</div>`;
+    </div>${open?gpwNote(x):''}${body}</div>`;
 }
 function renderRun(){
   if(state.runTab==='order')return renderRunOrder();
@@ -1810,7 +1921,8 @@ function renderRun(){
         <div class="live-meta">${counts}</div>
         <dl class="kv run-kv"><dt>Run</dt><dd class="key">${esc(r.key)}</dd><dt>Application</dt><dd>${esc((app&&app.name)||meta.application_key||'—')}</dd><dt>Application version</dt><dd class="key">${esc(meta.application_version||'—')}</dd><dt>Environment</dt><dd>${esc(r.environment_name||'—')}</dd>${r.suite_name?`<dt>Suite</dt><dd>${esc(r.suite_name)}</dd>`:''}<dt>Triggered by</dt><dd>${esc(r.requested_by||'—')}${r.trigger_source?` <span class="muted small">(${esc(r.trigger_source)})</span>`:''}</dd><dt>Started</dt><dd>${r.started_at?esc(when(r.started_at)):'not started yet'}</dd><dt>Finished</dt><dd>${r.finished_at?esc(when(r.finished_at)):'—'}</dd><dt>${active?'Elapsed':'Duration'}</dt><dd>${elapsed}</dd></dl>
       </div></div>
-    <div class="card"><div class="card-head"><h2>Results</h2><span class="muted small">${plural(results.length,'case')} reported · click a case for its steps, expected and actual results, and evidence</span></div>
+    ${gpwProgress(r,ids,names,results,active)}
+    <div class="card"><div class="card-head"><h2>Results</h2><span class="muted small">${plural(results.length,'case')} reported · click a case for QA findings, steps and evidence</span></div>
       <div class="rv-filter">${filterBtn('all','All',results.length)}${filterBtn('failed','Not passed',results.length-passed-skipped)}${filterBtn('passed','Passed',passed)}${filterBtn('shots','With screenshots',withShots)}<span style="flex:1"></span>${shown.length?`<button class="btn" data-rv="${allOpen?'collapse-all':'expand-all'}">${allOpen?'Collapse all':'Expand all'}</button>`:''}</div>
       ${list}</div>
     ${perfCardsHtml(r,names)}
@@ -2885,8 +2997,9 @@ async function recommendRunWorkers(){
     if(estEl&&est)estEl.textContent=new Date(est.finish_at).toLocaleString()+' — '+est.basis+(est.long_cases&&est.long_cases.length?' · long case: '+est.long_cases.map(c=>c.key).join(', '):'');
     const plan=res.data?.sla_plan;if(!plan)return;
     const recommended=Math.max(1,Math.min(60,Number(plan.target_workers)||1));
-    hint.textContent=`Recommended: ${recommended} · ${Number(plan.available_workers)||0} online`;
     if(!f.workersTouched){f.workers=recommended;el('schedWorkers').value=String(recommended);}
+    hint.dataset.capacity=`${recommended} recommended · ${Number(res.data.workers_online)||0} online`;
+    hint.textContent=el('schedWorkers').value+' requested · '+hint.dataset.capacity;
   }catch(e){const estEl=el('modeEstimate');if(estEl)estEl.textContent=e.message;hint.textContent='Recommendation unavailable; choose a worker count.';}
 }
 async function saveCreateRun(btn){
@@ -3662,6 +3775,7 @@ function toggleTile(key){
 function handleAction(action,node){
   const key=node.dataset.key;
   if(action==='overview-refresh'){loadOverviewStats(true);}
+  else if(['gpw-review','gpw-propose','gpw-publish','gpw-diagnose'].includes(action))requestGpw(node,action.slice(4));
   else if(action==='workers-view-mode'){state.workersViewMode=node.dataset.mode==='cards'?'cards':'list';renderCurrentView();}
   else if(action==='overview-running-mode'){state.overviewRunningMode=node.dataset.mode==='cards'?'cards':'list';renderCurrentView();}
   else if(action==='switch-env'){if(node.dataset.env)switchEnvironment(node.dataset.env);}
@@ -4466,6 +4580,7 @@ async function onRoute(){
   // Sidebar tone dots prefer the rollup — fetch it the first time we show the
   // sidebar for an application, then let it refresh on Overview visits.
   else if(!state.overviewStats||state.overviewStats._loadedForApp!==state.appKey)loadOverviewStats();
+  if(V==='workers')pollLive();
   if(V==='builds'&&state.buildRows===null)loadBuildRows();
   if(SETTINGS_VIEWS.has(V)&&state.settings===null)loadSettings();
   if(V==='config-remote-triggers'&&state.remoteTriggers===null)loadRemoteTriggers();
@@ -4580,7 +4695,11 @@ content.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('[da
 // Server-paged type view: fire a filtered reload while the user types, debounced.
 const typeSearchDebounced=debounce(()=>{if(state.typePage){loadTypeCasesPage(true);}},200);
 content.addEventListener('input',e=>{
-  if(e.target.id==='schedWorkers'&&state.schedForm)state.schedForm.workersTouched=true;
+  if(e.target.id==='schedWorkers'&&state.schedForm){
+    state.schedForm.workersTouched=true;
+    const hint=el('schedWorkersHint');
+    if(hint?.dataset.capacity)hint.textContent=(e.target.value||'—')+' requested · '+hint.dataset.capacity;
+  }
   if(e.target.matches('[data-action="type-search"]')&&state.typePage){
     state.typePage.search=e.target.value;
     typeSearchDebounced();

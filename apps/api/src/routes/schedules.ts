@@ -12,6 +12,7 @@ import { query } from '../db/client.js';
 import { audit } from '../middleware/rbac.js';
 import { defaultTimeZone, isValidExpression, nextFire, parseOneTime } from '../cron.js';
 import { queueRun } from './trigger.js';
+import { authorize, blocked } from '../gpw-context.js';
 import { createDeployment } from '../infra.js';
 import { startCycleRun } from '../cycle-run.js';
 import { leftOutMessage, partitionRunnable } from '../suspension.js';
@@ -93,6 +94,12 @@ async function fire(s: any, opts: { requested_by: string; trigger_source: string
     // and cycle_runs.application are text columns that downstream consumers
     // expect to hold the key (not the UUID).
     const appKey = s.application_key || (await query<{ key: string }>(`SELECT key FROM applications WHERE id = $1`, [s.application_id])).rows[0]?.key || s.application_id;
+    if (scope.gpw===true) {
+      const decision=await authorize(appKey,'schedule');
+      if (!decision.ok) return {status:403,body:decision};
+      if (runType || autoFixMeta.auto_fix) return {status:403,body:blocked('GPW schedules only support running tests.')};
+      scheduleMeta.gpw=true;
+    }
     // Dispatch on run_type. The three "deploy around a run" modes
     // (deploy_run_teardown, deploy_and_run, deploy_only) go through
     // createDeployment with the application_version as the git ref. The two
@@ -326,6 +333,14 @@ export async function scheduleRoutes(app: FastifyInstance) {
     if (!applicationId && !b.test_plan_id && !b.test_suite_id && !(Array.isArray(b.test_case_ids) && b.test_case_ids.length)) {
       return reply.status(400).send({ error: 'Provide application (with environment), or test_plan_id / test_suite_id / test_case_ids' });
     }
+    if ((b.scope as any)?.gpw===true) {
+      const key=(await query('SELECT key FROM applications WHERE id=$1',[applicationId])).rows[0]?.key;
+      const decision=await authorize(key,'schedule');
+      if (!decision.ok) return reply.status(403).send(decision);
+      if (!decision.context.actions.includes('run') || (b.scope as any).run_type || (b.scope as any).auto_fix) {
+        return reply.status(403).send(blocked('GPW schedules require run access and cannot request deployment or auto-fix.'));
+      }
+    }
     if (applicationId && !environmentId) {
       return reply.status(400).send({ error: 'An application schedule needs an environment' });
     }
@@ -459,7 +474,7 @@ export async function scheduleRoutes(app: FastifyInstance) {
           metadata: req.body?.metadata && typeof req.body.metadata === 'object' ? req.body.metadata : {},
         });
         await recordFiring(s, 'event', req.actor?.id || 'event', outcome);
-        if (outcome.status === 202) started.push({ schedule: s.name, ...(outcome.body.data || {}) });
+        if (outcome.status === 202 && 'data' in outcome.body) started.push({ schedule: s.name, ...(outcome.body.data || {}) });
         else skipped.push({ schedule: s.name, ...outcome.body });
       }
       await audit(req, 'schedule.event', 'event', event, { started: started.length, skipped: skipped.length });

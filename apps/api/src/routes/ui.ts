@@ -3,6 +3,10 @@ import { query } from '../db/client.js';
 import { currentDeployLoop } from '../deploy-loop.js';
 import { currentCycle } from '../cycle-run.js';
 import { pruneOrphanBlobs } from '../evidence-store.js';
+import { canDiagnose } from '../gpw-diagnosis.js';
+import { destination } from '../gpw-confluence.js';
+import { authorize, statusOf } from '../gpw-context.js';
+import { roles } from '../../../worker/src/gpw-roles.js';
 
 /**
  * Lean read models for the unified console (apps/api/public/catalog).
@@ -505,7 +509,9 @@ export async function uiRoutes(app: FastifyInstance) {
       query(
         // A worker whose heartbeat is stale is offline no matter what it last
         // reported — dozens of dead registrations otherwise show "online" forever.
-        `SELECT id, name, max_concurrency,
+        `SELECT id, name, max_concurrency, capabilities ? 'qa.review' AS gpw,
+                (SELECT count(*)::int FROM gpw_reviews g WHERE g.worker_id=workers.id
+                  AND g.finished_at IS NULL AND g.available_at>now()) AS reviewing,
                 CASE WHEN last_heartbeat IS NULL OR last_heartbeat < now() - interval '60 seconds'
                      THEN 'offline' ELSE status END AS status,
                 last_heartbeat, current_load
@@ -579,6 +585,8 @@ export async function uiRoutes(app: FastifyInstance) {
         executions: executions.rows,
         active_elsewhere: elsewhere.rows,
         workers: workers.rows,
+        gpw_context: {...statusOf(await authorize(appKey,'brief')),application:appKey,
+          roles:Object.entries(roles).map(([id,r])=>({id,title:r.title}))},
         changed: changed.rows,
         environment_deployment: envId ? (envDeployment.rows[0]?.deployment ?? null) : undefined,
         environment_deploy_loop: envId ? deployLoop : undefined,
@@ -617,6 +625,8 @@ export async function uiRoutes(app: FastifyInstance) {
       [first.id]
     );
     const chrome = envRows[0] || {};
+    const decision=await authorize(first.metadata?.application_key,'review');
+    const context=decision.ok ? decision.context : null;
     // Union the planned case ids across every execution in the group so the
     // run shows every case the operator queued, not just the first worker's slice.
     const allCaseIds = Array.from(new Set(
@@ -630,13 +640,23 @@ export async function uiRoutes(app: FastifyInstance) {
         `SELECT DISTINCT ON (er.test_case_id)
                 er.id, er.test_case_id, er.status, er.duration_ms, er.message, er.classification, er.remarks, er.verdict,
                 er.started_at, COALESCE(er.finished_at, er.created_at) AS finished_at,
-                er.execution_id,
+                er.execution_id, g.finding AS gpw, g.worker_id AS reviewer, g.diagnosis AS gpw_diagnosis,
+                g.context_revision,
+                CASE WHEN $2::text IS NULL THEN 'blocked'
+                     WHEN g.finished_at IS NOT NULL AND g.context_revision IS DISTINCT FROM $2 THEN 'stale'
+                     WHEN g.finished_at IS NOT NULL THEN 'reviewed'
+                     WHEN g.attempts>=5 AND g.available_at<=now() THEN 'failed'
+                     WHEN g.available_at>now() THEN 'reviewing'
+                     WHEN g.result_id IS NOT NULL THEN 'queued' END AS review_status,
+                pub.page_url AS gpw_url, pub.state AS publication_status,
                 CASE WHEN jsonb_typeof(er.metrics->'timeseries') = 'array' THEN er.metrics END AS metrics,
                 (SELECT count(*)::int FROM evidence ev WHERE ev.execution_result_id = er.id) AS evidence_count
          FROM execution_results er
+         LEFT JOIN gpw_reviews g ON g.result_id=er.id
+         LEFT JOIN gpw_publications pub ON pub.issue_key=g.issue_key
          WHERE er.execution_id = ANY($1::uuid[])
          ORDER BY er.test_case_id, er.created_at DESC`,
-        [execIds]
+        [execIds,context?.revision ?? null]
       ),
       query(`SELECT id, key, name, execution_method FROM test_cases WHERE id = ANY($1::uuid[])`, [allCaseIds]),
     ]);
@@ -646,7 +666,7 @@ export async function uiRoutes(app: FastifyInstance) {
     const anyActive = (execs as any[]).some((e: any) => ['queued','preparing','running','claiming'].includes(e.status));
     const anyFailed = (execs as any[]).some((e: any) => ['failed','error','timed_out'].includes(e.status));
     const allCancelled = (execs as any[]).every((e: any) => e.status === 'cancelled');
-    const groupStatus = anyActive ? 'running' : anyFailed ? 'failed' : allCancelled ? 'cancelled' : 'passed';
+    const groupStatus = anyActive ? 'running' : anyFailed ? 'failed' : allCancelled ? 'cancelled' : execs.some(e=>e.status==='blocked') ? 'blocked' : 'passed';
     const minCreated = (execs as any[]).reduce((min: any, e: any) => !min || new Date(e.created_at) < new Date(min) ? e.created_at : min, null);
     const minStarted = (execs as any[]).reduce((min: any, e: any) => e.started_at && (!min || new Date(e.started_at) < new Date(min)) ? e.started_at : min, null);
     const maxFinished = anyActive ? null : (execs as any[]).reduce((max: any, e: any) => e.finished_at && (!max || new Date(e.finished_at) > new Date(max)) ? e.finished_at : max, null);
@@ -663,12 +683,18 @@ export async function uiRoutes(app: FastifyInstance) {
         test_case_ids: allCaseIds,
         worker_id: workerIds.length === 1 ? workerIds[0] : (workerIds.length > 1 ? `${workerIds.length} workers` : first.worker_id),
         execution_count: execs.length,
+        gpw_context: statusOf(decision),
+        gpw_blocked: execs.find(e=>e.metadata?.gpw_blocked)?.metadata.gpw_blocked,
+        gpw_ai: !!context?.actions.includes('model') && context.actions.includes('diagnose') && canDiagnose(),
+        gpw_proposals: !!context?.actions.includes('model') && context.actions.includes('propose'),
+        gpw_publishing: !!context?.actions.includes('publish') && !!destination(first.metadata?.application_key),
         ...chrome,
         results: results.rows,
         cases: cases.rows,
       },
     });
   });
+
 
   app.post<{ Body: { case_ids?: unknown; limit?: unknown; environment_id?: unknown; application_key?: unknown; all?: unknown } }>('/api/v1/ui/history', async (req, reply) => {
     const raw = Array.isArray(req.body?.case_ids) ? req.body.case_ids : [];

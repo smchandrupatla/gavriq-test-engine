@@ -27,9 +27,21 @@ export async function workerRoutes(app: FastifyInstance) {
     const row = rows[0];
     const waiting = refusals.snapshot();
     const top = (Object.entries(waiting) as [keyof typeof REFUSAL_TEXT, number][]).sort((a, b) => b[1] - a[1])[0];
-    const summary = row!.queued > 0 && row!.idle > 0 && top && top[1] > 0
-      ? `${row!.idle} idle — ${row!.queued} queued, ${REFUSAL_TEXT[top[0]]}`
-      : null;
+    // SIT executions run one at a time on an environment. When one is running and others wait, say so with who holds the slot:
+    // the queue is not stuck and the idle workers are not broken, they wait for that one to finish.
+    const { rows: sit } = await query(
+      `SELECT COALESCE(r.metadata->>'requested_by', r.trigger_source, '?') AS holder,
+              (SELECT count(*)::int FROM executions q WHERE q.status = 'queued' AND q.environment_id = r.environment_id
+                AND EXISTS (SELECT 1 FROM test_cases tc WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%'))) AS waiting
+         FROM executions r WHERE r.status IN ('running','preparing') AND r.metadata->>'serial_group' = 'sit'
+         ORDER BY waiting DESC LIMIT 1`
+    );
+    const sitWait = sit[0] && Number(sit[0].waiting) > 0 ? sit[0] : null;
+    const summary = row!.queued > 0 && row!.idle > 0 && sitWait
+      ? `${row!.idle} idle — ${sitWait.waiting} queued SIT part(s) wait for the one SIT run on the environment to finish (started by ${sitWait.holder}); SIT runs one at a time because its sign-ins end each other's sessions`
+      : row!.queued > 0 && row!.idle > 0 && top && top[1] > 0
+        ? `${row!.idle} idle — ${row!.queued} queued, ${REFUSAL_TEXT[top[0]]}`
+        : null;
     return reply.send({ data: { idle: row!.idle, queued: row!.queued, waiting, summary } });
   });
 

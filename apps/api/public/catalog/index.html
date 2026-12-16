@@ -76,6 +76,10 @@ input[type=date],input[type=datetime-local]{color-scheme:dark}
 .kpi-value{font-size:24px;font-weight:600;margin-top:4px}
 .kpi-value.green{color:var(--green)}.kpi-value.red{color:var(--red)}.kpi-value.amber{color:var(--amber)}.kpi-value.blue{color:var(--blue)}
 .kpi-sub{font-size:11px;color:var(--muted);margin-top:4px}
+.gpw-tile{display:block;color:inherit;text-decoration:none}.gpw-tile:hover,.gpw-tile:focus-visible{border-color:var(--blue)}
+.gpw-note{border-left:3px solid var(--blue);margin:6px 0 14px;padding:4px 12px;font-size:13px;line-height:1.6}
+.gpw-note ul{padding-left:18px;margin:4px 0}.gpw-note .btn{margin-top:8px}
+.gpw-case{display:flex;gap:12px;justify-content:space-between;padding:6px 0}.gpw-queue{max-height:260px;overflow:auto}
 .kpi-run{margin-top:10px;padding:5px 10px;font-size:12px}.kpi-run:disabled{opacity:.6;cursor:progress}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:16px}
 .card-head{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line);gap:12px;flex-wrap:wrap}
@@ -423,7 +427,7 @@ a.toast{display:block}a.toast:hover{text-decoration:none;border-color:var(--gold
         <datalist id="appVersionList"></datalist>
         <label class="pill" id="headedToggle" title="Run browser-based tests with a visible window instead of headless"><input type="checkbox" id="headedCheck"> Show browser</label>
         <span id="livePill" class="pill" title="Live status poll">connecting…</span>
-        <span id="workerPill" class="pill">workers —</span>
+        <a id="workerPill" href="#/workers" class="pill">workers —</a>
         <span id="healthPill" class="pill">checking…</span>
         <button class="btn" id="refreshBtn">Refresh</button>
       </div>

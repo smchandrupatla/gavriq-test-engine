@@ -37,9 +37,14 @@ services:
       API_INTERNAL_PORT: "18787"
       SIT_INTERNAL_PORT: "18098"
       RBAC_ENABLED: "false"
+      JWT_SECRET: ${TEST_ENGINE_JWT_SECRET:-}
       AUTO_SEED: "true"
       # Keep the planner's slot estimate aligned with the worker containers.
-      WORKER_MAX_CONCURRENCY: ${WORKER_MAX_CONCURRENCY:-5}
+      WORKER_MAX_CONCURRENCY: ${WORKER_MAX_CONCURRENCY:-1}
+      # How many dedicated operators (te-worker-user-0 … N-1) scripts/seed-sandbench-pool.mjs created on the local
+      # Sand Bench: one identity lane each, so cases running at the same time never share a signed-in user. 0 = none
+      # were created; every lane then falls back to the single demo operator and overlapping cases collide.
+      SB_LOCAL_POOL_OPERATORS: ${SB_LOCAL_POOL_OPERATORS:-0}
       TARGET_BASE_URL: ${TARGET_BASE_URL:-http://host.docker.internal:8001}
       # Evidence bytes live in the database. This volume is only read once, to import
       # files an older engine left behind; it is never written.
@@ -55,6 +60,13 @@ services:
       # target so a slow case profile has headroom.
       WORKER_SCALE_MAX: ${WORKER_SCALE_MAX:-40}
       AUTO_SCALE_WORKERS: ${AUTO_SCALE_WORKERS:-1}
+      GPW_SAND_BENCH_ROOT: /gpw/sand-bench
+      GPW_PUBLIC_URL: ${GPW_PUBLIC_URL:-}
+      GPW_DIAGNOSIS: ${GPW_DIAGNOSIS:-off}
+      GPW_CONFLUENCE_URL: ${GPW_CONFLUENCE_URL:-}
+      GPW_CONFLUENCE_EMAIL: ${GPW_CONFLUENCE_EMAIL:-}
+      GPW_CONFLUENCE_TOKEN: ${GPW_CONFLUENCE_TOKEN:-}
+      GPW_CONFLUENCE_TARGETS: ${GPW_CONFLUENCE_TARGETS:-}
       # Quality Insights: with a key "Refresh insights" is written by Claude, without one by the built-in rules.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       INSIGHTS_MODEL: ${INSIGHTS_MODEL:-claude-opus-5-5}
@@ -86,6 +98,15 @@ services:
         read_only: true
         bind:
           create_host_path: true
+      # Only the application documents and code used by the GPW profile.
+      # Keep the application's credentials, .git, runtime data and logs out.
+      - ${GPW_SAND_BENCH_ROOT:-../sand-bench-enterprise}/AGENTS.md:/gpw/sand-bench/AGENTS.md:ro
+      - ${GPW_SAND_BENCH_ROOT:-../sand-bench-enterprise}/docs:/gpw/sand-bench/docs:ro
+      - ${GPW_SAND_BENCH_ROOT:-../sand-bench-enterprise}/apps/api/src:/gpw/sand-bench/apps/api/src:ro
+      - ${GPW_SAND_BENCH_ROOT:-../sand-bench-enterprise}/apps/web/public/js:/gpw/sand-bench/apps/web/public/js:ro
+      - ${GPW_SAND_BENCH_ROOT:-../sand-bench-enterprise}/apps/app-assist/overview.mjs:/gpw/sand-bench/apps/app-assist/overview.mjs:ro
+      - ${GPW_SAND_BENCH_ROOT:-../sand-bench-enterprise}/scripts/gate:/gpw/sand-bench/scripts/gate:ro
+      - ${GPW_SAND_BENCH_ROOT:-../sand-bench-enterprise}/scripts/deploy/pre-deploy-checks.mjs:/gpw/sand-bench/scripts/deploy/pre-deploy-checks.mjs:ro
       # Remote-execution trigger config: file-edit, no restart needed.
       - type: bind
         source: ./config
@@ -134,8 +155,9 @@ services:
     environment:
       TEST_ENGINE_API: http://test-engine:8787
       TARGET_BASE_URL: ${TARGET_BASE_URL:-http://host.docker.internal:8001}
-      WORKER_POLL_MS: "2000"
-      WORKER_MAX_CONCURRENCY: ${WORKER_MAX_CONCURRENCY:-5}
+      WORKER_POLL_MS: "1000"
+      GPW_REVIEWS: ${GPW_REVIEWS:-on}
+      WORKER_MAX_CONCURRENCY: ${WORKER_MAX_CONCURRENCY:-1}
       WORKER_API_KEY: ${WORKER_API_KEY:-}
       # Pacing for a hosted target behind Render's edge (apps/worker/src/runners/http.ts). It applies only to onrender.com
       # addresses, so local runs are unchanged. The interval is per worker: with the whole pool up the edge sees roughly
@@ -154,6 +176,8 @@ services:
       SB_DEMO_PASSWORD: ${SB_DEMO_PASSWORD:-password}
       SB_DEMO_ADMIN_PASSWORD: ${SB_DEMO_ADMIN_PASSWORD:-password}
       SB_STAGING_PASSWORD: ${SB_STAGING_PASSWORD:-password}
+      # Password of the dedicated test-worker identities (scripts/seed-sandbench-pool.mjs) on the local Sand Bench.
+      SB_POOL_PASSWORD: ${SB_POOL_PASSWORD:-}
       # Password of the staging operator pool (pool.op0…): one identity per identity
       # lane, set by deploy/staging/user-pool.mjs. Fictional, staging only.
       SB_STAGING_POOL_PASSWORD: ${SB_STAGING_POOL_PASSWORD:-SandBench-Pool-Stage-01}
@@ -172,6 +196,10 @@ services:
     # Chromium, Firefox and WebKit all keep their render buffers in /dev/shm;
     # 256mb was sized for Chrome alone and lets the larger engines crash mid-page.
     shm_size: "1gb"
+    # The whole pool is up at once: every worker polls the same queue, and a worker that is busy stands aside
+    # for an idle one (apps/api/src/claim-spread.ts), so a run is spread over all of them.
+    deploy:
+      replicas: ${WORKER_REPLICAS:-20}
     restart: unless-stopped
     profiles:
       - workers

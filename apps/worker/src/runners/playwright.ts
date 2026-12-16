@@ -9,7 +9,7 @@
  * Evidence: a screenshot of the final page state on pass and on fail, plus a
  * step log (what was done to which selector, how long it took, what broke).
  */
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { chromium, firefox, webkit, type Browser, type Page } from 'playwright';
 import { redact, secretValues, writeEvidence, writeJsonEvidence, type EvidenceItem } from '../evidence.js';
 import { runSandbenchUpload } from './sandbench-upload.js';
@@ -188,6 +188,12 @@ function remarksOf(log: RunLog, result: { status: string; message: string; durat
  */
 interface PoolKey { label: string; channel?: 'chrome' | 'msedge'; headless: boolean }
 const browserPool = new Map<string, Browser>();
+/**
+ * A pooled browser keeps one profile folder in /tmp for as long as it lives, and that folder (cache, session store) grows to hundreds of MB.
+ * After this many cases, a browser with no case running on it is closed and a fresh one launched; closing deletes the old profile folder.
+ */
+const POOL_MAX_CASES = Math.max(1, Number(process.env.WORKER_BROWSER_MAX_CASES) || 25);
+const poolUses = new Map<string, number>();
 function poolKey(k: PoolKey): string {
   return `${k.label}|${k.channel || ''}|${k.headless ? 'h' : 'v'}`;
 }
@@ -197,8 +203,14 @@ async function getPooledBrowser(
 ): Promise<Browser> {
   const key = poolKey({ label: resolved.label, channel: resolved.channel, headless: opts.headless });
   const existing = browserPool.get(key);
-  if (existing && existing.isConnected()) return existing;
-  if (existing) browserPool.delete(key); // disconnected — drop and relaunch
+  if (existing && existing.isConnected()) {
+    const uses = (poolUses.get(key) || 0) + 1;
+    // Worn out and idle: close it (its profile folder goes with it) and launch a fresh one. A browser that is busy is used again and retired later.
+    if (uses <= POOL_MAX_CASES || existing.contexts().length > 0) { poolUses.set(key, uses); return existing; }
+    await existing.close().catch(() => undefined);
+    browserPool.delete(key);
+  } else if (existing) browserPool.delete(key); // disconnected — drop and relaunch
+  poolUses.set(key, 1);
   const browser = await (resolved.engine as any).launch({
     headless: opts.headless,
     channel: resolved.channel,
@@ -208,11 +220,39 @@ async function getPooledBrowser(
   browserPool.set(key, browser);
   return browser;
 }
+const BROWSER_TEMP = /^(?:playwright_[\w.-]*profile[\w.-]*|playwright-artifacts-[\w.-]+|org\.chromium\.[\w.-]+)$/;
+/**
+ * Removes browser profile and scratch folders in /tmp that nothing uses: not changed for `minutes` and not named on the command line
+ * of any running process (a live pooled browser keeps its profile folder for hours). Returns how many folders it removed.
+ * Folders of crashed browsers and of workers that were killed are what pile up otherwise. Linux only; elsewhere it does nothing.
+ */
+export function sweepStaleBrowserTemp(minutes = 10, dir = '/tmp'): number {
+  if (process.platform !== 'linux') return 0;
+  let live = '';
+  try {
+    for (const pid of readdirSync('/proc')) {
+      if (!/^\d+$/.test(pid)) continue;
+      try { live += readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ') + ' '; } catch { /* process ended */ }
+    }
+  } catch { return 0; }
+  let removed = 0;
+  for (const name of readdirSync(dir)) {
+    if (!BROWSER_TEMP.test(name)) continue;
+    const full = `${dir}/${name}`;
+    try {
+      if (Date.now() - statSync(full).mtimeMs < minutes * 60_000 || live.includes(full)) continue;
+      rmSync(full, { recursive: true, force: true });
+      removed++;
+    } catch { /* gone already, or in use */ }
+  }
+  return removed;
+}
 export async function closeBrowserPool(): Promise<void> {
   for (const [k, b] of browserPool.entries()) {
     try { await b.close(); } catch { /* already gone */ }
     browserPool.delete(k);
   }
+  poolUses.clear();
   sessionCache.clear();
 }
 

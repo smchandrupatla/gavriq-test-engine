@@ -32,6 +32,8 @@
     "sit": "node sit/run.mjs",
     "sit:console": "PORT=8098 node sit/console.mjs",
     "typecheck": "tsc --noEmit",
+    "gpw:change": "tsx apps/worker/src/gpw-change.ts",
+    "gpw:ready": "node scripts/gpw-readiness.mjs",
     "start:infra-agent": "tsx apps/infra-agent/src/agent.ts",
     "test:e2e-gui": "node scripts/run-category.mjs smoke && node scripts/run-category.mjs forms && node scripts/run-category.mjs nav && node scripts/run-category.mjs auth && node scripts/run-category.mjs responsive && node scripts/run-category.mjs accessibility && node scripts/run-category.mjs performance && node scripts/run-category.mjs state && node scripts/run-category.mjs localization && node scripts/run-category.mjs visual",
     "test:e2e-gui:smoke": "node scripts/run-category.mjs smoke",

@@ -139,6 +139,37 @@ export function poolSecretEnvDefaults(singleUserSecretEnvName: string, singleAdm
   return env;
 }
 
+/** The most lanes one environment registers; a typo in a setting must not create thousands. */
+export const MAX_OPERATOR_LANES = 64;
+
+/** A lane count read from a setting: a whole number of lanes, or 0 (no dedicated pool) for anything else. */
+export function operatorLanesFrom(value: string | undefined): number {
+  const text = String(value ?? '').trim();
+  if (!/^\d+$/.test(text)) return 0;
+  return Math.min(MAX_OPERATOR_LANES, Number(text));
+}
+
+/**
+ * A pool of operators that exist only for the test workers: one distinct identity per lane
+ * (`<prefix>0` … `<prefix>N-1`), every password read by the worker from one variable of its own.
+ *
+ * A lane keeps two running cases apart only when it is a different person. With the one demo
+ * operator on every lane, parallel cases end each other's sessions (a sign-out ends them all, a
+ * sixth sign-in ends the oldest), and the refusals that follow get the workers' address blocked
+ * for every other case. Spread the result over an environment's `vars` and `secret_env`
+ * (seed-realistic-catalog.ts); with no operators asked for it adds nothing.
+ */
+export function dedicatedOperatorPool(operators: number, usernamePrefix: string, passwordEnvName: string): { vars: Record<string, string>; secretEnv: Record<string, string> } {
+  const vars: Record<string, string> = {};
+  const secretEnv: Record<string, string> = {};
+  const count = Number.isInteger(operators) && operators > 0 ? Math.min(MAX_OPERATOR_LANES, operators) : 0;
+  for (let i = 0; i < count; i++) {
+    vars[`pool_user_${i}`] = `${usernamePrefix}${i}`;
+    secretEnv[`pool_pass_${i}`] = passwordEnvName;
+  }
+  return { vars, secretEnv };
+}
+
 /**
  * Append-only audit-log endpoints that have no delete route by design. A case
  * whose main writes land here is atomic in the sense that nothing it does is

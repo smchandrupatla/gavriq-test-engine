@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
+import { authorize, blocked, workerContext } from '../gpw-context.js';
 import { query, withTransaction } from '../db/client.js';
 import { audit } from '../middleware/rbac.js';
 import { humanDateTime } from '../lib/naming.js';
@@ -9,6 +10,7 @@ import { reclaimQuietly } from '../execution-reaper.js';
 import { RUNNABLE_SQL, leftOutMessage, partitionRunnable, skipSuspendedAtClaim, suspendedRemark } from '../suspension.js';
 import { normaliseClassification } from '../classification.js';
 import { shouldStandAside } from '../claim-spread.js';
+import { PREEMPT_AFTER_SECONDS, PREEMPT_CHECK_EVERY_MS, PREEMPT_FILLER_SQL } from '../filler-priority.js';
 import { LANES_EXHAUSTED_SQL, refusals } from '../allocation.js';
 import { dealCases, parallelSlots, shardCountFor } from '../run-planner.js';
 
@@ -39,6 +41,7 @@ function runName(caseNames: string[], suiteName: string | null, at: Date): strin
  * environment's claim lock, so two workers claiming at once cannot be handed the
  * same lane.
  */
+let lastPreemptCheck = 0;
 type ClaimClient = { query: (text: string, params?: unknown[]) => Promise<{ rows: any[] }> };
 
 async function leaseIdentityLane(client: ClaimClient, environmentId: string): Promise<number | null | 'none-free'> {
@@ -542,9 +545,15 @@ export async function executionRoutes(app: FastifyInstance) {
 
   // Status only — what a worker polls while it runs a job, to learn it was cancelled.
   app.get<{ Params: { id: string } }>('/api/v1/executions/:id/status', async (req, reply) => {
-    const { rows } = await query('SELECT id, status FROM executions WHERE id::text = $1 OR key = $1', [req.params.id]);
-    if (!rows[0]) return reply.status(404).send({ error: 'Execution not found' });
-    return reply.send({ data: rows[0] });
+    const { rows } = await query(`SELECT id,status,metadata->>'application_key' AS app,metadata->>'gpw_revision' AS revision
+      FROM executions WHERE id::text=$1 OR key=$1`, [req.params.id]);
+    const row=rows[0];
+    if (!row) return reply.status(404).send({ error: 'Execution not found' });
+    if (row.revision && row.status==='running') {
+      const decision=await authorize(row.app,'run',row.revision);
+      if (!decision.ok) return {data:{id:row.id,status:'blocked',reason:decision.error}};
+    }
+    return {data:{id:row.id,status:row.status,revision:row.revision}};
   });
 
   // An endurance worker reports its counters about every minute: they are kept on the execution so a restart resumes
@@ -632,6 +641,12 @@ export async function executionRoutes(app: FastifyInstance) {
       // never sees it as gone. An execution with no sign of life for the whole lease is requeued (KAN-2458).
       await reclaimQuietly({ query });
 
+      // A demanded run never waits behind a filler run: a filler SIT execution holding the SIT slot is cancelled once a demanded one has waited for it.
+      if (Date.now() - lastPreemptCheck > PREEMPT_CHECK_EVERY_MS) {
+        lastPreemptCheck = Date.now();
+        await query(PREEMPT_FILLER_SQL, [PREEMPT_AFTER_SECONDS]).catch(() => undefined);
+      }
+
       // A same-case or endurance execution nobody could take within 2 minutes is not left to wait for ever: the run goes
       // ahead on the workers it got, and the run reports "ran on N of M workers".
       await query(
@@ -645,6 +660,7 @@ export async function executionRoutes(app: FastifyInstance) {
       // so a run split into parts lands on every worker instead of piling onto whichever polled first.
       const { rows: spread } = await query(
         `SELECT
+           EXISTS(SELECT 1 FROM workers WHERE id=$1 AND (capabilities ? 'gpw.context' OR capabilities ? 'qa.review')) AS registered_gpw,
            (SELECT count(*)::int FROM executions WHERE worker_id = $1 AND status IN ('running','preparing')) AS own_running,
            (SELECT count(*)::int FROM workers w
              WHERE w.id <> $1 AND w.last_heartbeat > now() - interval '45 seconds'
@@ -652,6 +668,7 @@ export async function executionRoutes(app: FastifyInstance) {
            COALESCE((SELECT extract(epoch FROM now() - GREATEST(max(started_at), max(finished_at))) * 1000 FROM executions WHERE started_at IS NOT NULL), 1e9) AS since_last_claim_ms`,
         [workerId]
       );
+      if (spread[0]?.registered_gpw && !declared?.includes('gpw.context')) return reply.status(204).send();
       if (shouldStandAside({
         ownRunning: Number(spread[0]?.own_running || 0),
         idleOthers: Number(spread[0]?.idle_others || 0),
@@ -695,7 +712,12 @@ export async function executionRoutes(app: FastifyInstance) {
         let lane: number | null = null;
         let serialGroup: string | null = null;
         let runnable: string[] = [];
+        let context:ReturnType<typeof workerContext>|undefined;
         for (const candidate of candidates) {
+          // A delegated run needs a worker that also checks for rule changes
+          // between cases. Keep standalone third-party runners independent.
+          const gpw=declared?.includes('gpw.context');
+          if (!gpw && (candidate.metadata?.gpw_revision || candidate.trigger_source==='app-assist')) continue;
           const admitted = await admitExecution(client, candidate, workerId);
           if (!admitted) continue;
           // A case suspended after this execution was queued is not run: it is
@@ -711,13 +733,35 @@ export async function executionRoutes(app: FastifyInstance) {
             );
             continue;
           }
+          if (gpw) {
+            const {rows:apps}=await client.query(
+              `SELECT DISTINCT a.key FROM unnest($1::uuid[]) ids(id)
+               LEFT JOIN test_cases tc ON tc.id=ids.id LEFT JOIN applications a ON a.id=tc.application_id`,[remaining]);
+            const appKey=apps[0]?.key;
+            const decision=apps.length===1 && appKey && (!candidate.metadata?.application_key || candidate.metadata.application_key===appKey)
+              ? await authorize(appKey,'run',candidate.metadata?.gpw_revision)
+              : blocked('GPW execution must belong to one known application.');
+            if (!decision.ok) {
+              await client.query(`UPDATE executions SET status='blocked',finished_at=now(),
+                metadata=metadata || jsonb_build_object('gpw_blocked',$2::text) WHERE id=$1`,[candidate.id,decision.error]);
+              continue;
+            }
+            context=workerContext(decision.context);
+          }
           picked = candidate;
           runnable = remaining;
           lane = admitted.lane;
           serialGroup = admitted.serialGroup;
           break;
         }
-        if (!picked) return null;
+        if (!picked) {
+          // Executions held back by the SIT slot are left out of the candidates above, so say so here: the console shows why workers stay idle.
+          const { rows: heldBySit } = await client.query(
+            `SELECT 1 FROM executions q WHERE q.status = 'queued' AND EXISTS (SELECT 1 FROM executions r WHERE r.environment_id = q.environment_id AND r.status IN ('running','preparing') AND r.metadata->>'serial_group' = 'sit') AND EXISTS (SELECT 1 FROM test_cases tc WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%')) LIMIT 1`
+          );
+          if (heldBySit.length) refusals.record('serial_group');
+          return null;
+        }
         // The run records the build it is about to test: the commit registered on the
         // environment (config.deployment) at the moment a worker starts. A build the
         // caller passed in metadata.build (a deploy pipeline knows best) is kept.
@@ -730,8 +774,9 @@ export async function executionRoutes(app: FastifyInstance) {
                   ), '{}'::jsonb) || e.metadata
                   || CASE WHEN $3::int IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('identity_lane', $3::int) END
                   || CASE WHEN $4::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('serial_group', $4::text) END
+                  || $5::jsonb
            WHERE e.id = $1 RETURNING *`,
-          [picked.id, workerId, lane, serialGroup]
+          [picked.id, workerId, lane, serialGroup, JSON.stringify(context?{gpw_revision:context.revision,application_key:context.application}:{})]
         );
         await client.query(
           `UPDATE workers SET last_heartbeat = now(), status = 'busy', current_load = current_load + 1
@@ -741,6 +786,7 @@ export async function executionRoutes(app: FastifyInstance) {
         // The stored test_case_ids keep every case the run was asked for (the run
         // screen shows the skipped ones); the worker is handed only the runnable ones.
         const all: string[] = (updated[0].test_case_ids || []).map(String);
+        if (context) updated[0].gpw_context=context;
         if (runnable.length === all.length) return updated[0];
         return { ...updated[0], test_case_ids: runnable, skipped_suspended_case_ids: all.filter((id) => !runnable.includes(id)) };
       });
@@ -769,31 +815,47 @@ export async function executionRoutes(app: FastifyInstance) {
       const remarks = Array.isArray(b.remarks)
         ? b.remarks.map((r: unknown) => String(r ?? '').trim()).filter(Boolean).slice(0, 200)
         : String(b.message || '').split(/;\s+(?=[A-Za-z0-9])/).map((s) => s.trim()).filter(Boolean);
-      const { rows } = await query(
-        `INSERT INTO execution_results (
-           execution_id, test_case_id, status, verdict, duration_ms,
-           started_at, finished_at, message, classification, metrics, remarks
-         ) VALUES ($1,$2,$3::execution_status,$4,$5,$6,$7,$8,$9::failure_classification,COALESCE($10,'{}'::jsonb),$11::jsonb)
-         RETURNING *`,
-        [
-          exec.rows[0].id, b.test_case_id, b.status, b.verdict ?? null,
-          b.duration_ms ?? null, b.started_at ?? null, b.finished_at ?? new Date().toISOString(),
-          b.message ?? null, normaliseClassification(b.classification), JSON.stringify(b.metrics ?? {}), JSON.stringify(remarks),
-        ]
-      );
-
-      if (Array.isArray(b.evidence)) {
-        for (const ev of b.evidence) {
-          await query(
-            `INSERT INTO evidence (execution_result_id, evidence_type, storage_key, content_type, size_bytes, redacted, metadata)
-             VALUES ($1,$2,$3,$4,$5,COALESCE($6,false),COALESCE($7,'{}'::jsonb))`,
-            [
-              rows[0]!.id, ev.type, ev.storage_key, ev.content_type ?? null,
-              ev.size_bytes ?? null, ev.redacted ?? false, JSON.stringify(ev.metadata ?? {}),
-            ]
-          );
-        }
+      const delivery = req.headers['x-result-delivery'];
+      if (delivery !== undefined && (typeof delivery !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(delivery))) {
+        return reply.code(400).send({error:'Invalid result delivery ID'});
       }
+      const saved = await withTransaction(async (db) => {
+        const { rows } = await db.query(
+          `INSERT INTO execution_results (
+             execution_id, test_case_id, status, verdict, duration_ms,
+             started_at, finished_at, message, classification, metrics, remarks, delivery_id
+           ) VALUES ($1,$2,$3::execution_status,$4,$5,$6,$7,$8,$9::failure_classification,COALESCE($10,'{}'::jsonb),$11::jsonb,$12)
+           ON CONFLICT (execution_id,delivery_id) WHERE delivery_id IS NOT NULL DO NOTHING
+           RETURNING *`,
+          [
+            exec.rows[0]!.id, b.test_case_id, b.status, b.verdict ?? null,
+            b.duration_ms ?? null, b.started_at ?? null, b.finished_at ?? new Date().toISOString(),
+            b.message ?? null, normaliseClassification(b.classification), JSON.stringify(b.metrics ?? {}), JSON.stringify(remarks), delivery ?? null,
+          ]
+        );
+
+        if (!rows.length) {
+          const previous = await db.query('SELECT * FROM execution_results WHERE execution_id=$1 AND delivery_id=$2',
+            [exec.rows[0]!.id,delivery]);
+          return {row:previous.rows[0],duplicate:true};
+        }
+        if (Array.isArray(b.evidence)) {
+          for (const ev of b.evidence) {
+            await db.query(
+              `INSERT INTO evidence (execution_result_id, evidence_type, storage_key, content_type, size_bytes, redacted, metadata)
+               VALUES ($1,$2,$3,$4,$5,COALESCE($6,false),COALESCE($7,'{}'::jsonb))`,
+              [
+                rows[0]!.id, ev.type, ev.storage_key, ev.content_type ?? null,
+                ev.size_bytes ?? null, ev.redacted ?? false, JSON.stringify(ev.metadata ?? {}),
+              ]
+            );
+          }
+        }
+
+        await db.query('INSERT INTO gpw_reviews (result_id) VALUES ($1)', [rows[0]!.id]);
+        return {row:rows[0]!,duplicate:false};
+      });
+      if (saved.duplicate) return reply.send({data:saved.row});
 
       // Rolling fail-rate guard: if the group's recent window is more than
       // half failing, cancel the rest of the run so nobody waits on obvious
@@ -805,7 +867,7 @@ export async function executionRoutes(app: FastifyInstance) {
         try { await cancelOnRollingFailure(runGroup); } catch (err) { req.log.warn({ err }, 'rolling fail-rate cancel failed'); }
       }
 
-      return reply.status(201).send({ data: rows[0] });
+      return reply.status(201).send({ data: saved.row });
     }
   );
 

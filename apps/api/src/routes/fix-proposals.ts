@@ -32,8 +32,27 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { query } from '../db/client.js';
 import { audit } from '../middleware/rbac.js';
-import { fixerMode, recordFixAction, resumeAfterPatch } from '../run-fix-loop.js';
+import { fixerMode, recordFixAction, resumeAfterPatch, setCaseAside } from '../run-fix-loop.js';
 import { findCaseSource } from './catalog-source.js';
+import { authorize, blocked, modelGuidance } from '../gpw-context.js';
+
+/** Resolve the original case and review from the database. Neither a caller's
+ * rationale nor an operator click can override a revoked application grant. */
+async function proposalPolicy(proposal:any,action:'propose'|'apply') {
+  if (!String(proposal.run_id).startsWith('gpw-') && proposal.rationale_inputs?.source!=='gpw') return null;
+  const origin=proposal.rationale_inputs;
+  const {rows}=await query(
+    `SELECT a.key,g.context_revision,EXISTS(SELECT 1 FROM evidence ev WHERE ev.execution_result_id=er.id) AS has_evidence
+     FROM gpw_reviews g JOIN execution_results er ON er.id=g.result_id
+     JOIN test_cases tc ON tc.id=er.test_case_id JOIN applications a ON a.id=tc.application_id
+     WHERE g.result_id::text=$1 AND tc.key=$2 AND g.finished_at IS NOT NULL`,[origin?.result_id,proposal.case_key]);
+  const row=rows[0];
+  if (!row || row.key!==origin.application || origin.revision!==row.context_revision ||
+      proposal.run_id!=='gpw-'+origin.result_id) return blocked('The original GPW assessment is missing or stale.');
+  const decision=await authorize(row.key,action,row.context_revision);
+  if (decision.ok && decision.context.require_evidence && !row.has_evidence) return blocked('Application requires evidence for a change.');
+  return decision;
+}
 
 const REPO_ROOT = resolve(fileURLToPath(import.meta.url), '../../../../..');
 const CATALOG_DIR = resolve(REPO_ROOT, 'apps/api/src/catalog');
@@ -88,7 +107,7 @@ export async function fixProposalRoutes(app: FastifyInstance) {
     const { rows } = await query(
       `WITH next AS (
          SELECT id FROM fix_proposals
-          WHERE status = 'pending'
+          WHERE status = 'pending' AND after_source IS NULL
           ORDER BY created_at
           LIMIT 1
           FOR UPDATE SKIP LOCKED
@@ -101,6 +120,11 @@ export async function fixProposalRoutes(app: FastifyInstance) {
     const proposal = rows[0];
     if (!proposal) return reply.status(204).send();
 
+    const decision=await proposalPolicy(proposal,'propose');
+    if (decision && !decision.ok) {
+      await query("UPDATE fix_proposals SET status='rejected',reason=$2,completed_at=now() WHERE id=$1 AND status='claimed'",[proposal.id,decision.error]);
+      return reply.status(403).send(decision);
+    }
     // Attach everything the agent needs to make a decision in one response:
     //   - the current CaseDef source literal (from catalog-source.ts)
     //   - the originating run's failing-result summary (message, classification,
@@ -112,10 +136,11 @@ export async function fixProposalRoutes(app: FastifyInstance) {
          FROM execution_results er
          JOIN test_cases tc ON tc.id = er.test_case_id
          JOIN executions e ON e.id = er.execution_id
-        WHERE e.metadata->>'run_group' = $1 AND tc.key = $2
+        WHERE coalesce(e.metadata->>'run_group',e.id::text) = $1 AND tc.key = $2
+          AND ($3::text IS NULL OR er.id::text=$3)
         ORDER BY er.finished_at DESC NULLS LAST
         LIMIT 1`,
-      [proposal.run_id, proposal.case_key]
+      [proposal.rationale_inputs?.run_id ?? proposal.run_id, proposal.case_key, proposal.rationale_inputs?.result_id ?? null]
     );
     const { rows: evidenceRows } = await query(
       `SELECT ev.evidence_type, ev.storage_key, ev.content_type, ev.size_bytes, ev.metadata
@@ -123,9 +148,10 @@ export async function fixProposalRoutes(app: FastifyInstance) {
          JOIN execution_results er ON er.id = ev.execution_result_id
          JOIN executions e ON e.id = er.execution_id
          JOIN test_cases tc ON tc.id = er.test_case_id
-        WHERE e.metadata->>'run_group' = $1 AND tc.key = $2
+        WHERE coalesce(e.metadata->>'run_group',e.id::text) = $1 AND tc.key = $2
+          AND ($3::text IS NULL OR er.id::text=$3)
         ORDER BY ev.id DESC LIMIT 10`,
-      [proposal.run_id, proposal.case_key]
+      [proposal.rationale_inputs?.run_id ?? proposal.run_id, proposal.case_key, proposal.rationale_inputs?.result_id ?? null]
     );
     return reply.send({
       data: {
@@ -135,6 +161,7 @@ export async function fixProposalRoutes(app: FastifyInstance) {
         evidence: evidenceRows,
         guidance: {
           source_of_truth: 'production',
+          ...(decision?.ok ? {application_rules:modelGuidance(decision.context)} : {}),
           max_diff_lines: await fixerDiffCap(),
           atomic_rule: 'Preserve independence, cleanup, pool-based identity, baseline round-trip. See .github/skills/test-case-lifecycle/SKILL.md.',
         },
@@ -173,13 +200,44 @@ export async function fixProposalRoutes(app: FastifyInstance) {
       const proposal = rows[0];
       if (!proposal) return reply.status(404).send({ error: 'No claimed proposal with that id' });
 
-      if (status === 'no_change') {
+      const decision=await proposalPolicy(proposal,'propose');
+      if (decision && !decision.ok) {
+        await query("UPDATE fix_proposals SET status='rejected',reason=$2,completed_at=now() WHERE id=$1 AND status='claimed'",[proposal.id,decision.error]);
+        return reply.status(403).send(decision);
+      }
+      if (proposal.rationale_inputs?.source === 'gpw' && ['false_positive','prod_defect'].includes(classification)) {
+        await query(
+          `UPDATE fix_proposals SET status='no_change', classification=$2, rationale=$3,
+            completed_at=now(), updated_at=now() WHERE id=$1`,
+          [proposal.id,classification,String(b.rationale || b.reason || '').slice(0,8000)]
+        );
+        return reply.send({data:{id:proposal.id,status:'no_change',classification}});
+      }
+      if (status === 'no_change' && classification !== 'false_positive') {
         await query(
           `UPDATE fix_proposals SET status = 'no_change', classification = 'no_change', rationale = $2,
              reason = 'No change recommended', completed_at = now(), updated_at = now() WHERE id = $1`,
           [proposal.id, String(b.rationale || '').slice(0, 8000)]
         );
         return reply.send({ data: { id: proposal.id, status: 'no_change' } });
+      }
+
+      // Case 0: the agent judged the failure a false positive — the application (baseline) is right and the case
+      // is right; the run misfired. Mark the case, say why, and let the loop go on without it.
+      if (classification === 'false_positive') {
+        const why = String(b.rationale || b.reason || 'Marked a false positive by the fixer agent').slice(0, 2000);
+        await query(
+          `UPDATE test_cases SET false_positive_at = now(), false_positive_reason = $2, false_positive_by = $3 WHERE key = $1`,
+          [proposal.case_key, why, String(proposal.agent_id || 'fixer-agent')]
+        );
+        await query(
+          `UPDATE fix_proposals SET status = 'no_change', classification = 'false_positive', rationale = $2,
+             reason = 'Marked a false positive', completed_at = now(), updated_at = now() WHERE id = $1`,
+          [proposal.id, why]
+        );
+        await setCaseAside(proposal.run_id, proposal.case_key, 'false_positive', `${proposal.case_key} marked a false positive: ${why.slice(0, 200)}`);
+        await audit(req, 'fix.false_positive', 'fix_proposal', proposal.id, { case_key: proposal.case_key });
+        return reply.send({ data: { id: proposal.id, status: 'no_change', false_positive: true } });
       }
 
       // Case 1: agent concluded this is a prod defect. Nothing to patch; the
@@ -199,11 +257,8 @@ export async function fixProposalRoutes(app: FastifyInstance) {
             `Fixer classified this as a production defect; filed via the defect pipeline. Loop parked.`,
           ]
         );
-        await recordFixAction(proposal.run_id, 'park', `Fixer classified ${proposal.case_key} as a production defect; patch refused.`, { case_key: proposal.case_key });
-        await query(
-          `UPDATE run_fix_loops SET state = 'parked', phase = 'capped', reason = $2, updated_at = now() WHERE run_id = $1 AND state = 'running'`,
-          [proposal.run_id, `Prod defect for ${proposal.case_key} — see defect log.`]
-        );
+        // One production defect must not stop the loop for every other case: set this one aside, keep going.
+        await setCaseAside(proposal.run_id, proposal.case_key, 'prod_defect', `Prod defect for ${proposal.case_key} — see defect log; the other cases keep being fixed.`);
         await audit(req, 'fix.prod_defect', 'fix_proposal', proposal.id, { case_key: proposal.case_key });
         return reply.send({ data: { id: proposal.id, status: 'rejected', parked: true } });
       }
@@ -219,7 +274,7 @@ export async function fixProposalRoutes(app: FastifyInstance) {
           [proposal.id, status, classification, String(b.rationale || '').slice(0, 8000),
            JSON.stringify(b.rationale_inputs || {}), String(b.reason || '').slice(0, 500)]
         );
-        if (proposal.rationale_inputs?.source !== 'periodic_review') {
+        if (!['periodic_review','gpw'].includes(proposal.rationale_inputs?.source)) {
           await recordFixAction(proposal.run_id, 'rerun', `Fixer could not patch ${proposal.case_key}; falling back to redeploy+rerun.`, { case_key: proposal.case_key, agent_status: status });
           await resumeAfterPatch(proposal.run_id, 'rejected');
         }
@@ -234,13 +289,13 @@ export async function fixProposalRoutes(app: FastifyInstance) {
       const diffCap = await fixerDiffCap();
       if (typeof b.diff === 'string' && b.diff.split('\n').length > diffCap) {
         await markRejected(proposal.id, 'Diff exceeds configured cap', b);
-        await resumeAfterPatch(proposal.run_id, 'rejected');
+        if (proposal.rationale_inputs?.source !== 'gpw') await resumeAfterPatch(proposal.run_id, 'rejected');
         return reply.status(413).send({ error: `Diff exceeds fixer_agent_diff_cap_lines (${diffCap})` });
       }
 
       // Periodic quality reviews and the configured propose mode always stop
       // here. Only the explicit operator Apply action writes the source file.
-      if (proposal.rationale_inputs?.source === 'periodic_review' || await fixerMode() === 'propose') {
+      if (['periodic_review', 'gpw'].includes(proposal.rationale_inputs?.source) || await fixerMode() === 'propose') {
         await query(
           `UPDATE fix_proposals SET status = 'pending', classification = $2, rationale = $3,
              rationale_inputs = $4::jsonb, before_source = $5, after_source = $6, diff = $7,
@@ -248,7 +303,7 @@ export async function fixProposalRoutes(app: FastifyInstance) {
              updated_at = now()
            WHERE id = $1`,
           [proposal.id, classification, String(b.rationale || '').slice(0, 8000),
-           JSON.stringify(b.rationale_inputs || proposal.rationale_inputs || {}), before, after,
+           JSON.stringify(proposal.rationale_inputs?.source === 'gpw' ? proposal.rationale_inputs : b.rationale_inputs || proposal.rationale_inputs || {}), before, after,
            typeof b.diff === 'string' ? b.diff.slice(0, 64 * 1024) : null,
            typeof b.signature === 'string' ? b.signature.slice(0, 128) : null,
            proposal.agent_id]
@@ -332,6 +387,11 @@ export async function fixProposalRoutes(app: FastifyInstance) {
     );
     const proposal = rows[0];
     if (!proposal) return reply.status(409).send({ error: 'Proposal is no longer pending or has no patch to apply' });
+    const decision=await proposalPolicy(proposal,'apply');
+    if (decision && !decision.ok) {
+      await query("UPDATE fix_proposals SET status='pending',reason=$2 WHERE id=$1",[proposal.id,decision.error]);
+      return reply.status(403).send(decision);
+    }
     const absFile = proposal.source_file ? resolve(REPO_ROOT, proposal.source_file) : '';
     if (!absFile || !withinCatalog(absFile) || !existsSync(absFile)) {
       await query(`UPDATE fix_proposals SET status = 'pending', reason = $2 WHERE id = $1`, [proposal.id, 'Catalog source is no longer available']);
@@ -344,7 +404,8 @@ export async function fixProposalRoutes(app: FastifyInstance) {
       return reply.status(400).send({ error: 'Proposal is missing before_source or after_source' });
     }
     const fileTextBefore = readFileSync(absFile, 'utf8');
-    if (!fileTextBefore.includes(before)) {
+    const current=decision && findCaseSource(proposal.case_key);
+    if (!fileTextBefore.includes(before) || (decision && (!current || current.text!==before || current.file!==proposal.source_file))) {
       await query(`UPDATE fix_proposals SET status = 'pending', reason = $2 WHERE id = $1`, [proposal.id, 'Source changed after the proposal was generated']);
       return reply.status(409).send({ error: 'Proposal is stale because the case source changed' });
     }
@@ -363,7 +424,7 @@ export async function fixProposalRoutes(app: FastifyInstance) {
       [proposal.id, fileTextBefore]
     );
     spawnReseed();
-    if (proposal.rationale_inputs?.source !== 'periodic_review') {
+    if (!['periodic_review','gpw'].includes(proposal.rationale_inputs?.source)) {
       await recordFixAction(proposal.run_id, 'rerun', `Operator approved the patch for ${proposal.case_key}; reseeding and resuming.`, { case_key: proposal.case_key, fix_proposal_id: proposal.id });
       await resumeAfterPatch(proposal.run_id, 'applied');
     }
@@ -377,10 +438,15 @@ export async function fixProposalRoutes(app: FastifyInstance) {
     '/api/v1/fix-proposals/:id/reject',
     async (req, reply) => {
       const reason = String(req.body?.reason || 'Rejected by operator').slice(0, 500);
+      const existing=(await query("SELECT * FROM fix_proposals WHERE id::text=$1",[req.params.id])).rows[0];
+      if (existing?.status==='applied') {
+        const decision=await proposalPolicy(existing,'apply');
+        if (decision && !decision.ok) return reply.status(403).send(decision);
+      }
       const { rows } = await query(
         `UPDATE fix_proposals SET status = 'rejected', reason = $2, completed_at = now(), updated_at = now()
-          WHERE id::text = $1 AND status IN ('pending','claimed','applied') RETURNING *`,
-        [req.params.id, reason]
+          WHERE id::text = $1 AND status IN ('pending','claimed','applied') AND status=$3 RETURNING *`,
+        [req.params.id, reason, existing?.status]
       );
       if (!rows[0]) return reply.status(409).send({ error: 'Not a cancellable proposal' });
       const proposal = rows[0];
@@ -392,7 +458,7 @@ export async function fixProposalRoutes(app: FastifyInstance) {
           try { writeFileSync(absFile, String(proposal.siblings_snapshot.file_text_before), 'utf8'); spawnReseed(); } catch {}
         }
       }
-      if (proposal.rationale_inputs?.source !== 'periodic_review') {
+      if (!['periodic_review','gpw'].includes(proposal.rationale_inputs?.source)) {
         await recordFixAction(proposal.run_id, 'stop', `Operator rejected proposal for ${proposal.case_key}: ${reason}`, { fix_proposal_id: proposal.id });
         await resumeAfterPatch(proposal.run_id, 'rejected');
       }

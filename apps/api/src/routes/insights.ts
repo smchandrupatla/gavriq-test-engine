@@ -18,6 +18,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { query } from '../db/client.js';
+import { authorize, modelGuidance, type Context } from '../gpw-context.js';
 import { audit } from '../middleware/rbac.js';
 import { loadSnapshot, resolveApplication, type Snapshot } from '../insights/snapshot.js';
 import { AnalysisSchema, reviewOf, rulesAnalysis, type Analysis, type PreviousReview } from '../insights/analysis.js';
@@ -65,7 +66,7 @@ async function insertVersion(applicationId: string, fields: { status: string; an
 }
 
 /** Writes the review for a stored snapshot. Never throws: the outcome is the row's status. */
-async function generate(id: string, applicationId: string, version: number, snapshot: Snapshot, log: FastifyInstance['log']) {
+async function generate(id: string, applicationId: string, version: number, snapshot: Snapshot, log: FastifyInstance['log'],context?:Context) {
   try {
     const previous = await previousReview(applicationId, version);
     let analysis: Analysis | null = null;
@@ -73,9 +74,12 @@ async function generate(id: string, applicationId: string, version: number, snap
     let model: string | null = null;
     let usage: Record<string, unknown> = {};
     let notice: string | null = null;
-    if (aiAvailable()) {
+    if (context && !(await authorize(context.application,'research',context.revision)).ok) throw Error('GPW guidance changed.');
+    if (context && !context.actions.includes('model')) {
+      notice='Application rules limit this review to local analysis.';
+    } else if (aiAvailable()) {
       try {
-        ({ analysis, model, usage } = await aiAnalysis(snapshot, previous));
+        ({ analysis, model, usage } = await aiAnalysis(snapshot, previous,context ? modelGuidance(context) : ''));
         analyst = 'Claude';
       } catch (err) {
         log.warn({ err }, 'insights: AI analysis failed');
@@ -85,6 +89,10 @@ async function generate(id: string, applicationId: string, version: number, snap
       notice = 'No AI credentials are configured on the engine (ANTHROPIC_API_KEY), so this version was written by the built-in rules.';
     }
     analysis ??= rulesAnalysis(snapshot, previous);
+    if (context) {
+      if (!(await authorize(context.application,'research',context.revision)).ok) throw Error('GPW guidance changed.');
+      usage.gpw_revision=context.revision;
+    }
     await query(
       `UPDATE quality_insights SET status = 'ready', analysis = $2::jsonb, analyst = $3, model = $4, usage = $5::jsonb, notice = $6, completed_at = now()
        WHERE id = $1`,
@@ -106,7 +114,7 @@ type Log = Pick<FastifyInstance['log'], 'warn' | 'error'>;
  */
 export async function startInsightVersion(
   application: { id: string; key: string; name: string },
-  opts: { trigger: string; requestedBy: string | null; windowDays?: number; log: Log }
+  opts: { trigger: string; requestedBy: string | null; windowDays?: number; log: Log;context?:Context }
 ): Promise<{ row: any; done: Promise<void> } | { busy: any }> {
   const busy = await query(
     `SELECT ${SUMMARY} FROM quality_insights
@@ -118,7 +126,7 @@ export async function startInsightVersion(
   const window = windowDays(opts.windowDays);
   const snapshot = await loadSnapshot(application, window);
   const row = await insertVersion(application.id, { status: 'generating', analyst: null, trigger: opts.trigger, requestedBy: opts.requestedBy, window, snapshot, analysis: null });
-  const done = generate(row.id, application.id, row.version, snapshot, opts.log as FastifyInstance['log']);
+  const done = generate(row.id, application.id, row.version, snapshot, opts.log as FastifyInstance['log'],opts.context);
   return { row, done };
 }
 
@@ -183,7 +191,9 @@ export async function insightRoutes(app: FastifyInstance) {
       return reply.status(201).send({ data: row, ai: aiInfo() });
     }
 
-    const started = await startInsightVersion(application, { trigger: 'manual', requestedBy, windowDays: b.window_days as number | undefined, log: app.log });
+    const decision=b.gpw===true?await authorize(application.key,'research'):null;
+    if (decision && !decision.ok) return reply.code(403).send(decision);
+    const started = await startInsightVersion(application, { trigger: 'manual', requestedBy, windowDays: b.window_days as number | undefined, log: app.log,context:decision?.context });
     if ('busy' in started) {
       return reply.status(409).send({ error: 'Insights are already being refreshed for this application', data: started.busy });
     }

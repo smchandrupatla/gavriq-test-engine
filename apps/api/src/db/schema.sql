@@ -5,7 +5,9 @@
 -- Definitions are separate from executions/results.
 -- ============================================================================
 
-CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+-- Concurrent schema bootstraps share this database-global extension.
+SELECT pg_advisory_xact_lock(717820942);
+CREATE EXTENSION IF NOT EXISTS "pgcrypto" WITH SCHEMA public;
 
 -- ---------------------------------------------------------------------------
 -- Enums
@@ -314,6 +316,14 @@ ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS suspended_reason TEXT;
 ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS suspended_by TEXT;
 CREATE INDEX IF NOT EXISTS idx_test_cases_suspended ON test_cases(suspended_at) WHERE suspended_at IS NOT NULL;
 
+-- False positive: the case failed, but the application (the baseline) is right and the case is not at fault
+-- either — the failure came from the run (a flaky wait, a shared-data collision, a one-off environment hiccup).
+-- A marked case still runs; its failures are recorded and shown as "false positive" with the reason, and the
+-- auto-fix loop stops chasing it. Cleared when a person (or a later green result) lifts the mark.
+ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS false_positive_at TIMESTAMPTZ;
+ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS false_positive_reason TEXT;
+ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS false_positive_by TEXT;
+
 -- Fields a person changed in the console (column names). The catalogue seeds
 -- (seed-realistic-catalog.ts, import-sit-catalog.ts) keep these columns as the
 -- person left them instead of writing the catalogue's value over them; see
@@ -549,6 +559,11 @@ CREATE TABLE IF NOT EXISTS execution_results (
 -- (one line per step, then the outcome); on an execution they are added by people
 -- reviewing the run ({author, text, at}). Both are shown on the run screen.
 ALTER TABLE execution_results ADD COLUMN IF NOT EXISTS remarks JSONB NOT NULL DEFAULT '[]';
+-- Retries of the same worker delivery must not produce duplicate reviews.
+-- Endurance passes get a fresh delivery ID, even for the same case.
+ALTER TABLE execution_results ADD COLUMN IF NOT EXISTS delivery_id UUID;
+CREATE UNIQUE INDEX IF NOT EXISTS execution_result_delivery ON execution_results(execution_id,delivery_id)
+  WHERE delivery_id IS NOT NULL;
 ALTER TABLE executions ADD COLUMN IF NOT EXISTS remarks JSONB NOT NULL DEFAULT '[]';
 
 CREATE INDEX IF NOT EXISTS idx_execution_results_exec ON execution_results(execution_id);
@@ -595,6 +610,86 @@ CREATE TABLE IF NOT EXISTS evidence_blobs (
 
 -- Evidence is always read per result (run screen, evidence gate, reports).
 CREATE INDEX IF NOT EXISTS idx_evidence_result ON evidence(execution_result_id);
+
+-- Result and evidence are committed with a durable review request. An expired
+-- lease can be reclaimed by any GPW. A review never changes the test verdict.
+CREATE TABLE IF NOT EXISTS gpw_reviews (
+  result_id UUID PRIMARY KEY REFERENCES execution_results(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'qa.review',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  worker_id TEXT,
+  lease UUID,
+  available_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  attempts INT NOT NULL DEFAULT 0,
+  finished_at TIMESTAMPTZ,
+  finding JSONB,
+  issue_key TEXT
+);
+CREATE INDEX IF NOT EXISTS gpw_ready ON gpw_reviews(available_at, result_id) WHERE finished_at IS NULL;
+CREATE INDEX IF NOT EXISTS gpw_active ON gpw_reviews(worker_id,available_at) WHERE finished_at IS NULL;
+CREATE INDEX IF NOT EXISTS gpw_issue ON gpw_reviews(issue_key) WHERE issue_key IS NOT NULL;
+ALTER TABLE gpw_reviews ADD COLUMN IF NOT EXISTS diagnosis JSONB;
+ALTER TABLE gpw_reviews ADD COLUMN IF NOT EXISTS context_revision TEXT;
+
+-- Role assignments share the worker pool, with a separate lease from QA reviews.
+CREATE TABLE IF NOT EXISTS gpw_assignments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  application_id UUID NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,
+  objective TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  requested_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  available_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  attempts INT NOT NULL DEFAULT 0,
+  worker_id TEXT,
+  lease UUID,
+  finished_at TIMESTAMPTZ,
+  brief JSONB,
+  blocked_reason TEXT
+);
+CREATE INDEX IF NOT EXISTS gpw_assignment_ready ON gpw_assignments(available_at) WHERE finished_at IS NULL;
+
+-- One coordinator owns the next transition under a row lock. Role leases
+-- remain independent so adding workers needs no plan rewrite.
+CREATE TABLE IF NOT EXISTS gpw_missions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  application_id UUID NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+  environment_id UUID NOT NULL REFERENCES environments(id),
+  objective TEXT NOT NULL, revision TEXT NOT NULL, base_revision TEXT NOT NULL,
+  case_keys TEXT[] NOT NULL, requested_workers INT NOT NULL, requested_by TEXT,
+  knowledge JSONB NOT NULL, status TEXT NOT NULL DEFAULT 'planning',
+  run_id TEXT, events JSONB NOT NULL DEFAULT '[]', reason TEXT,
+  monitor_minutes INT, next_check TIMESTAMPTZ DEFAULT now(),
+  deployment_id UUID REFERENCES deployments(id), approved_ref TEXT, rollback_ref TEXT,
+  operation TEXT, created_at TIMESTAMPTZ DEFAULT now(), updated_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS gpw_mission_next ON gpw_missions(next_check) WHERE next_check IS NOT NULL;
+CREATE INDEX IF NOT EXISTS gpw_mission_app ON gpw_missions(application_id,created_at DESC);
+ALTER TABLE gpw_assignments ADD COLUMN IF NOT EXISTS mission_id UUID REFERENCES gpw_missions(id) ON DELETE CASCADE;
+ALTER TABLE gpw_assignments ADD COLUMN IF NOT EXISTS dependencies TEXT[] NOT NULL DEFAULT '{}';
+CREATE UNIQUE INDEX IF NOT EXISTS gpw_mission_role ON gpw_assignments(mission_id,role);
+CREATE TABLE IF NOT EXISTS gpw_lessons (
+  mission_id UUID NOT NULL REFERENCES gpw_missions(id) ON DELETE CASCADE,
+  run_id TEXT NOT NULL, case_key TEXT NOT NULL, outcome TEXT NOT NULL, finding TEXT,
+  evidence_count INT NOT NULL, recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (mission_id,run_id,case_key)
+);
+
+-- Coalesce recurring failures while a page update is in flight.
+CREATE TABLE IF NOT EXISTS gpw_publications (
+  issue_key TEXT PRIMARY KEY,
+  application_key TEXT NOT NULL,
+  latest_result UUID REFERENCES execution_results(id) ON DELETE CASCADE,
+  observed_at TIMESTAMPTZ NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending',
+  attempts INT NOT NULL DEFAULT 0,
+  next_attempt TIMESTAMPTZ NOT NULL DEFAULT now(),
+  lease UUID,
+  page_url TEXT,
+  last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS gpw_publication_ready ON gpw_publications(next_attempt) WHERE state = 'pending';
 
 CREATE TABLE IF NOT EXISTS defect_links (
   id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),

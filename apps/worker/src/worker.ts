@@ -17,10 +17,13 @@ import { waitCredit } from './runners/rate-limit.js';
 import { createCaseDeadline } from './case-deadline.js';
 import { caseLimitMs } from './case-limit.js';
 import { failedJobCompletion } from './job-failure.js';
-import { closeBrowserPool } from './runners/playwright.js';
+import { closeBrowserPool, sweepStaleBrowserTemp } from './runners/playwright.js';
 import { ensureEvidence, evidencePreflight, publishEvidence, secretValues } from './evidence.js';
 import { gateFailure, readWakeUp, wakeAndCheck } from './env-gate.js';
 import { runEndurance, type EndurancePassState } from './endurance.js';
+import { hasGuidance, reviewBatch, type ReviewInput } from './qa-analysis.js';
+import { prepareAssignment } from './gpw-roles.js';
+import { verifyDispatch } from './gpw-dispatch.js';
 
 const API = process.env.TEST_ENGINE_API || 'http://127.0.0.1:8787';
 const WORKER_ID = process.env.WORKER_ID || `worker-${randomUUID().slice(0, 8)}`;
@@ -101,6 +104,7 @@ async function api(path: string, opts: RequestInit = {}) {
  * run, a result the evidence gate refuses — is final and is not repeated.
  */
 async function apiDurable(path: string, opts: RequestInit = {}, attempts = 5) {
+  if (path.endsWith('/results')) opts = { ...opts, headers:{ ...opts.headers, 'x-result-delivery':randomUUID() } };
   let last: unknown;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
@@ -120,8 +124,8 @@ async function register() {
     method: 'POST',
     body: JSON.stringify({
       id: WORKER_ID,
-      name: `Multi-runner Worker ${WORKER_ID}`,
-      capabilities: CAPABILITIES,
+      name: `GPW ${WORKER_ID}`,
+      capabilities: [...new Set([...CAPABILITIES, 'gpw.context', ...reviewCapabilities])],
       labels: { kind: 'multi', runtime: 'node' },
       max_concurrency: MAX_CONCURRENCY,
     }),
@@ -558,6 +562,13 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
 async function runJob(execution: any) {
   console.log(`[worker] claimed ${execution.key}`);
   const caseIds: string[] = execution.test_case_ids || [];
+  const context=execution.gpw_context;
+  if (!hasGuidance(context) || context.application!==execution.metadata?.application_key) {
+    await apiDurable('/api/v1/executions/'+execution.id+'/complete',{
+      method:'POST',body:JSON.stringify({status:'blocked',metadata:{gpw_blocked:'Missing GPW application context.'}}),
+    });
+    return;
+  }
   const env = await fetchEnvironment(execution.environment_id);
   const baseUrl = reachable(env?.base_url || DEFAULT_BASE_URL);
   const headlessOverride = typeof execution?.metadata?.headless === 'boolean' ? execution.metadata.headless : undefined;
@@ -597,15 +608,33 @@ async function runJob(execution: any) {
   // the execution's status is watched while the job runs, and a cancel aborts
   // the case in hand (its browser is closed) and skips the rest.
   const cancel = new AbortController();
-  const watch = setInterval(async () => {
-    try {
-      const res = await api(`/api/v1/executions/${execution.id}/status`);
-      if (res?.data?.status === 'cancelled') cancel.abort();
-    } catch {
-      /* an API that cannot answer is not a cancel */
+  let policyBlock:string|undefined;
+  // Check again before each dispatch, including grouped SIT and endurance
+  // passes. A polling hiccup can wait, but never start a new case on it.
+  async function checkContext(required=true) {
+    if (cancel.signal.aborted) return false;
+    const outcome=await verifyDispatch(async()=>(
+      await api('/api/v1/executions/'+execution.id+'/status',{signal:AbortSignal.timeout(15000)})
+    )?.data,context.revision,cancel.signal,required);
+    if (!cancel.signal.aborted && outcome!=='ready') {
+      if (outcome!=='cancelled') policyBlock=outcome.blocked;
+      cancel.abort();
     }
+    return !cancel.signal.aborted;
+  }
+  let polling=false;
+  const watch = setInterval(()=>{
+    if (polling||cancel.signal.aborted) return;
+    polling=true;
+    void checkContext(false).finally(()=>{polling=false});
   }, CANCEL_POLL_MS);
   const stopped = async () => {
+    if (policyBlock) {
+      await apiDurable('/api/v1/executions/'+execution.id+'/complete',{
+        method:'POST',body:JSON.stringify({status:'blocked',metadata:{gpw_blocked:policyBlock}}),
+      });
+      return;
+    }
     console.log(`[worker] ${execution.key} was cancelled — stopped`);
     // Frees this worker's slot; the API keeps the status "cancelled".
     await api(`/api/v1/executions/${execution.id}/complete`, { method: 'POST', body: JSON.stringify({ status: 'cancelled' }) }).catch(() => undefined);
@@ -675,6 +704,7 @@ async function runJob(execution: any) {
   let gateRemarks: string[] = [];
   const wake = readWakeUp(env);
   if (wake) {
+    if (!await checkContext()) { clearInterval(watch); return stopped(); }
     console.log(`[worker] ${execution.key} wake-up gate: ${wake.targets.map((t) => t.name).join(', ')}`);
     const outcome = await wakeAndCheck(wake, {
       // Sleep in slices so a cancel in the console ends the wait.
@@ -744,7 +774,7 @@ async function runJob(execution: any) {
           const passNo = (lastPassNo += 1);
           const out: { caseKey: string; status: 'passed' | 'failed' | 'skipped'; ms: number; message: string }[] = [];
           for (const tc of runnable) {
-            if (cancel.signal.aborted) break;
+            if (!await checkContext()) break;
             const started = new Date().toISOString();
             const deadline = createCaseDeadline(caseLimitMs(settings, tc), { parent: cancel.signal });
             let result: RunnerResult;
@@ -825,6 +855,7 @@ async function runJob(execution: any) {
         const limitMs = Math.min(4 * 3_600_000, group.reduce((n, g) => n + caseLimitMs(settings, g.tc), 0));
         const groupSignal = AbortSignal.any([cancel.signal, AbortSignal.timeout(limitMs)]);
         const perTest = Math.max(...group.map((g) => Number(g.tc?.timeout_seconds) || 120));
+        if (!await checkContext()) return stopped();
         const outcomes = await runSitGroup({
           file: sit.file,
           tests: group.map((g) => ({ id: g.id, name: g.name })),
@@ -863,6 +894,7 @@ async function runJob(execution: any) {
     }
 
     done.add(caseId);
+    if (!await checkContext()) return stopped();
     const started = new Date().toISOString();
     const testType = tc?.test_type || 'other';
     const limitMs = caseLimitMs(settings, tc);
@@ -914,9 +946,56 @@ async function runJob(execution: any) {
 
 let inFlight = 0;
 
+// One bounded analysis batch per process, independent of browser slots. Long
+// endurance runs still get reviews. Lost work is reclaimed after the lease.
+const reviewCapabilities = process.env.GPW_REVIEWS === 'off' ? [] : ['qa.review','sdlc.brief'];
+
+/** One role at a time, with no mutable application or role state shared
+ * between assignments or concurrent test executions. */
+async function pollAssignments() {
+  let delay = 4000;
+  try {
+    const job = (await api('/api/v1/gpw/assignments/claim', {
+      method:'POST',body:JSON.stringify({worker_id:WORKER_ID}),signal:AbortSignal.timeout(20000),
+    }))?.data;
+    if (job) {
+      const brief=prepareAssignment(job);
+      await api('/api/v1/gpw/assignments/'+job.id+'/complete',{
+        method:'POST',body:JSON.stringify({worker_id:WORKER_ID,lease:job.lease,revision:job.revision,brief}),
+        signal:AbortSignal.timeout(20000),
+      });
+      delay=100;
+    }
+  } catch (err) {
+    console.warn('[GPW] assignment deferred', (err as Error).message.slice(0,120));
+    delay=15000;
+  } finally { setTimeout(pollAssignments,delay).unref(); }
+}
+async function pollReviews() {
+  let delay = 3000;
+  try {
+    const batch = await api('/api/v1/gpw/claim', {
+      method: 'POST', body: JSON.stringify({ worker_id: WORKER_ID }), signal: AbortSignal.timeout(20_000),
+    });
+    if (batch?.data?.length) {
+      const reviews = reviewBatch(batch.data as ReviewInput[]);
+      await api('/api/v1/gpw/complete', {
+        method: 'POST', body: JSON.stringify({ worker_id: WORKER_ID, reviews }), signal: AbortSignal.timeout(20_000),
+      });
+      delay = 100;
+    }
+  } catch (err) {
+    console.warn('[GPW] review deferred', (err as Error).message.slice(0, 120));
+    delay = 15000;
+  } finally {
+    setTimeout(pollReviews, delay).unref();
+  }
+}
+
 async function pollLoop() {
   await register();
   setInterval(heartbeat, 15_000);
+  if (reviewCapabilities.length) { void pollReviews(); void pollAssignments(); }
   for (;;) {
     // When a claim lands, poll again immediately so the worker rapidly fills
     // its concurrency slots instead of waiting POLL_MS between back-to-back
@@ -926,7 +1005,7 @@ async function pollLoop() {
       if (inFlight < MAX_CONCURRENCY) {
         const claimed = await api('/api/v1/executions/claim', {
           method: 'POST',
-          body: JSON.stringify({ worker_id: WORKER_ID, capabilities: CAPABILITIES }),
+          body: JSON.stringify({ worker_id: WORKER_ID, capabilities: [...CAPABILITIES,'gpw.context'] }),
         });
         if (claimed?.data) {
           claimedSomething = true;
@@ -957,6 +1036,11 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     closeBrowserPool().finally(() => process.exit(0));
   });
 }
+
+// Browser profile folders of crashed browsers and killed workers are cleared at start and every 5 minutes; a live browser's folder is never touched.
+const sweepTemp = () => { try { const n = sweepStaleBrowserTemp(); if (n) console.log(`[temp] removed ${n} stale browser folder(s)`); } catch { /* best effort */ } };
+sweepTemp();
+setInterval(sweepTemp, 5 * 60_000).unref();
 
 pollLoop().catch((err) => {
   console.error(err);

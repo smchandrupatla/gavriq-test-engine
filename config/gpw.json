@@ -1,0 +1,143 @@
+{
+  "sand-bench": {
+    "root": "../../sand-bench-enterprise",
+    "documents": {
+      "rules": "AGENTS.md",
+      "playbook": "docs/operations/IMPLEMENTATION-PLAYBOOK.md",
+      "charter": "docs/operations/IMPLEMENTATION-DISCIPLINE-CHARTER.md",
+      "business": "docs/product/PRODUCT-DEFINITION.md",
+      "features": "docs/product/SAND-BENCH-CAPABILITIES.md",
+      "quality": "docs/quality/QUALITY-CONSTITUTION.md",
+      "regulations": "docs/legal/LEGAL-COMPLIANCE-CHECKLIST.md",
+      "delivery": "docs/operations/DEVOPS-PIPELINE.md",
+      "security": "docs/architecture/ADR-0002-tenant-isolation.md"
+    },
+    "code": [
+      "apps/api/src/app.ts",
+      "apps/api/src/kernel/policy.ts",
+      "apps/api/src/modules/messageDefinitions.ts",
+      "apps/api/src/modules/detectionRules.ts",
+      "apps/api/src/modules/isoImport.ts",
+      "apps/web/public/js/message-definitions.js",
+      "apps/web/public/js/rule-bench.js",
+      "apps/app-assist/overview.mjs",
+      "scripts/gate/daily-gates-lib.mjs",
+      "scripts/deploy/pre-deploy-checks.mjs"
+    ],
+    "discover": [
+      "apps/api/src/modules",
+      "apps/api/src/kernel",
+      "apps/api/src/security",
+      "apps/web/public/js",
+      "scripts/gate"
+    ],
+    "checks": {
+      "rules": [
+        "Every piece of work opens with a Jira issue",
+        "Check-in rules (standing)",
+        "Use case:",
+        "Tests, both tiers:",
+        "Docker proof:",
+        "No agent edits a ruleset"
+      ],
+      "charter": [
+        "AGENTS.md",
+        "Part C",
+        "Part N"
+      ],
+      "playbook": [
+        "AGENTS.md"
+      ],
+      "quality": [
+        "Tests assert **intent**",
+        "Unit tests",
+        "System / integration tests"
+      ],
+      "business": [
+        "Screening and fraud rules are hard to prove"
+      ],
+      "regulations": [
+        "Do not claim conformance"
+      ]
+    },
+    "guidance": [
+      "Sand Bench is a rule-assurance bench and simulator. Protect repeatable checks with synthetic data and traceable evidence. The product definition is a draft.",
+      "AGENTS.md governs check-in and changes. The charter indexes those rules. The playbook gives background. Escalate conflicts or unrecorded decisions.",
+      "Before implementation, link the Jira Story and Task or Bug and the corresponding improvement spec. Plan use-case, audit, unit and live test evidence.",
+      "Preserve isolation and cleanup. Verify behaviour against acceptance criteria. Never lower a check to conceal a product defect.",
+      "Respect owner-only release and merge decisions. Never change gate switches. The legal checklist is an engineering review and cannot establish legal conformance."
+    ],
+    "actions": [
+      "coordinate",
+      "brief",
+      "plan",
+      "run",
+      "review",
+      "schedule",
+      "research",
+      "diagnose",
+      "publish",
+      "propose",
+      "model"
+    ],
+    "history_limit": 12,
+    "require_evidence": true
+  },
+  "gavriq-test-engine": {
+    "root": "..",
+    "documents": {
+      "rules": "CLAUDE.md",
+      "charter": "GAVRIQ-FRAMEWORK.md",
+      "playbook": "CONTRIBUTING.md",
+      "business": "README.md",
+      "features": "docs/ENTERPRISE-TEST-ENGINE.md",
+      "quality": "docs/TEST-CASE-BASELINE.md",
+      "regulations": "SECURITY.md",
+      "delivery": "docs/INFRA-LIFECYCLE.md"
+    },
+    "code": [
+      "apps/api/src/server.ts",
+      "apps/api/src/routes/executions.ts",
+      "apps/api/src/routes/trigger.ts",
+      "apps/worker/src/worker.ts",
+      "apps/api/public/catalog/app.js"
+    ],
+    "discover": [
+      "apps/api/src",
+      "apps/api/src/routes",
+      "apps/worker/src"
+    ],
+    "checks": {
+      "rules": [
+        "plain language"
+      ],
+      "regulations": [
+        "Secrets never appear"
+      ],
+      "playbook": [
+        "Every change needs a test"
+      ]
+    },
+    "guidance": [
+      "The engine coordinates test design, execution and evidence for multiple applications.",
+      "Use plain language for cases and remarks. Keep tests independent and restore the baseline.",
+      "Respect tenant boundaries and preserve negative tests. Never include secrets in evidence or reports."
+    ],
+    "actions": [
+      "coordinate",
+      "draft",
+      "brief",
+      "plan",
+      "run",
+      "review",
+      "schedule",
+      "research",
+      "diagnose",
+      "publish",
+      "propose",
+      "model"
+    ],
+    "history_limit": 12,
+    "require_evidence": true
+  }
+}
