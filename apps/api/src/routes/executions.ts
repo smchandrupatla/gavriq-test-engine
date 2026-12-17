@@ -11,7 +11,7 @@ import { RUNNABLE_SQL, leftOutMessage, partitionRunnable, skipSuspendedAtClaim, 
 import { normaliseClassification } from '../classification.js';
 import { shouldStandAside } from '../claim-spread.js';
 import { PREEMPT_AFTER_SECONDS, PREEMPT_CHECK_EVERY_MS, PREEMPT_FILLER_SQL } from '../filler-priority.js';
-import { LANES_EXHAUSTED_SQL, refusals } from '../allocation.js';
+import { LANES_EXHAUSTED_SQL, PUBLIC_READ_SQL, refusals } from '../allocation.js';
 import { dealCases, parallelSlots, shardCountFor } from '../run-planner.js';
 
 /** "<case name> — <timestamp>" for a single case, "<suite name> — <timestamp>" for many, else "Run — <timestamp>". */
@@ -90,7 +90,7 @@ async function serialGroupOf(client: ClaimClient, execution: { test_case_ids?: s
  */
 async function admitExecution(
   client: ClaimClient,
-  execution: { environment_id?: string | null; test_case_ids?: string[] | null; metadata?: Record<string, unknown> | null },
+  execution: { public_read?: boolean; environment_id?: string | null; test_case_ids?: string[] | null; metadata?: Record<string, unknown> | null },
   workerId: string,
 ): Promise<{ lane: number | null; serialGroup: string | null } | null> {
   const environmentId = execution.environment_id;
@@ -130,6 +130,7 @@ async function admitExecution(
     );
     if (rows.length) { refusals.record('serial_group'); return null; }
   }
+  if (!serialGroup && execution.public_read === true) return { lane: null, serialGroup: null };
   const lane = await leaseIdentityLane(client, environmentId);
   if (lane === 'none-free') { refusals.record('lane'); return null; }
   return { lane, serialGroup };
@@ -685,7 +686,7 @@ export async function executionRoutes(app: FastifyInstance) {
         // environment) are left out here already, so a long line of them at the
         // head of the queue does not hide the executions behind it that can.
         const { rows: candidates } = await client.query(
-          `SELECT q.* FROM executions q
+          `SELECT q.*, ${PUBLIC_READ_SQL} AS public_read FROM executions q
            WHERE q.status = 'queued'
              AND NOT (
                EXISTS (SELECT 1 FROM executions r
@@ -694,7 +695,7 @@ export async function executionRoutes(app: FastifyInstance) {
                AND EXISTS (SELECT 1 FROM test_cases tc
                            WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%'))
              )
-             AND NOT ${LANES_EXHAUSTED_SQL}
+             AND (NOT ${LANES_EXHAUSTED_SQL} OR ${PUBLIC_READ_SQL})
              AND ($1::boolean OR NOT EXISTS (
                SELECT 1 FROM test_cases tc
                 WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%')))

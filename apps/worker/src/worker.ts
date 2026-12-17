@@ -1002,6 +1002,7 @@ async function pollReviews() {
 
 async function pollLoop() {
   await register();
+  let wake: (() => void) | undefined;
   setInterval(heartbeat, 15_000);
   if (reviewCapabilities.length) { void pollReviews(); void pollAssignments(); }
   for (;;) {
@@ -1027,13 +1028,17 @@ async function pollLoop() {
                 body: JSON.stringify(failedJobCompletion(err)),
               }).catch(() => undefined);
             })
-            .finally(() => { inFlight--; });
+            .finally(() => { inFlight--; wake?.(); });
         }
       }
     } catch (err) {
       console.warn('[poll]', (err as Error).message);
     }
-    if (!claimedSomething) await new Promise((r) => setTimeout(r, POLL_MS));
+    if (!claimedSomething) await new Promise<void>((resolve) => {
+      // A completed job frees a slot immediately, even during a polling delay.
+      const timer = setTimeout(() => { wake = undefined; resolve(); }, POLL_MS);
+      wake = () => { clearTimeout(timer); wake = undefined; resolve(); };
+    });
   }
 }
 

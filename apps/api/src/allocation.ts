@@ -35,6 +35,21 @@ export function createRefusalCounter(): RefusalCounter {
 /** The one counter the claim route writes and the allocation endpoint reads. */
 export const refusals = createRefusalCounter();
 
+// Resolve this from the catalogue, never an assertion supplied by a caller.
+// A single literal public read has no operator session to reserve.
+export const PUBLIC_READ_SQL = `(
+  q.trigger_source = 'gpw-stability' AND cardinality(q.test_case_ids) = 1
+  AND EXISTS (
+    SELECT 1 FROM test_cases c WHERE c.id = q.test_case_ids[1]
+      AND c.execution_method = 'http' AND coalesce(c.script, '') = ''
+      AND jsonb_typeof(c.steps) = 'array' AND c.steps->1 IS NULL
+      AND c.steps->0->>'action' = 'request' AND c.steps->0->>'method' = 'GET'
+      AND c.steps->0->>'url' ~ '^[{][{](api|web)[}][}]/[a-zA-Z0-9._/-]+$'
+      AND NOT (c.steps->0 ?| array['headers', 'body'])
+      AND NOT (c.validation_rules ? 'cleanup_steps')
+  )
+)`;
+
 /**
  * SQL for the claim's candidate query (alias `q` = the queued execution): true when every identity lane of the
  * execution's environment is in use, so it cannot start and must not occupy a slot among the first candidates.

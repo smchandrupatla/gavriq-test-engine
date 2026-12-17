@@ -2,6 +2,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { LANES_EXHAUSTED_SQL, createRefusalCounter } from "../apps/api/src/allocation.ts";
+import { PUBLIC_READ_SQL } from "../apps/api/src/allocation.ts";
+
+test("only server-verified single anonymous GETs can proceed without an identity", () => {
+  assert.match(PUBLIC_READ_SQL, /cardinality\(q.test_case_ids\) = 1/);
+  assert.match(PUBLIC_READ_SQL, /'GET'/);
+  assert.match(PUBLIC_READ_SQL, /'headers', 'body'/);
+  assert.match(PUBLIC_READ_SQL, /cleanup_steps/);
+  assert.doesNotMatch(PUBLIC_READ_SQL, /metadata/);
+  const src = readFileSync("apps/api/src/routes/executions.ts", "utf8");
+  assert.match(src, /execution.public_read === true/);
+});
 
 test("refusals are counted by cause and forgotten after 60 seconds", () => {
   const c = createRefusalCounter();
