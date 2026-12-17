@@ -134,14 +134,31 @@ export function commitVerified(row, sql) {
     return null;
   }
   if (hash(head) !== state.base || !rule.patch(head) || hash(rule.patch(head)) !== state.target) return blocked(key, 'Catalogue base changed');
-  const [record] = sql(rule.query(state, false));
+  if (row.ids?.length !== 10 || new Set(row.ids).size !== 10) return blocked(key, 'Missing distinct execution IDs');
+  const proof = `'ids', (SELECT array_agg(id ORDER BY finished_at DESC, id DESC)
+      FILTER (WHERE passed) FROM (
+        SELECT e.id,e.finished_at,e.status<>'cancelled' AND
+          (SELECT count(*)=1 AND bool_and(r.status = 'passed' AND r.verdict = 'pass')
+           FROM execution_results r WHERE r.execution_id=e.id AND r.test_case_id=test_cases.id) AS passed
+        FROM executions e WHERE e.environment_id=(SELECT id FROM environments WHERE key='sand-bench-local')
+          AND test_cases.id=ANY(e.test_case_ids) AND e.started_at >= test_cases.updated_at
+          AND e.finished_at IS NOT NULL ORDER BY e.finished_at DESC, e.id DESC LIMIT 10
+      ) ten),
+    'pending', EXISTS (SELECT 1 FROM executions e WHERE test_cases.id=ANY(e.test_case_ids)
+      AND e.environment_id=(SELECT id FROM environments WHERE key='sand-bench-local')
+      AND e.status IN ('queued', 'running', 'preparing'))`;
+  const [record] = sql(rule.query(state, false).replace("'updated',updated_at)", "'updated',updated_at," + proof + ")"));
   if (record?.version !== version || record.updated !== updated) return blocked(key, 'Repaired database revision changed');
+  if (record.pending !== false || JSON.stringify(record.ids)!==JSON.stringify(row.ids))
+    return blocked(key,'The latest ten executions changed or work is pending');
   const current = inputs();
   if (current.branch !== branch || current.staged || current.head !== head || current.work !== work) {
     return blocked(key, 'Catalogue, index or local branch changed during verification');
   }
   // --only confines the commit to this path and updates the real index for it.
-  git('commit', '--only', '-m', subject, '--', catalogue);
+  state.ids = row.ids;
+  save(key, state);
+  git('commit', '--only', '-m', subject, '-m', row.ids.join('\n'), '--', catalogue);
   state.committed = git('rev-parse', 'HEAD').trim();
   save(key, state);
   return { type: 'committed', key, commit: state.committed, run, worker, streak };

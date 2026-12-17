@@ -72,7 +72,7 @@ WITH cases AS MATERIALIZED (
     AND c.automation_status IN ('automated','partially_automated')
     AND c.suspended_at IS NULL AND c.false_positive_at IS NULL
 ), assignments AS MATERIALIZED (
-  SELECT unnest(e.test_case_ids) AS cid, e.id, e.started_at, e.finished_at, e.status, e.worker_id,
+  SELECT DISTINCT unnest(e.test_case_ids) AS cid, e.id, e.started_at, e.finished_at, e.status, e.worker_id,
     e.metadata->>'run_group' AS run, e.metadata->>'stability_campaign' AS campaign
   FROM executions e WHERE e.environment_id=${env}
     AND (e.started_at IS NOT NULL OR e.status IN ('queued','running','preparing'))
@@ -83,19 +83,21 @@ WITH cases AS MATERIALIZED (
 ), recent AS (
   SELECT a.cid,a.id,a.n,a.run,a.campaign,a.worker_id,a.finished_at,
     CASE WHEN a.status='cancelled' THEN 'cancelled'
-         WHEN count(r.id)<>1 THEN 'missing' ELSE min(r.status::text) END AS outcome,
+         WHEN count(r.id)<>1 THEN 'missing'
+         WHEN min(r.status::text)='passed' AND min(r.verdict::text) IS DISTINCT FROM 'pass' THEN 'inconclusive'
+         ELSE min(r.status::text) END AS outcome,
     CASE WHEN a.n=1 AND c.key='${soak}' THEN min(r.message) END AS msg,
     CASE WHEN a.n=1 AND c.key='${soak}' THEN min((r.metrics - 'timeseries')::text)::jsonb END AS metrics
   FROM ranked a JOIN cases c ON c.id=a.cid
   LEFT JOIN execution_results r ON r.execution_id=a.id AND r.test_case_id=a.cid
   WHERE a.n<=10 GROUP BY a.cid,a.id,a.n,a.run,a.campaign,a.worker_id,a.finished_at,a.status,c.key
 ), history AS (
-  SELECT cid,array_agg(outcome ORDER BY n) AS outcomes,
+  SELECT cid,array_agg(outcome ORDER BY n) AS outcomes,array_agg(id ORDER BY n) AS ids,
     count(*) FILTER (WHERE campaign='${campaign}' AND outcome<>'passed') AS failures
   FROM recent GROUP BY cid
 )
 SELECT json_build_object('key',c.key,'kind',c.kind,'version',c.version,'updated',c.updated_at,
-  'history',h.outcomes,'failures',h.failures,'run',r.run,'worker',r.worker_id,'campaign',r.campaign,
+  'history',h.outcomes,'ids',h.ids,'failures',h.failures,'run',r.run,'worker',r.worker_id,'campaign',r.campaign,
   'message',r.msg,'metrics',r.metrics,'at',r.finished_at,'active',b.cid IS NOT NULL)
 FROM cases c LEFT JOIN history h ON h.cid=c.id LEFT JOIN recent r ON r.cid=c.id AND r.n=1
 LEFT JOIN (SELECT DISTINCT cid FROM assignments WHERE status IN ('queued','running','preparing')) b ON b.cid=c.id`;
@@ -187,7 +189,7 @@ async function main() {
         save('status',summary);
         save('investigate',blocked.map(({key,version,run,worker,status,failures,updated})=>
           ({key,version,run,worker,status,failures,reason:holds[key]?.updated===updated?holds[key].reason:'recheck after cooldown'})));
-        let changed = false;
+        let changed = false, writerBlocked = false;
         for (const row of rows) {
           if (row.active) continue;
           try {
@@ -196,16 +198,22 @@ async function main() {
             if (action) {
               event(action.type,action);
               if (action.type==='repaired') changed=true;
-              if (action.type==='blocked') holds[row.key]={updated:row.updated,until:Date.now()+3600000,reason:action.reason};
+              if (action.type==='blocked') {
+                writerBlocked=true;
+                holds[row.key]={updated:row.updated,until:Date.now()+3600000,reason:action.reason};
+              }
             }
           } catch (err) {
+            writerBlocked=true;
             holds[row.key]={updated:row.updated,until:Date.now()+60000,reason:'repair writer unavailable'};
             event('repair-error',{key:row.key,reason:err.message.split('\n')[0].slice(0,120)});
           }
         }
         save('holds',holds);
         if (changed) continue; // read the new version before admitting another execution
-        if (rows.length && stable.length===rows.length) { event('stable',{count:stable.length}); break; }
+        if (rows.length && stable.length===rows.length && !writerBlocked && !rows.some(r=>r.active)) {
+          event('stable',{count:stable.length}); break;
+        }
         for (const row of rows) if (holds[row.key]?.updated === row.updated && holds[row.key].until > Date.now()) row.hold=true;
         const selected = choose(rows,caps);
         // Keep SIT and load checks outside ordinary shard groups. Avoid replaying a
