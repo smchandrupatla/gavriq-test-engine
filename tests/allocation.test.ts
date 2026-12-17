@@ -14,6 +14,12 @@ test("only server-verified single anonymous GETs can proceed without an identity
   assert.match(src, /execution.public_read === true/);
 });
 
+test("a worker locks one available execution instead of the whole shortlist", () => {
+  const src = readFileSync("apps/api/src/routes/executions.ts", "utf8");
+  assert.match(src, /LIMIT 1 FOR UPDATE OF q SKIP LOCKED/);
+  assert.doesNotMatch(src, /FOR UPDATE OF q SKIP LOCKED\s+LIMIT 60/);
+});
+
 test("refusals are counted by cause and forgotten after 60 seconds", () => {
   const c = createRefusalCounter();
   c.record("lane", 1_000); c.record("lane", 2_000); c.record("serial_group", 3_000);

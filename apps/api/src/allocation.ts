@@ -39,8 +39,10 @@ export const refusals = createRefusalCounter();
 // A single literal public read has no operator session to reserve.
 export const PUBLIC_READ_SQL = `(
   q.trigger_source = 'gpw-stability' AND cardinality(q.test_case_ids) = 1
+  AND q.environment_id = (SELECT id FROM environments WHERE key='sand-bench-local')
   AND EXISTS (
     SELECT 1 FROM test_cases c WHERE c.id = q.test_case_ids[1]
+      AND c.application_id = (SELECT id FROM applications WHERE key='sand-bench')
       AND c.execution_method = 'http' AND coalesce(c.script, '') = ''
       AND jsonb_typeof(c.steps) = 'array' AND c.steps->1 IS NULL
       AND c.steps->0->>'action' = 'request' AND c.steps->0->>'method' = 'GET'

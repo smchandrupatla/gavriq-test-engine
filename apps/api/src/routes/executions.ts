@@ -686,7 +686,7 @@ export async function executionRoutes(app: FastifyInstance) {
         // environment) are left out here already, so a long line of them at the
         // head of the queue does not hide the executions behind it that can.
         const { rows: candidates } = await client.query(
-          `SELECT q.*, ${PUBLIC_READ_SQL} AS public_read FROM executions q
+          `SELECT q.id FROM executions q
            WHERE q.status = 'queued'
              AND NOT (
                EXISTS (SELECT 1 FROM executions r
@@ -705,7 +705,6 @@ export async function executionRoutes(app: FastifyInstance) {
                AND active.test_suite_id IS NOT DISTINCT FROM q.test_suite_id
                AND active.status IN ('preparing','running')
            ), q.created_at
-           FOR UPDATE OF q SKIP LOCKED
            LIMIT 60`,
           [workerTakesSit]
         );
@@ -714,7 +713,18 @@ export async function executionRoutes(app: FastifyInstance) {
         let serialGroup: string | null = null;
         let runnable: string[] = [];
         let context:ReturnType<typeof workerContext>|undefined;
-        for (const candidate of candidates) {
+        // Lock only the next available row, so concurrent workers can take
+        // different jobs from the same shortlist while admission is checked.
+        const pending = candidates.map((r: { id: string }) => r.id);
+        while (pending.length) {
+          const { rows: [candidate] } = await client.query(
+            `SELECT q.*, ${PUBLIC_READ_SQL} AS public_read FROM executions q
+             WHERE q.id = ANY($1::uuid[]) AND q.status = 'queued'
+             ORDER BY array_position($1::uuid[], q.id)
+             LIMIT 1 FOR UPDATE OF q SKIP LOCKED`, [pending]
+          );
+          if (!candidate) break;
+          pending.splice(0, pending.indexOf(candidate.id) + 1);
           // A delegated run needs a worker that also checks for rule changes
           // between cases. Keep standalone third-party runners independent.
           const gpw=declared?.includes('gpw.context');
