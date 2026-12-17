@@ -22,6 +22,10 @@ Check /api/v1/defect-log with the application and run_id filters and inspect ear
 
 ## Verify and learn
 
+For the local stability pool, follow docs/GPW-STABILITY.md. Check that the worker has its own operator and administrator and that no other worker holds its lane. Missing access is a blocker. Never use the shared administrator to finish a case.
+
+Inspect the latest ten distinct executions on the current case revision and environment. A passing status and verdict are both required. A failure resets the count. Report historical reviews separately from fresh executions. Share a concrete checkpoint or presentation improvement with the supporting result ID, then reverify any approved edit. Leave product failures visible.
+
 Rerun the exact case under the original limits and environment, then a relevant adjacent case if safe. Record the new run IDs, workers, metrics, evidence and review state. Distinguish an isolated pass from a deployment to the shared pool. Keep unresolved items open. Never count an unavailable integration as a successful ticket update.
 
 Conclude with what the worker got right, what it missed, and the regression test or reusable rule that prevents the same mistake. A saved finding, a code change and a model update are different outcomes. State which occurred.

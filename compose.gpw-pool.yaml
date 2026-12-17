@@ -5,11 +5,13 @@ services:
       AUTO_SEED: "false"
       GPW_DEDICATED_LOCAL: "1"
       AUTO_SCALE_WORKERS: "0"
+      DB_CONNECT_TIMEOUT_MS: "15000"
   test-engine-worker:
     environment:
       GPW_DEDICATED_LOCAL: "1"
       SB_DEMO_ADMIN_PASSWORD: ""
       SB_POOL_PASSWORD: ""
       WORKER_MAX_CONCURRENCY: "1"
+      WORKER_POLL_MS: "3000"
     tmpfs:
       - /run/gpw:mode=0700,size=1m

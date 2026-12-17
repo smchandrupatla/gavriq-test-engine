@@ -26,4 +26,7 @@ test('resource pressure throttles new work and respects the online pool', () => 
   assert.equal(limits(40, 40, 500).total, 0);
   assert.ok(limits(40, 40, 2500).browser < limits(40, 40, 12000).browser);
   assert.ok(limits(40, 40, 12000).total >= 40);
+  assert.equal(limits(40,40,12000,7).total,0);
+  assert.equal(limits(40,40,12000,3).performance,0);
+  assert.equal(limits(40,40,12000,3).browser,2);
 });

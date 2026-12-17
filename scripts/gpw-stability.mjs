@@ -24,11 +24,15 @@ export function streak(history) {
   return n;
 }
 
-export function limits(target, online, availableMB) {
+export function limits(target, online, availableMB, loadPerCpu = 0) {
   const workers = Math.min(target, online);
   // Include a small buffer so a free worker can claim again before the next poll.
   const total = availableMB < 1536 ? 0 : Math.min(workers + Math.ceil(workers / 2), Math.floor(availableMB / 100));
-  return { total, sit: 1, performance: 1, browser: Math.min(workers, Math.max(0, Math.floor((availableMB - 1800) / 950)), 8) };
+  // Heavy browser contention can look like a product timeout. Drain work
+  // under severe pressure and keep the independent review queue available.
+  const pressure = loadPerCpu >= 6 ? 0 : loadPerCpu >= 3 ? 0.25 : loadPerCpu >= 2 ? 0.5 : 1;
+  return { total:Math.floor(total*pressure), sit: 1, performance: loadPerCpu>=2 ? 0 : 1,
+    browser: Math.min(workers, Math.max(0, Math.floor((availableMB - 1800) / 950)), Math.floor(8*pressure)) };
 }
 
 export function choose(rows, caps) {
@@ -119,6 +123,10 @@ export function prepare(rows, holds, now = Date.now()) {
 const statsSQL = `
 SELECT json_build_object(
   'online',(SELECT count(*) FROM workers WHERE last_heartbeat>now()-interval '45 seconds' AND status<>'draining'),
+  'enrolled',(SELECT count(DISTINCT slot.value) FROM environments env
+     CROSS JOIN LATERAL jsonb_each_text(coalesce(env.config->'worker_lanes','{}')) slot
+     JOIN workers w ON w.id=slot.key WHERE env.key='sand-bench-local'
+       AND w.last_heartbeat>now()-interval '60 seconds' AND w.status<>'draining'),
   'queued',count(*) FILTER (WHERE status='queued'),
   'running',count(*) FILTER (WHERE status IN ('preparing','running')),
   'participants',count(DISTINCT worker_id),
@@ -174,19 +182,26 @@ async function main() {
       if (!statusOnly && existsSync(dir+'/STOP')) break;
       try {
         const [pool] = sql(statsSQL);
-        const mb = Math.floor(Number(docker(['cat','/proc/meminfo']).match(/MemAvailable:\s+(\d+)/)[1])/1024);
-        const caps = limits(target,pool.online,mb);
+        const resources=docker(['cat','/proc/loadavg','/proc/meminfo','/proc/stat']);
+        const mb = Math.floor(Number(resources.match(/MemAvailable:\s+(\d+)/)[1])/1024);
+        const loadPerCpu = parseFloat(resources) / Math.max(1,resources.match(/^cpu\d+ /gm)?.length || 1);
+        const caps = limits(target,Math.min(pool.enrolled,pool.online),mb,loadPerCpu);
         const rows = prepare(sql(historySQL),holds).filter(r =>
           !process.argv.includes('--viewer-only') || [soak,benchmark].includes(r.key));
         const stable = rows.filter(r=>r.streak===10);
         const blocked = rows.filter(r=>r.hold && !r.active);
         peak = Math.max(peak,pool.running);
-        const summary = {at:new Date().toISOString(),pid:process.pid,...pool,peak,availableMB:mb,caps,
+        const summary = {at:new Date().toISOString(),pid:process.pid,...pool,peak,availableMB:mb,loadPerCpu,caps,
           eligible:rows.length,stable:stable.length,waiting:blocked.length,
           viewer:rows.filter(r=>[soak,benchmark].includes(r.key)).map(({key,version,run,worker,history,streak,active})=>
             ({key,version,run,worker,history,streak,active}))};
         if (statusOnly) { console.log(JSON.stringify(summary,null,2)); break; }
         save('status',summary);
+        if (!pool.enrolled) {
+          if (process.argv.includes('--once')) throw Error('No dedicated worker accounts enrolled');
+          await sleep(15000);
+          continue;
+        }
         save('investigate',blocked.map(({key,version,run,worker,status,failures,updated})=>
           ({key,version,run,worker,status,failures,reason:holds[key]?.updated===updated?holds[key].reason:'recheck after cooldown'})));
         let changed = false, writerBlocked = false;
