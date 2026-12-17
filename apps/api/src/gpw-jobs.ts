@@ -18,6 +18,16 @@ export const completion = z.object({
 export function recordedFailure(bytes: Buffer): Partial<Observation> {
   try {
     const log = JSON.parse(bytes.toString('utf8'));
+    // A benchmark has many requests. Its first error alone cannot describe the batch.
+    if (['performance','load','k6','endurance','soak'].includes(log.method) && log.metrics) {
+      const { total_requests: total, failed, success, http_status_counts: counts } = log.metrics;
+      if (!Number.isSafeInteger(total) || total <= 0 || failed !== total || success !== 0 ||
+          !counts || typeof counts !== 'object' || Array.isArray(counts)) return {};
+      const codes = Object.keys(counts);
+      const code = codes[0];
+      return codes.length === 1 && code && /^[1-5]\d\d$/.test(code) && counts[code] === total
+        ? { http_status: Number(code) } : {};
+    }
     const rows = log.steps || log.exchanges;
     if (!Array.isArray(rows)) return {};
     const i = rows.findIndex(s => s?.outcome === 'failed' || s?.failure || s?.error);
@@ -106,7 +116,7 @@ export async function claimReviews(worker: string): Promise<ReviewInput[]> {
   const evidence = await query(
     `SELECT ev.execution_result_id AS id, ev.evidence_type AS type, b.sha256 AS hash,
        CASE WHEN ev.execution_result_id=ANY($2::uuid[]) AND b.size_bytes <= 131072
-         AND (ev.evidence_type='http_transcript' OR ev.storage_key LIKE '%-steps-%.json')
+         AND (ev.evidence_type IN ('http_transcript','metric') OR ev.storage_key LIKE '%-steps-%.json')
          THEN b.content END AS log
      FROM evidence ev LEFT JOIN evidence_blobs b USING(storage_key)
      WHERE ev.execution_result_id=ANY($1::uuid[])`, [Array.from(observations.keys()),failedIds]);

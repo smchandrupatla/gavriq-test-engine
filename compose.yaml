@@ -175,6 +175,9 @@ services:
       # for staging/other deployments via a .env file or shell export.
       SB_DEMO_PASSWORD: ${SB_DEMO_PASSWORD:-password}
       SB_DEMO_ADMIN_PASSWORD: ${SB_DEMO_ADMIN_PASSWORD:-password}
+      # Worker-only DB Viewer catalogue access. Never put the credential in a case or its variables.
+      SB_DBVIEWER_ORIGIN: ${SB_DBVIEWER_ORIGIN:-http://host.docker.internal:8090}
+      SB_DBVIEWER_TOKEN: ${SB_DBVIEWER_TOKEN:-}
       SB_STAGING_PASSWORD: ${SB_STAGING_PASSWORD:-password}
       # Password of the dedicated test-worker identities (scripts/seed-sandbench-pool.mjs) on the local Sand Bench.
       SB_POOL_PASSWORD: ${SB_POOL_PASSWORD:-}
@@ -182,6 +185,10 @@ services:
       # lane, set by deploy/staging/user-pool.mjs. Fictional, staging only.
       SB_STAGING_POOL_PASSWORD: ${SB_STAGING_POOL_PASSWORD:-SandBench-Pool-Stage-01}
     volumes:
+      - type: bind
+        source: ./secrets/sb-viewer
+        target: /run/secrets/sb-viewer
+        read_only: true
       # The same exported sources: a SIT case runs the file of the commit deployed
       # on its environment (apps/worker/src/runners/sit.ts sitSourceRoot). Mounted
       # under /app so the files resolve their packages from the worker's node_modules.

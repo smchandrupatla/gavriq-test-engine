@@ -116,7 +116,7 @@ export type Finding = z.infer<typeof findingSchema>;
 const guidance: Record<string, string> = {
   environment_problem: 'Check environment readiness and the deployment before rerunning.',
   infrastructure_failure: 'Check worker and evidence storage health before rerunning.',
-  authentication_problem: 'Check the test identity and session validity.',
+  authentication_problem: 'Check the required authentication method, test identity and session validity before rerunning.',
   test_data_problem: 'Verify fixture setup and cleanup on this environment.',
   script_problem: 'Review the failing step against the current application behavior.',
   timeout: 'Compare step latency with the configured deadline before changing the timeout.',

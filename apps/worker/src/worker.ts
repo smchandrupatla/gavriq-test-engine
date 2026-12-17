@@ -4,7 +4,7 @@
  * Dispatches to Selenium, Playwright, HTTP, Performance, or SIT file runners.
  */
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { runSelenium } from './runners/selenium.js';
 import { runPlaywright, browserUnavailableReason } from './runners/playwright.js';
 import { runHttp } from './runners/http.js';
@@ -30,6 +30,10 @@ const WORKER_ID = process.env.WORKER_ID || `worker-${randomUUID().slice(0, 8)}`;
 const POLL_MS = Number(process.env.WORKER_POLL_MS || 4000);
 const DEFAULT_BASE_URL = process.env.TARGET_BASE_URL || 'http://127.0.0.1:8001';
 const WORKER_API_KEY = process.env.WORKER_API_KEY || '';
+function viewerToken(): string | undefined {
+  const file = '/run/secrets/sb-viewer/token';
+  return process.env.SB_DBVIEWER_TOKEN || (existsSync(file) ? readFileSync(file, 'utf8').trim() : undefined);
+}
 /** How often a running job asks whether it has been cancelled. */
 const CANCEL_POLL_MS = Number(process.env.WORKER_CANCEL_POLL_MS || 5000);
 /**
@@ -523,6 +527,10 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
         // can set them literally.
         headers: rules.headers || undefined,
         signIn: rules.sign_in === 'admin' ? 'admin' : rules.sign_in === true,
+        viewerCatalogue: rules.viewer_catalogue === true ? {
+          origin: process.env.SB_DBVIEWER_ORIGIN || (IN_CONTAINER ? 'http://host.docker.internal:8090' : 'http://127.0.0.1:8090'),
+          token: viewerToken(),
+        } : undefined,
         body: rules.body !== undefined ? rules.body : undefined,
         // Status that counts as "the responder answered correctly" — perf
         // engineer's hook for benchmarking the 401/404 responders where

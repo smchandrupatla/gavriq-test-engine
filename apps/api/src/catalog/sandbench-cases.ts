@@ -1639,6 +1639,7 @@ function perfCase(opts: {
   httpMethod?: string; httpBody?: unknown; httpHeaders?: Record<string, string>;
   // signIn: the route needs a signed-in caller; the runner signs in once with the lane operator before the load starts.
   signIn?: boolean | 'admin';
+  viewerCatalogue?: boolean;
   // expectStatus: which HTTP status(es) count as "the responder answered"
   // for this benchmark. Reject-path cases (login 401, 404 responder, authz
   // guard) set this so the SLA can be scored on latency alone even when the
@@ -1663,13 +1664,16 @@ function perfCase(opts: {
     description: `${opts.description} Profile: ${opts.durationSeconds ? `${opts.durationSeconds} s of ${method} requests` : `${opts.requests} ${method} requests`} at concurrency ${opts.concurrency} against ${opts.urlVar}. SLA: p95 <= ${opts.p95}ms, error rate <= ${opts.errPct}%${opts.minRps ? `, min ${opts.minRps} rps` : ''}. The runner records min/avg/p50/p95/p99 latency, throughput and error rate as metrics on the result.`,
     suiteKey: opts.suite || 'sb-performance', testType: 'performance', method: 'performance',
     severity: opts.severity || 'high', priority: 'p1',
-    preconditions: opts.signIn ? 'Target surface deployed; worker has network path to it. The route needs a signed-in caller: ' + (opts.signIn === 'admin' ? 'the administrator' : 'the operator') + ' signs in once before the load starts, and that sign-in is not measured.' : 'Target surface deployed; worker has network path to it.',
+    preconditions: opts.viewerCatalogue
+      ? 'The worker can reach the database viewer and has permission to read its table list. If the viewer requires sign-in, configure the worker with the viewer credential before the run.'
+      : opts.signIn ? 'Target surface deployed; worker has network path to it. The route needs a signed-in caller: ' + (opts.signIn === 'admin' ? 'the administrator' : 'the operator') + ' signs in once before the load starts, and that sign-in is not measured.' : 'Target surface deployed; worker has network path to it.',
     validationRules: {
       url: opts.urlVar, method,
       requests: opts.durationSeconds ? undefined : opts.requests, concurrency: opts.concurrency,
       duration_seconds: opts.durationSeconds,
       headers: opts.httpHeaders,
       sign_in: opts.signIn || undefined,
+      ...(opts.viewerCatalogue ? { viewer_catalogue: true } : {}),
       body: opts.httpBody,
       expect_status: opts.expectStatus,
       sla,
@@ -1717,7 +1721,10 @@ C.push(
   perfCase({ key: 'SB-PERF-EVENTS-CATALOG', name: 'Event catalogue latency benchmark', urlVar: '{{api}}/api/v1/events/catalog', signIn: 'admin', requests: 30, concurrency: 5, p95: 2500, errPct: 2, severity: 'medium', description: 'Benchmark of the domain-event catalogue endpoint. p95 baselined to the deployed app on 2026-10-12 (observed ~1975ms + 25% headroom = 2500ms).' }),
   perfCase({ key: 'SB-PERF-WEB-ABOUT', name: 'About page delivery benchmark', urlVar: '{{web}}/about.html', requests: 30, concurrency: 5, p95: 1500, errPct: 2, severity: 'medium', description: 'Benchmark of a secondary static page (follows the redirect to its versioned asset).' }),
   perfCase({ key: 'SB-PERF-WEB-SECURITY', name: 'Security page delivery benchmark', urlVar: '{{web}}/security.html', requests: 30, concurrency: 5, p95: 1500, errPct: 2, severity: 'medium', description: 'Benchmark of the security/cryptography static page.' }),
-  perfCase({ key: 'SB-PERF-DBVIEWER-TABLES', name: 'DB viewer table-catalogue latency benchmark', urlVar: '{{dbviewer}}/api/tables', requests: 30, concurrency: 5, p95: 1200, errPct: 2, description: 'Benchmark of the schema-introspection endpoint every data-quality case depends on.' }),
+  perfCase({ key: 'SB-PERF-DBVIEWER-TABLES', name: 'DB viewer table-catalogue latency benchmark',
+    objective: 'Check how quickly the database viewer returns its list of tables when five people ask at once. Each answer must contain the list.',
+    urlVar: '{{dbviewer}}/api/tables', viewerCatalogue: true, requests: 30, concurrency: 5, p95: 1200, errPct: 2,
+    description: 'Measure successful table reads. Require HTTP 200 with a data array. The worker supplies the viewer credential only for the configured catalogue address.' }),
   perfCase({ key: 'SB-PERF-API-HEALTH-HIGH-CONCURRENCY', name: 'API /health under 20-way concurrency', urlVar: '{{api}}/health', requests: 100, concurrency: 20, p95: 3500, errPct: 5, description: 'A heavier concurrency profile than the baseline health benchmark — checks the health path does not degrade under a sharper burst. p95 baselined to the deployed app on 2026-10-12 (observed ~2810ms + 25% headroom = 3500ms).' }),
   perfCase({ key: 'SB-PERF-WEB-ROOT', name: 'Web root delivery benchmark', urlVar: '{{web}}/', requests: 40, concurrency: 8, p95: 1500, errPct: 2, description: 'Benchmark of the bare root path (distinct from /index.html) under moderate concurrency.' }),
   perfCase({ key: 'SB-END-CAPABILITIES-SOAK', name: 'Capabilities soak: 200 requests sustained', urlVar: '{{api}}/api/v1/capabilities', requests: 200, concurrency: 3, p95: 1500, errPct: 2, suite: 'sb-endurance', timeout: 300, description: 'Bounded soak of the capabilities contract endpoint.' }),
