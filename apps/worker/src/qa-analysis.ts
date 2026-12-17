@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 export type Observation = {
+  peer_reviewed?: boolean;
   status: string;
   message?: string | null;
   /** The server delegates a digest instead of raw failure text. */
@@ -18,6 +19,7 @@ export type Observation = {
 };
 
 type Definition = {
+  missing_objective?: boolean;
   description?: string;
   steps?: Record<string, unknown>[];
   script?: string;
@@ -58,6 +60,8 @@ export function normalizeFailure(message: unknown): string {
 export function assessCase(tc: Definition): string[] {
   const notes: string[] = [];
   const steps = Array.isArray(tc?.steps) ? tc.steps : [];
+  if (tc.missing_objective) notes.push('Add a one-sentence objective naming the user, the action and the expected result.');
+  if (steps.some(s=>s.status_only)) notes.push('For a successful GET, check a required field or page landmark as well as HTTP 200 so a sign-in page cannot pass.');
   if (!tc?.description?.trim()) notes.push('Test quality suggestion: add a clear description of the behavior this case protects.');
   if (!steps.length && !tc?.script?.trim()) notes.push('Document the test procedure. This case has no steps or script.');
   if (!tc?.script && !tc?.expected_results && !tc?.assertions?.length &&
@@ -152,6 +156,8 @@ export function review({ current: r, history, definition, context }: ReviewInput
     suggestions.unshift('Application rules require evidence before a change can be proposed. Collect the missing proof first.');
   }
   const matched=matchFailures(r,history);
+  const peers=matched.filter(h=>h.peer_reviewed);
+  if (peers.length) suggestions.unshift('Another worker reproduced this failure on the same case revision. Compare the matching step and evidence before changing the assertion.');
   const matches = matched.map(h => ({
     execution_id: h.execution_id!, execution_key: h.execution_key!, result_id: h.result_id!,
     identical_evidence: identicalEvidence(r,h),
@@ -172,7 +178,7 @@ export function review({ current: r, history, definition, context }: ReviewInput
         ? 'Check the server logs at the recorded request time. Compare the failing request with the most recent successful one before changing the test.'
         : 'Compare expected and actual results in the recorded steps.'),
     failed_step: r.failed_step || null, http_status: r.http_status || null,
-    suggestions, compared: history.length, failures: failed, baseline_ms: baseline, matches,
+    suggestions:suggestions.slice(0,10), compared: history.length, failures: failed, baseline_ms: baseline, matches,
   };
 }
 

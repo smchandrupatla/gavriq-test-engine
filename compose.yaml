@@ -39,6 +39,7 @@ services:
       RBAC_ENABLED: "false"
       JWT_SECRET: ${TEST_ENGINE_JWT_SECRET:-}
       AUTO_SEED: ${AUTO_SEED:-true}
+      GPW_DEDICATED_LOCAL: ${GPW_DEDICATED_LOCAL:-0}
       # Keep the planner's slot estimate aligned with the worker containers.
       WORKER_MAX_CONCURRENCY: ${WORKER_MAX_CONCURRENCY:-1}
       # How many dedicated operators (te-worker-user-0 … N-1) scripts/seed-sandbench-pool.mjs created on the local
@@ -156,6 +157,7 @@ services:
       TEST_ENGINE_API: http://test-engine:8787
       TARGET_BASE_URL: ${TARGET_BASE_URL:-http://host.docker.internal:8001}
       WORKER_POLL_MS: "1000"
+      GPW_DEDICATED_LOCAL: ${GPW_DEDICATED_LOCAL:-0}
       GPW_REVIEWS: ${GPW_REVIEWS:-on}
       WORKER_MAX_CONCURRENCY: ${WORKER_MAX_CONCURRENCY:-1}
       WORKER_API_KEY: ${WORKER_API_KEY:-}

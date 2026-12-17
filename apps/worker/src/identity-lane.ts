@@ -17,3 +17,27 @@ export function withIdentityLane(vars: Record<string, string>, lane: unknown): R
   if (pass !== undefined) out.password = pass;
   return out;
 }
+
+export type WorkerAccount = { worker: string; lane: number; operator: string; password: string; admin: string; adminPassword: string };
+
+/** The local roster is pinned to the worker. Never use demo credentials or a case-key hash here. */
+export function dedicatedVars(vars: Record<string,string>, worker: string, lane: unknown, account: WorkerAccount) {
+  if (!Number.isSafeInteger(lane) || Number(lane)<0 || account.worker!==worker || account.lane!==lane ||
+      account.operator!=='te-worker-user-'+lane || account.admin!=='gpw-admin-'+lane ||
+      !account.password || !account.adminPassword || account.password===account.adminPassword) {
+    throw new Error('Dedicated worker account is missing or does not match the assigned lane');
+  }
+  const out:Record<string,string> = {...vars, identity_lane:String(lane), worker_slot:String(lane),
+    worker_admin_slot:String(lane), username:account.operator, worker_user:account.operator,
+    password:account.password, worker_pass:account.password, admin_username:account.admin,
+    worker_admin:account.admin, admin_password:account.adminPassword, worker_adminpass:account.adminPassword};
+  // Older catalogue cases refer to numbered aliases directly. A worker can
+  // resolve those placeholders only to its own operator and administrator.
+  for (const key of Object.keys(out)) {
+    if (/^pool_user_\d+$/.test(key)) out[key]=account.operator;
+    if (/^pool_pass_\d+$/.test(key)) out[key]=account.password;
+    if (/^pool_admin_\d+$/.test(key)) out[key]=account.admin;
+    if (/^pool_adminpass_\d+$/.test(key)) out[key]=account.adminPassword;
+  }
+  return out;
+}

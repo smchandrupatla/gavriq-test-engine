@@ -58,6 +58,8 @@ export const PUBLIC_READ_SQL = `(
  * An environment with no pool_user_N variables has no lanes and is never exhausted.
  */
 export const LANES_EXHAUSTED_SQL = `(
+  NOT EXISTS (SELECT 1 FROM environments env WHERE env.id=q.environment_id AND env.config ? 'worker_lanes')
+  AND
   EXISTS (SELECT 1 FROM environments env WHERE env.id = q.environment_id AND jsonb_typeof(env.config->'vars') = 'object')
   AND (SELECT count(*) FROM environments env, jsonb_object_keys(env.config->'vars') k
         WHERE env.id = q.environment_id AND k ~ '^pool_user_[0-9]+$') > 0

@@ -1,0 +1,15 @@
+# Local Sand Bench only. Workers receive their own verified pair through stdin.
+services:
+  test-engine:
+    environment:
+      AUTO_SEED: "false"
+      GPW_DEDICATED_LOCAL: "1"
+      AUTO_SCALE_WORKERS: "0"
+  test-engine-worker:
+    environment:
+      GPW_DEDICATED_LOCAL: "1"
+      SB_DEMO_ADMIN_PASSWORD: ""
+      SB_POOL_PASSWORD: ""
+      WORKER_MAX_CONCURRENCY: "1"
+    tmpfs:
+      - /run/gpw:mode=0700,size=1m

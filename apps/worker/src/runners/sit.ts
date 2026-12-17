@@ -369,7 +369,7 @@ function sitEnv(input: SitRunInput): NodeJS.ProcessEnv {
   // An empty password is meaningful (passwordless demo sign-in), so it is
   // forwarded as-is rather than dropped by set().
   const password = asAdmin ? vars.admin_password : vars.password;
-  if (password !== undefined && env.SIT_PASSWORD === undefined) env.SIT_PASSWORD = password;
+  if (password !== undefined && (env.SIT_PASSWORD === undefined || vars.identity_lane !== undefined)) env.SIT_PASSWORD = password;
   // The worker image pins one Chrome/ChromeDriver pair for every runner.
   set('SIT_CHROME_BINARY', process.env.SIT_CHROME_BINARY || process.env.CHROME_BIN);
   set('SIT_CHROMEDRIVER_PATH', process.env.SIT_CHROMEDRIVER_PATH || process.env.CHROMEDRIVER_PATH);

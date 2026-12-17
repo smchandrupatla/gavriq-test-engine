@@ -73,7 +73,7 @@ export async function claimReviews(worker: string): Promise<ReviewInput[]> {
        FROM ready WHERE g.result_id=ready.result_id RETURNING g.result_id, g.lease,ready.app
      )
      SELECT c.*, r.execution_id, e.key AS execution_key, r.status, r.message, r.classification, r.duration_ms, t.description,
-       t.steps, t.script <> '' AS scripted, t.validation_rules <> '{}' AS rules,
+       t.steps, t.script <> '' AS scripted, t.validation_rules <> '{}' AS rules, t.objective,
        t.assertions <> '[]' AS assertions, t.expected_results, prior.history
      FROM claimed c JOIN execution_results r ON r.id=c.result_id
      JOIN executions e ON e.id=r.execution_id JOIN test_cases t ON t.id=r.test_case_id
@@ -82,8 +82,10 @@ export async function claimReviews(worker: string): Promise<ReviewInput[]> {
        SELECT json_agg(h ORDER BY h.created_at DESC) AS history FROM (
          SELECT DISTINCT ON (logical_run) candidates.* FROM (
            SELECT p.id AS result_id, p.execution_id, x.key AS execution_key, p.duration_ms,
-             p.status,p.message,p.classification,p.created_at,coalesce(x.metadata->>'run_group',x.id::text) AS logical_run
+             p.status,p.message,p.classification,p.created_at,coalesce(x.metadata->>'run_group',x.id::text) AS logical_run,
+             (x.worker_id<>e.worker_id AND pg.finished_at IS NOT NULL AND x.started_at>=t.updated_at) AS peer_reviewed
            FROM execution_results p JOIN executions x ON x.id=p.execution_id
+           LEFT JOIN gpw_reviews pg ON pg.result_id=p.id
            WHERE p.test_case_id=r.test_case_id AND p.created_at < r.created_at
              AND ($4::jsonb->>c.app)::int>0
              AND x.environment_id IS NOT DISTINCT FROM e.environment_id
@@ -105,11 +107,13 @@ export async function claimReviews(worker: string): Promise<ReviewInput[]> {
     // QA checks only need assertion names and wait actions, never step data or headers.
     const steps = (Array.isArray(r.steps) ? r.steps : []).map(s => ({
       action:typeof s?.action === 'string' ? s.action : '',
+      ...(s?.action==='request' && s.method==='GET' && s.expected_status===200 &&
+        !Object.keys(s).some(k=>k!=='expected_status' && /^(expect_|assert|validate)/i.test(k)) ? {status_only:true} : {}),
       ...(Object.keys(s || {}).some(k=>/^(expect|assert|validate)/i.test(k)) ? {assertion:true} : {}),
     }));
     const job = { result_id:r.result_id, lease:r.lease, current, history,
       context:workerContext(allowed.get(r.app)!),
-      definition: { description:r.description?.trim()?'configured':'', steps, script:r.scripted ? 'script' : '',
+      definition: { description:r.description?.trim()?'configured':'', missing_objective:!r.objective?.trim(), steps, script:r.scripted ? 'script' : '',
         validation_rules:r.rules ? { configured:true } : {}, assertions:r.assertions ? [true] : [],
         expected_results:r.expected_results?.trim()?'configured':'' } };
     observations.set(r.result_id,current);
@@ -135,7 +139,9 @@ export async function claimReviews(worker: string): Promise<ReviewInput[]> {
     entry.fingerprint=signature(entry);
     delete entry.message;
   }
-  const inputs=jobs.map(job => ({ ...job, history:job.history.map(h => observations.get(h.result_id!)!) }));
+  const inputs=jobs.map(job => ({ ...job, history:job.history.map(h => ({
+    ...observations.get(h.result_id!)!, peer_reviewed:h.peer_reviewed===true,
+  })) }));
   const digests=inputs.map(job=>({id:job.result_id,lease:job.lease,hash:seal(review(job))}));
   const saved=await query(`UPDATE gpw_reviews g SET review_digest=s.hash
     FROM jsonb_to_recordset($1::jsonb) AS s(id uuid,lease uuid,hash text)

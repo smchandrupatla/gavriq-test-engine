@@ -9,7 +9,7 @@ import { runSelenium } from './runners/selenium.js';
 import { runPlaywright, browserUnavailableReason } from './runners/playwright.js';
 import { runHttp } from './runners/http.js';
 import { validateCaseShape } from './case-shape.js';
-import { withIdentityLane } from './identity-lane.js';
+import { dedicatedVars, withIdentityLane } from './identity-lane.js';
 import { runPerformance } from './runners/performance.js';
 import { runSit, runSitGroup, isSitScript, sitSourceRoot, sitTestOf, browsersOff } from './runners/sit.js';
 import { runE2E } from './runners/e2e.js';
@@ -26,7 +26,8 @@ import { prepareAssignment } from './gpw-roles.js';
 import { verifyDispatch } from './gpw-dispatch.js';
 
 const API = process.env.TEST_ENGINE_API || 'http://127.0.0.1:8787';
-const WORKER_ID = process.env.WORKER_ID || `worker-${randomUUID().slice(0, 8)}`;
+const pinnedHost = process.env.GPW_DEDICATED_LOCAL === '1' && process.env.HOSTNAME;
+const WORKER_ID = process.env.WORKER_ID || `worker-${pinnedHost || randomUUID().slice(0, 8)}`;
 const POLL_MS = Number(process.env.WORKER_POLL_MS || 4000);
 const DEFAULT_BASE_URL = process.env.TARGET_BASE_URL || 'http://127.0.0.1:8001';
 const WORKER_API_KEY = process.env.WORKER_API_KEY || '';
@@ -280,11 +281,18 @@ function buildVars(env: any): Record<string, string> {
   return vars;
 }
 
+function executionVars(env: any, lane: unknown) {
+  const vars = buildVars(env);
+  if (!pinnedHost || env?.key !== 'sand-bench-local') return withIdentityLane(vars,lane);
+  const account = JSON.parse(readFileSync('/run/gpw/identity.json','utf8'));
+  return dedicatedVars(vars,WORKER_ID,lane,account);
+}
+
 async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?: boolean, signal?: AbortSignal, lane?: unknown): Promise<RunnerResult> {
   const method = (tc?.execution_method || 'selenium').toLowerCase();
   const script = tc?.script || '';
   const rules = tc?.validation_rules || {};
-  const vars = withIdentityLane(buildVars(env), lane);
+  const vars = executionVars(env,lane);
 
   // Atomic-contract pre-flight: refuse to run a case that references a var
   // it cannot resolve. Keeps the worker from executing a half-defined case
@@ -610,7 +618,10 @@ async function runJob(execution: any) {
     return;
   }
   const lane = execution?.metadata?.identity_lane;
-  const secrets = secretValues(withIdentityLane(buildVars(env), lane));
+  if (pinnedHost && (!env?.key || (execution.metadata?.environment_key==='sand-bench-local' && env.key!=='sand-bench-local'))) {
+    throw new Error('Cannot verify worker environment');
+  }
+  const secrets = secretValues(executionVars(env,lane));
 
   // Cancelling a run in the console must stop the work, not just relabel it:
   // the execution's status is watched while the job runs, and a cancel aborts
@@ -868,7 +879,7 @@ async function runJob(execution: any) {
           file: sit.file,
           tests: group.map((g) => ({ id: g.id, name: g.name })),
           baseUrl,
-          vars: withIdentityLane(buildVars(env), lane),
+          vars: executionVars(env,lane),
           timeoutSeconds: perTest,
           signal: groupSignal,
           sourceRoot: sitSource,

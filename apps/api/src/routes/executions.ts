@@ -44,8 +44,18 @@ function runName(caseNames: string[], suiteName: string | null, at: Date): strin
 let lastPreemptCheck = 0;
 type ClaimClient = { query: (text: string, params?: unknown[]) => Promise<{ rows: any[] }> };
 
-async function leaseIdentityLane(client: ClaimClient, environmentId: string): Promise<number | null | 'none-free'> {
-  const { rows } = await client.query('SELECT config FROM environments WHERE id = $1', [environmentId]);
+async function leaseIdentityLane(client: ClaimClient, environmentId: string, workerId: string, publicRead: boolean): Promise<number | null | 'none-free'> {
+  const { rows } = await client.query('SELECT key, config FROM environments WHERE id = $1', [environmentId]);
+  if (rows[0]?.key==='sand-bench-local' && process.env.GPW_DEDICATED_LOCAL==='1') {
+    const roster = rows[0].config?.worker_lanes || {};
+    const lane = roster[workerId];
+    if (!Number.isSafeInteger(lane) || lane < 0 || Object.values(roster).filter(n=>n===lane).length!==1) return 'none-free';
+    const busy = await client.query(
+      `SELECT 1 FROM executions WHERE environment_id=$1 AND status IN ('running','preparing')
+       AND (worker_id=$2 OR metadata->>'identity_lane'=$3) LIMIT 1`,[environmentId,workerId,String(lane)]);
+    return busy.rows.length ? 'none-free' : lane;
+  }
+  if (publicRead) return null;
   const vars = (rows[0]?.config?.vars || {}) as Record<string, unknown>;
   const lanes = Object.keys(vars)
     .map((name) => /^pool_user_(\d+)$/.exec(name)?.[1])
@@ -130,8 +140,7 @@ async function admitExecution(
     );
     if (rows.length) { refusals.record('serial_group'); return null; }
   }
-  if (!serialGroup && execution.public_read === true) return { lane: null, serialGroup: null };
-  const lane = await leaseIdentityLane(client, environmentId);
+  const lane = await leaseIdentityLane(client, environmentId, workerId, !serialGroup && execution.public_read === true);
   if (lane === 'none-free') { refusals.record('lane'); return null; }
   return { lane, serialGroup };
 }
