@@ -72,12 +72,23 @@ test('Delivery dependencies, evidence, memory, signed release, rollback and poli
   const checking=await tick();
   assert.equal(checking.status,'checking');
   assert.equal((await query('SELECT * FROM executions')).rowCount,1);
+  const {summarize}=await import('../apps/api/src/routes/trigger.js');
+  const part=(await query('SELECT * FROM executions')).rows[0]!;
+  assert.equal(part.metadata.gpw_expected_cases,1);
+  const partial=summarize(checking.run_id,[{...part,status:'passed',metadata:{...part.metadata,gpw_expected_cases:2}}],
+    [{execution_id:part.id,status:'passed',evidence_count:1}],1);
+  assert.equal(partial.totals.cases,2);
+  assert.equal(partial.exit_criteria.met,false);
+  assert.notEqual(partial.verdict,'pass');
   async function complete(withEvidence:boolean) {
     const row=(await query("UPDATE executions SET status='passed' WHERE status='queued' RETURNING id")).rows[0]!;
     const result=(await query(`INSERT INTO execution_results(execution_id,test_case_id,status) SELECT $1,id,'passed' FROM test_cases RETURNING id`,[row.id])).rows[0]!;
     await query(`INSERT INTO gpw_reviews(result_id,finished_at,finding,context_revision)
       VALUES ($1,now(),'{"outcome":"passed"}',$2)`,[result.id,checking.base_revision]);
-    if (withEvidence) await query("INSERT INTO evidence(execution_result_id,evidence_type,storage_key) VALUES ($1,'log','fixture')",[result.id]);
+    // Both variants have a reference. Only one has readable, intact evidence.
+    if (withEvidence) await query(`INSERT INTO evidence_blobs(storage_key,content,content_type,size_bytes,sha256)
+      VALUES ($1,'ok','text/plain',2,encode(sha256('ok'::bytea),'hex'))`,[result.id]);
+    await query("INSERT INTO evidence(execution_result_id,evidence_type,storage_key) VALUES ($1,'log',$2)",[result.id,result.id]);
     return tick();
   }
   assert.equal((await complete(false)).status,'attention');

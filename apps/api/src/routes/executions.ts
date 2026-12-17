@@ -664,7 +664,7 @@ export async function executionRoutes(app: FastifyInstance) {
            EXISTS(SELECT 1 FROM workers WHERE id=$1 AND (capabilities ? 'gpw.context' OR capabilities ? 'qa.review')) AS registered_gpw,
            (SELECT count(*)::int FROM executions WHERE worker_id = $1 AND status IN ('running','preparing')) AS own_running,
            (SELECT count(*)::int FROM workers w
-             WHERE w.id <> $1 AND w.last_heartbeat > now() - interval '45 seconds'
+             WHERE w.id <> $1 AND w.status <> 'draining' AND w.last_heartbeat > now() - interval '45 seconds'
                AND NOT EXISTS (SELECT 1 FROM executions e WHERE e.worker_id = w.id AND e.status IN ('running','preparing'))) AS idle_others,
            COALESCE((SELECT extract(epoch FROM now() - GREATEST(max(started_at), max(finished_at))) * 1000 FROM executions WHERE started_at IS NOT NULL), 1e9) AS since_last_claim_ms`,
         [workerId]
@@ -677,6 +677,10 @@ export async function executionRoutes(app: FastifyInstance) {
       })) return reply.status(204).send();
 
       const row = await withTransaction(async (client) => {
+        // Serialize with /drain. A claim already issued may finish, but a
+        // subsequent poll cannot put the worker back into service.
+        const worker = await client.query('SELECT status FROM workers WHERE id=$1 FOR NO KEY UPDATE', [workerId]);
+        if (worker.rows[0]?.status === 'draining') return null;
         // Spread available workers across suites before piling more shards onto
         // one suite. When every suite has active work, fall back to FIFO within
         // the least-loaded suite. An execution that has to wait — no identity lane free on its
@@ -904,7 +908,7 @@ export async function executionRoutes(app: FastifyInstance) {
       if (rows[0].worker_id) {
         await query(
           `UPDATE workers SET current_load = GREATEST(current_load - 1, 0),
-             status = CASE WHEN current_load <= 1 THEN 'online' ELSE status END
+             status = CASE WHEN status = 'draining' THEN status WHEN current_load <= 1 THEN 'online' ELSE status END
            WHERE id = $1`,
           [rows[0].worker_id]
         );

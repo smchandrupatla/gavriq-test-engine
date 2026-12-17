@@ -4,6 +4,9 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 try { process.loadEnvFile(); } catch { /* .env is optional */ }
 const API = process.env.TEST_ENGINE_API
@@ -35,12 +38,15 @@ describe('suites, run links, definitions and audit', () => {
       available = false;
     }
     if (!available) return;
-    const cases = await api('/api/v1/test-cases?limit=200');
-    const rows = cases.body.data as Array<{ id: string; key: string; script: string | null }>;
-    assert.ok(rows.length >= 2, 'engine has test cases');
-    caseA = rows[0]!.id;
-    caseB = rows[1]!.id;
-    const sit = rows.find((r) => r.script && r.script.includes('sit/cases/'));
+    const cases = await api('/api/v1/test-cases?application_key=gavriq-test-engine&limit=200');
+    const rows = cases.body.data as Array<{ id: string; key: string }>;
+    const health = rows.find(r => r.key === 'TE-SMOKE-HEALTH');
+    assert.ok(health && rows.length >= 2, 'engine has its HTTP health case and a second case');
+    caseA = health.id;
+    caseB = rows.find(r => r.id !== caseA)!.id;
+    // The default card representation omits scripts.
+    const files = await api('/api/v1/test-cases?application_key=sand-bench&full=1&q=SIT-00_HEALTH&limit=20');
+    const sit = files.body.data.find((r: {script?: string}) => r.script?.includes('sit/cases/'));
     sitCase = sit ? { id: sit.id, script: sit.script! } : null;
   });
 
@@ -92,16 +98,28 @@ describe('suites, run links, definitions and audit', () => {
     if (!available || !suiteId) return t.skip('engine not reachable');
     const envs = await api('/api/v1/environments');
     const queued = await api('/api/v1/executions', json('POST', {
-      test_suite_id: suiteId, test_case_ids: [caseA], environment_id: envs.body.data[0]?.id, trigger_source: 'api',
+      test_suite_id: suiteId, test_case_ids: [caseA], environment_id: envs.body.data.find((e:{key:string})=>e.key==='engine-local')?.id, trigger_source: 'api',
     }));
     assert.equal(queued.status, 202);
     const exec = queued.body.data;
+    const dir = mkdtempSync(join(tmpdir(), 'suite-http-'));
+    process.env.EVIDENCE_DIR = dir;
+    t.after(() => rmSync(dir, { recursive:true, force:true }));
+    const { runHttp } = await import('../apps/worker/src/runners/http.js');
+    const { publishEvidence } = await import('../apps/worker/src/evidence.js');
+    const result = await runHttp({baseUrl: API, steps: [
+      {action:'request', method:'GET', url:API+'/health', expected_status:200, expect_json:[{path:'status',equals:'ok'}]},
+    ]});
+    assert.equal(result.status,'passed',result.message);
+    const evidence = await publishEvidence(result.evidence || [], {
+      api:API, headers:{'content-type':'application/json'}, executionId:exec.id, caseKey:'TE-SMOKE-HEALTH',
+    });
     const posted = await api(`/api/v1/executions/${exec.id}/results`, json('POST', {
-      test_case_id: caseA, status: 'passed', verdict: 'pass', duration_ms: 42, message: 'ok',
-      metrics: { timeseries: [{ t_s: 0, requests: 3, errors: 0, latency_p50_ms: 5, latency_p95_ms: 9 }] },
-      evidence: [{ type: 'log', storage_key: 'evidence/api-test.log', content_type: 'text/plain' }],
+      test_case_id: caseA, status: result.status, verdict: 'pass', duration_ms: result.duration_ms,
+      message: result.message, metrics: result.metrics, evidence,
     }));
     assert.equal(posted.status, 201);
+    assert.equal(posted.body.data.status,'passed');
     await api(`/api/v1/executions/${exec.id}/complete`, json('POST', { status: 'passed' }));
 
     const detail = await api(`/api/v1/executions/${exec.id}`);

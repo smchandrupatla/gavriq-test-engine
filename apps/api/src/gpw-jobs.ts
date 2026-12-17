@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { query, withTransaction } from './db/client.js';
-import { findingSchema, signature, type Observation, type ReviewInput } from '../../worker/src/qa-analysis.js';
+import { findingSchema, review, signature, type Observation, type ReviewInput } from '../../worker/src/qa-analysis.js';
 import { destination } from './gpw-confluence.js';
 import { authorize, workerContext, type Context } from './gpw-context.js';
 
@@ -12,6 +12,12 @@ export const completion = z.object({
     result_id: z.string().uuid(), lease: z.string().uuid(), revision:z.string().length(64), finding: findingSchema,
   })).min(1).max(8),
 });
+
+// A lease establishes ownership. Bind its output to the issued case and
+// history as well, before a result can enter memory or an external report.
+function seal(finding:unknown) {
+  return createHash('sha256').update(JSON.stringify(findingSchema.parse(finding))).digest('hex');
+}
 
 // Read only the small structured logs of failed cases. Raw bodies, credentials
 // and screenshots never leave the API as part of a review request.
@@ -59,7 +65,7 @@ export async function claimReviews(worker: string): Promise<ReviewInput[]> {
        WHERE g.kind='qa.review' AND g.finished_at IS NULL AND g.available_at <= now() AND g.attempts < 5
          AND a.key=ANY($2::text[]) AND coalesce(ex.metadata->>'application_key',a.key)=a.key
          AND EXISTS (SELECT 1 FROM workers WHERE id=$1 AND capabilities ? 'qa.review' AND capabilities ? 'gpw.context'
-           AND status IN ('online','busy') AND last_heartbeat > now() - interval '60 seconds')
+           AND status IN ('online','busy') AND last_heartbeat > now() - interval '60 seconds' FOR SHARE)
        ORDER BY g.available_at, g.result_id LIMIT 8 FOR UPDATE OF g SKIP LOCKED
      ), claimed AS (
        UPDATE gpw_reviews g SET worker_id=$1, lease=gen_random_uuid(), attempts=attempts+1,
@@ -103,9 +109,9 @@ export async function claimReviews(worker: string): Promise<ReviewInput[]> {
     }));
     const job = { result_id:r.result_id, lease:r.lease, current, history,
       context:workerContext(allowed.get(r.app)!),
-      definition: { description:r.description, steps, script:r.scripted ? 'script' : '',
+      definition: { description:r.description?.trim()?'configured':'', steps, script:r.scripted ? 'script' : '',
         validation_rules:r.rules ? { configured:true } : {}, assertions:r.assertions ? [true] : [],
-        expected_results:r.expected_results } };
+        expected_results:r.expected_results?.trim()?'configured':'' } };
     observations.set(r.result_id,current);
     for (const h of history) {
       if (!observations.has(h.result_id!)) observations.set(h.result_id!,h);
@@ -114,32 +120,44 @@ export async function claimReviews(worker: string): Promise<ReviewInput[]> {
   });
   const failedIds = [...observations].filter(([,r]) => ['failed','error','timed_out'].includes(r.status)).map(([id]) => id);
   const evidence = await query(
-    `SELECT ev.execution_result_id AS id, ev.evidence_type AS type, b.sha256 AS hash,
-       CASE WHEN ev.execution_result_id=ANY($2::uuid[]) AND b.size_bytes <= 131072
+    `SELECT ev.execution_result_id AS id, ev.evidence_type AS type, ev.sha256 AS hash,
+       CASE WHEN ev.execution_result_id=ANY($2::uuid[]) AND ev.size_bytes <= 131072
          AND (ev.evidence_type IN ('http_transcript','metric') OR ev.storage_key LIKE '%-steps-%.json')
-         THEN b.content END AS log
-     FROM evidence ev LEFT JOIN evidence_blobs b USING(storage_key)
-     WHERE ev.execution_result_id=ANY($1::uuid[])`, [Array.from(observations.keys()),failedIds]);
+         THEN ev.content END AS log
+     FROM gpw_stored_evidence ev
+     WHERE ev.execution_result_id=ANY($1::uuid[]) ORDER BY ev.storage_key`, [Array.from(observations.keys()),failedIds]);
   for (const ev of evidence.rows) {
     const r = observations.get(ev.id)!;
     (r.evidence ??= []).push({type:ev.type,hash:ev.hash});
     if (ev.log) Object.assign(r,recordedFailure(ev.log));
   }
-  return jobs.map(job => ({ ...job, history:job.history.map(h => observations.get(h.result_id!)!) }));
+  for (const entry of observations.values()) {
+    entry.fingerprint=signature(entry);
+    delete entry.message;
+  }
+  const inputs=jobs.map(job => ({ ...job, history:job.history.map(h => observations.get(h.result_id!)!) }));
+  const digests=inputs.map(job=>({id:job.result_id,lease:job.lease,hash:seal(review(job))}));
+  const saved=await query(`UPDATE gpw_reviews g SET review_digest=s.hash
+    FROM jsonb_to_recordset($1::jsonb) AS s(id uuid,lease uuid,hash text)
+    WHERE g.result_id=s.id AND g.lease=s.lease AND g.finished_at IS NULL AND g.available_at>now()
+    RETURNING g.result_id`,[JSON.stringify(digests)]);
+  return inputs.filter(job=>saved.rows.some(row=>row.result_id===job.result_id));
 }
 
 export async function finishReviews(batch: z.infer<typeof completion>) {
   return withTransaction(async db => {
     let accepted = 0;
     const owned=await db.query(
-      `SELECT g.result_id,g.context_revision,a.key FROM gpw_reviews g JOIN execution_results er ON er.id=g.result_id
+      `SELECT g.result_id,g.context_revision,g.review_digest,g.lease,a.key FROM gpw_reviews g JOIN execution_results er ON er.id=g.result_id
        JOIN test_cases tc ON tc.id=er.test_case_id JOIN applications a ON a.id=tc.application_id
        WHERE g.result_id=ANY($1::uuid[]) AND g.worker_id=$2 AND g.finished_at IS NULL FOR UPDATE OF g`,
       [batch.reviews.map(r=>r.result_id),batch.worker_id]);
+    const grants=new Map<string,Awaited<ReturnType<typeof authorize>>>();
     for (const r of batch.reviews) {
       const scope=owned.rows.find(s=>s.result_id===r.result_id);
-      if (!scope || scope.context_revision!==r.revision) continue;
-      const decision=await authorize(scope.key,'review',r.revision);
+      if (!scope || scope.lease!==r.lease || scope.context_revision!==r.revision || scope.review_digest!==seal(r.finding)) continue;
+      const decision=grants.get(r.revision)??await authorize(scope.key,'review',r.revision);
+      grants.set(r.revision,decision);
       if (!decision.ok) {
         await db.query(`UPDATE gpw_reviews SET lease=NULL,available_at=now(),attempts=greatest(0,attempts-1)
           WHERE result_id=$1 AND lease=$2 AND finished_at IS NULL`,[r.result_id,r.lease]);
@@ -171,6 +189,8 @@ export async function finishReviews(batch: z.infer<typeof completion>) {
       ])).digest('hex');
       await db.query('UPDATE gpw_reviews SET issue_key=$2 WHERE result_id=$1',[r.result_id,key]);
       if (!decision.context.actions.includes('publish') || !destination(row.app)) continue;
+      if (decision.context.require_evidence && !(await db.query(
+        'SELECT 1 FROM gpw_stored_evidence WHERE execution_result_id=$1 LIMIT 1',[r.result_id])).rowCount) continue;
       await db.query(
         `INSERT INTO gpw_publications (issue_key,application_key,latest_result,observed_at)
          VALUES ($1,$2,$3,$4)

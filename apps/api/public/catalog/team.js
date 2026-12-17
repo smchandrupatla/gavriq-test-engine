@@ -132,6 +132,30 @@ el('new').onsubmit=async e=>{
     }
   }catch(e){error(e)}finally{el('submit').disabled=false}
 };
+let cursor;
+async function showIssues(before){
+  el('refreshIssues').disabled=true;el('moreIssues').hidden=true;
+  try{
+    const data=await api('issues/'+name+(before?'?before='+encodeURIComponent(before):''));
+    if(data.application!==application)throw Error('Unexpected application');
+    el('issueNote').textContent=data.total+' failure groups · '+(data.publishing_configured?'Confluence reporting configured':'Local reporting only')+
+      '. A later pass shows a successful rerun. It does not establish the root cause.';
+    const link=(id,text)=>'<a href="/catalog/gpw.html?run='+encodeURIComponent(id)+'">'+escapeText(text)+'</a>';
+    el('tickets').innerHTML=data.issues.map(i=>{
+      const page=i.page_url&&/^https:\/\//.test(i.page_url)?' · <a href="'+escapeText(i.page_url)+'" rel="noopener">Confluence</a>':'';
+      return '<details><summary>'+escapeText(i.case_key)+' · '+escapeText(i.environment)+' · '+pill(i.state.replaceAll('_',' '))+'</summary>'+
+        '<small>GPW-'+escapeText(i.id.slice(0,12))+' · '+i.occurrences+' runs · Last seen '+date(i.last_seen)+' · '+escapeText(i.publication)+'</small>'+
+        '<p>'+escapeText(i.observation)+'</p><p>'+escapeText(i.next_step)+'</p>'+
+        link(i.run_id,'Failure evidence')+(i.later_pass?' · '+link(i.later_pass,'Later pass'):'')+page+
+        (i.review_integrity==='legacy'?'<small>This review predates the new integrity checks.</small>':'')+'</details>';
+    }).join('');
+    cursor=data.next;el('moreIssues').hidden=!cursor;
+  }catch(e){el('tickets').replaceChildren();el('issueNote').textContent=e.message}
+  finally{el('refreshIssues').disabled=false}
+}
+el('issues').ontoggle=()=>{if(el('issues').open)showIssues()};
+el('refreshIssues').onclick=()=>showIssues();
+el('moreIssues').onclick=()=>showIssues(cursor);
 async function poll(){
   try{if(!document.hidden)await refresh()}catch(e){error(e);el('detail').replaceChildren();latest=''}
   finally{setTimeout(poll,5000)}

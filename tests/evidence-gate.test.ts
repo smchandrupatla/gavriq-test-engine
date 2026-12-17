@@ -65,7 +65,7 @@ describe('evidence gate and run trigger', () => {
       assert.ok(made.status === 201 || made.status === 500 || made.status === 409, JSON.stringify(made.body));
       const plan = await post('/api/v1/runs', { application: APP, environment: ENV_KEY, scope: { methods: ['http'] }, dry_run: true });
       if (plan.status !== 200 || plan.body.data.evidence_gate !== 'enforce' || !plan.body.data.total_cases) return;
-      const cases = await api('/api/v1/test-cases?limit=200');
+      const cases = await api('/api/v1/test-cases?application_key='+encodeURIComponent(APP)+'&limit=200');
       const found = (cases.body.data || []).find((c: any) => c.execution_method === 'http' && String(c.key).startsWith('TE-'));
       caseKey = found?.key || '';
       ready = Boolean(caseKey);

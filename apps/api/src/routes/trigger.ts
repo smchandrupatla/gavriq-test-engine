@@ -83,7 +83,7 @@ export async function onlineWorkers(): Promise<number> {
   return rows[0]?.c ?? 0;
 }
 
-export async function loadRun(runId: string) {
+export async function loadRun(runId: string,storedEvidence=false) {
   let { rows: executions } = await query(
     `SELECT * FROM executions WHERE metadata->>'run_group' = $1 ORDER BY created_at`,
     [runId]
@@ -100,7 +100,7 @@ export async function loadRun(runId: string) {
             er.message, er.duration_ms, er.finished_at,
             tc.key AS case_key, tc.name AS case_name, tc.execution_method,
             (SELECT a.key FROM applications a WHERE a.id=tc.application_id) AS application_key,
-            (SELECT count(*)::int FROM evidence ev WHERE ev.execution_result_id = er.id) AS evidence_count
+            (SELECT count(*)::int FROM ${storedEvidence?'gpw_stored_evidence':'evidence'} ev WHERE ev.execution_result_id = er.id) AS evidence_count
      FROM execution_results er
      JOIN test_cases tc ON tc.id = er.test_case_id
      WHERE er.execution_id = ANY($1::uuid[])
@@ -112,7 +112,13 @@ export async function loadRun(runId: string) {
 
 export function summarize(runId: string, executions: any[], results: any[], workers: number) {
   // An execution no worker took (same-case run, cancelled after 2 minutes) is not owed any results.
-  const expected = executions.filter((e) => !isUnclaimed(e)).reduce((n, e) => n + (e.test_case_ids?.length || 0), 0);
+  const retained = executions.filter((e) => !isUnclaimed(e)).reduce((n, e) => n + (e.test_case_ids?.length || 0), 0);
+  // A retention sweep may remove completed shards before the last one
+  // finishes. Never certify the remaining subset as the original GPW scope.
+  const expected=executions.reduce((n,e)=>{
+    const planned=e.metadata?.gpw_expected_cases;
+    return e.metadata?.gpw_revision && Number.isSafeInteger(planned)?Math.max(n,planned):n;
+  },retained);
   const fanOut = executions.some(isFanOutExecution);
   const rollup = fanOut ? rollupState(executions) : null;
   const count = (pred: (r: any) => boolean) => results.filter(pred).length;
@@ -502,7 +508,7 @@ export async function queueRun(r: RunRequest, actorId?: string | null, mission?:
   }
   const source = typeof r.trigger_source === 'string' && /^[\w-]{1,40}$/.test(r.trigger_source) ? r.trigger_source : 'api';
   const callerMeta = {...(r.metadata && typeof r.metadata === 'object' ? r.metadata : {}),
-    ...(revision ? {gpw_revision:revision} : {})};
+    ...(revision ? {gpw_revision:revision,gpw_expected_cases:fanOut?null:totalCases} : {})};
   const created: any[] = [];
   // Display name, same shape as console-queued runs: "<what> — <timestamp>".
   const stamp = humanDateTime(new Date());

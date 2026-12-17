@@ -20,6 +20,7 @@ import { environmentRoutes } from './routes/environments.js';
 import { executionRoutes } from './routes/executions.js';
 import { workerRoutes } from './routes/workers.js';
 import { gpwRoutes } from './routes/gpw.js';
+import { issueRoutes } from './gpw-issues.js';
 import { assignmentRoutes } from './gpw-assignments.js';
 import { missionRoutes, startCoordinator } from './gpw-missions.js';
 import { suitePlanRoutes } from './routes/suites-plans.js';
@@ -284,6 +285,7 @@ async function main() {
   await app.register(evidenceRoutes);
   await app.register(workerRoutes);
   await app.register(gpwRoutes);
+  await app.register(issueRoutes);
   await app.register(assignmentRoutes);
   await app.register(missionRoutes);
   await app.register(suitePlanRoutes);

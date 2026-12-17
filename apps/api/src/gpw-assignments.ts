@@ -4,8 +4,9 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { query } from './db/client.js';
 import { audit } from './middleware/rbac.js';
-import { authorize, statusOf, type Context } from './gpw-context.js';
-import { roleSchema, roles, type Source } from '../../worker/src/gpw-roles.js';
+import { authorize, safeReading, statusOf, type Context } from './gpw-context.js';
+import { prepareAssignment, roleSchema, roles, type Source } from '../../worker/src/gpw-roles.js';
+import { createHash } from 'node:crypto';
 
 const request = z.strictObject({application:z.string().trim().min(1).max(250),role:roleSchema,objective:z.string().trim().min(3).max(1000)});
 const worker = z.string().trim().min(1).max(250);
@@ -19,11 +20,11 @@ const complete = z.strictObject({worker_id:worker,lease:z.string().uuid(),revisi
  * bodies, long document sections and credentials from the worker handoff. */
 export function assignmentSources(ctx:Context):Source[] {
   return ctx.sources.map(source=>{
-    let budget=0;
+    let budget=600;
     const text = source.text.split('\n').map(line=>{
       if (source.kind==='code') return line.match(/^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function|class|interface|type|const)\s+[\w$]+/)?.[0] || '';
       if (/^#{1,4} /.test(line)) budget=600;
-      if (/password\s*[:=]|authorization:|api[_-]?key\s*[:=]|private key|bearer\s+\S+/i.test(line)) return '';
+      if (!safeReading(line)) return '';
       const part = line.slice(0,budget);
       budget-=part.length;
       return part;
@@ -81,7 +82,7 @@ export async function assignmentRoutes(app:FastifyInstance) {
              (SELECT 1 FROM gpw_assignments done WHERE done.mission_id=work.mission_id AND done.role=dep
                AND done.finished_at IS NOT NULL AND done.brief IS NOT NULL AND done.blocked_reason IS NULL))))
          AND EXISTS (SELECT 1 FROM workers WHERE id=$1 AND capabilities ? 'sdlc.brief'
-           AND status IN ('online','busy') AND last_heartbeat>now()-interval '60 seconds')
+           AND status IN ('online','busy') AND last_heartbeat>now()-interval '60 seconds' FOR SHARE)
          ORDER BY available_at LIMIT 1 FOR UPDATE SKIP LOCKED)
        UPDATE gpw_assignments g SET lease=gen_random_uuid(),worker_id=$1,available_at=now()+interval '90 seconds',attempts=attempts+1
        FROM next,applications a WHERE g.id=next.id AND g.application_id=a.id RETURNING g.*,a.key AS application`,[parsed.data.worker_id]);
@@ -98,7 +99,12 @@ export async function assignmentRoutes(app:FastifyInstance) {
        WHERE m.id=$1 AND m.status='planning'`,[row.mission_id])).rows[0];
     if (row.mission_id && !mission) return reply.code(204).send();
     const delivery=mission ? {...mission.knowledge,environment:mission.environment,dependencies:row.dependencies}:undefined;
-    return {data:{id:row.id,lease:row.lease,role:row.role,objective:row.objective,application,revision,guidance,delivery,sources:assignmentSources(decision.context)}};
+    const data={id:row.id,lease:row.lease,role:row.role,objective:row.objective,application,revision,guidance,delivery,sources:assignmentSources(decision.context)};
+    const expected=complete.shape.brief.parse(prepareAssignment(data));
+    const digest=createHash('sha256').update(JSON.stringify(expected)).digest('hex');
+    const issued=await query('UPDATE gpw_assignments SET brief_digest=$3 WHERE id=$1 AND lease=$2 AND finished_at IS NULL',
+      [row.id,row.lease,digest]);
+    return issued.rowCount?{data}:reply.code(204).send();
   });
 
   app.post<{Params:{id:string}}>('/api/v1/gpw/assignments/:id/complete',async(req,reply)=>{
@@ -110,9 +116,10 @@ export async function assignmentRoutes(app:FastifyInstance) {
     const result=await query(
       `UPDATE gpw_assignments g SET finished_at=now(),brief=$5::jsonb FROM applications a
        WHERE g.id::text=$1 AND g.worker_id=$2 AND g.lease=$3 AND g.revision=$4 AND g.available_at>now()
-       AND (g.mission_id IS NULL OR EXISTS(SELECT 1 FROM gpw_missions m WHERE m.id=g.mission_id AND m.status='planning'))
+       AND g.brief_digest=$9 AND (g.mission_id IS NULL OR EXISTS(SELECT 1 FROM gpw_missions m WHERE m.id=g.mission_id AND m.status='planning'))
        AND g.finished_at IS NULL AND g.application_id=a.id AND a.key=$6 AND g.role=$7 AND g.objective=$8 RETURNING g.id`,
-      [req.params.id,worker_id,lease,revision,JSON.stringify({...brief,revision}),brief.application,brief.role,brief.objective]);
+      [req.params.id,worker_id,lease,revision,JSON.stringify({...brief,revision}),brief.application,brief.role,brief.objective,
+        createHash('sha256').update(JSON.stringify(brief)).digest('hex')]);
     if (!result.rowCount) return reply.code(409).send({error:'Stale assignment'});
     return {data:{status:'ready'}};
   });

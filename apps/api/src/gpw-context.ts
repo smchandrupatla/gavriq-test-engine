@@ -16,6 +16,7 @@ const profile = z.strictObject({
   code:z.array(label).min(1).max(100),
   discover:z.array(label).max(12).default([]),
   checks:z.record(z.string(),z.array(label).min(1)),
+  authority_sha256:z.record(z.string(),z.string().regex(/^[a-f0-9]{64}$/)).optional(),
   guidance:z.array(label).min(1).max(20),
   actions:z.array(actions),
   history_limit:z.number().int().min(0).max(12),
@@ -100,6 +101,18 @@ async function readProfile(application:string,objective:string):Promise<Decision
       try { return await readSource(root,kind!,path!); }
       catch { throw new Error('Unavailable GPW source '+kind+' for '+application+'.'); }
     }));
+    // A contradictory rule can preserve every old search phrase. Check complete
+    // governing documents against a separately maintained local baseline.
+    // Business/features and source evolve with each new assessment.
+    const builtIn=resolve(file)===resolve(defaultFile);
+    const pins=builtIn ? JSON.parse(await readFile(resolve(dirname(file),'gpw-authorities.json'),'utf8'))[application]
+      : cfg.authority_sha256;
+    if (builtIn||pins) {
+      for (const source of sources.filter(s=>!['business','features','code'].includes(s.kind))) {
+        if (pins?.[source.kind]!==source.sha256) return blocked('Review changed '+source.kind+' authority for '+application+' in '+source.path+'.');
+      }
+      if (Object.keys(pins).some(kind=>!sources.some(s=>s.kind===kind))) return blocked('A governing source was removed for '+application+'.');
+    }
     for (const [kind,checks] of Object.entries(cfg.checks)) {
       const source = sources.find(s=>s.kind===kind);
       if (!source || !checks.every(c=>source.text.includes(c))) return blocked('Review changed '+kind+' requirements for '+application+'.');
@@ -144,6 +157,10 @@ export async function authorize(application:string,action:Action,revision?:strin
 /** Local QA workers get the governing source locations and current supporting
  * text as well as the structured controls. Never export these excerpts to a
  * publication, analyst prompt, or execution metadata. */
+export function safeReading(line:string) {
+  return /(?:password|secret|authorization|api[_-]?key|access[_-]?token)\s*[:=]|private key|bearer\s+\S+|https?:\/\/[^\s/]+@/i.test(line)?'':line;
+}
+
 export function workerContext(c:Context) {
   const {application,revision,require_evidence,guidance}=c;
   const focus:Record<string,RegExp>={
@@ -151,10 +168,11 @@ export function workerContext(c:Context) {
     rules:/change discipline|standing instruction/i,quality:/tests \(non-negotiable\)|baseline/i,
     regulations:/context that decides|non-negotiable rules/i,playbook:/the short version|before writing code/i,
     charter:/the SDLC this implementation|what that means/i,
+    delivery:/rollback|deploy|release/i,security:/tenant isolation|boundar|decision/i,
   };
-  const readings=c.sources.filter(s=>Object.hasOwn(focus,s.kind)).map(s=>{
-    const lines=s.text.split('\n');
-    const i=Math.max(0,lines.findIndex(l=>focus[s.kind]!.test(l)));
+  const readings=c.sources.filter(s=>s.kind!=='code').map(s=>{
+    const lines=s.text.split('\n').map(safeReading);
+    const i=Math.max(0,lines.findIndex(l=>focus[s.kind]?.test(l)??!!l.trim()));
     return {kind:s.kind,path:s.path,line:i+1,extract:lines.slice(i,i+12).join('\n').trim().slice(0,650)};
   });
   return {application,revision,require_evidence,guidance,readings};

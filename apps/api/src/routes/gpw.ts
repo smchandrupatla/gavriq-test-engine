@@ -61,7 +61,7 @@ export async function gpwRoutes(app:FastifyInstance) {
   // A run can span many workers. Return each worker's latest observation for
   // each case, retaining fan-out failures even if another worker passed.
   app.get<{Params:{id:string}}>('/api/v1/gpw/runs/:id',async (req,reply) => {
-    const run = await loadRun(req.params.id);
+    const run = await loadRun(req.params.id,true);
     if (!run) return reply.code(404).send({error:'Run not found'});
     const decision=await reviewContext(run);
     if (!decision.ok) return reply.code(403).send(decision);
@@ -81,7 +81,7 @@ export async function gpwRoutes(app:FastifyInstance) {
       return {
         result_id:r.id, case_key:r.case_key, case_name:r.case_name, case_id:r.test_case_id,
         execution_id:r.execution_id, worker:execution?.worker_id, reviewer:job?.worker_id,
-        status:r.status, duration_ms:r.duration_ms, classification:r.classification,
+        status:r.status, duration_ms:r.duration_ms, classification:r.classification,stored_evidence:r.evidence_count,
         evidence_url:'/api/v1/execution-results/'+r.id+'/steps', finding,
         context_revision:job?.context_revision,
         review_status:!job?'unreviewed':stale?'stale':finding?'reviewed':job.attempts>=5 && job.expired?'failed':job.expired?'queued':'reviewing',
@@ -91,10 +91,11 @@ export async function gpwRoutes(app:FastifyInstance) {
     const reviewed = items.filter(i=>i.finding).length;
     const repeats = items.filter(i=>i.finding?.outcome==='repeat').length;
     const failures = items.filter(i=>['failed','error','timed_out'].includes(i.status));
-    const ready = summary.verdict==='pass' && !failures.length && summary.totals.skipped===0 &&
+    const ready = summary.verdict==='pass' && !failures.length && summary.totals.skipped===0 && items.length===summary.totals.cases &&
       summary.exit_criteria.met && reviewed===items.length && run.executions.every(e=>e.status==='passed');
-    const focus = failures.slice(0,10).map(i=>({
-      case_key:i.case_key, action:i.finding?.next_step || 'Inspect the recorded evidence.',
+    const focus = items.filter(i=>i.status!=='passed'||!i.stored_evidence||i.review_status!=='reviewed').slice(0,10).map(i=>({
+      case_key:i.case_key, action:!i.stored_evidence?'Recover the stored evidence or rerun this case.':
+        i.finding?.next_step || 'Inspect the recorded evidence and review status.',
       acceptance:'Rerun this case on the same environment and confirm a pass with evidence.',
       evidence_url:i.evidence_url,
     }));
@@ -111,7 +112,7 @@ export async function gpwRoutes(app:FastifyInstance) {
   // Backfill missing reviews and replace obsolete assessments on request.
   // A current finding or a live lease remains untouched.
   app.post<{Params:{id:string}}>('/api/v1/gpw/runs/:id/review',async (req,reply)=>{
-    const run = await loadRun(req.params.id);
+    const run = await loadRun(req.params.id,true);
     if (!run) return reply.code(404).send({error:'Run not found'});
     const decision=await reviewContext(run);
     if (!decision.ok) return reply.code(403).send(decision);
@@ -165,6 +166,9 @@ export async function gpwRoutes(app:FastifyInstance) {
     const decision=await authorize(rows[0].app,'publish',rows[0].context_revision);
     if (!decision.ok) return reply.code(403).send(decision);
     if (!destination(rows[0].app)) return reply.code(409).send({error:'Confluence is not configured for this application'});
+    if (decision.context.require_evidence && !(await query(
+      'SELECT 1 FROM gpw_stored_evidence WHERE execution_result_id=$1 LIMIT 1',[req.params.id])).rowCount)
+      return reply.code(403).send(blocked('Application requires stored evidence before publication.'));
     const queued=await query(
       `INSERT INTO gpw_publications(issue_key,application_key,latest_result,observed_at)
        SELECT g.issue_key,$2,er.id,er.created_at FROM gpw_reviews g JOIN execution_results er ON er.id=g.result_id
@@ -179,7 +183,7 @@ export async function gpwRoutes(app:FastifyInstance) {
     if (!z.string().uuid().safeParse(req.params.id).success) return reply.code(400).send({error:'Invalid result'});
     const {rows} = await query(
       `SELECT tc.key,coalesce(e.metadata->>'run_group',e.id::text) AS run_id, g.finding,g.context_revision,
-       a.key AS application,EXISTS(SELECT 1 FROM evidence ev WHERE ev.execution_result_id=er.id) AS has_evidence
+       a.key AS application,EXISTS(SELECT 1 FROM gpw_stored_evidence ev WHERE ev.execution_result_id=er.id) AS has_evidence
        FROM gpw_reviews g JOIN execution_results er ON er.id=g.result_id JOIN executions e ON e.id=er.execution_id
        JOIN test_cases tc ON tc.id=er.test_case_id JOIN applications a ON a.id=tc.application_id
        WHERE g.result_id=$1 AND g.finished_at IS NOT NULL

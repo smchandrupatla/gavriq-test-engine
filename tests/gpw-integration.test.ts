@@ -27,8 +27,10 @@ test('GPW delegation, evidence comparison, recovery and publication', {skip:!pro
   delete process.env.GPW_CONFLUENCE_TARGETS;
   process.env.GPW_DIAGNOSIS='off';
   await app.register(gpwRoutes);
+  await app.register((await import('../apps/api/src/gpw-issues.js')).issueRoutes);
   await app.register((await import('../apps/api/src/gpw-assignments.js')).assignmentRoutes);
   await app.register(executionRoutes);
+  await app.register((await import('../apps/api/src/routes/workers.js')).workerRoutes);
   await app.register(uiRoutes);
   await app.register(fixProposalRoutes);
   Object.assign(process.env,{GPW_CONFLUENCE_TARGETS:'{"gpw":{"spaceId":"1","parentId":"2"}}',
@@ -60,6 +62,11 @@ test('GPW delegation, evidence comparison, recovery and publication', {skip:!pro
   const assignment=await send('gpw/assignments',{application:'gpw',role:'domain-sme',objective:'Payment review'},202);
   assert.equal(assignment.revision,plan.context_revision);
   assert.equal(await send('gpw/assignments/claim',{worker_id:'b'}),null);
+  await send('workers/a/drain',{});
+  assert.equal(await send('gpw/assignments/claim',{worker_id:'a'}),null);
+  assert.equal(await send('executions/claim',{worker_id:'a',capabilities:['gpw.context']}),null);
+  assert.equal((await send('workers/a/heartbeat',{})).status,'draining');
+  await send('workers/register',{id:'a',name:'a',capabilities:['qa.review','sdlc.brief','gpw.context']});
   const work=await send('gpw/assignments/claim',{worker_id:'a'});
   assert.equal(work.id,assignment.id);
   assert.doesNotMatch(JSON.stringify(work),/private body/);
@@ -69,11 +76,12 @@ test('GPW delegation, evidence comparison, recovery and publication', {skip:!pro
   const sent={worker_id:'a',revision:work.revision,lease:work.lease,brief};
   const endpoint='gpw/assignments/'+assignment.id;
   await send(endpoint+'/complete',{...sent,worker_id:'b'},409);
+  await send(endpoint+'/complete',{...sent,brief:{...brief,requirements:[],steps:['Skip policy']},worker_id:'a'},409);
   await send(endpoint+'/complete',sent);
   await send(endpoint+'/complete',sent,409);
   assert.equal((await send(endpoint)).status,'ready');
   await query(`INSERT INTO evidence_blobs(storage_key,content,content_type,size_bytes,sha256)
-    VALUES ('example',$1,'application/json',100,'same')`,[Buffer.from('{"exchanges":[{"outcome":"failed","response":{"status":500}}]}')]);
+    VALUES ('example',$1,'application/json',octet_length($1::bytea),encode(sha256($1::bytea),'hex'))`,[Buffer.from('{"exchanges":[{"outcome":"failed","response":{"status":500}}]}')]);
   async function record(key:string,environment='test'){
     const x=(await query(`INSERT INTO executions(key,environment_id,test_case_ids,status,metadata)
       SELECT $1,id,ARRAY[$2::uuid],'running','{"application_key":"gpw"}' FROM environments WHERE key=$3 RETURNING id`,[key,id,environment])).rows[0]!;
@@ -96,6 +104,8 @@ test('GPW delegation, evidence comparison, recovery and publication', {skip:!pro
   const jobs=[...a||[],...b||[]];
   assert.equal(jobs.length,3);
   const selected=jobs.find(j=>j.result_id===current.id);
+  assert.doesNotMatch(JSON.stringify(jobs),/HTTP 500 at|orders\/123/);
+  assert.equal(selected.current.fingerprint.length,64);
   assert.equal(selected.history.length,1);
   assert.equal(selected.context.readings.length,7);
   assert.equal(selected.context.readings.find((r:any)=>r.kind==='business').path,'business.md');
@@ -104,12 +114,26 @@ test('GPW delegation, evidence comparison, recovery and publication', {skip:!pro
   const reclaimed=await claim('b');
   assert.equal((await send('gpw/complete',{worker_id:'a',reviews:reviewBatch(jobs)})).accepted,0);
   const done={worker_id:'b',reviews:reviewBatch(reclaimed)};
+  const tampered=structuredClone(done);
+  for (const entry of tampered.reviews) entry.finding.summary='Unsupported claim';
+  assert.equal((await send('gpw/complete',tampered)).accepted,0);
   assert.equal((await send('gpw/complete',done)).accepted,3);
   assert.equal((await send('gpw/complete',done)).accepted,0);
   const report=await send('gpw/runs/second');
   assert.equal(report.repeats,1);
   assert.equal(report.items[0].finding.confidence,'high');
   assert.equal(report.items[0].finding.matches[0].identical_evidence,true);
+  const evaluation=await (await import('../apps/api/src/gpw-assessment.js')).assessHistory('gpw');
+  assert.equal(evaluation.positive_pairs,1);
+  assert.equal(evaluation.missed_repeats+evaluation.false_repeats+evaluation.verdict_conflicts,0);
+  const tickets=await send('gpw/issues/gpw?environment=test');
+  assert.equal(tickets.total,1);
+  assert.equal(tickets.issues[0].state,'recurring');
+  assert.equal(tickets.issues[0].occurrences,2);
+  assert.equal(tickets.issues[0].review_integrity,'verified');
+  assert.doesNotMatch(JSON.stringify(tickets),/HTTP 500 at|orders\/123/);
+  assert.equal((await send('gpw/issues/gpw?environment=other')).issues[0].occurrences,1);
+  await send('gpw/issues/unknown',undefined,403);
   assert.equal((await send('ui/executions/second')).results[0].reviewer,'b');
   const recorded=(await send('ui/executions/second')).results[0];
   assert.equal(recorded.remarks.filter((s:string)=>s.startsWith('GPW failure analysis')).length,1);
@@ -123,6 +147,11 @@ test('GPW delegation, evidence comparison, recovery and publication', {skip:!pro
   const queued=await send('gpw/tasks',{...args,kind:'qa.run'});
   assert.equal(queued.report_url,'/api/v1/gpw/runs/'+queued.run_id);
   assert.equal((await send('gpw/runs/'+queued.run_id)).assessment,'incomplete');
+  await query("UPDATE evidence_blobs SET sha256='corrupt' WHERE storage_key='example'");
+  assert.equal((await send('gpw/issues/gpw?environment=test')).issues[0].state,'missing_evidence');
+  await send('gpw/results/'+current.id+'/publish',{},403);
+  await send('gpw/results/'+current.id+'/propose',{},403);
+  await query("UPDATE evidence_blobs SET sha256=encode(sha256(content),'hex') WHERE storage_key='example'");
   const proposal=await send('gpw/results/'+current.id+'/propose',{},202);
   await send('gpw/results/'+current.id+'/propose',{},409);
   const patch=await send('fix-proposals/claim',{agent_id:'test'});
@@ -151,6 +180,11 @@ test('GPW delegation, evidence comparison, recovery and publication', {skip:!pro
   fixture.write('orders.ts','export function checkPayment() {}');
   assert.equal((await send(endpoint)).status,'blocked');
   assert.equal((await send('executions/'+execution.id+'/status')).status,'blocked');
+  await send('workers/a/drain',{});
+  await send('executions/'+execution.id+'/complete',{status:'failed'});
+  assert.equal((await send('workers/a/heartbeat',{})).status,'draining');
+  assert.equal(await claim('a'),null);
+  await send('workers/register',{id:'a',name:'a',capabilities:['qa.review','sdlc.brief','gpw.context']});
   assert.equal((await send('gpw/complete',{worker_id:'a',reviews:reviewBatch(batch)})).accepted,0);
   const fresh=await claim('a');
   assert.equal(fresh[0].result_id,fourth.id);
@@ -162,6 +196,15 @@ test('GPW delegation, evidence comparison, recovery and publication', {skip:!pro
   await publishNext(async()=>{called=true;return new Response('');});
   assert.equal(called,false);
   assert.equal((await send('gpw/runs/second/review',{})).queued,1);
+  const {assessHistory}=await import('../apps/api/src/gpw-assessment.js');
+  assert.equal((await assessHistory('gpw','unreviewed')).logical_observations,0);
+  const held=[await record('old-1'),await record('old-2')];
+  await query('DELETE FROM gpw_reviews WHERE result_id=ANY($1::uuid[])',[held.map(r=>r.id)]);
+  const holdout=await assessHistory('gpw','unreviewed');
+  assert.equal(holdout.logical_observations,2);
+  assert.equal(holdout.positive_pairs,1);
+  assert.equal(holdout.missed_repeats+holdout.pending,0);
+  assert.equal((await query('SELECT 1 FROM gpw_reviews WHERE result_id=ANY($1::uuid[])',[held.map(r=>r.id)])).rowCount,0);
   fixture.write('rules.md','');
   assert.equal(await claim('a'),null);
   assert.equal((await send('ui/executions/second')).results[0].review_status,'blocked');

@@ -82,7 +82,7 @@ export async function advanceMission() {
       return move('checking',null,3,run.queued.run_id);
     }
     if (m.status!=='checking') return move('blocked','Unknown delivery state.');
-    const run=await loadRun(m.run_id);
+    const run=await loadRun(m.run_id,true);
     if (!run || run.executions.some(e=>e.metadata?.mission_id!==m.id||e.environment_id!==m.environment_id||
         e.metadata?.application_key!==m.application||e.metadata?.gpw_revision!==m.base_revision))
       return move('blocked','Execution scope or guidance changed.');

@@ -42,7 +42,7 @@ async function proposalPolicy(proposal:any,action:'propose'|'apply') {
   if (!String(proposal.run_id).startsWith('gpw-') && proposal.rationale_inputs?.source!=='gpw') return null;
   const origin=proposal.rationale_inputs;
   const {rows}=await query(
-    `SELECT a.key,g.context_revision,EXISTS(SELECT 1 FROM evidence ev WHERE ev.execution_result_id=er.id) AS has_evidence
+    `SELECT a.key,g.context_revision,EXISTS(SELECT 1 FROM gpw_stored_evidence ev WHERE ev.execution_result_id=er.id) AS has_evidence
      FROM gpw_reviews g JOIN execution_results er ON er.id=g.result_id
      JOIN test_cases tc ON tc.id=er.test_case_id JOIN applications a ON a.id=tc.application_id
      WHERE g.result_id::text=$1 AND tc.key=$2 AND g.finished_at IS NOT NULL`,[origin?.result_id,proposal.case_key]);

@@ -63,11 +63,14 @@ export async function learn(ctx:Context,objective:string,env:string,cases:string
      CROSS JOIN LATERAL (
        SELECT count(*)::int AS reviewed,count(*) FILTER(WHERE status<>'passed')::int AS non_passes,
          count(*) FILTER(WHERE outcome='repeat')::int AS repeats,
-         round(avg(duration_ms))::int AS mean_ms FROM (
-           SELECT r.status,r.duration_ms,g.finding->>'outcome' AS outcome FROM execution_results r
+         round(avg(duration_ms) FILTER(WHERE status='passed'))::int AS mean_ms FROM (
+           SELECT * FROM (SELECT DISTINCT ON (coalesce(x.metadata->>'run_group',x.id::text))
+             r.status,r.duration_ms,r.created_at,g.finding->>'outcome' AS outcome FROM execution_results r
            JOIN executions x ON x.id=r.execution_id AND x.environment_id=e.id
            JOIN gpw_reviews g ON g.result_id=r.id AND g.finished_at IS NOT NULL
-           WHERE r.test_case_id=tc.id ORDER BY r.created_at DESC LIMIT $4
+           WHERE r.test_case_id=tc.id AND coalesce(x.metadata->>'application_key',a.key)=a.key
+           ORDER BY coalesce(x.metadata->>'run_group',x.id::text),r.created_at DESC,r.id DESC
+           ) latest ORDER BY created_at DESC LIMIT $4
          ) observations
      ) stats WHERE a.key=$1 AND tc.key=ANY($3::text[]) ORDER BY non_passes DESC,tc.key`,
     [ctx.application,env,cases,ctx.history_limit]);

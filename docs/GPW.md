@@ -1,5 +1,50 @@
 # General Purpose Worker
 
+See the [self-assessment](GPW-SELF-ASSESSMENT.md) for the blind exercise,
+historical replay, deployment evidence and limits.
+
+## QA issues and knowledge checks
+
+Open **Manage GPW team → QA issues and recovery evidence** to see the latest
+failure per incident, distinct runs affected, environment, confidence, proposed
+next check and any later reviewed pass. Each issue has a stable local ID.
+The register uses retained results. A later pass is evidence for follow-up.
+An owner still determines whether the underlying defect is resolved. Reports
+marked legacy were recorded before the worker response integrity checks.
+
+Use `GET /api/v1/gpw/issues/:application` with optional `environment` and
+`before` cursor values. A configured publisher creates or updates a generated
+child page for a reviewed failure. Without a destination the issue remains
+local. The engine checks application authority, the latest publication lease
+and required evidence again before an external write.
+
+Workers compare failure fingerprints locally. The API omits raw failure text
+and test payloads from QA assignments. It binds findings and briefs to the
+issued inputs and lease. Exact evidence agreement compares every file type and
+hash in the set. The evidence check verifies stored size and SHA-256 against
+the blob record. It cannot establish that the test itself was well designed
+or that an operator with database write access preserved the original file.
+
+The default profiles use [governing document hashes](../config/gpw-authorities.json).
+These are local change detectors. They do not certify approval or compliance.
+If a governing document changes, review the actual diff, reconcile the rules
+and profile guidance with the application owner, and record the new SHA-256
+of the reviewed UTF-8 text with CRLF converted to LF. Do not update hashes
+blindly. Product descriptions, feature documents and code refresh on the next
+assignment. Earlier work keeps its revision. For a custom profile file use
+`authority_sha256` to pin all governing documents. Treat the mounted profile,
+hash manifest and trusted checkout as administrative configuration.
+
+Run `node --import tsx --test tests/gpw-blind.test.ts` for the shuffled exercise.
+For a read-only replay in the deployed engine, run
+`docker compose exec -T test-engine ./node_modules/.bin/tsx apps/api/src/gpw-assessment.ts sand-bench`.
+Append `unreviewed` to evaluate retained results that have no GPW review row.
+This second sample has no prior GPW verdict or guidance revision to compare.
+Neither mode enqueues reviews, sends reports or changes historical verdicts.
+The command prints aggregate counts. Compare only distinct runs of the same
+case and environment. Review ambiguous pairs separately. A successful command
+with no comparable pairs is insufficient evidence of classification accuracy.
+
 ## Delivery team
 
 Open **Workers View → Manage GPW team** or follow the workers link from App Assistant.

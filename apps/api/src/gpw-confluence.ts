@@ -106,6 +106,12 @@ export async function publishNext(request = fetch) {
       if (!permission.ok || job.actual_app!==job.application_key || job.current_issue!==job.issue_key) {
         throw new Error('GPW publication blocked by application guidance');
       }
+      const active=await query(`SELECT 1 FROM gpw_publications p JOIN gpw_reviews g ON g.result_id=p.latest_result
+        WHERE p.issue_key=$1 AND p.lease=$2 AND p.latest_result=$3 AND g.context_revision=$4
+          AND g.issue_key=p.issue_key AND p.next_attempt>now() AND (NOT $5::boolean OR EXISTS
+            (SELECT 1 FROM gpw_stored_evidence WHERE execution_result_id=p.latest_result))`,
+        [job.issue_key,job.lease,job.latest_result,job.context_revision,permission.context.require_evidence]);
+      if (!active.rowCount) throw new Error('GPW publication blocked by application guidance');
     };
     await check();
     url = await publishPage(target,job as Publication,async (url,init)=>{

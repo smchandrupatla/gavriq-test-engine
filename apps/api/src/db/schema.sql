@@ -630,6 +630,13 @@ CREATE INDEX IF NOT EXISTS gpw_active ON gpw_reviews(worker_id,available_at) WHE
 CREATE INDEX IF NOT EXISTS gpw_issue ON gpw_reviews(issue_key) WHERE issue_key IS NOT NULL;
 ALTER TABLE gpw_reviews ADD COLUMN IF NOT EXISTS diagnosis JSONB;
 ALTER TABLE gpw_reviews ADD COLUMN IF NOT EXISTS context_revision TEXT;
+ALTER TABLE gpw_reviews ADD COLUMN IF NOT EXISTS review_digest TEXT;
+-- A reference to a missing, truncated or overwritten file cannot prove a verdict.
+CREATE OR REPLACE VIEW gpw_stored_evidence AS
+  SELECT v.execution_result_id,v.evidence_type,v.storage_key,b.sha256,b.size_bytes,b.content
+  FROM evidence v JOIN evidence_blobs b USING(storage_key)
+  WHERE b.size_bytes>0 AND b.size_bytes=octet_length(b.content)
+    AND b.sha256=encode(sha256(b.content),'hex');
 
 -- Role assignments share the worker pool, with a separate lease from QA reviews.
 CREATE TABLE IF NOT EXISTS gpw_assignments (
@@ -649,6 +656,7 @@ CREATE TABLE IF NOT EXISTS gpw_assignments (
   blocked_reason TEXT
 );
 CREATE INDEX IF NOT EXISTS gpw_assignment_ready ON gpw_assignments(available_at) WHERE finished_at IS NULL;
+ALTER TABLE gpw_assignments ADD COLUMN IF NOT EXISTS brief_digest TEXT;
 
 -- One coordinator owns the next transition under a row lock. Role leases
 -- remain independent so adding workers needs no plan rewrite.

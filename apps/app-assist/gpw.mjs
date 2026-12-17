@@ -21,6 +21,7 @@ export function gpwClient(settings, engineCall) {
     plan: (env, scope, workers) => task('qa.plan', env, scope, workers),
     run: (env, scope, workers, reason) => task('qa.run', env, scope, workers, reason),
     report,
+    issues: (before='') => call('GET','gpw/issues/'+encodeURIComponent(application)+'?before='+encodeURIComponent(before)),
     deliveries: () => call('GET','gpw/missions?application='+encodeURIComponent(application)),
     deliver: (objective,environment,case_keys,requested_workers=1,monitor_minutes) =>
       call('POST','gpw/missions',{application,objective,environment,case_keys,requested_workers,monitor_minutes}),

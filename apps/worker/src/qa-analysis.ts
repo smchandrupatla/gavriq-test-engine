@@ -5,6 +5,8 @@ import { z } from 'zod';
 export type Observation = {
   status: string;
   message?: string | null;
+  /** The server delegates a digest instead of raw failure text. */
+  fingerprint?: string | null;
   classification?: string | null;
   execution_key?: string;
   result_id?: string;
@@ -42,10 +44,12 @@ export function hasGuidance(context:ReviewInput['context']) {
 
 const fail = (r: Observation) => ['failed', 'error', 'timed_out'].includes(r.status);
 export function normalizeFailure(message: unknown): string {
-  return String(message || '').toLowerCase()
-    .replace(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/g, '<id>')
-    .replace(/\b\d{4}-\d\d-\d\d[t ]\d\d:\d\d:\d\d(?:\.\d+)?z?/g, '<time>')
-    .replace(/(https?:\/\/[^?\s]+)\?[^\s]*/g, '$1')
+  // Assertion values, routes and business query parameters may be case sensitive.
+  return String(message || '')
+    .replace(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, '<id>')
+    .replace(/\b\d{4}-\d\d-\d\d[t ]\d\d:\d\d:\d\d(?:\.\d+)?(?:z|[+-]\d\d:\d\d)?/gi, '<time>')
+    .replace(/([?&](?:access_token|token|key|signature|session|nonce|timestamp|trace_id)=)[^&\s]*/gi,'$1<volatile>')
+    .replace(/\bBearer\s+\S+/gi,'Bearer <redacted>')
     .replace(/\/\d+(?=\/|\b)/g, '/<id>')
     .replace(/\b\d+(?:\.\d+)?\s*(?:ms|milliseconds?|seconds?)\b/g, '<duration>')
     .replace(/\s+/g, ' ').trim();
@@ -69,6 +73,7 @@ export function assessCase(tc: Definition): string[] {
 
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 export function signature(r: Observation) {
+  if (r.fingerprint!==undefined) return fail(r) ? r.fingerprint : null;
   // Keep status codes, endpoints and assertion values. Empty messages have no match.
   const msg = normalizeFailure(r.message);
   return msg && fail(r) ? digest(JSON.stringify([r.status, r.classification || 'unknown', msg])) : null;
@@ -124,6 +129,12 @@ const guidance: Record<string, string> = {
   application_defect: 'Compare the observed behavior with the acceptance criteria and the last passing build.',
 };
 
+function identicalEvidence(a:Observation,b:Observation) {
+  const hashes=(r:Observation)=>(r.evidence||[]).map(e=>e.hash?e.type+':'+e.hash:'').sort();
+  const x=hashes(a),y=hashes(b);
+  return x.length>0&&x.length===y.length&&x.every((v,i)=>!!v&&v===y[i]);
+}
+
 export function review({ current: r, history, definition, context }: ReviewInput): Finding {
   const suggestions = assessCase(definition);
   const quality=context?.readings.find(s=>s.kind==='quality');
@@ -140,16 +151,19 @@ export function review({ current: r, history, definition, context }: ReviewInput
   if (context?.require_evidence && fail(r) && !r.evidence?.length) {
     suggestions.unshift('Application rules require evidence before a change can be proposed. Collect the missing proof first.');
   }
-  const matches = matchFailures(r, history).map(h => ({
+  const matched=matchFailures(r,history);
+  const matches = matched.map(h => ({
     execution_id: h.execution_id!, execution_key: h.execution_key!, result_id: h.result_id!,
-    identical_evidence: !!r.evidence?.some(a => a.hash && h.evidence?.some(b => a.type === b.type && a.hash === b.hash)),
+    identical_evidence: identicalEvidence(r,h),
     same_step: !!r.failed_step && r.failed_step === h.failed_step,
   }));
   const outcome = !fail(r) ? (r.status === 'passed' ? 'passed' : 'inconclusive')
     : matches.length ? 'repeat' : !history.length || !signature(r) ? 'insufficient' : 'unmatched';
   return {
     ...(quality?{quality_reference:{path:quality.path,line:quality.line}}:{}),
-    outcome, confidence: matches.some(m => m.identical_evidence || m.same_step) ? 'high' : matches.length ? 'medium' : 'unknown',
+    outcome, confidence: matches.some((m,i) => m.identical_evidence ||
+      (m.same_step && !!r.evidence?.length && !!matched[i]?.evidence?.length &&
+        !!r.http_status && r.http_status===matched[i]?.http_status)) ? 'high' : matches.length ? 'medium' : 'unknown',
     summary: compareFailure(r, history)[0] || (r.status === 'passed' ? 'The case passed.' : 'No pass or failure verdict.'),
     observation: [r.classification?.replaceAll('_',' '), r.failed_step && 'Recorded failure at step ' + r.failed_step,
       r.http_status && 'HTTP ' + r.http_status, (r.evidence?.length || 0) + (r.evidence?.length===1?' evidence item':' evidence items')].filter(Boolean).join(' · '),
