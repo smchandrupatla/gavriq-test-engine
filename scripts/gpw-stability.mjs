@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { gunzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { repairFor, commitVerified } from './gpw-repairs.mjs';
@@ -51,14 +52,21 @@ export function choose(rows, caps) {
   return result;
 }
 
-function docker(args, input) {
+function docker(args, input, compressed=false) {
   return execFileSync('docker', ['exec','-i',db,...args], {
-    encoding: 'utf8', input, windowsHide: true, timeout: 60000, maxBuffer: 64 * 1024 ** 2,
+    encoding: compressed ? undefined : 'utf8', input, windowsHide: true, timeout: 90000, maxBuffer: 64 * 1024 ** 2,
   });
 }
 export function sql(query) {
-  const data = docker(['psql','-qXAt','-v','ON_ERROR_STOP=1','-U','sitconsole','-d','sitconsole'],
-    'SET search_path=test_engine,public; SET statement_timeout=30000;\n' + query + ';\n');
+  // Compress the full catalogue snapshot inside the DB container. Every SQL
+  // argument is constant. Send the query over stdin and propagate psql errors.
+  const compressed = query===historySQL;
+  const args = compressed
+    ? ['sh','-c','set -o pipefail; psql -qXAt -v ON_ERROR_STOP=1 -U sitconsole -d sitconsole | gzip -1']
+    : ['psql','-qXAt','-v','ON_ERROR_STOP=1','-U','sitconsole','-d','sitconsole'];
+  const result = docker(args,
+    'SET search_path=test_engine,public; SET statement_timeout=45000; SET jit=off;\n' + query + ';\n',compressed);
+  const data = compressed ? gunzipSync(result).toString('utf8') : result;
   return data.trim().split(/\r?\n/).filter(Boolean).map(s => JSON.parse(s));
 }
 
@@ -76,12 +84,13 @@ WITH cases AS MATERIALIZED (
     AND c.automation_status IN ('automated','partially_automated')
     AND c.suspended_at IS NULL AND c.false_positive_at IS NULL
 ), assignments AS MATERIALIZED (
-  SELECT DISTINCT unnest(e.test_case_ids) AS cid, e.id, e.started_at, e.finished_at, e.status, e.worker_id,
+  SELECT ids.cid, e.id, e.started_at, e.finished_at, e.status, e.worker_id,
     e.metadata->>'run_group' AS run, e.metadata->>'stability_campaign' AS campaign
-  FROM executions e WHERE e.environment_id=${env}
+  FROM executions e CROSS JOIN LATERAL (SELECT DISTINCT unnest(e.test_case_ids) AS cid) ids
+  WHERE e.environment_id=${env}
     AND (e.started_at IS NOT NULL OR e.status IN ('queued','running','preparing'))
 ), ranked AS (
-  SELECT a.*, row_number() OVER (PARTITION BY cid ORDER BY a.finished_at DESC,a.id DESC) AS n
+  SELECT a.*,c.key, row_number() OVER (PARTITION BY cid ORDER BY a.finished_at DESC,a.id DESC) AS n
   FROM assignments a JOIN cases c ON c.id=a.cid
   WHERE a.started_at >= c.updated_at AND a.finished_at IS NOT NULL
 ), recent AS (
@@ -90,11 +99,11 @@ WITH cases AS MATERIALIZED (
          WHEN count(r.id)<>1 THEN 'missing'
          WHEN min(r.status::text)='passed' AND min(r.verdict::text) IS DISTINCT FROM 'pass' THEN 'inconclusive'
          ELSE min(r.status::text) END AS outcome,
-    CASE WHEN a.n=1 AND c.key='${soak}' THEN min(r.message) END AS msg,
-    CASE WHEN a.n=1 AND c.key='${soak}' THEN min((r.metrics - 'timeseries')::text)::jsonb END AS metrics
-  FROM ranked a JOIN cases c ON c.id=a.cid
+    min(r.message) FILTER (WHERE a.n=1 AND a.key='${soak}') AS msg,
+    (min((r.metrics - 'timeseries')::text) FILTER (WHERE a.n=1 AND a.key='${soak}'))::jsonb AS metrics
+  FROM ranked a
   LEFT JOIN execution_results r ON r.execution_id=a.id AND r.test_case_id=a.cid
-  WHERE a.n<=10 GROUP BY a.cid,a.id,a.n,a.run,a.campaign,a.worker_id,a.finished_at,a.status,c.key
+  WHERE a.n<=10 GROUP BY a.cid,a.id,a.n,a.run,a.campaign,a.worker_id,a.finished_at,a.status
 ), history AS (
   SELECT cid,array_agg(outcome ORDER BY n) AS outcomes,array_agg(id ORDER BY n) AS ids,
     count(*) FILTER (WHERE campaign='${campaign}' AND outcome<>'passed') AS failures

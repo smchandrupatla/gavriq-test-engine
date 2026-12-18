@@ -40,6 +40,24 @@ const summary={at:new Date().toISOString(),online:workers.length,assigned:worker
   historical:rows.filter(r=>r.source==='historical review').length,
   freshResults:report.filter(r=>r.source==='campaign').length,reviewed:rows.length,
   contributingReviewers:new Set(rows.map(r=>r.reviewer)).size,topRecommendations:quality.slice(0,5)};
+const workerIds=new Set([...workers.map(w=>w.worker),...rows.map(r=>r.reviewer)]);
+const reportLines=['# Sand Bench worker evidence','',
+  'Snapshot taken '+new Date(summary.at).toLocaleString('en-AU',{timeZone:'Australia/Sydney'})+' in Sydney.','',
+  summary.contributingReviewers+' reviewers completed '+summary.historical+' historical reviews. The new campaign has '+summary.freshResults+' recorded case results.',
+  'The assignment column includes other runs on the shared engine. A case in an assigned batch may still be waiting to execute.','',
+  '| Worker | Verified login slot | Completed reviews | Example reviewed case | Assigned run | Batch size |',
+  '| --- | --- | --- | --- | --- | --- |'];
+const link=run=>run && /^run-[a-z0-9-]+$/i.test(run)?'['+run+'](http://127.0.0.1:8797/catalog/gpw.html?run='+run+')':'None';
+for (const id of [...workerIds].sort()) {
+  const w=workers.find(item=>item.worker===id);
+  const done=rows.filter(item=>item.reviewer===id);
+  const sample=done[0];
+  const example=sample?'['+sample.case+'](http://127.0.0.1:8797/api/v1/execution-results/'+sample.result+'/steps)':'None';
+  reportLines.push('| '+[id,w?.lane??'Unverified',done.length,example,w?link(w.run):'No recent heartbeat',w?.cases.length??0].join(' | ')+' |');
+}
+reportLines.push('','## Recommendations','');
+for (const q of quality.slice(0,10)) reportLines.push('- '+q.note+' Seen in '+q.cases+' case(s), including '+q.example+'.');
+writeFileSync(dir+'workers.md',reportLines.join('\n')+'\n');
 for(const [name,data] of Object.entries({quality:report,workers,summary})) {
   writeFileSync(dir+name+'.new',JSON.stringify(data,null,2));
   renameSync(dir+name+'.new',dir+name+'.json');
