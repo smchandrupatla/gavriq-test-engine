@@ -2,6 +2,8 @@
 // Local evidence without credentials, step bodies or application data.
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { sql } from './gpw-stability.mjs';
+import { execFileSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
 const dir='.tmp/harness-evidence/gpw-ten/';
 mkdirSync(dir,{recursive:true});
 const ids=existsSync(dir+'backfill.json')?JSON.parse(readFileSync(dir+'backfill.json','utf8')):[];
@@ -63,3 +65,15 @@ for(const [name,data] of Object.entries({quality:report,workers,summary})) {
   renameSync(dir+name+'.new',dir+name+'.json');
 }
 console.log(JSON.stringify(summary,null,2));
+const readRecord = name => JSON.parse(readFileSync(dir + name, 'utf8'));
+const pool = existsSync(dir + 'pool.json') ? readRecord('pool.json') : {};
+const repairs = readdirSync(dir).filter(name => /^repair-[\w-]+\.json$/.test(name)).map(name => {
+  const record = readRecord(name);
+  return {caseKey:name.slice(7,-5), run:record.run, worker:record.worker,
+    version:record.applied?.version, verified:record.ids?.length ?? 0, commit:record.committed};
+});
+const snapshot = {at:summary.at, phase:pool.phase, reason:pool.reason, workers, repairs,
+  enrolled:summary.identities, assigned:summary.assigned, results:summary.freshResults};
+execFileSync('docker',['exec','-i','gavriq-test-engine-test-engine-1','node','-e',
+  "const fs=require('fs'), p='/app/apps/api/public/catalog/worker-progress.json', t=p+'.'+process.pid;fs.writeFileSync(t,fs.readFileSync(0));fs.renameSync(t,p)"],
+  {input:JSON.stringify(snapshot),windowsHide:true,timeout:15000});

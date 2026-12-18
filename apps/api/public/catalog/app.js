@@ -1718,6 +1718,15 @@ function renderWorkersView(){
   });
   setTimeout(()=>{fetch('/api/v1/workers/allocation').then(r=>r.json()).then(j=>{const b=el('allocBanner');if(b&&j.data&&j.data.summary){b.hidden=false;b.textContent=j.data.summary;}}).catch(()=>{});},0);
   el('content').innerHTML=`<div id="allocBanner" class="muted small" hidden style="margin-bottom:8px"></div>`+controls+(rows.length?`<div class="${mode==='list'?'worker-list':'worker-grid'}" style="${mode==='list'?'display:flex;flex-direction:column;gap:8px':'display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px'}">${rows.join('')}</div>`:'<div class="card empty">No live workers are reporting heartbeats.</div>');
+  const progress=document.createElement('section');
+  el('content').prepend(progress);
+  fetch('/catalog/worker-progress.json',{cache:'no-store'}).then(response=>{
+    if(!response.ok) throw Error();
+    return response.json();
+  }).then(snapshot=>{
+    const repairs=snapshot.repairs.map(item=>`<li><a href="/catalog/gpw.html?run=${encodeURIComponent(item.run)}">${esc(item.caseKey)}</a> · reproduced by ${esc(item.worker)} · repaired version ${esc(item.version??'pending')} · ${Number(item.verified)} verified executions at repair · commit ${esc(item.commit?.slice(0,8)||'pending')}</li>`);
+    progress.innerHTML=`<div class="card"><h3>Sand Bench repair campaign</h3><p>${esc(snapshot.phase||'Awaiting supervisor')} · ${esc(snapshot.reason||'')} · snapshot ${esc(snapshot.at)}</p><p>${snapshot.enrolled} enrolled · ${snapshot.assigned} assigned · ${snapshot.results} campaign results</p><h4>Repair history</h4><ul>${repairs.join('')}</ul></div>`;
+  }).catch(()=>{progress.textContent='Sand Bench repair campaign status unavailable.'});
   showGpwPanel();
 }
 function renderHistory(){
