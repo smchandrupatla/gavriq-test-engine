@@ -73,7 +73,10 @@ try {
       try {
         if (!ready) {
           try {await checkProvisioning(size,flags.includes('--raise-limit-to-240'));}
-          catch (error) {previous=cfg.SB_ADMIN_PASS;throw error;}
+          catch (error) {
+            if (error.message === 'session/login returned HTTP 401') previous=cfg.SB_ADMIN_PASS;
+            throw error;
+          }
           ready=await deploy();
           if (!ready) {await wait(20000);continue;}
         }
