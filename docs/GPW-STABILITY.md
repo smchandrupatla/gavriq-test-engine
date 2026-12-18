@@ -2,6 +2,12 @@
 
 Use the [shared local engine](http://127.0.0.1:8797) for Sand Bench. The instance on port 8799 has its own database for isolated evidence checks. A review of a prior result never creates a test execution.
 
+## Repair a failed DB Viewer soak
+
+Run `node scripts/gpw-viewer-repair.mjs <failed-run-id>` for a reviewed, single-case failure of `SB-END-DBVIEWER-TABLES-SOAK` on the shared local engine. The script checks the metric digest and requires all 150 reads to have returned HTTP 401. It uses the DB Viewer read credential without a Sand Bench admin session.
+
+The host repair worker enables the protected catalogue reader and verifies ten consecutive passes before committing the case. Check `.tmp/harness-evidence/gpw-ten/<failed-run-id>.jsonl` for execution IDs, reviewers and metrics. If submission loses its connection, check the run queue before resuming with the same failed run ID.
+
 ## Start and scale
 
 From the engine checkout, run `node scripts/gpw-pool.mjs --workers 40` with the paired local images built for the roster release. The supervisor uses `compose.yaml` and `compose.gpw-pool.yaml`. It checks the current population, outstanding work, tenant capacity and provisioning access before replacing containers. The dedicated profile disables independent engine autoscaling, automatic catalogue reseeding and shared demo admin credentials. One process manages admission and one writer handles local commits.

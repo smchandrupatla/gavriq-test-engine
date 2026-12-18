@@ -5,6 +5,18 @@ import test from 'node:test';
 import { SANDBENCH_CASES } from '../apps/api/src/catalog/sandbench-cases.js';
 import { runPerformance } from '../apps/worker/src/runners/performance.js';
 
+test('DL-007359 uses the protected table reader without weakening the soak profile', () => {
+  const soak = SANDBENCH_CASES.find(c => c.key === 'SB-END-DBVIEWER-TABLES-SOAK')!;
+  const rules = soak.validationRules!;
+  assert.equal(rules.viewer_catalogue, true);
+  assert.equal(rules.url, '{{dbviewer}}/api/tables');
+  assert.equal(rules.method, 'GET');
+  assert.deepEqual([rules.requests, rules.concurrency, rules.sla], [150, 2, { p95_ms: 2000, error_rate_pct: 2 }]);
+  assert.equal(rules.headers, undefined);
+  assert.equal(rules.expect_status, undefined);
+  assert.match(String(soak.preconditions), /viewer credential/);
+});
+
 test('DL-017461 only measures successful reads of the approved table catalogue', async t => {
   const tc = SANDBENCH_CASES.find(c => c.key === 'SB-PERF-DBVIEWER-TABLES')!;
   const rules = tc.validationRules!;
