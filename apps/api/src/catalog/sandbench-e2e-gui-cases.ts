@@ -297,12 +297,7 @@ const PAGES: Array<{ code: string; path: string; name: string; publicPage?: bool
   { code: 'CONNECTIONS',        path: '/connections.html',                       name: 'Connections' },
   { code: 'CREATE-SCHEMA',      path: '/create-schema.html',                     name: 'Create schema' },
   { code: 'DATA-ACCESS',        path: '/data-access.html',                       name: 'Data access' },
-  {"title":"New feeder","selector":"h1:visible","text":"New data feeder"},
-```
-
-Keep `title` as "New feeder", since that is the real tab title.
-
-Separately, line 355 of `sandbench-e2e-gui-cases.ts` has an uncommitted stray object, `{"title":"New drill set","selector":".opsc-crumbs b:visible",...},
+  { code: 'DATA-FEEDER-FORM',   path: '/data-feeder-form.html',                  name: 'Data feeder form' },
   { code: 'DATA-FEEDERS',       path: '/data-feeders.html',                      name: 'Data feeders' },
   { code: 'DF-CURRENT-RUNS',    path: '/data-feeder-current-runs.html',          name: 'Data feeder · current runs' },
   { code: 'DF-PAST-RUNS',       path: '/data-feeder-past-runs.html',             name: 'Data feeder · past runs' },
@@ -357,7 +352,7 @@ Separately, line 355 of `sandbench-e2e-gui-cases.ts` has an uncommitted stray ob
   { code: 'TR-ACTIVE',          path: '/test-runs-active.html',                  name: 'Test runs · Active' },
   { code: 'TR-ALL',             path: '/test-runs-all.html',                     name: 'Test runs · All' },
   { code: 'TR-NEW',             path: '/test-runs-new.html',                     name: 'Test runs · New' },
-  {"title":"New drill set","selector":".opsc-crumbs b:visible","text":"New drill set"},
+  { code: 'TS-FORM',            path: '/test-suite-form.html',                   name: 'Test suite form' },
   { code: 'TS-NEW',             path: '/test-suite-new.html',                    name: 'Test suite · New' },
   { code: 'TS',                 path: '/test-suites.html',                       name: 'Test suites' },
   { code: 'UC-ACCEPTANCE',      path: '/use-case-acceptance.html',               name: 'Use case · acceptance tab' },
