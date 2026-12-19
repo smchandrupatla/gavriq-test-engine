@@ -101,6 +101,14 @@ export async function fixProposalRoutes(app: FastifyInstance) {
 
   app.post<{ Body: Record<string, unknown> }>('/api/v1/fix-proposals/claim', async (req, reply) => {
     const agentId = typeof req.body?.agent_id === 'string' && req.body.agent_id ? req.body.agent_id : 'fixer-agent';
+    // A claim whose agent stopped before finishing (restarted, crashed, killed) would hold the case's
+    // one pending/claimed slot for ever, and every later proposal for that case would be skipped. The agent's
+    // own time limit is a few minutes, so a claim this old has no live agent behind it.
+    await query(
+      `UPDATE fix_proposals SET status = 'failed', reason = 'Claim abandoned: the agent that held it stopped before finishing',
+              completed_at = now(), updated_at = now()
+        WHERE status = 'claimed' AND claimed_at < now() - interval '30 minutes'`
+    );
     // SKIP LOCKED + the fix_proposals_pending_per_case unique index together
     // guarantee at most one agent claims a given case at a time, even if two
     // agents poll on the same tick.
