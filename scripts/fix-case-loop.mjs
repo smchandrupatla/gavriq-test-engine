@@ -30,7 +30,16 @@ const save = () => writeFileSync(STATE, JSON.stringify(state, null, 1));
 const log = (m) => console.log(`${new Date().toISOString().slice(11, 19)} ${m}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const sql = (q) => execFileSync('docker', ['exec', '-i', DB, 'psql', '-U', 'sitconsole', '-d', 'sitconsole', '-At', '-F', '\t', '-c', `set search_path=test_engine; ${q}`], { encoding: 'utf8', maxBuffer: 64 << 20 }).split('\n').slice(1).filter(Boolean).map((l) => l.split('\t'));
+/** Runs one statement in the engine database; while Docker is restarting it waits and retries (up to 30 minutes) instead of crashing the loop. */
+function sql(q) {
+  for (let i = 0; ; i++) {
+    try { return sqlOnce(q); } catch (e) {
+      if (i >= 90) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20000);
+    }
+  }
+}
+const sqlOnce = (q) => execFileSync('docker', ['exec', '-i', DB, 'psql', '-U', 'sitconsole', '-d', 'sitconsole', '-At', '-F', '\t', '-c', `set search_path=test_engine; ${q}`], { encoding: 'utf8', maxBuffer: 64 << 20 }).split('\n').slice(1).filter(Boolean).map((l) => l.split('\t'));
 
 async function call(route, init = {}) {
   try {
