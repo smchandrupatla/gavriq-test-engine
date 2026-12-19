@@ -261,18 +261,18 @@ C.push(
   {
     key: 'SB-UC-configurationEventing-ALT-1',
     name: 'UC-configurationEventing alt flow 1: Configuration can be saved without sending a message.',
-    objective: 'Check an alternative path of "Eventing": configuration can be saved without sending a message. The save call above never fires a dummy send; this case confirms the save endpoint alone succeeds with no POST ./dummy involved.',
-    description: 'Alternate flow 1 of UC-configurationEventing (Eventing): "Configuration can be saved without sending a message." The save call above never fires a dummy send; this case confirms the save endpoint alone succeeds with no POST .../dummy involved.',
+    objective: 'Check an alternative path of "Eventing": configuration can be saved without sending a message. The save call above never fires a dummy send; this case confirms the save endpoint alone succeeds with no POST ./dummy involved. It also checks that the current delivery settings (channel, queue and topic) are really there to read, and that the save hands back the same channel that was sent.',
+    description: 'Alternate flow 1 of UC-configurationEventing (Eventing): "Configuration can be saved without sending a message." The save call above never fires a dummy send; this case confirms the save endpoint alone succeeds with no POST .../dummy involved. The current settings must show a channel, a queue and a topic, and the saved settings must come back with the same channel.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
       ADMIN_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/settings/eventing', headers: ADMIN_BEARER, expected_status: 200, save: { channel: 'channel', queue: 'queue', topic: 'topic' }, description: 'load current' },
-      { action: 'request', method: 'PUT', url: '{{api}}/api/v1/settings/eventing', headers: ADMIN_BEARER, body: { value: { channel: '{{channel}}', queue: '{{queue}}', topic: '{{topic}}' } }, expected_status: 200, description: 'save only, no message sent' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/settings/eventing', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'channel', exists: true }, { path: 'queue', exists: true }, { path: 'topic', exists: true }], save: { channel: 'channel', queue: 'queue', topic: 'topic' }, description: 'load current: the delivery settings are shown with a channel, a queue and a topic', text: 'Read the current settings for outgoing events', expected: 'The application shows the settings in effect, including a channel, a queue and a topic.' },
+      { action: 'request', method: 'PUT', url: '{{api}}/api/v1/settings/eventing', headers: ADMIN_BEARER, body: { value: { channel: '{{channel}}', queue: '{{queue}}', topic: '{{topic}}' } }, expected_status: 200, expect_json: [{ path: 'channel', equals: '{{channel}}' }], description: 'save only, no message sent: the saved settings come back with the same channel', text: 'Save those same settings again, unchanged, without sending any message', expected: 'The application confirms the save and shows the same channel as before; no message is sent.' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'configurationEventing'],
     dataProfile: { profile: 'idempotent-echo', data: 'A save-only call.', source: 'Read live, then echoed.' },
-    expected: 'Save succeeds alone; no message is implied or sent.',
+    expected: 'Save succeeds alone and shows the same channel that was read; no message is implied or sent.',
   },
   {
     key: 'SB-UC-configurationEventing-ALT-2',
@@ -570,16 +570,16 @@ C.push(
   {
     key: 'SB-UC-features-EXC-2',
     name: 'UC-features exc flow 2: A failure cannot expose a fabricated API key.',
-    objective: 'Check that "Features" fails safely: . the session features endpoint requires authentication — an invalid session must be rejected cleanly, never answering with a fabricated or default-admin grant.',
-    description: 'Exception flow 2 of UC-features (Features): the session features endpoint requires authentication — an invalid session must be rejected cleanly, never answering with a fabricated or default-admin grant.',
+    objective: 'Check that "Features" fails safely: the session features endpoint requires authentication — an invalid session must be refused cleanly with an "unauthorized" error and an error message, and the reply must never contain a fabricated or default-admin grant (no access level and no list of allowed pages).',
+    description: 'Exception flow 2 of UC-features (Features): the session features endpoint requires authentication — an invalid session must be rejected cleanly, never answering with a fabricated or default-admin grant. The refusal is checked for its "unauthorized" label and its error message, and the reply is checked to hold no access level and no page list.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Sand Bench web/api reachable.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/session/features', headers: { authorization: 'Bearer invalid.token.value' }, expected_status: 401, description: 'invalid session fails cleanly' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/session/features', headers: { authorization: 'Bearer invalid.token.value' }, expected_status: 401, expect_json: [{ path: 'error.code', equals: 'unauthorized' }, { path: 'error.message', exists: true }, { path: 'maxLevel', exists: false }, { path: 'pages', exists: false }], description: 'invalid session fails cleanly: refused as unauthorized, with an error message and no access level or page list handed out' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'features'],
     dataProfile: { profile: 'negative', data: 'An invalid bearer token.', source: 'n/a' },
-    expected: '401; never a fabricated effective-access grant.',
+    expected: 'The request is refused (401), the refusal is labelled "unauthorized" and comes with an error message, and the reply contains no access level and no list of allowed pages — so a fabricated effective-access grant is never given.',
   }
 );
 
