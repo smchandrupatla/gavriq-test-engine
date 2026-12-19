@@ -58,6 +58,7 @@ import { deployLoopTick } from './deploy-loop.js';
 import { fixLoopTick } from './run-fix-loop.js';
 import { fixLoopRoutes } from './routes/run-fix-loop.js';
 import { fixProposalRoutes } from './routes/fix-proposals.js';
+import { qualityReviewRoutes } from './routes/quality-reviews.js';
 import { catalogSourceRoutes } from './routes/catalog-source.js';
 import { webhookRoutes } from './routes/webhook.js';
 import { securityScanRoutes } from './routes/security-scans.js';
@@ -311,6 +312,7 @@ async function main() {
   await app.register(recordRoutes);
   await app.register(fixLoopRoutes);
   await app.register(fixProposalRoutes);
+  await app.register(qualityReviewRoutes);
   await app.register(catalogSourceRoutes);
   await app.register(webhookRoutes);
   await app.register(securityScanRoutes);

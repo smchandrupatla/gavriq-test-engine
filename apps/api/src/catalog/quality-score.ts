@@ -139,7 +139,7 @@ export function scoreSource(text: string, stats: QualityStats = {}, opts: ScoreO
   if (stats.p50Ms && stats.p50Ms > 120_000) { d.speed += 10; reasons.push('a run takes over two minutes'); }
   const total = d.checkpoints + d.atomicity + d.speed;
   const focus = (Object.keys(d) as QualityFocus[]).sort((a, b) => d[b] - d[a])[0];
-  return { score: Math.max(0, 100 - total), focus: total > 0 ? focus : null, deductions: d, reasons, metrics };
+  return { score: Math.max(0, 100 - total), focus: total > 0 ? focus ?? null : null, deductions: d, reasons, metrics };
 }
 
 export interface GateResult { ok: boolean; reason?: string; before: Scorecard; after: Scorecard }

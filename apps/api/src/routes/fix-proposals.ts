@@ -34,6 +34,7 @@ import { query } from '../db/client.js';
 import { audit } from '../middleware/rbac.js';
 import { fixerMode, recordFixAction, resumeAfterPatch, setCaseAside } from '../run-fix-loop.js';
 import { findCaseSource } from './catalog-source.js';
+import { checkCaseLiteral } from '../catalog/literal-check.js';
 import { authorize, blocked, modelGuidance } from '../gpw-context.js';
 
 /** Resolve the original case and review from the database. Neither a caller's
@@ -54,12 +55,15 @@ async function proposalPolicy(proposal:any,action:'propose'|'apply') {
   return decision;
 }
 
-const REPO_ROOT = resolve(fileURLToPath(import.meta.url), '../../../../..');
+/** Proposals that wait for approval instead of being written at once: reviews of cases that pass, and GPW reviews. */
+const REVIEW_SOURCES = ['periodic_review', 'quality_review', 'gpw'];
+
+export const REPO_ROOT = resolve(fileURLToPath(import.meta.url), '../../../../..');
 const CATALOG_DIR = resolve(REPO_ROOT, 'apps/api/src/catalog');
 
 /** Reject any attempted write outside the catalog directory. The agent is on
  *  the host and could point source_file anywhere; the engine refuses. */
-function withinCatalog(absPath: string): boolean {
+export function withinCatalog(absPath: string): boolean {
   const norm = resolve(absPath);
   return norm.startsWith(CATALOG_DIR + '\\') || norm.startsWith(CATALOG_DIR + '/');
 }
@@ -116,7 +120,7 @@ export async function fixProposalRoutes(app: FastifyInstance) {
       `WITH next AS (
          SELECT id FROM fix_proposals
           WHERE status = 'pending' AND after_source IS NULL
-          ORDER BY created_at
+          ORDER BY (coalesce(rationale_inputs->>'source', '') IN ('periodic_review', 'quality_review')), created_at
           LIMIT 1
           FOR UPDATE SKIP LOCKED
        )
@@ -282,7 +286,7 @@ export async function fixProposalRoutes(app: FastifyInstance) {
           [proposal.id, status, classification, String(b.rationale || '').slice(0, 8000),
            JSON.stringify(b.rationale_inputs || {}), String(b.reason || '').slice(0, 500)]
         );
-        if (!['periodic_review','gpw'].includes(proposal.rationale_inputs?.source)) {
+        if (!REVIEW_SOURCES.includes(proposal.rationale_inputs?.source)) {
           await recordFixAction(proposal.run_id, 'rerun', `Fixer could not patch ${proposal.case_key}; falling back to redeploy+rerun.`, { case_key: proposal.case_key, agent_status: status });
           await resumeAfterPatch(proposal.run_id, 'rejected');
         }
@@ -293,6 +297,13 @@ export async function fixProposalRoutes(app: FastifyInstance) {
       const after = typeof b.after_source === 'string' ? b.after_source : '';
       const before = typeof b.before_source === 'string' ? b.before_source : '';
       if (!after || !before) return reply.status(400).send({ error: 'before_source and after_source are required when status=applied' });
+      // Whatever the agent wrapped around the literal (prose, a code fence, a second object) must not reach a catalogue file.
+      const literalError = checkCaseLiteral(after, findCaseSource(proposal.case_key)?.generated_from ? 'page-row' : 'case');
+      if (literalError) {
+        await markRejected(proposal.id, `Refused the replacement: ${literalError}`, b);
+        if (!REVIEW_SOURCES.includes(proposal.rationale_inputs?.source)) await resumeAfterPatch(proposal.run_id, 'rejected');
+        return reply.status(422).send({ error: `The replacement is not a clean case definition: ${literalError}` });
+      }
 
       const diffCap = await fixerDiffCap();
       if (typeof b.diff === 'string' && b.diff.split('\n').length > diffCap) {
@@ -303,7 +314,7 @@ export async function fixProposalRoutes(app: FastifyInstance) {
 
       // Periodic quality reviews and the configured propose mode always stop
       // here. Only the explicit operator Apply action writes the source file.
-      if (['periodic_review', 'gpw'].includes(proposal.rationale_inputs?.source) || await fixerMode() === 'propose') {
+      if (REVIEW_SOURCES.includes(proposal.rationale_inputs?.source) || await fixerMode() === 'propose') {
         await query(
           `UPDATE fix_proposals SET status = 'pending', classification = $2, rationale = $3,
              rationale_inputs = $4::jsonb, before_source = $5, after_source = $6, diff = $7,
@@ -411,6 +422,11 @@ export async function fixProposalRoutes(app: FastifyInstance) {
       await query(`UPDATE fix_proposals SET status = 'pending', reason = $2 WHERE id = $1`, [proposal.id, 'Proposal has no complete patch']);
       return reply.status(400).send({ error: 'Proposal is missing before_source or after_source' });
     }
+    const literalError = checkCaseLiteral(after, findCaseSource(proposal.case_key)?.generated_from ? 'page-row' : 'case');
+    if (literalError) {
+      await query(`UPDATE fix_proposals SET status = 'rejected', reason = $2, completed_at = now(), updated_at = now() WHERE id = $1`, [proposal.id, `Refused the replacement: ${literalError}`.slice(0, 500)]);
+      return reply.status(422).send({ error: `The replacement is not a clean case definition: ${literalError}` });
+    }
     const fileTextBefore = readFileSync(absFile, 'utf8');
     const current=decision && findCaseSource(proposal.case_key);
     if (!fileTextBefore.includes(before) || (decision && (!current || current.text!==before || current.file!==proposal.source_file))) {
@@ -432,7 +448,7 @@ export async function fixProposalRoutes(app: FastifyInstance) {
       [proposal.id, fileTextBefore]
     );
     spawnReseed();
-    if (!['periodic_review','gpw'].includes(proposal.rationale_inputs?.source)) {
+    if (!REVIEW_SOURCES.includes(proposal.rationale_inputs?.source)) {
       await recordFixAction(proposal.run_id, 'rerun', `Operator approved the patch for ${proposal.case_key}; reseeding and resuming.`, { case_key: proposal.case_key, fix_proposal_id: proposal.id });
       await resumeAfterPatch(proposal.run_id, 'applied');
     }
@@ -466,7 +482,7 @@ export async function fixProposalRoutes(app: FastifyInstance) {
           try { writeFileSync(absFile, String(proposal.siblings_snapshot.file_text_before), 'utf8'); spawnReseed(); } catch {}
         }
       }
-      if (!['periodic_review','gpw'].includes(proposal.rationale_inputs?.source)) {
+      if (!REVIEW_SOURCES.includes(proposal.rationale_inputs?.source)) {
         await recordFixAction(proposal.run_id, 'stop', `Operator rejected proposal for ${proposal.case_key}: ${reason}`, { fix_proposal_id: proposal.id });
         await resumeAfterPatch(proposal.run_id, 'rejected');
       }
@@ -486,7 +502,7 @@ async function markRejected(id: string, reason: string, b: Record<string, unknow
 }
 
 /** Spawn the catalog reseed; fire-and-forget. See apps/api/src/routes/ops.ts. */
-function spawnReseed(): void {
+export function spawnReseed(): void {
   const cwd = REPO_ROOT;
   const child = spawn('npx', ['tsx', 'apps/api/src/seed-realistic-catalog.ts'], {
     cwd,

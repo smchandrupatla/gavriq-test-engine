@@ -23,7 +23,7 @@ const CREATES = `{
 test('arrayElements returns the top-level objects and ignores brackets inside strings', () => {
   const els = arrayElements(`{ steps: [ { a: '[}' }, { b: [1, { c: 2 }] } ], other: [ { z: 1 } ] }`, 'steps');
   assert.equal(els.length, 2);
-  assert.match(els[1], /c: 2/);
+  assert.match(els[1]!, /c: 2/);
 });
 
 test('a case with several JSON checks scores well and has no focus', () => {
