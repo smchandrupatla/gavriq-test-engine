@@ -138,10 +138,13 @@ async function waitForSandBench() {
   }
 }
 /** True when the case's newest result failed because Sand Bench rate-limited the sign-in, within the last 10 minutes. */
-function rateLimited(key) {
+function newestResultSays(key, pattern, minutes) {
   const q = key.replace(/'/g, "''");
-  return sql(`select 1 from (select r.message, r.created_at from execution_results r join test_cases c on c.id = r.test_case_id where c.key = '${q}' order by r.created_at desc limit 1) x where x.message ~ 'rate_limited|CONNECTION_REFUSED|ECONNREFUSED|ERR_EMPTY_RESPONSE' and x.created_at > now() - interval '10 minutes'`).length > 0;
+  return sql(`select 1 from (select r.message, r.created_at from execution_results r join test_cases c on c.id = r.test_case_id where c.key = '${q}' order by r.created_at desc limit 1) x where x.message ~ '${pattern}' and x.created_at > now() - interval '${minutes} minutes'`).length > 0;
 }
+function rateLimited(key) { return newestResultSays(key, 'rate_limited|CONNECTION_REFUSED|ECONNREFUSED|ERR_EMPTY_RESPONSE', 10); }
+/** A portal the case needs is not deployed in the local Sand Bench (Sand Bench Aurora has no service here); no fix to the case can change that. */
+function portalNotDeployed(key) { return newestResultSays(key, 'Sand Bench Aurora did not become healthy', 30); }
 
 async function runCase(key) {
   active.add(key); inFlight++;
@@ -150,6 +153,7 @@ async function runCase(key) {
     let r = await handleCase(key);
     // Sand Bench refuses sign-ins when too many arrive from one address in a minute; that says nothing about the case, so wait and retry it.
     if (!['passed', 'fixed', 'false-positive'].includes(r.outcome) && rateLimited(key)) { r = { outcome: 'rate-limited', note: 'Sand Bench was not reachable or refused the sign-in (rate limit, or a redeploy under way); the case will be retried after a pause', retry: true }; coolUntil = Date.now() + 75000; await waitForSandBench(); }
+    if (!['passed', 'fixed', 'false-positive', 'environment-blocked'].includes(r.outcome) && portalNotDeployed(key)) r = { outcome: 'environment-blocked', note: 'The Sand Bench Aurora portal is not deployed in the local Sand Bench, so the case cannot reach the screen it checks; set aside, not a defect in the case. Start the portal and reopen the case to run it.', retry: false };
     // A case that keeps meeting an unreachable or refusing Sand Bench (for example a desk portal that is not running locally) is set aside
     // after three tries, with the reason, instead of being retried for ever.
     if (r.outcome === 'rate-limited' && (prev?.tries || 0) >= 2) r = { outcome: 'environment-blocked', note: 'Sand Bench or a service the case needs was unreachable or refused the sign-in on every try; set aside, not a defect in the case', retry: false };
