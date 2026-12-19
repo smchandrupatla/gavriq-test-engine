@@ -1027,6 +1027,7 @@ const identityGate = pinnedHost ? createIdentityGate({
     return reachable(String(base)).replace(/\/$/, '');
   },
   fetchImpl: (url, init) => fetch(url, init) as any,
+  startJitterMs: 20_000,
 }) : null;
 let lastGateReason = '';
 

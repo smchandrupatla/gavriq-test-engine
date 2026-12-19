@@ -75,7 +75,9 @@ async function handleCase(key) {
   for (;;) {
     await sleep(6000);
     if (Date.now() > deadline) return { outcome: 'timed-out', run: runId, note: 'no result within 45 minutes', retry: true };
-    const l = (await call(`/api/v1/run-fix-loops/${runId}`)).body.data;
+    const lr = await call(`/api/v1/run-fix-loops/${runId}`);
+    if (lr.status !== 200 && lr.status !== 404) continue; // the engine did not answer (busy or restarting): that is not an absent loop
+    const l = lr.body.data;
     if (!l) { // no loop: nothing was queued for it
       const r = (await call(`/api/v1/runs/${runId}`)).body.data || {};
       if (r.state === 'completed' || r.state === 'cancelled') {

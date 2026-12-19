@@ -48,29 +48,56 @@ export interface GateOptions {
   /** Where Sand Bench answers sign-ins; throws when it cannot be found. */
   signInBase: () => Promise<string>;
   fetchImpl: FetchLike;
-  /** A verified identity is trusted this long before it is checked again (default 10 minutes). */
+  /** A verified identity is trusted about this long before it is checked again (default 10 minutes). */
   okForMs?: number;
-  /** A failed check is not repeated sooner than this (default 30 seconds). */
+  /** A failed check is repeated after about this long, doubling with each further failure that reached Sand Bench (default 30 seconds). */
   retryMs?: number;
+  /** The longest pause between repeated failed checks (default 5 minutes). */
+  maxRetryMs?: number;
+  /** The first sign-in check waits a random time up to this long, so workers that start together do not all sign in at once (default none). */
+  startJitterMs?: number;
   now?: () => number;
+  /** 0 up to 1; replaced in tests so the spread of times is predictable. */
+  random?: () => number;
+  sleep?: (ms: number) => Promise<void>;
 }
 
+/**
+ * Sand Bench signs people in slowly (a sign-in costs real processor time there), and forty workers checking at once, or
+ * all failing and retrying every half minute, kept it too busy to answer: every check then timed out and the retries kept it
+ * busy. So every wait here is spread by up to a fifth either way, a failed check backs off, and a worker that was verified
+ * and then cannot reach Sand Bench keeps its verdict (the cases themselves report an unreachable Sand Bench), while a
+ * rejected account still stops work.
+ */
 export function createIdentityGate(o: GateOptions) {
-  const okForMs = o.okForMs ?? 10 * 60_000, retryMs = o.retryMs ?? 30_000, now = o.now ?? Date.now;
-  let last: { at: number; result: Gate } | null = null;
+  const okForMs = o.okForMs ?? 10 * 60_000, retryMs = o.retryMs ?? 30_000, maxRetryMs = o.maxRetryMs ?? 5 * 60_000;
+  const now = o.now ?? Date.now, random = o.random ?? Math.random, sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const spread = (ms: number) => Math.round(ms * (0.8 + 0.4 * random()));
+  let last: { at: number; wait: number; result: Gate } | null = null;
+  let failures = 0, firstCheck = true;
   return {
     /** The worker may claim work only when this says ok. A fresh result is reused, so polling does not sign in every few seconds. */
     async check(): Promise<Gate> {
       const t = now();
-      if (last && t - last.at < (last.result.ok ? okForMs : retryMs)) return last.result;
+      if (last && t - last.at < last.wait) return last.result;
       let result: Gate = parseIdentity(o.readIdentity(), o.workerId);
+      let wait = retryMs;
       if (result.ok) {
-        try {
-          const reason = await verifySignIn(o.fetchImpl, await o.signInBase(), result.account);
-          if (reason) result = { ok: false, reason };
-        } catch (e) { result = { ok: false, reason: `could not find where Sand Bench answers sign-ins (${(e as Error).message})` }; }
+        if (firstCheck && o.startJitterMs) await sleep(Math.round(random() * o.startJitterMs));
+        firstCheck = false;
+        let reason: string | null;
+        try { reason = await verifySignIn(o.fetchImpl, await o.signInBase(), result.account); }
+        catch (e) { reason = `could not find where Sand Bench answers sign-ins (${(e as Error).message})`; }
+        if (reason === null) { failures = 0; wait = spread(okForMs); }
+        else {
+          failures++;
+          wait = spread(Math.min(retryMs * 2 ** (failures - 1), maxRetryMs));
+          const unreachable = reason.startsWith('could not reach') || reason.startsWith('could not find where');
+          // Not reaching Sand Bench says nothing about the accounts: a worker already verified keeps working until it is told otherwise.
+          result = unreachable && last?.result.ok ? last.result : { ok: false, reason };
+        }
       }
-      last = { at: now(), result };
+      last = { at: now(), wait, result };
       return result;
     },
   };

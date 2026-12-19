@@ -46,7 +46,7 @@ test('both accounts must sign in, each is signed out again, and a rejection name
 test('the gate lets work through only after a good check, reuses it, and rechecks a failure soon', async () => {
   let t = 0, present: string | null = null;
   const b = bench({ 'te-worker-user-7': 'op-secret-1', 'gpw-admin-7': 'ad-secret-2' });
-  const gate = createIdentityGate({ workerId: 'worker-abc', readIdentity: () => present, signInBase: async () => 'http://sb', fetchImpl: b.fetchImpl as any, now: () => t });
+  const gate = createIdentityGate({ workerId: 'worker-abc', readIdentity: () => present, signInBase: async () => 'http://sb', fetchImpl: b.fetchImpl as any, now: () => t, random: () => 0.5 });
   assert.equal((await gate.check()).ok, false);
   t += 5_000;
   assert.equal((await gate.check()).ok, false, 'a failure is not rechecked inside 30 s');
@@ -66,4 +66,49 @@ test('no answer from Sand Bench means no work, not a crash', async () => {
   const r = await gate.check();
   assert.equal(r.ok, false);
   assert.match((r as any).reason, /could not find where Sand Bench answers sign-ins/);
+});
+
+test('a worker that was verified keeps working through a Sand Bench that is too busy to answer, but a rejected account stops it', async () => {
+  let t = 0, down = false, wrong = false;
+  const good = bench({ 'te-worker-user-7': 'op-secret-1', 'gpw-admin-7': 'ad-secret-2' });
+  const fetchImpl = async (url: string, init: any) => {
+    if (down) throw new Error('timed out');
+    if (wrong && url.endsWith('/login')) return { status: 401, json: async () => ({}) };
+    return good.fetchImpl(url, init);
+  };
+  const gate = createIdentityGate({ workerId: 'worker-abc', readIdentity: () => file, signInBase: async () => 'http://sb', fetchImpl: fetchImpl as any, now: () => t, random: () => 0.5 });
+  assert.equal((await gate.check()).ok, true);
+  down = true; t += 11 * 60_000;
+  assert.equal((await gate.check()).ok, true, 'Sand Bench did not answer; the earlier verdict stands');
+  down = false; wrong = true; t += 5 * 60_000;
+  const r = await gate.check();
+  assert.equal(r.ok, false, 'a sign-in that is answered and refused stops work');
+  assert.match((r as any).reason, /HTTP 401/);
+});
+
+test('repeated failures back off and every wait is spread, so forty workers never retry in step', async () => {
+  let t = 0;
+  const calls: number[] = [];
+  const fetchImpl = async () => { calls.push(t); throw new Error('timed out'); };
+  const gate = createIdentityGate({ workerId: 'worker-abc', readIdentity: () => file, signInBase: async () => 'http://sb', fetchImpl: fetchImpl as any, now: () => t, random: () => 0.5 });
+  for (let i = 0; i < 400; i++) { await gate.check(); t += 1_000; }
+  assert.ok(calls.length >= 3 && calls.length < 12, 'about 30 s, 60 s, 120 s, 240 s, then every 5 minutes, not every 30 s: ' + calls.length);
+  const waits = calls.slice(1).map((c, i) => c - calls[i]);
+  assert.ok(waits[1] > waits[0] && waits[2] > waits[1], 'each wait is longer than the last: ' + waits.join(','));
+  // Two workers that fail at the same moment do not retry at the same moment.
+  const callsWith = async (r: number) => {
+    let now = 0; const at: number[] = [];
+    const g = createIdentityGate({ workerId: 'worker-abc', readIdentity: () => file, signInBase: async () => 'http://sb', fetchImpl: (async () => { at.push(now); throw new Error('timed out'); }) as any, now: () => now, random: () => r });
+    for (now = 0; now < 100_000; now += 1_000) await g.check();
+    return at;
+  };
+  assert.deepEqual(await callsWith(0), [0, 24_000, 72_000]);
+  assert.deepEqual(await callsWith(1), [0, 36_000]);
+});
+
+test('a starting worker waits a random moment before its first sign-in', async () => {
+  const slept: number[] = [];
+  const gate = createIdentityGate({ workerId: 'worker-abc', readIdentity: () => file, signInBase: async () => 'http://sb', fetchImpl: bench({ 'te-worker-user-7': 'op-secret-1', 'gpw-admin-7': 'ad-secret-2' }).fetchImpl as any, startJitterMs: 20_000, random: () => 0.25, sleep: async (ms) => { slept.push(ms); } });
+  await gate.check();
+  assert.deepEqual(slept, [5_000]);
 });
