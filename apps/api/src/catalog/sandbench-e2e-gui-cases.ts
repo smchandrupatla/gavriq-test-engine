@@ -2060,9 +2060,9 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     key: 'SB-E2E-GUI-ABOUT-LINKS-TO-DEMO',
     name: 'The About page carries a visible link to the demo page',
     objective:
-      'Confirm the About page has an anchor to /demo.html — the 90-second demo is reachable in one click from About.',
+      'Confirm the About page has a link to the 90-second demo page (/demo.html), so the demo is reachable in one click from About. The case also confirms the browser tab names the About page, that the link can actually be seen by a reader, and that its address really is the demo page.',
     description:
-      'Open {{web}}/about.html and confirm an anchor whose href is "/demo.html" is on the page.',
+      'Open {{web}}/about.html, confirm the browser tab names the About page, then confirm a link to "/demo.html" is on the page, is visible to a reader, and points at the demo page.',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -2071,21 +2071,24 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     preconditions: 'Sand Bench web container up.',
     steps: [
       { action: 'navigate', value: '{{web}}/about.html', description: 'open the About page' },
+      { action: 'assert_title', expected: 'About', description: 'the browser tab names the About page, so this is the right page' },
       { action: 'wait_for', selector: 'a[href="/demo.html"]', timeout_ms: 10000, description: 'the demo link is on the page' },
+      { action: 'assert_selector_count_min', selector: 'a[href="/demo.html"]:visible', value: '1', description: 'at least one demo link can be seen by a reader, not hidden' },
+      { action: 'assert_attribute', selector: 'a[href="/demo.html"]', value: 'href', must_contain: '/demo.html', expected: 'The link points at the demo page, /demo.html', description: 'the link really leads to the demo page' },
     ],
     timeoutSeconds: 30,
     validationRules: UI_RULES,
     tags: ['e2e-gui', 'sand-bench', 'playwright', 'public', 'links'],
     dataProfile: PUBLIC_READ,
-    expected: 'An anchor with href "/demo.html" is on the About page.',
+    expected: 'The About page opens with a tab title naming About, and a visible link that points at "/demo.html" is on it.',
   },
   {
     key: 'SB-E2E-GUI-ABOUT-LINKS-TO-DISCLOSURE',
     name: 'The About page links to the non-production disclosure page',
     objective:
-      'Confirm the About page has an anchor to /not-production.html — the compliance disclosure is reachable from the main public page.',
+      'Confirm the About page has a link to the "Not production" disclosure page, so the compliance statement can be reached from the main public page. The link must be there, there must be at least one, and it must lead to /not-production.html.',
     description:
-      'Open {{web}}/about.html and confirm an anchor whose href is "/not-production.html" is on the page.',
+      'Open {{web}}/about.html, confirm a link that points to "/not-production.html" is on the page, then check that the page holds at least one such link and that its address is exactly "/not-production.html".',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -2095,12 +2098,14 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     steps: [
       { action: 'navigate', value: '{{web}}/about.html', description: 'open the About page' },
       { action: 'wait_for', selector: 'a[href="/not-production.html"]', timeout_ms: 10000, description: 'the disclosure link is on the page' },
+      { action: 'assert_selector_count_min', selector: 'a[href="/not-production.html"]', value: '1', description: 'the page holds at least one link to the disclosure page' },
+      { action: 'assert_attribute', selector: 'a[href="/not-production.html"]', value: 'href', expected: '/not-production.html', must_contain: '/not-production.html', description: 'the link leads to the disclosure page address' },
     ],
     timeoutSeconds: 30,
     validationRules: UI_RULES,
     tags: ['e2e-gui', 'sand-bench', 'playwright', 'public', 'links', 'compliance'],
     dataProfile: PUBLIC_READ,
-    expected: 'An anchor with href "/not-production.html" is on the About page.',
+    expected: 'The About page shows at least one link to the disclosure page, and that link leads to "/not-production.html".',
   },
   {
     key: 'SB-E2E-GUI-REFERENCE-MENTIONS-ISO-FAMILIES',
@@ -2789,9 +2794,9 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     key: 'SB-E2E-GUI-A11Y-USERNAME-HAS-LABEL',
     name: 'The username field has a visible label associated with it',
     objective:
-      'Confirm the username field has a <label for="username"> element on the page — a screen reader can announce what the field is for.',
+      'Confirm the username field has a <label for="username"> element on the page — a screen reader can announce what the field is for — and that the username box the label points to is really on the page, so the label is not pointing at nothing.',
     description:
-      'Open {{web}}/ and confirm an element matching label[for="username"] exists — the HTML has a label associated with the username input.',
+      'Open {{web}}/ and confirm an element matching label[for="username"] exists — the HTML has a label associated with the username input. Then confirm the username input that the label points to is also on the page, so the label and the box it describes are both there.',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -2801,20 +2806,21 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     steps: [
       { action: 'navigate', value: '{{web}}/', description: 'open the console' },
       { action: 'wait_for', selector: 'label[for="username"]', timeout_ms: 10000, description: 'a label for the username field is on the page' },
+      { action: 'wait_for', selector: 'input#username', timeout_ms: 10000, description: 'the username box that the label points to is on the page too' },
     ],
     timeoutSeconds: 30,
     validationRules: UI_RULES,
     tags: ['e2e-gui', 'sand-bench', 'playwright', 'cat:accessibility', 'label'],
     dataProfile: PUBLIC_READ,
-    expected: 'A label element associated with the username field is present.',
+    expected: 'A label element associated with the username field is present, and the username box it points to is on the page.',
   },
   {
     key: 'SB-E2E-GUI-A11Y-PASSWORD-HAS-LABEL',
     name: 'The password field has a visible label associated with it',
     objective:
-      'Confirm the password field has a <label for="password"> element on the page — a screen reader can announce what the field is for.',
+      'Confirm the sign-in page has a label tied to the password box (a <label for="password"> element), and that the box it belongs to is really there and hides what is typed — so a screen reader can announce what the box is for.',
     description:
-      'Open {{web}}/ and confirm an element matching label[for="password"] exists.',
+      'Open {{web}}/, confirm it is the sign-in page of Sand Bench (the browser tab title carries the product name and the page shows "Sign in"), then confirm an element matching label[for="password"] is on the page and that the password box it belongs to is present and hides the characters typed into it.',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -2824,12 +2830,17 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     steps: [
       { action: 'navigate', value: '{{web}}/', description: 'open the console' },
       { action: 'wait_for', selector: 'label[for="password"]', timeout_ms: 10000, description: 'a label for the password field is on the page' },
+      { action: 'assert_selector_count_min', selector: 'label[for="password"]', value: '1', description: 'at least one label for the password box exists on the page' },
+      { action: 'assert_title', expected: 'Sand Bench', description: 'the browser tab title carries the product name, so the right page opened' },
+      { action: 'assert_text', expected: 'Sign in', description: 'the page shows the sign-in prompt, so the label sits on the sign-in page' },
+      { action: 'assert_selector_count_min', selector: '#gate #password', value: '1', description: 'the password box the label describes is on the page' },
+      { action: 'assert_selector_count_min', selector: '#gate #password[type="password"]', value: '1', description: 'the password box hides the characters typed into it' },
     ],
     timeoutSeconds: 30,
     validationRules: UI_RULES,
     tags: ['e2e-gui', 'sand-bench', 'playwright', 'cat:accessibility', 'label'],
     dataProfile: PUBLIC_READ,
-    expected: 'A label element associated with the password field is present.',
+    expected: 'The sign-in page opens, a label tied to the password box is present, and the password box it describes is on the page and hides what is typed.',
   },
   {
     key: 'SB-E2E-GUI-A11Y-HTML-HAS-LANG',
