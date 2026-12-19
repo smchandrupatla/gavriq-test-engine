@@ -286,12 +286,15 @@ function resolveBrowser(name: string): { engine: typeof chromium; channel?: 'chr
  * installed; Firefox and WebKit need Playwright's own download. A worker that lacks one reports its cases as
  * skipped (an environment gap) rather than failed (an application fault).
  */
-export function browserUnavailableReason(name: string | undefined): string | null {
+export function browserUnavailableReason(name: string | undefined, env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = existsSync): string | null {
   const resolved = resolveBrowser(name || 'chromium');
   if (resolved.channel) return null; // channel browsers are found by Playwright at launch; leave that to the run
+  // Chromium is launched from CHROME_BIN when it is set (the worker image installs the system package and skips Playwright's own
+  // download), so that is the file that has to exist; Playwright's bundled path is only checked when CHROME_BIN is not set.
+  if (resolved.label === 'chromium' && env.CHROME_BIN) return exists(env.CHROME_BIN) ? null : `The chromium browser is not installed on this worker`;
   try {
     const exe = (resolved.engine as any).executablePath?.();
-    if (exe && !existsSync(exe)) return `The ${resolved.label} browser is not installed on this worker`;
+    if (exe && !exists(exe)) return `The ${resolved.label} browser is not installed on this worker`;
   } catch {
     return `The ${resolved.label} browser is not installed on this worker`;
   }
