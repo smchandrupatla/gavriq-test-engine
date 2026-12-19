@@ -4,6 +4,8 @@ services:
     environment:
       AUTO_SEED: "false"
       GPW_DEDICATED_LOCAL: "1"
+      # 1: SIT executions may overlap, because every worker signs in with its own administrator (see admitExecution). 0: one at a time.
+      GPW_SIT_PARALLEL: ${GPW_SIT_PARALLEL:-0}
       AUTO_SCALE_WORKERS: "0"
       DB_CONNECT_TIMEOUT_MS: "15000"
   test-engine-worker:

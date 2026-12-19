@@ -92,6 +92,13 @@ async function serialGroupOf(client: ClaimClient, execution: { test_case_ids?: s
   return rows.length ? 'sit' : null;
 }
 
+/** True when this environment's workers each sign in as their own administrator and the operator allowed overlapping SIT (GPW_SIT_PARALLEL=1). */
+async function ownAdministrators(client: ClaimClient, environmentId: string): Promise<boolean> {
+  if (process.env.GPW_DEDICATED_LOCAL !== '1' || process.env.GPW_SIT_PARALLEL !== '1') return false;
+  const { rows } = await client.query(`SELECT 1 FROM environments WHERE id = $1 AND key = 'sand-bench-local' AND config ? 'worker_lanes'`, [environmentId]);
+  return rows.length > 0;
+}
+
 /**
  * May this queued execution start now? Answers with what it starts with (its
  * identity lane, its serial group), or null when it has to wait: its serial
@@ -132,7 +139,9 @@ async function admitExecution(
   if (!environmentId) return { lane: null, serialGroup: null };
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`claim:${environmentId}`]);
   const serialGroup = await serialGroupOf(client, execution);
-  if (serialGroup) {
+  // SIT runs one at a time because its sign-ins as one shared administrator end each other's sessions. A dedicated local worker signs in
+  // with its OWN administrator account (gpw-admin-N), so with GPW_SIT_PARALLEL=1 the SIT executions of that environment may overlap.
+  if (serialGroup && !(await ownAdministrators(client, environmentId))) {
     const { rows } = await client.query(
       `SELECT 1 FROM executions
        WHERE environment_id = $1 AND status IN ('running','preparing') AND metadata->>'serial_group' = $2 LIMIT 1`,
