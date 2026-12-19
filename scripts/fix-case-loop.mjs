@@ -147,7 +147,10 @@ async function runCase(key) {
     let r = await handleCase(key);
     // Sand Bench refuses sign-ins when too many arrive from one address in a minute; that says nothing about the case, so wait and retry it.
     if (!['passed', 'fixed', 'false-positive'].includes(r.outcome) && rateLimited(key)) { r = { outcome: 'rate-limited', note: 'Sand Bench was not reachable or refused the sign-in (rate limit, or a redeploy under way); the case will be retried after a pause', retry: true }; coolUntil = Date.now() + 75000; await waitForSandBench(); }
-    state.cases[key] = { ...r, tries: (prev?.tries || 0) + (r.outcome === 'rate-limited' ? 0 : 1), at: new Date().toISOString() };
+    // A case that keeps meeting an unreachable or refusing Sand Bench (for example a desk portal that is not running locally) is set aside
+    // after three tries, with the reason, instead of being retried for ever.
+    if (r.outcome === 'rate-limited' && (prev?.tries || 0) >= 2) r = { outcome: 'environment-blocked', note: 'Sand Bench or a service the case needs was unreachable or refused the sign-in on every try; set aside, not a defect in the case', retry: false };
+    state.cases[key] = { ...r, tries: (prev?.tries || 0) + 1, at: new Date().toISOString() };
     if (r.proposals?.length) state.batchProposals.push(...r.proposals.filter((p) => !state.batchProposals.includes(p)));
     save(); log(`${key}: ${r.outcome}${r.note ? ` â€” ${String(r.note).slice(0, 100)}` : ''}`);
   } finally { active.delete(key); inFlight--; }
