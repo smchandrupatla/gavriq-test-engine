@@ -122,11 +122,12 @@ async function waitForReseed(key, sinceDate) {
 
 // ---- one case ----
 const active = new Set(); let inFlight = 0, started = 0;
-async function revert(id, key, why) {
+async function revert(id, key, why, wait = true) {
   const t = new Date();
   const r = await post(`/api/v1/quality-reviews/${id}/revert`, { reason: why });
-  if (r.status !== 200) log(`${key}: REVERT FAILED (${r.status} ${JSON.stringify(r.body).slice(0, 160)}): the original text is in the proposal ${id}`);
-  else await waitForReseed(key, t);
+  if (r.status === 409) log(`${key}: nothing to put back (the proposal is no longer applied)`);
+  else if (r.status !== 200) log(`${key}: REVERT FAILED (${r.status} ${JSON.stringify(r.body).slice(0, 160)}): the original text is in the proposal ${id}`);
+  else if (wait) await waitForReseed(key, t);
   return r.status === 200;
 }
 async function improve(c, thin) {
@@ -253,7 +254,7 @@ log(`quality-loop on ${APP}/${ENV}: ${PARALLEL} cases at a time, ${REPEATS} prov
 async function recover() {
   for (const [key, o] of Object.entries(state.open)) {
     try {
-      if (o.applied) { log(`recovery: ${key} was applied but not proven when the loop stopped; putting the original text back`); await revert(o.id, key, 'The quality loop stopped before the proving runs finished'); }
+      if (o.applied) { log(`recovery: ${key} was applied but not proven when the loop stopped; putting the original text back`); await revert(o.id, key, 'The quality loop stopped before the proving runs finished', false); }
       else { const p = (await call(`/api/v1/fix-proposals/${o.id}`)).body.data; if (p && (p.status === 'pending' || p.status === 'claimed')) { await post(`/api/v1/fix-proposals/${o.id}/reject`, { reason: 'The quality loop stopped before this was applied' }); log(`recovery: closed the open proposal for ${key}`); } }
     } catch (e) { log(`recovery: ${key}: ${String(e.message).slice(0, 120)}`); }
     delete state.open[key]; save();
@@ -272,12 +273,15 @@ for (;;) {
   if (MAX_CASES && started >= MAX_CASES && !inFlight) { if (state.batch.length && !NO_PR) shipBatch(); log(`stopped after ${started} cases: ${JSON.stringify(counts())}`); break; }
   if (Date.now() - lastList > 90000 || !cache.candidates.length) {
     const r = await call(`/api/v1/quality-reviews/candidates?environment=${encodeURIComponent(ENV)}&thin=${state.thin}&target=${TARGET}&limit=300`);
-    if (r.status === 200) { cache = r.body.data; lastList = Date.now(); }
+    if (r.status === 200 && Array.isArray(r.body?.data?.candidates)) { cache = { ...r.body.data, thin: state.thin }; lastList = Date.now(); }
+    else log(`candidate list not available (HTTP ${r.status}); trying again`);
   }
-  const todo = cache.candidates.filter((c) => { const s = state.cases[`${c.case_key}@${state.thin}`]; return !active.has(c.case_key) && !(s && !s.retry); });
+  const fresh = cache.thin === state.thin; // the list was fetched for the depth now in force
+  const todo = !fresh ? [] : cache.candidates.filter((c) => { const s = state.cases[`${c.case_key}@${state.thin}`]; return !active.has(c.case_key) && !(s && !s.retry); });
   const room = Math.max(0, PARALLEL - inFlight) - 0, take = MAX_CASES ? Math.min(room, MAX_CASES - started) : room;
   for (const c of todo.slice(0, Math.max(0, take))) runCase(c, state.thin);
   if (!NO_PR && state.batch.length >= PR_EVERY && !globalThis.shipping) { globalThis.shipping = true; try { shipBatch(); } finally { globalThis.shipping = false; } }
+  if (!fresh) { await sleep(5000); continue; } // never decide "nothing left" from a list that could not be fetched
   if (!todo.length && !inFlight) {
     if (state.batch.length && !NO_PR) shipBatch();
     if (state.thin < MAX_THIN) { state.thin += 2; save(); log(`nothing left at this depth (${JSON.stringify(counts())}); raising the bar to ${state.thin} checkpoints`); lastList = 0; continue; }
