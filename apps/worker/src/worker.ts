@@ -10,6 +10,7 @@ import { runPlaywright, browserUnavailableReason } from './runners/playwright.js
 import { runHttp } from './runners/http.js';
 import { validateCaseShape } from './case-shape.js';
 import { dedicatedVars, withIdentityLane } from './identity-lane.js';
+import { createIdentityGate } from './identity-gate.js';
 import { runPerformance } from './runners/performance.js';
 import { runSit, runSitGroup, isSitScript, sitSourceRoot, sitTestOf, browsersOff } from './runners/sit.js';
 import { runE2E } from './runners/e2e.js';
@@ -1011,6 +1012,24 @@ async function pollReviews() {
   }
 }
 
+/**
+ * A pinned worker (GPW_DEDICATED_LOCAL=1) claims nothing until its own operator and administrator accounts sign in
+ * (see identity-gate.ts). Sand Bench's address comes from the sand-bench-local environment's own settings.
+ */
+const identityGate = pinnedHost ? createIdentityGate({
+  workerId: WORKER_ID,
+  readIdentity: () => { try { return readFileSync('/run/gpw/identity.json', 'utf8'); } catch { return null; } },
+  signInBase: async () => {
+    const list = await api('/api/v1/environments');
+    const env = (list?.data || list || []).find((e: any) => e?.key === 'sand-bench-local');
+    const base = env?.config?.vars?.api;
+    if (!base) throw new Error('the sand-bench-local environment has no api address');
+    return reachable(String(base)).replace(/\/$/, '');
+  },
+  fetchImpl: (url, init) => fetch(url, init) as any,
+}) : null;
+let lastGateReason = '';
+
 async function pollLoop() {
   await register();
   let wake: (() => void) | undefined;
@@ -1022,7 +1041,13 @@ async function pollLoop() {
     // claims. Only an empty queue (or an error) backs off for POLL_MS.
     let claimedSomething = false;
     try {
-      if (inFlight < MAX_CONCURRENCY) {
+      const gate = identityGate && inFlight < MAX_CONCURRENCY ? await identityGate.check() : null;
+      if (gate && !gate.ok) {
+        // No valid identity: take no work. Say why once per change, then look again after the gate's retry pause.
+        if (gate.reason !== lastGateReason) console.warn(`[identity] not taking work: ${gate.reason}`);
+        lastGateReason = gate.reason;
+      } else if (inFlight < MAX_CONCURRENCY) {
+        if (lastGateReason) { console.log('[identity] accounts verified; taking work'); lastGateReason = ''; }
         const claimed = await api('/api/v1/executions/claim', {
           method: 'POST',
           body: JSON.stringify({ worker_id: WORKER_ID, capabilities: [...CAPABILITIES,'gpw.context'] }),
