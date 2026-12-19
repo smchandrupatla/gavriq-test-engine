@@ -11,6 +11,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, appendFileSync, mkdirSync, statfsSync } from 'node:fs';
+import { cpus } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,6 +19,7 @@ const args = process.argv.slice(2);
 const flag = (n, d) => { const i = args.indexOf(`--${n}`); return i === -1 ? d : args[i + 1]; };
 const APP = flag('app', 'sand-bench'), ENV = flag('env', 'sand-bench-local');
 const CHUNK = Number(flag('chunk', 100)), WORKERS = Number(flag('workers', 5)), PASSES = Number(flag('passes', 2));
+const TARGET = Number(flag('target-passes', 0)), MAX_FAILS = Number(flag('max-fails', 2)), CPU_CEILING = Number(flag('cpu-ceiling', 0)); // 0 = no gate: on a saturated machine the sweep itself is what should keep the workers busy
 const API = process.env.TEST_ENGINE_API || 'http://127.0.0.1:8797';
 const DB = flag('db-container', 'gavriq-test-engine-sit-console-db-1');
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -53,8 +55,8 @@ function passedKeys() {
       where l.st = 'passed' and c.suspended_at is null order by c.key`).map((x) => x[0]);
 }
 
-async function runChunk(keys) {
-  const started = await call('/api/v1/runs', { method: 'POST', body: JSON.stringify({ application: APP, environment: ENV, scope: { case_keys: keys }, requested_workers: WORKERS, trigger_source: 'regression-sweep', requested_by: 'regression-sweep' }) });
+async function runChunk(keys, workers = WORKERS) {
+  const started = await call('/api/v1/runs', { method: 'POST', body: JSON.stringify({ application: APP, environment: ENV, scope: { case_keys: keys }, requested_workers: workers, trigger_source: 'regression-sweep', requested_by: 'regression-sweep' }) });
   if (started.status !== 202 && started.status !== 200) { log(`not queued: HTTP ${started.status} ${JSON.stringify(started.body).slice(0, 160)}`); return null; }
   const runId = started.body.data?.run_id;
   for (let i = 0; i < 720; i++) { // up to 2 hours
@@ -86,6 +88,73 @@ async function waitForSpace() {
     await sleep(60000);
   }
 }
+
+/**
+ * Endurance mode (--target-passes N): bring every case that passes today up to N passes in total on this environment.
+ * The list is read from the results each round, fewest passes first, so the work spreads evenly and a restart loses nothing.
+ * A case that fails --max-fails times during the sweep is set aside (the fix loop owns failing cases).
+ */
+const cpuSample = () => cpus().map((c) => ({ ...c.times }));
+async function machineBusy() {
+  const a = cpuSample(); await sleep(5000); const b = cpuSample(); let busy = 0, total = 0;
+  b.forEach((t, i) => { const p = a[i]; const d = Object.keys(t).reduce((n, k) => n + (t[k] - p[k]), 0); total += d; busy += d - (t.idle - p.idle); });
+  return total ? busy / total : 0;
+}
+function belowTarget() {
+  // A case whose newest result is "skipped" has no verdict at all (often left over from a worker that lacked a browser): it goes first, then the cases with the fewest passes.
+  return sql(`select c.key, p.passes, coalesce(c.execution_method, '') from test_engine.test_cases c join (
+      select r.test_case_id, count(*) filter (where r.status = 'passed') passes,
+             (array_agg(r.status::text order by r.created_at desc) filter (where r.status in ('passed','failed','error','timed_out')))[1] latest,
+             (array_agg(r.status::text order by r.created_at desc))[1] latest_any
+      from test_engine.execution_results r join test_engine.executions e on e.id = r.execution_id join test_engine.environments v on v.id = e.environment_id
+      where v.key = '${ENV}' and r.status in ('passed','failed','error','timed_out','skipped') group by r.test_case_id) p on p.test_case_id = c.id
+    where c.lifecycle = 'active' and c.suspended_at is null and c.false_positive_at is null
+      and ((p.latest = 'passed' and p.passes < ${TARGET}) or p.latest_any = 'skipped')
+    order by (p.latest_any = 'skipped') desc, p.passes, c.key`).map((x) => ({ key: x[0], passes: Number(x[1]), method: x[2] }));
+}
+/** Failures of this chunk with their message, so a timeout (the machine was too busy) can be told from a real failure. */
+function failuresWithReason(keys, since) {
+  const list = keys.map((k) => `'${k.replace(/'/g, "''")}'`).join(',');
+  return sql(`select key, st, msg from (select distinct on (c.key) c.key, r.status::text st, left(regexp_replace(coalesce(r.message,''), '[[:space:]]+', ' ', 'g'), 200) msg from test_engine.execution_results r
+      join test_engine.test_cases c on c.id = r.test_case_id where c.key in (${list}) and r.created_at >= '${since}' order by c.key, r.created_at desc) x where st not in ('passed')`).map((x) => ({ key: x[0], status: x[1], msg: x[2] || '' }));
+}
+const LOAD_FAILURE = /timeout|timed out|ETIMEDOUT|ECONNRESET|ERR_EMPTY_RESPONSE|fetch failed|target closed|browser has been closed/i;
+/**
+ * Cases are not equally heavy: an API case is a few requests, a Playwright case starts a browser, a Selenium case is minutes long.
+ * Each weight class gets its own lane with its own worker limit, so the cheap work keeps many workers busy while the heavy work is held
+ * to what the machine can carry. Each lane lowers its own limit when timeouts show the machine was too busy, and raises it again when calm.
+ */
+const LANES = [
+  { name: 'light (API)', pick: (m) => m !== 'playwright' && m !== 'selenium', max: Number(flag('light-workers', 16)), start: 10, chunk: Number(flag('light-chunk', 120)) },
+  { name: 'browser (Playwright)', pick: (m) => m === 'playwright', max: Number(flag('browser-workers', 14)), start: 6, chunk: Number(flag('browser-chunk', 60)) },
+  { name: 'long (Selenium)', pick: (m) => m === 'selenium', max: Number(flag('long-workers', 4)), start: 2, chunk: Number(flag('long-chunk', 16)) },
+];
+async function laneLoop(lane, t) {
+  let w = Math.min(lane.max, lane.start);
+  log(`lane ${lane.name}: up to ${lane.max} workers (starting at ${w}), chunks of ${lane.chunk}`);
+  for (;;) {
+    await waitForSpace();
+    const all = belowTarget().filter((c) => lane.pick(c.method)), todo = all.filter((c) => (t.failed[c.key] || 0) < MAX_FAILS);
+    if (!todo.length) { log(`lane ${lane.name}: done, ${all.length} cases still below ${TARGET} passes (all set aside after failing)`); return; }
+    const chunk = todo.slice(0, lane.chunk).map((c) => c.key), since = new Date().toISOString();
+    const runId = await runChunk(chunk, w);
+    if (!runId) { await sleep(60000); continue; }
+    const fails = failuresWithReason(chunk, since), busyFails = fails.filter((f) => LOAD_FAILURE.test(f.msg));
+    for (const f of fails) if (!LOAD_FAILURE.test(f.msg)) t.failed[f.key] = (t.failed[f.key] || 0) + 1; // a timeout under load is not the case's fault: it is tried again
+    const was = w, share = busyFails.length / chunk.length;
+    if (share > 0.15) w = Math.max(2, w - 2); else if (share < 0.05) w = Math.min(lane.max, w + 2);
+    t.chunks++; (t.lane ||= {})[lane.name] = (t.lane[lane.name] || 0) + chunk.length; save();
+    log(`${lane.name}: ${chunk.length} cases re-run (${chunk.length - fails.length} passed, ${busyFails.length} timed out); ${todo.length} left in this lane${w !== was ? `; timeouts were ${Math.round(share * 100)}%, workers ${was} -> ${w}` : ''}`);
+  }
+}
+async function enduranceMode() {
+  const t = (state.target ||= { failed: {}, chunks: 0, started: new Date().toISOString() });
+  log(`endurance sweep on ${APP}/${ENV}: every passing case to ${TARGET} passes, set aside after ${MAX_FAILS} real failures; lanes: ${LANES.map((l) => l.name).join(', ')}`);
+  await Promise.all(LANES.map((l) => laneLoop(l, t)));
+  log('done: every lane finished');
+  save();
+}
+if (TARGET) { await enduranceMode(); process.exit(0); }
 
 log(`regression-sweep on ${APP}/${ENV}: chunks of ${CHUNK}, ${WORKERS} workers, ${PASSES} passes`);
 for (let pass = 1; pass <= PASSES; pass++) {

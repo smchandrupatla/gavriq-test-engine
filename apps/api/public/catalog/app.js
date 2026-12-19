@@ -651,6 +651,7 @@ function statsRowHtml(cases,sub){
     kpi('Cases',s.total,esc(sub||''))+
     kpi('Passing',s.passed,'latest result passed',s.passed?'green':'')+
     kpi('Failing',s.failed,'latest result failed',s.failed?'red':'')+
+    kpi('Skipped',s.other,'latest result skipped or blocked',s.other?'amber':'')+
     kpi('Never run',s.never,'no result recorded')+
     kpi('Last run',s.lastAt?`<span data-ago="${esc(s.lastAt)}">${ago(s.lastAt)}</span>`:'—',s.lastAt?esc(when(s.lastAt)):'nothing has run yet','sm')+
   '</div>';
@@ -1094,9 +1095,10 @@ function renderOverview(){
     if(!roll.total)roll.total=totalCases();
     const all=tileStats({rollup:roll}),hot=live.filter(e=>!isStalled(e)).length,b=state.build;
     h+='<div class="kpi-grid">'+
-      kpi('All cases',all.total,'in repository')+
+      kpi('All cases',all.total,'passing + failing + skipped + never run')+
       kpiRun('Passing',all.passed,'latest result passed',all.passed?'green':'','passed')+
       kpiRun('Failing',all.failed,'latest result failed',all.failed?'red':'','failed')+
+      kpiRun('Skipped',all.other,'latest result skipped or blocked, no verdict yet',all.other?'amber':'','skipped')+
       kpiRun('Never run',all.never,'no result on '+esc(envName()),'','never_run')+
       gpwWorkerTile()+
       kpi('Active runs',hot,`${state.stats.runs_7d||0} runs in the last 7 days`,hot?'amber':'')+
@@ -2177,13 +2179,13 @@ function renderHomeView(){
   const kpis=`<div class="kpi-grid">${kpi('Applications',total.apps,'onboarded')}${kpi('Test cases',total.cases,'across every application')}${kpi('Test runs',total.runs,'executed so far')}</div>`;
   const tiles=rows.map(r=>{
     const s=r.summary||{};
-    const t=s.total||0,p=s.passing||0,f=s.failing||0;
+    const t=s.total||0,p=s.passing||0,f=s.failing||0,sk=s.blocked||0,nr=s.notRun||0; // passing + failing + skipped + never run = cases
     const rate=t?Math.round(p/t*100):null;
     const tone=f?'red':p===t&&t>0?'green':t?'amber':'never';
     const last=r.lastRun?`Last run ${esc(when(r.lastRun.created_at))} · ${esc(r.lastRun.status||'')}`:'No runs yet';
     return `<button type="button" class="app-tile tone-${tone}" data-action="home-pick" data-app="${esc(r.app.key)}">
       <div class="app-tile-head"><div class="app-tile-title">${esc(r.app.name||r.app.key)}</div><div class="app-tile-sub">${esc(r.app.key)}</div></div>
-      <div class="app-tile-kpis"><span><b>${t}</b> cases</span><span><b>${p}</b> passing</span><span><b>${f}</b> failing</span><span><b>${r.runsTotal||0}</b> runs</span></div>
+      <div class="app-tile-kpis"><span><b>${t}</b> cases</span><span><b>${p}</b> passing</span><span><b>${f}</b> failing</span>${sk?`<span title="latest result was skipped or blocked, so there is no verdict yet"><b>${sk}</b> skipped</span>`:''}${nr?`<span><b>${nr}</b> never run</span>`:''}<span><b>${r.runsTotal||0}</b> runs</span></div>
       <div class="app-tile-foot">${rate!=null?`<span class="chip chip-${tone}">${rate}% passing</span>`:'<span class="muted small">no runs yet</span>'}<span class="muted small">${last}</span></div>
     </button>`;
   }).join('')||'<div class="card empty">No applications onboarded yet. Add one in Settings → Applications.</div>';
