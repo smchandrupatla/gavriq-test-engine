@@ -18,7 +18,8 @@
  *   WORKER_API_KEY     sent as X-Worker-Key
  *   FIXER_AGENT_ID     this agent's id           (default fixer-<hostname>)
  *   FIXER_POLL_MS      how often to ask for a job (default 5000)
- *   CLAUDE_BIN         path to the claude CLI    (default `claude`)
+ *   CLAUDE_BIN         path to the claude CLI    (used while the file exists; otherwise the newest
+ *                      installed VS Code extension's, then `claude` — see claude-bin.ts)
  *   CLAUDE_TIMEOUT_MS  per-proposal CLI timeout  (default 180000)
  *
  * The guidance passed to Claude pins:
@@ -33,12 +34,13 @@ import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveClaudeBin } from './claude-bin.js';
 
 const API = (process.env.TEST_ENGINE_API || 'http://127.0.0.1:8797').replace(/\/$/, '');
 const POLL_MS = Math.max(2_000, Number(process.env.FIXER_POLL_MS) || 5_000);
 const KEY = process.env.WORKER_API_KEY || '';
 const AGENT_ID = process.env.FIXER_AGENT_ID || `fixer-${os.hostname().toLowerCase()}`;
-const CLAUDE_BIN = process.env.CLAUDE_BIN || 'claude';
+
 const CLAUDE_TIMEOUT_MS = Math.max(30_000, Number(process.env.CLAUDE_TIMEOUT_MS) || 180_000);
 const ANTHROPIC_MODEL = process.env.TEST_IMPROVEMENT_MODEL || process.env.INSIGHTS_MODEL || 'claude-opus-5-5';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -157,10 +159,11 @@ async function runClaude(prompt: string): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     // The prompt goes in on stdin: as an argument it is split at the first space by the Windows shell
     // (claude then sees only "You"), and a long prompt can exceed the command-line limit.
-    const child = spawn(CLAUDE_BIN, ['-p'], {
+    const bin = resolveClaudeBin();
+    const child = spawn(bin, ['-p'], {
       cwd: ROOT,
       stdio: ['pipe', 'pipe', 'pipe'],
-      shell: process.platform === 'win32' && !/\.exe$/i.test(CLAUDE_BIN),
+      shell: process.platform === 'win32' && !/\.exe$/i.test(bin),
     });
     child.stdin!.on('error', () => {});
     child.stdin!.end(prompt);
@@ -214,7 +217,7 @@ async function handleOne(claim: ClaimPayload): Promise<void> {
     return;
   }
   const prompt = buildPrompt(claim);
-  await postProgress(claim.id, `Invoking ${CLAUDE_BIN} for ${claim.case_key}; prompt ${prompt.length} chars.`);
+  await postProgress(claim.id, `Invoking ${resolveClaudeBin()} for ${claim.case_key}; prompt ${prompt.length} chars.`);
 
   let output = '';
   try {
@@ -287,7 +290,7 @@ async function handleOne(claim: ClaimPayload): Promise<void> {
   await postComplete(claim.id, {
     status: 'applied',
     classification: 'test_broken',
-    rationale: `Patched by ${AGENT_ID} via ${CLAUDE_BIN}.`,
+    rationale: `Patched by ${AGENT_ID} via ${resolveClaudeBin()}.`,
     before_source: before,
     after_source: after,
     diff,
@@ -309,7 +312,7 @@ async function tick(): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  log(`Starting; API=${API} agent=${AGENT_ID} poll=${POLL_MS}ms claude=${CLAUDE_BIN}`);
+  log(`Starting; API=${API} agent=${AGENT_ID} poll=${POLL_MS}ms claude=${resolveClaudeBin()}`);
   // eslint-disable-next-line no-constant-condition
   while (true) {
     try {

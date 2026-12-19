@@ -71,13 +71,19 @@ async function handleCase(key) {
   const runId = started.body.data?.run_id;
   // A case that has produced no answer for 45 minutes is let go (and retried later) so one stuck run cannot hold a slot for ever.
   const deadline = Date.now() + 45 * 60000;
+  let doneAt = null;
   for (;;) {
     await sleep(6000);
     if (Date.now() > deadline) return { outcome: 'timed-out', run: runId, note: 'no result within 45 minutes', retry: true };
     const l = (await call(`/api/v1/run-fix-loops/${runId}`)).body.data;
     if (!l) { // no loop: nothing was queued for it
       const r = (await call(`/api/v1/runs/${runId}`)).body.data || {};
-      if (r.state === 'completed' || r.state === 'cancelled') return { outcome: r.verdict === 'pass' ? 'passed' : 'failed-no-loop', run: runId, retry: false };
+      if (r.state === 'completed' || r.state === 'cancelled') {
+        if (r.verdict === 'pass') return { outcome: 'passed', run: runId, retry: false };
+        // The engine opens the fix loop a moment after the run completes; only a loop that is still missing a minute later means there is none.
+        doneAt ??= Date.now();
+        if (Date.now() - doneAt > 60000) return { outcome: 'failed-no-loop', run: runId, retry: false };
+      }
       continue;
     }
     if (l.state === 'running') continue;
