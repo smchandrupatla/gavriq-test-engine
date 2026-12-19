@@ -415,13 +415,13 @@ test("MD26 the Glossary opens beside the studio, searches its words and closes",
   await closePanel(sess);
 });
 
-test("MD27 Show technical details adds the path and type of a selected tag and the choice is kept", async (sess) => {
+test("MD27 Show advanced details adds the path and type of a selected tag and the choice is kept", async (sess) => {
   await start(sess, { tile: CAMT });
   await sess.exec("const b=document.querySelector(\".sbe-studio-xml [data-field-id] .sbe-studio-tagbtn\");b.click();");
   await waitVisible(sess, "[data-testid='studio-explainer-name']");
   assert.equal(await count(sess, "[data-testid='studio-technical']"), 0);
   try {
-    await sess.exec("[...document.querySelectorAll('label.sbe-studio-check')].find(l=>/Show technical details/.test(l.textContent)).querySelector('input').click();");
+    await sess.exec("[...document.querySelectorAll('label.sbe-studio-check')].find(l=>/Show advanced details/.test(l.textContent)).querySelector('input').click();");
     await waitFor(() => exists(sess, "[data-testid='studio-technical']"), { message: "the technical details" });
     assert.match(await text(sess, "[data-testid='studio-technical']"), /Path/);
     assert.equal(await sess.exec("return localStorage.getItem('sbe.studio.technical');"), "1");

@@ -52,7 +52,7 @@ test("BUC-047/048/050 edge case: an empty category value is rejected with the sa
   const res = await createRule(token, "", uniqueName("BUC-047 empty-category rule"));
   assert.equal(res.status, 422, `expected rejection, got ${res.status}: ${res.text}`);
   const message = (res.json as ErrorJson)?.error?.message || res.text;
-  assert.match(message, /category must be sanctions, fraud, or aml/);
+  assert.match(message, /category must be sanctions, fraud, aml, or consumer_protection/);
 });
 
 // --- Adversarial / negative case: every healthcare-native category name the cases' own scenario
@@ -71,7 +71,7 @@ test("BUC-047/048/050 adversarial: healthcare-native category names the case tex
     const res = await createRule(token, category, uniqueName(`BUC category probe ${category}`));
     assert.equal(res.status, 422, `category "${category}" was unexpectedly accepted (got ${res.status})`);
     const message = (res.json as ErrorJson)?.error?.message || res.text;
-    assert.match(message, /category must be sanctions, fraud, or aml/, `category "${category}" did not fail with the taxonomy error`);
+    assert.match(message, /category must be sanctions, fraud, aml, or consumer_protection/, `category "${category}" did not fail with the taxonomy error`);
   }
 });
 

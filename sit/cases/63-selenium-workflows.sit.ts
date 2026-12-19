@@ -48,17 +48,17 @@ test("workflow: Create new rule surfaces condition kinds", async (t) => {
   assert.ok(sourceHas(run.result.html, ["rule", "Create"]).length);
 });
 
-test("workflow: New test run shows File / API / MQ / Kafka", async (t) => {
+test("workflow: New drill run shows File / API / MQ / Kafka", async (t) => {
   if (!(await needChrome(t, "wf-new-run"))) return;
   const run = await withBrowser(async (sess: any) => {
     await enterConsole(sess);
-    await clickLabel(sess, "Test Runs");
-    await clickLabel(sess, "New test run");
+    await clickLabel(sess, "Drill runs");
+    await clickLabel(sess, "New drill run");
     return { html: await sess.source(), shot: await saveShot(sess, "wf-new-run") };
   });
   if (run.skipped) { t.skip(run.reason); return; }
   assert.equal(bootFailed(run.result.html), false);
-  assert.ok(sourceHas(run.result.html, ["File", "API", "MQ", "Kafka", "channel", "New test run", "Test Runs"]).length);
+  assert.ok(sourceHas(run.result.html, ["File", "API", "MQ", "Kafka", "channel", "New drill run", "Drill runs"]).length);
 });
 
 test("workflow: Configuration test-connection controls", async (t) => {

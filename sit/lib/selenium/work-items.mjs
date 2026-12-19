@@ -1,5 +1,5 @@
-// Page objects and API fixtures for the work-item screens: datasets, schedules, test cases,
-// test suites, test runs and Rule Bench (standalone documents opened after console sign-in).
+// Page objects and API fixtures for the work-item screens: datasets, schedules, drills,
+// drill sets, drill runs and Rule Bench (standalone documents opened after console sign-in).
 // Every helper drives the DOM a person uses; callers confirm the outcome through the API.
 import {
   apiJson, click, clickText, count, findByText, isDisabled, must, pageText, rowsOf, selectOption, setValue, sleep,
@@ -50,7 +50,7 @@ export async function noDialogOpen(sess) {
 }
 
 // ------------------------------------------------------------------------------------------
-// console-screen.js forms (schedules, test runs, rules): [data-field] inputs, #screen-action, #screen-status.
+// console-screen.js forms (schedules, drill runs, rules): [data-field] inputs, #screen-action, #screen-status.
 // ------------------------------------------------------------------------------------------
 export const field = (name) => `[data-field="${name}"]`;
 export async function screenReady(sess) { await ready(sess, "#screen-action"); }
@@ -167,7 +167,7 @@ export async function apiTestCase(id) {
 }
 export async function makeTestCase(name, extra = {}) {
   const res = await apiJson("/api/v1/test-cases", { method: "POST", body: JSON.stringify({ name, status: "active", ...extra }) });
-  if (res.status !== 200) throw new Error(`test case setup failed: ${res.status} ${JSON.stringify(res.body)}`);
+  if (res.status !== 200) throw new Error(`drill setup failed: ${res.status} ${JSON.stringify(res.body)}`);
   return { id: res.body.id, name };
 }
 export async function makeSuite(name, caseIds) {
@@ -225,7 +225,7 @@ export async function runDeliveries(id) {
   return rowsOf(res.body);
 }
 /**
- * Fills New test run, presses Start run and returns the run the API then holds that was not
+ * Fills New drill run, presses Start run and returns the run the API then holds that was not
  * there before. Waits for the page's own "Saved." first (or returns the refusal shown).
  */
 export async function startRun(sess, browser, o = {}) {
