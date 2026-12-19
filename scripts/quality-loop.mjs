@@ -20,6 +20,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs';
+import { cpus } from 'node:os';
 import { resolve } from 'node:path';
 
 const args = process.argv.slice(2);
@@ -29,7 +30,7 @@ const APP = flag('app', 'sand-bench'), ENV = flag('env', 'sand-bench-local');
 const PARALLEL = Number(flag('parallel', 4)), REPEATS = Math.max(1, Number(flag('repeats', 3))), PR_EVERY = Number(flag('pr-every', 10));
 const MAX_THIN = Number(flag('max-thin', 9)), TARGET = Number(flag('target', 90)), MAX_CASES = Number(flag('max-cases', 0));
 const NO_PR = args.includes('--no-pr'), NO_FILLER = args.includes('--no-filler'), FILLER_SCOPE = flag('filler-scope', 'catalog');
-const FILLER_MAX = Number(flag('filler-max', 12)), FILLER_MIN_IDLE = Number(flag('filler-min-idle', 4));
+const FILLER_MAX = Number(flag('filler-max', 24)), FILLER_MIN_IDLE = Number(flag('filler-min-idle', 4)), CPU_CEILING = Number(flag('cpu-ceiling', 0.75));
 const AGENT_WAIT_MS = Number(flag('agent-wait-min', 30)) * 60000;
 const DB = flag('db-container', 'gavriq-test-engine-sit-console-db-1');
 const ROOT = resolve(import.meta.dirname, '..');
@@ -37,6 +38,8 @@ const STATE = resolve(ROOT, 'logs/quality-loop.state.json');
 mkdirSync(resolve(ROOT, 'logs'), { recursive: true });
 const state = existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : { thin: Number(flag('thin', 3)), cases: {}, batch: [], prs: [], filler: { runs: 0, cases: 0 } };
 if (args.includes('--thin')) state.thin = Number(flag('thin', 3));
+state.open ??= {}; // case key -> { id, applied }: proposals this loop has open, so a stop in the middle can be cleaned up
+const STOP_FILE = resolve(ROOT, 'logs/quality-loop.stop');
 const save = () => writeFileSync(STATE, JSON.stringify(state, null, 1));
 const log = (m) => console.log(`${new Date().toISOString().slice(11, 19)} ${m}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -131,7 +134,7 @@ async function improve(c, thin) {
   const enq = await post('/api/v1/quality-reviews/enqueue', { environment: ENV, thin, target: TARGET, case_keys: [key], limit: 1 });
   const queued = enq.body.data?.queued?.[0];
   if (!queued) return { outcome: 'not-queued', note: `HTTP ${enq.status}`, retry: true };
-  const id = queued.id;
+  const id = queued.id; state.open[key] = { id, applied: false, at: new Date().toISOString() }; save();
   // the agent's turn
   const until = Date.now() + AGENT_WAIT_MS; let pr;
   for (;;) {
@@ -147,6 +150,7 @@ async function improve(c, thin) {
   const when = new Date();
   const ap = await post(`/api/v1/fix-proposals/${id}/apply`);
   if (ap.status !== 200) return { outcome: 'apply-failed', note: `HTTP ${ap.status} ${JSON.stringify(ap.body).slice(0, 120)}`, retry: ap.status !== 409 && ap.status !== 422 };
+  state.open[key].applied = true; save();
   await waitForReseed(key, when);
   // the proof: the first run may be corrected by the auto-fix loop, the rest must pass as they stand
   const times = [];
@@ -172,7 +176,7 @@ async function runCase(c, thin) {
     state.cases[`${c.case_key}@${thin}`] = { ...r, retry: r.retry && !settled, tries, at: new Date().toISOString(), focus: c.scorecard?.focus };
     if (r.outcome === 'kept' && r.after && r.before && r.after !== r.before) state.batch.push({ key: c.case_key, file: r.file, before: r.before, after: r.after, why: r.why });
     save(); log(`${c.case_key} [${c.scorecard?.focus} ${c.scorecard?.score}]: ${r.outcome}${r.note ? ` — ${String(r.note).slice(0, 110)}` : ''}${r.outcome === 'kept' ? ` (score ${r.score?.join('→')})` : ''}`);
-  } catch (e) { log(`${c.case_key}: error ${String(e.stack || e).slice(0, 300)}`); } finally { active.delete(c.case_key); inFlight--; }
+  } catch (e) { log(`${c.case_key}: error ${String(e.stack || e).slice(0, 300)}`); } finally { active.delete(c.case_key); inFlight--; delete state.open[c.case_key]; save(); }
 }
 
 // ---- pull requests ----
@@ -209,9 +213,18 @@ function shipBatch() {
 }
 
 // ---- keeping the workers busy ----
-let fillerRun = null;
+// The workers share one machine, so "busy" is limited by its processors, not by the number of workers: a filler run is started
+// only while the machine is below --cpu-ceiling, and is sized by the idle workers.
+let fillerRun = null, lastCpu = cpus().map((c) => ({ ...c.times }));
+function cpuBusy() {
+  const now = cpus().map((c) => ({ ...c.times })); let busy = 0, total = 0;
+  now.forEach((t, i) => { const p = lastCpu[i]; const d = Object.keys(t).reduce((n, k) => n + (t[k] - p[k]), 0); total += d; busy += d - (t.idle - p.idle); });
+  lastCpu = now; return total ? busy / total : 0;
+}
+let cpuNow = 0;
 async function fillerTick() {
-  if (NO_FILLER || fillerRun || paused) return;
+  cpuNow = cpuBusy();
+  if (NO_FILLER || fillerRun || paused || cpuNow > CPU_CEILING) return;
   const [online, busy] = [Number(sql(`select count(*) from workers where last_heartbeat > now() - interval '45 seconds' and status <> 'draining'`)[0]?.[0] || 0),
     Number(sql(`select count(*) from executions where status in ('queued','running','preparing')`)[0]?.[0] || 0)];
   const idle = online - busy, n = Math.min(FILLER_MAX, idle);
@@ -225,7 +238,7 @@ async function fillerTick() {
   const s = await post('/api/v1/runs', { application: APP, environment: ENV, scope: { case_keys: keys }, requested_workers: keys.length, trigger_source: 'quality-loop-filler', requested_by: 'quality-loop', metadata: { auto_fix: { enabled: false } } });
   if (s.status !== 202 && s.status !== 200) return;
   fillerRun = s.body.data?.run_id; state.filler.runs++; state.filler.cases += keys.length;
-  log(`filler: ${keys.length} least-recently-run passing cases on ${idle} idle workers (run ${fillerRun})`);
+  log(`filler: ${keys.length} least-recently-run passing cases on ${idle} idle workers, machine ${Math.round(cpuNow * 100)}% busy (run ${fillerRun})`);
   const id = fillerRun, end = Date.now() + 25 * 60000;
   (async () => {
     try { for (;;) { await sleep(10000); const r = (await call(`/api/v1/runs/${id}`)).body.data || {}; if (r.state === 'completed' || r.state === 'cancelled' || r.state === 'failed') break; if (Date.now() > end) { await post(`/api/v1/runs/${id}/cancel`); break; } } }
@@ -236,8 +249,24 @@ async function fillerTick() {
 // ---- main ----
 function counts() { const c = {}; for (const v of Object.values(state.cases)) c[v.outcome] = (c[v.outcome] || 0) + 1; return c; }
 log(`quality-loop on ${APP}/${ENV}: ${PARALLEL} cases at a time, ${REPEATS} proving runs each, depth ${state.thin} (target score ${TARGET}), PR every ${PR_EVERY}, filler ${NO_FILLER ? 'off' : FILLER_SCOPE}`);
+/** A previous run that was stopped in the middle left proposals open: put back any rewrite that was applied but not proven, and close the rest. */
+async function recover() {
+  for (const [key, o] of Object.entries(state.open)) {
+    try {
+      if (o.applied) { log(`recovery: ${key} was applied but not proven when the loop stopped; putting the original text back`); await revert(o.id, key, 'The quality loop stopped before the proving runs finished'); }
+      else { const p = (await call(`/api/v1/fix-proposals/${o.id}`)).body.data; if (p && (p.status === 'pending' || p.status === 'claimed')) { await post(`/api/v1/fix-proposals/${o.id}/reject`, { reason: 'The quality loop stopped before this was applied' }); log(`recovery: closed the open proposal for ${key}`); } }
+    } catch (e) { log(`recovery: ${key}: ${String(e.message).slice(0, 120)}`); }
+    delete state.open[key]; save();
+  }
+}
+await recover();
+let draining = false;
+const drain = () => { if (!draining) { draining = true; log('stop requested: taking no new cases; finishing the ones in flight'); } };
+process.on('SIGINT', drain); process.on('SIGTERM', drain);
 let lastList = 0, cache = { candidates: [] }, lastReport = Date.now(), quietSince = 0;
 for (;;) {
+  if (!draining && existsSync(STOP_FILE)) drain();
+  if (draining) { if (!inFlight) { if (state.batch.length && !NO_PR) shipBatch(); log('stopped (drained)'); break; } await sleep(5000); continue; }
   if (spaceTight()) { await sleep(30000); continue; }
   try { await fillerTick(); } catch (e) { log(`filler error: ${String(e.message).slice(0, 120)}`); }
   if (MAX_CASES && started >= MAX_CASES && !inFlight) { if (state.batch.length && !NO_PR) shipBatch(); log(`stopped after ${started} cases: ${JSON.stringify(counts())}`); break; }
