@@ -94,8 +94,8 @@ export async function openConsole(driver: WebDriver): Promise<void> {
       }
     }
   }
-  await driver.wait(async () => !(await gateShown()), 60000, "console gate never hid — sign-in/mount did not complete");
-  await driver.wait(until.elementLocated(By.css('#console-root .opsc-sidebar')), 60000, 'console sidebar did not mount');
+  await driver.wait(async () => !(await gateShown()), 20000, "console gate never hid — sign-in/mount did not complete");
+  await driver.wait(until.elementLocated(By.css('#console-root .opsc-sidebar')), 20000, 'console sidebar did not mount');
 }
 
 async function firstWithText(driver: WebDriver, css: string, text: string): Promise<WebElement> {
@@ -122,31 +122,22 @@ async function subnavElements(driver: WebDriver, text: string): Promise<WebEleme
 // Sidebar component never auto-collapses a group), so this only clicks the parent when
 // the child isn't already visible — clicking an already-expanded parent again would
 // toggle it shut and take the child with it.
-/**
- * Clicks a sidebar entry after bringing it to the middle of the view. The theme switch is pinned to the bottom of the
- * sidebar and covers whatever entry has scrolled under it, so a plain click was refused as intercepted.
- */
-async function clickCentred(driver: WebDriver, el: WebElement): Promise<void> {
-  await driver.executeScript("arguments[0].scrollIntoView({ block: 'center' })", el);
-  await el.click();
-}
-
 export async function openNav(driver: WebDriver, topLabel: string, subLabel?: string): Promise<void> {
   if (!subLabel) {
     const item = await firstWithText(driver, ".opsc-navitem", topLabel);
-    await clickCentred(driver, item);
+    await item.click();
     await driver.sleep(250);
     return;
   }
   let subEls = await subnavElements(driver, subLabel);
   if (!subEls.length) {
     const parent = await firstWithText(driver, ".opsc-navitem", topLabel);
-    await clickCentred(driver, parent);
+    await parent.click();
     await driver.sleep(300);
     subEls = await subnavElements(driver, subLabel);
   }
   if (!subEls.length) throw new Error(`sub-nav item "${subLabel}" under "${topLabel}" never appeared`);
-  await clickCentred(driver, subEls[0]!);
+  await subEls[0]!.click();
   await driver.sleep(250);
 }
 
@@ -156,7 +147,7 @@ export async function openNav(driver: WebDriver, topLabel: string, subLabel?: st
 export async function pageTitle(driver: WebDriver): Promise<string> {
   const els = await driver.findElements(By.css(".opsc-pagehead-title, .opsc-hero-title"));
   if (els.length) return ((await els[0]!.getText()) || "").trim();
-  // Screens that moved to their own document (Saved datasets, Drills, ...) title themselves
+  // Screens that moved to their own document (Saved datasets, Test cases, ...) title themselves
   // with an <h1>. The console's own <h1> is the brand ("SAND BENCH"), which is not a page title.
   const headings: WebElement[] = await driver.findElements(By.css("h1"));
   for (const heading of headings) {

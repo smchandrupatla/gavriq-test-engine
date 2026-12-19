@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { ENV } from "../lib/env.ts";
 import { raw } from "../lib/pentest/http.ts";
-import { adminToken, defaultTenantId, withThrowawayUsers } from "../lib/pentest/provision.ts";
+import { adminToken, defaultTenantId } from "../lib/pentest/provision.ts";
 import { acceptTemporaryPassword } from "../lib/forcedPasswordChange.ts";
 
 // KAN-2442 (F12) and KAN-2443 (F13), UC-sessionLogin: the server enforces a pending password change
@@ -74,8 +74,7 @@ test("KAN-2442: the built-in administrator is never held at the change-password 
   assert.equal(((await raw({ method: "GET", path: "/api/v1/session/me", token: admin })).json as { mustChangePassword: boolean }).mustChangePassword, false);
 });
 
-test("KAN-2443: an unknown username and a wrong password for a real one get the same 401, in about the same time", async (t) => {
-  if (!(await operator(t))) return;
+test("KAN-2443: an unknown username and a wrong password for a real one get the same 401, in about the same time", async () => {
   // A synthetic client address keeps these failures out of the runner's own throttle bucket (the default
   // TRUST_PROXY range honours X-Forwarded-For from a private proxy; where it is not honoured, a handful of
   // failures against the runner's address is still far below the 50-per-address limit).
@@ -88,15 +87,10 @@ test("KAN-2443: an unknown username and a wrong password for a real one get the 
   const median = (values: number[]) => must([...values].sort((a, b) => a - b)[Math.floor(values.length / 2)], "[...values].sort((a, b) => a - b)[Math.floor(va...");
   const unknown: Array<Awaited<ReturnType<typeof attempt>>> = [];
   const known: Array<Awaited<ReturnType<typeof attempt>>> = [];
-  // The real account is a throwaway one: five wrong passwords is the lock-out limit, and using the shared SIT operator
-  // locked it for fifteen minutes, which failed every later case that signs in as the administrator.
-  await withThrowawayUsers(1, `${tag}k`, async ([user]) => {
-    const real = must(user, "user").username;
-    for (let i = 0; i < 5; i += 1) {
-      unknown.push(await attempt(`${tag}.nobody${i}`));
-      known.push(await attempt(real));
-    }
-  });
+  for (let i = 0; i < 5; i += 1) {
+    unknown.push(await attempt(`${tag}.nobody${i}`));
+    known.push(await attempt(ENV.username));
+  }
   for (const r of [...unknown, ...known]) {
     assert.equal(r.status, 401);
     assert.equal(r.body, must(known[0], "known[0]").body, "an unknown username answers byte-for-byte like a wrong password");

@@ -6,6 +6,10 @@ export const ENV = {
   apiBase: trimSlash(process.env.SIT_API_BASE || "http://api:8787"),
   testhubBase: trimSlash(process.env.SIT_TESTHUB_BASE || "http://testhub:8091"),
   webBase: trimSlash(process.env.SIT_WEB_BASE || "http://web:80"),
+  // Sand Bench Aurora: a separate portal, its own service in docker-compose.yml, sharing
+  // the same backend API. Kept as its own ENV entry so Aurora cases never fall back to
+  // the existing console's webBase if this is ever left unset.
+  auroraBase: trimSlash(process.env.SIT_AURORA_BASE || "http://web-aurora:80"),
   dbviewerBase: trimSlash(process.env.SIT_DBVIEWER_BASE || "http://dbviewer:8090"),
   // KAN-2422: every DB viewer route except /health needs its shared secret. SIT_DBVIEWER_TOKEN, or DBVIEWER_TOKEN so a
   // hosted service in the same env group needs no second variable. Empty sends no credential (the viewer then answers 401/503).
@@ -25,10 +29,9 @@ export const ENV = {
   // Must match dev/demo-seed/sand-bench-demo-tenants-users.json's temporaryPassword.
   password: process.env.SIT_PASSWORD || "password",
   messageTypeCode: process.env.SIT_MESSAGE_TYPE || "pain.001.001.09",
-  // Per-request time budget for the targets. It only bounds a hang, so it is generous: with many test workers on one
-  // stack a healthy answer can take well over 5 s, which failed cases at random (KAN-2770). A free hosted instance that
-  // has gone to sleep can need longer still, so SIT_REQUEST_TIMEOUT_MS overrides it (KAN-2383).
-  requestTimeoutMs: Math.min(Math.max(Number(process.env.SIT_REQUEST_TIMEOUT_MS) || 30000, 1000), 120000),
+  // Per-request time budget for the targets. 5 s suits a stack that is already up; a free hosted instance that has gone
+  // to sleep needs far longer for its first answer, so SIT_REQUEST_TIMEOUT_MS raises it (KAN-2383).
+  requestTimeoutMs: Math.min(Math.max(Number(process.env.SIT_REQUEST_TIMEOUT_MS) || 5000, 1000), 120000),
   // Performance cases (91-performance-soak, 92-performance-burst) are bounded-duration by
   // design -- see those files for why. Defaults are kept short so they don't meaningfully
   // slow down a normal Test Engine run; raise SIT_SOAK_DURATION_MS (and friends) for a

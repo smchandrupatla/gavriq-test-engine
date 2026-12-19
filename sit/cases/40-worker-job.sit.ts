@@ -4,10 +4,10 @@ import { apiJson, correlationId, pollUntil } from "../lib/client.ts";
 
 type Job = { id: string; status: "queued" | "running" | "succeeded" | "failed"; kind: string; last_error: string | null };
 
-// Proves the API's background job loop (there is no separate worker container) is alive and
-// sharing the same database: the request handler only enqueues the job, the loop leases and
-// completes it.
-test("the background job loop leases and completes a job enqueued by the application", async () => {
+// Proves the worker container deployed alongside the app is actually alive and sharing
+// the same database: the app only enqueues the job, the worker process is the only thing
+// that can lease and complete it.
+test("worker container leases and completes a job enqueued by the application", async () => {
   const probe = correlationId("sit-probe");
   const enqueue = await apiJson<{ jobId: string }>("/api/v1/jobs", {
     method: "POST",
@@ -25,6 +25,6 @@ test("the background job loop leases and completes a job enqueued by the applica
   assert.equal(
     final.body.status,
     "succeeded",
-    `the background job loop did not complete the job (status=${final.body.status}, last_error=${final.body.last_error})`
+    `worker did not complete the job (status=${final.body.status}, last_error=${final.body.last_error})`
   );
 });

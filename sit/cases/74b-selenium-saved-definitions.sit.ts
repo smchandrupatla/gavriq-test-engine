@@ -111,7 +111,7 @@ test("SD4 the search box filters by name and says when nothing matches", async (
   await filterSaved(sess, a.toUpperCase());
   assert.deepEqual(await visibleSavedNames(sess), [a], "search ignores case");
   await filterSaved(sess, "zzz-no-such-definition");
-  assert.equal(await text(sess, "#mdl-list [data-role=empty]"), "No definition matches that filter.");
+  assert.equal(await text(sess, "#mdl-rows .mdl-empty"), "No definition matches that filter.");
   await filterSaved(sess, "");
   assert.ok((await visibleSavedNames(sess)).includes(b));
 });

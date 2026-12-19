@@ -26,7 +26,6 @@ function credentialOf(headers) {
 
 /** { ok: true }, or { ok: false, status, code, message, challenge? }: 503 when no usable secret is configured, 401 (with a Basic challenge for browsers) otherwise. */
 export function authorize(headers, env = process.env) {
-  if (String(env.SIT_CONSOLE_AUTH_ENABLED || "").toLowerCase() === "false") return { ok: true };
   const token = configuredToken(env);
   if (!token) return { ok: false, status: 503, code: "auth_not_configured", message: `the console needs SIT_CONSOLE_TOKEN of at least ${MIN_TOKEN_LENGTH} characters` };
   const given = credentialOf(headers);

@@ -250,13 +250,6 @@ export async function nameDefinition(sess, name) {
   await setValue(sess, "#sbe-studio-name", name);
   await waitFor(async () => (await value(sess, "#sbe-studio-name")) === name, { message: "the name to stick" });
 }
-/** Puts the first optional tag that is not yet in the message into it: a message with no mandatory tag starts empty and cannot be saved until one is. */
-export async function addFirstOptionalTag(sess) {
-  await waitFor(async () => (await count(sess, ".sbe-studio-line.is-ghost")) > 0, { timeout: 60000, message: "an optional tag to add" });
-  await sess.exec("const b=document.querySelector('.sbe-studio-line.is-ghost .sbe-studio-tagbtn');b.scrollIntoView({block:'center'});b.click();");
-  await waitVisible(sess, "input[aria-label='In my message']");
-  await click(sess, "input[aria-label='In my message']");
-}
 export async function goTab(sess, tab) {
   await waitFor(async () => !(await sess.exec("return document.getElementById('sbe-studio-tab-'+arguments[0]).disabled;", [tab])), { message: `tab ${tab} to enable` });
   await click(sess, `#sbe-studio-tab-${tab}`);
@@ -328,7 +321,7 @@ export async function datasetsLinkedTo(defId) {
 /** The line the studio shows once a publish has stored its dataset. */
 export async function waitPublished(sess, defName) {
   // IMP-MSG101 (2026-11-22, confirmed live): a many-mode save/publish's own toast is "Saved.
-  // Drills and drill runs can use it." -- not the "Dataset ... holds N messages" phrase this
+  // Test cases and test runs can use it." -- not the "Dataset ... holds N messages" phrase this
   // function originally only looked for (whichever flow that belonged to, it is not what the
   // studio's single Save definition button shows today for a many-mode definition). Accepting
   // either keeps whatever still produces the older, more specific phrase working unchanged.
@@ -336,7 +329,7 @@ export async function waitPublished(sess, defName) {
     const t = await pageText(sess);
     // KAN-2480: the studio's save toast is now "Saved. Version <n>." (saveVersion() in preview-parts/part-05.js); the
     // older wording stays accepted for the saved-state help text that still carries it.
-    return new RegExp(`Dataset .${esc(defName)} v\\d+. holds (\\d+) messages?`).exec(t) || /Saved\. (?:Drills and drill runs can use it|Version \d+)\./.test(t);
+    return new RegExp(`Dataset .${esc(defName)} v\\d+. holds (\\d+) messages?`).exec(t) || /Saved\. (?:Test cases and test runs can use it|Version \d+)\./.test(t);
   }, { timeout: 90000, message: "the published-dataset notice" });
   if (line === true) return { datasetName: defName, held: null };
   return { datasetName: /Dataset .([^”"]+)./.exec(line[0])?.[1], held: Number(line[1]) };

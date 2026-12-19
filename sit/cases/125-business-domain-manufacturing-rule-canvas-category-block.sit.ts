@@ -38,7 +38,7 @@ test("BUC018/078 realistic path — a manufacturing supplier-compliance rule has
   // integration engineer or a responsible-sourcing officer would actually pick.
   const compiled = await asToken(token, "POST", "/api/v1/rules/canvas/compile", partNumberGraph("MfgPartNumberCompliance", "compliance"));
   assert.equal(compiled.status, 422, `compile must cleanly reject an honest non-finance-crime category, not accept it: ${compiled.status} ${compiled.text.slice(0, 200)}`);
-  assert.match(compiled.text, /category must be sanctions, fraud, aml, or consumer_protection/i, "the 422 must name the exact allow-list case 018/078 fall outside of");
+  assert.match(compiled.text, /category must be sanctions, fraud, or aml/i, "the 422 must name the exact allow-list case 018/078 fall outside of");
 
   // Confirm the plain (non-canvas) rule-save endpoint — the one both canvas's own save handler
   // and the classic Rule Bench form ultimately POST to — enforces the identical restriction, so
@@ -48,7 +48,7 @@ test("BUC018/078 realistic path — a manufacturing supplier-compliance rule has
     condition: { kind: "field_equals", field: "purp", value: "matched" },
   });
   assert.equal(saved.status, 422, `POST /api/v1/rules must reject the same honest category the canvas rejects: ${saved.status} ${saved.text.slice(0, 200)}`);
-  assert.match(saved.text, /category must be sanctions, fraud, aml, or consumer_protection/i);
+  assert.match(saved.text, /category must be sanctions, fraud, or aml/i);
 });
 
 test("BUC018/078 edge case — the exact three allowed categories still compile the identical manufacturing condition, proving the block is category-specific", async () => {

@@ -2,7 +2,6 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { apiJson } from "../lib/client.ts";
 import { ENV } from "../lib/env.ts";
-import { must } from "../lib/must.ts";
 
 // KAN-2500 (UC-configurationUsers, UC-api-keys): acting on a user who is an administrator needs
 // role:admin. A key scoped only to users:reset-password / users:write may administer ordinary
@@ -11,7 +10,7 @@ import { must } from "../lib/must.ts";
 // administrator (holding the Admin system role). Keys and users are removed at the end.
 
 const suffix = Math.random().toString(16).slice(2, 8);
-type Json = { id?: string; etag?: unknown; error?: { message?: string }; temporaryPassword?: unknown; [key: string]: unknown };
+type Json = Record<string, any>;
 const keys: string[] = [];
 const users: string[] = [];
 let tenantId = "";
@@ -63,7 +62,7 @@ after(async () => {
 test("KAN-2500 a users:reset-password or users:write key cannot act on an administrator, but can on an ordinary member", async () => {
   const tenants = await apiJson<{ data: Array<{ id: string; slug: string }> }>("/api/v1/admin/tenants");
   assert.equal(tenants.status, 200);
-  tenantId = must(tenants.body.data.find((t) => t.slug === ENV.tenantSlug) ?? tenants.body.data[0], "a tenant").id;
+  tenantId = (tenants.body.data.find((t) => t.slug === ENV.tenantSlug) ?? tenants.body.data[0])!.id;
   const roles = await apiJson<{ data: Array<{ id: string; name: string; system: boolean }> }>(`/api/v1/admin/tenants/${tenantId}/roles`);
   assert.equal(roles.status, 200);
   const adminRole = roles.body.data.find((r) => r.system && r.name === "Admin");
@@ -96,7 +95,7 @@ test("KAN-2500 a users:reset-password or users:write key cannot act on an admini
 
 test("KAN-2500 a key that also holds role:admin may reset an administrator's password", async () => {
   assert.ok(users.length >= 2, "the first test created the second administrator");
-  const secondAdmin = must(users[1], "the second administrator");
+  const secondAdmin = users[1]!;
   const key = await makeKey(["users:reset-password", "role:admin"]);
   const res = await withKey(key.secret, "POST", `/api/v1/admin/tenants/${tenantId}/users/${secondAdmin}/password-reset`, {});
   assert.equal(res.status, 200, JSON.stringify(res.body));

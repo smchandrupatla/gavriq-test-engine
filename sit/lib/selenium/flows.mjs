@@ -131,7 +131,7 @@ export async function storedImports() {
  * messages it makes as a dataset.
  *
  * KAN-2480: the studio has no "Publish" button any more. "Save definition" (data-testid studio-save-button) makes the
- * kept draft the version drills use, and the dataset is a separate step on the Generate tab: "Save as data set"
+ * kept draft the version test cases use, and the dataset is a separate step on the Generate tab: "Save as data set"
  * (data-testid studio-create-dataset) asks for the dataset's name with window.prompt, suggesting "<definition> v<version>",
  * then fills it and reports `Dataset "<name> v<N>" holds <n> message(s).` Selenium sessions here do not hold dialogs open,
  * so the prompt is answered with its own suggestion by replacing window.prompt on the page before the click.

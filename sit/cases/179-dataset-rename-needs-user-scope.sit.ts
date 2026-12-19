@@ -2,7 +2,6 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { ENV } from "../lib/env.ts";
 import { acceptTemporaryPassword } from "../lib/forcedPasswordChange.ts";
-import { must } from "../lib/must.ts";
 
 // KAN-2499 (UC-dataset, UC-reports): renaming a dataset runs under the caller's own data scope.
 // Two ordinary members are created through the admin API; the owner makes a private dataset, and the
@@ -10,8 +9,7 @@ import { must } from "../lib/must.ts";
 // 404 (never 412, so a wrong etag is no way to probe for the dataset), and the name is unchanged.
 // Before the fix the PATCH ran as a bare tenant and row-level security let the rename through.
 
-type Json = Record<string, unknown>;
-type Row = { id: string; slug?: string; etag?: unknown };
+type Json = Record<string, any>;
 const nonce = Date.now().toString(36);
 const PASSWORD = `Kan2499-${nonce}-Password-1`;
 const created: string[] = [];
@@ -57,7 +55,7 @@ after(async () => {
   }
   if (!created.length) return;
   const admin = await adminToken();
-  const listed = ((await raw("GET", `/api/v1/admin/tenants/${tenantId}/users`, admin)).body.data as Row[] | undefined) || [];
+  const listed = ((await raw("GET", `/api/v1/admin/tenants/${tenantId}/users`, admin)).body.data as Json[] | undefined) || [];
   for (const id of created) {
     const gone = await raw("DELETE", `/api/v1/admin/tenants/${tenantId}/users/${id}`, admin, undefined, { "if-match": String(listed.find((u) => u.id === id)?.etag ?? "") });
     if (gone.status >= 400 && gone.status !== 404) console.warn(`SIT cleanup: user ${id} was left behind (${gone.status})`);
@@ -67,8 +65,7 @@ after(async () => {
 test("KAN-2499 a member cannot rename another member's private dataset, with the right etag or a wrong one", async () => {
   const admin = await adminToken();
   const tenants = await raw("GET", "/api/v1/admin/tenants", admin);
-  const tenantRows = tenants.body.data as Row[];
-  tenantId = must(tenantRows.find((t) => t.slug === ENV.tenantSlug) ?? tenantRows[0], "a tenant").id;
+  tenantId = ((tenants.body.data as Json[]).find((t) => t.slug === ENV.tenantSlug) ?? tenants.body.data[0]).id;
   ownerToken = await member(admin, "owner");
   const colleagueToken = await member(admin, "colleague");
 

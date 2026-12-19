@@ -1,4 +1,4 @@
-// Business flows for the data-side work items: Datasets (DS), Schedules (SCH) and Drill sets (TS).
+// Business flows for the data-side work items: Datasets (DS), Schedules (SCH) and Test suites (TS).
 // Screens are standalone documents opened after console sign-in. Every case is a GUI action followed by an
 // INDEPENDENT API confirmation; a status line on its own is never proof. Names are made unique per run.
 import { after, test } from "node:test";
@@ -444,7 +444,7 @@ async function expectSaved(sess: any, name: string) {
 }
 const firstRun = (days = 2) => new Date(Math.ceil((Date.now() + days * DAY) / MIN) * MIN);
 
-test("SCH1 schedule a drill set Once without a first run: it persists type, target, cadence and runs now", async (t) => {
+test("SCH1 schedule a test suite Once without a first run: it persists type, target, cadence and runs now", async (t) => {
   await gui("sch1", t, async (sess) => {
     const { suite } = await fixtures();
     const name = uniqueName("SitSchSuiteOnce");
@@ -455,7 +455,7 @@ test("SCH1 schedule a drill set Once without a first run: it persists type, targ
   });
 });
 
-test("SCH2 schedule a drill set Hourly with a first run: the first run instant is kept", async (t) => {
+test("SCH2 schedule a test suite Hourly with a first run: the first run instant is kept", async (t) => {
   await gui("sch2", t, async (sess) => {
     const { suite } = await fixtures();
     const name = uniqueName("SitSchSuiteHourly");
@@ -467,7 +467,7 @@ test("SCH2 schedule a drill set Hourly with a first run: the first run instant i
   });
 });
 
-test("SCH3 schedule a drill set Daily without a first run: the next run is a day away", async (t) => {
+test("SCH3 schedule a test suite Daily without a first run: the next run is a day away", async (t) => {
   await gui("sch3", t, async (sess) => {
     const { suite } = await fixtures();
     const name = uniqueName("SitSchSuiteDaily");
@@ -478,7 +478,7 @@ test("SCH3 schedule a drill set Daily without a first run: the next run is a day
   });
 });
 
-test("SCH4 schedule a drill set Weekly with a first run", async (t) => {
+test("SCH4 schedule a test suite Weekly with a first run", async (t) => {
   await gui("sch4", t, async (sess) => {
     const { suite } = await fixtures();
     const name = uniqueName("SitSchSuiteWeekly");
@@ -490,7 +490,7 @@ test("SCH4 schedule a drill set Weekly with a first run", async (t) => {
   });
 });
 
-test("SCH5 schedule a single drill Once with a first run", async (t) => {
+test("SCH5 schedule a single test case Once with a first run", async (t) => {
   await gui("sch5", t, async (sess) => {
     const { testCase } = await fixtures();
     const name = uniqueName("SitSchCaseOnce");
@@ -502,7 +502,7 @@ test("SCH5 schedule a single drill Once with a first run", async (t) => {
   });
 });
 
-test("SCH6 schedule a single drill Hourly without a first run: the next run is an hour away", async (t) => {
+test("SCH6 schedule a single test case Hourly without a first run: the next run is an hour away", async (t) => {
   await gui("sch6", t, async (sess) => {
     const { testCase } = await fixtures();
     const name = uniqueName("SitSchCaseHourly");
@@ -513,7 +513,7 @@ test("SCH6 schedule a single drill Hourly without a first run: the next run is a
   });
 });
 
-test("SCH7 schedule a single drill Daily with a first run", async (t) => {
+test("SCH7 schedule a single test case Daily with a first run", async (t) => {
   await gui("sch7", t, async (sess) => {
     const { testCase } = await fixtures();
     const name = uniqueName("SitSchCaseDaily");
@@ -525,7 +525,7 @@ test("SCH7 schedule a single drill Daily with a first run", async (t) => {
   });
 });
 
-test("SCH8 schedule a single drill Weekly without a first run: the next run is a week away", async (t) => {
+test("SCH8 schedule a single test case Weekly without a first run: the next run is a week away", async (t) => {
   await gui("sch8", t, async (sess) => {
     const { testCase } = await fixtures();
     const name = uniqueName("SitSchCaseWeekly");
@@ -536,16 +536,16 @@ test("SCH8 schedule a single drill Weekly without a first run: the next run is a
   });
 });
 
-test("SCH9 the Runs dropdown reloads the target list: suites for a suite, drills for a drill", async (t) => {
+test("SCH9 the Runs dropdown reloads the target list: suites for a suite, test cases for a test case", async (t) => {
   await gui("sch9", t, async (sess) => {
     const { suite, testCase } = await fixtures();
     await browser.open("/schedules-new.html");
     await screenReady(sess);
     const options = async () => sess.exec("return [...document.querySelector('[data-field=targetId]').options].map(o=>o.value);");
     await waitFor(async () => (await options()).includes(suite.id), { message: "suite listed" });
-    assert.ok(!(await options()).includes(testCase.id), "a drill is not offered while Runs = suite");
+    assert.ok(!(await options()).includes(testCase.id), "a test case is not offered while Runs = suite");
     await screenFill(sess, "targetType", "test_case");
-    await waitFor(async () => (await options()).includes(testCase.id), { message: "drill listed after switching" });
+    await waitFor(async () => (await options()).includes(testCase.id), { message: "test case listed after switching" });
     assert.ok(!(await options()).includes(suite.id));
     assert.equal((await options())[0], "", "the placeholder comes first");
     await screenFill(sess, "targetType", "suite");
@@ -567,7 +567,7 @@ test("SCH10 a schedule needs a name: the field is flagged and nothing is saved",
   });
 });
 
-test("SCH11 a schedule needs a suite or drill target: the field is flagged and nothing is saved", async (t) => {
+test("SCH11 a schedule needs a suite or test case target: the field is flagged and nothing is saved", async (t) => {
   await gui("sch11", t, async (sess) => {
     const name = uniqueName("SitSchNoTarget");
     await schedule(sess, { name, type: "suite", cadence: "daily" });

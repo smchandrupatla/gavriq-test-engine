@@ -51,7 +51,7 @@ test("BUC18/78/101 manufacturing Rule Canvas category gap -- edge case: the exac
     const res = await apiJson("/api/v1/rules", { method: "POST", body: JSON.stringify(ruleBody({ category })) });
     assert.equal(res.status, 422, `category "${category}" should be rejected (case 18/78/101 scenario category), got ${res.status}: ${JSON.stringify(res.body)}`);
     const body = res.body as { error?: { message?: string } };
-    assert.match(body.error?.message ?? "", /category must be sanctions, fraud, aml, or consumer_protection/i, `rejection must name the real allow-list so a reader can diagnose it, got: ${JSON.stringify(res.body)}`);
+    assert.match(body.error?.message ?? "", /category must be sanctions, fraud, or aml/i, `rejection must name the real allow-list so a reader can diagnose it, got: ${JSON.stringify(res.body)}`);
   }
 });
 

@@ -1,4 +1,4 @@
-// Business flows for Drill runs (TR) and Rule Bench (RB): standalone documents opened after console sign-in.
+// Business flows for Test runs (TR) and Rule Bench (RB): standalone documents opened after console sign-in.
 // Each case is a GUI action followed by an INDEPENDENT API confirmation (/api/v1/runs, /api/v1/rules).
 // No Testhub, Kafka or MQ is assumed: the delivery outcome of a run is asserted only as far as the page and
 // the API promise it (simulated where the channel is unconfigured, acknowledged where /ready lists it).
@@ -235,7 +235,7 @@ test("TR22 the Connection dropdown offers the enabled saved connections of the c
   });
 });
 
-test("TR23 a started run is listed in All drill runs with its id and channel", async (t) => {
+test("TR23 a started run is listed in All test runs with its id and channel", async (t) => {
   await gui("tr23", t, async (sess) => {
     const { run } = await startRun(sess, browser, { type: TYPE, count: "2", channel: "mq" });
     await browser.open("/test-runs-all.html");
@@ -246,7 +246,7 @@ test("TR23 a started run is listed in All drill runs with its id and channel", a
   });
 });
 
-test("TR24 All drill runs marks a simulated delivery as 'not delivered' rather than as a success", async (t) => {
+test("TR24 All test runs marks a simulated delivery as 'not delivered' rather than as a success", async (t) => {
   await gui("tr24", t, async (sess) => {
     const expected = await expectedDeliveryStatus("kafka");
     const { run } = await startRun(sess, browser, { type: TYPE, count: "2", channel: "kafka", seed: "sit-kafka" });
@@ -267,7 +267,7 @@ test("TR25 Active runs lists only runs that are still in progress", { todo: "tes
   });
 });
 
-test("TR26 the New drill run button on All drill runs opens the run form", { todo: "test-runs-all.html wires 'New drill run' to POST /api/v1/runs with an empty body: it only shows 'messageTypeCode is required' instead of opening the form" }, async (t) => {
+test("TR26 the New test run button on All test runs opens the run form", { todo: "test-runs-all.html wires 'New test run' to POST /api/v1/runs with an empty body: it only shows 'messageTypeCode is required' instead of opening the form" }, async (t) => {
   await gui("tr26", t, async (sess) => {
     const before = (await runsList()).length;
     await browser.open("/test-runs-all.html");
@@ -839,7 +839,7 @@ test("RB41 repeated-field any/all item-match semantics are evaluated correctly o
   });
 });
 
-test("RB42 editing the condition after a Drill run marks that result stale", async (t) => {
+test("RB42 editing the condition after a Test run marks that result stale", async (t) => {
   await gui("rb42", t, async (sess) => {
     const rootTitle = await ensureRuleFixtureSchema();
     const name = uniqueName("SitRuleStale");

@@ -122,9 +122,7 @@ test("GET /api/v1/ux/first-run needs a session and answers the tenant's real cou
 test("a refused sign-in shows the one-line banner plus the still-stuck line and the one-time-code hint", async () => {
   await withPage(async (page) => {
     await page.goto(web("/"), { waitUntil: "networkidle", timeout: 30000 });
-    assert.equal(await page.locator("#signin-code-hint").isVisible(), false, "G1 stays collapsed until asked for");
-    await page.locator("#signin-code-info").click();
-    assert.equal(await page.locator("#signin-code-hint").isVisible(), true, "G1 shows after the information button is pressed");
+    assert.equal(await page.locator("#signin-code-hint").isVisible(), true, "G1 shows before anything is typed");
     assert.equal((await page.locator("#signin-code-hint").textContent())?.trim(), G1);
     assert.equal(await page.locator("#login-help").isVisible(), false, "G2 stays out of the first view");
     assert.equal(await page.locator("#signin-code-replay-hint").isVisible(), false, "G3 stays out of the first view");

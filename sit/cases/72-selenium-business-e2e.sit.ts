@@ -481,7 +481,7 @@ test("E2E-F2 All feeders filters, copies and archives a feeder, and Show archive
       await waitFor(async () => (await count(sess, `button[aria-label="Archive Feeder ${token}"]`)) === 0, { message: "its Archive button to leave the list" });
     });
     await step("Show archived brings the archived feeder back into view", async () => {
-      await click(sess, '.sbe-list-chip[data-chip="archived"]');
+      await click(sess, "#df-archived");
       await waitFor(async () => (await pageText(sess)).includes(`Feeder ${token}`), { message: "the archived feeder to reappear" });
     });
   }, t);

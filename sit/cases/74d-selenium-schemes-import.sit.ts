@@ -681,7 +681,6 @@ test("IMP20 Import from URL toggles the file/URL sections, and Validate with no 
   await click(sess, "#sbe-source-mode-url");
   await waitFor(async () => (await sess.exec("return document.getElementById('sbe-url-section').style.display;")) !== "none", { message: "the URL section to show" });
   assert.equal(await sess.exec("return document.getElementById('sbe-file-section').style.display;"), "none");
-  assert.equal(await sess.exec("return document.getElementById('sbe-source-mode-url').getAttribute('aria-selected');"), "true", "Import from URL is the selected tab");
   await click(sess, "#sbe-validate-md");
   await waitFor(async () => (await text(sess, "#sbe-import-result")) === "Enter a URL first.", { message: "the empty-URL guard" });
   assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), true);
@@ -724,10 +723,6 @@ test("IMP23 Import from URL: a real public URL downloads, validates and stores e
   await waitVisible(sess, "#sbe-schema-url");
   await typeInto(sess, "#sbe-schema-url", "https://www.w3.org/2001/XMLSchema.xsd");
   await selectOption(sess, "#sbe-source-format", "XSD");
-  // KAN-2521: the link is listed first; the operator's ticks decide what is downloaded.
-  await click(sess, "#sbe-find-schemas");
-  await waitVisible(sess, ".sbe-url-item");
-  assert.equal(await sess.exec("return document.querySelectorAll('.sbe-url-item:checked').length;"), 1, "the one listed XSD is ticked");
   await click(sess, "#sbe-validate-md");
   await waitFor(async () => /^Well-formed XSD schema\. \d+ fields? detected\./.test(await text(sess, "#sbe-import-result")), { timeout: 20000, message: "Validate to accept the downloaded schema" });
   assert.equal(await isDisabled(sess, "#sbe-confirm-upload"), false, "Confirm upload must enable after a successful URL download+validate");
