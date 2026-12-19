@@ -51,10 +51,10 @@ const S={
 // Auto-fix loop: per-run toggle persisted in localStorage so the operator does
 // not have to re-opt-in on every reload. Max attempts defaults to 2; a bump
 // lives until the operator changes it again. See apps/api/src/run-fix-loop.ts.
-S.autoFix=false;S.autoFixAttempts=2;
+S.autoFix=true;S.autoFixAttempts=2;
 try{S.viewMode=localStorage.getItem('tb_view')||'compact';S.savedViews=JSON.parse(localStorage.getItem('tb_saved_views')||'[]');}catch{}
 try{
-  S.autoFix=localStorage.getItem('tb_auto_fix')==='1';
+  S.autoFix=localStorage.getItem('tb_auto_fix')!=='0';
   const n=parseInt(localStorage.getItem('tb_auto_fix_attempts')||'',10);
   if(Number.isFinite(n)&&n>=1&&n<=20)S.autoFixAttempts=n;
 }catch{}

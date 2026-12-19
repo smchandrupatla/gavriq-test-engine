@@ -23,6 +23,7 @@ import { deployFirstIfDown, queueWorkerScale, environmentState, infraConfig } fr
 import { authorize, blocked } from '../gpw-context.js';
 import { dealCases, observeHistoricalSlotRate, parallelSlots, planRun, shardCountFor, type PlannerCase, type RunPlan } from '../run-planner.js';
 import { clampAttempts, fixLoopDefaultMaxAttempts, startFixLoop } from '../run-fix-loop.js';
+import { autoFixDefaultOn, resolveAutoFix } from '../auto-fix-default.js';
 import { suspendedRemark } from '../suspension.js';
 import { estimateRun } from '../run-estimate.js';
 import { isFanOutExecution, isUnclaimed, rollupState } from '../run-rollup.js';
@@ -602,13 +603,13 @@ export async function queueRun(r: RunRequest, actorId?: string | null, mission?:
   // Auto-fix loop opt-in: start a per-run loop that reruns failing cases up to a
   // configured cap. See apps/api/src/run-fix-loop.ts. A nested rerun carries
   // auto_fix_parent but not auto_fix.enabled, so a retry never spawns its own loop.
-  const autoFixRaw = (callerMeta as any).auto_fix;
-  const autoFixOn =
-    autoFixRaw && typeof autoFixRaw === 'object' && (autoFixRaw.enabled === true || autoFixRaw.enabled === 'true');
+  // On by default for a run a person starts (trigger_source 'manual'); an explicit auto_fix setting always wins.
+  const autoFixRaw = resolveAutoFix((callerMeta as any).auto_fix, autoFixDefaultOn(source, callerMeta as any));
+  const autoFixOn = autoFixRaw !== null;
   let autoFixInfo: { enabled: true; max_attempts: number } | null = null;
   if (autoFixOn) {
     const defaultMax = await fixLoopDefaultMaxAttempts();
-    const maxAttempts = clampAttempts(autoFixRaw.max_attempts ?? defaultMax);
+    const maxAttempts = clampAttempts(autoFixRaw?.max_attempts ?? defaultMax);
     const trackedCaseIds = new Set<string>(groups.flatMap((g) => g.case_ids));
     const caseKeys = candidates
       .filter((c: any) => trackedCaseIds.has(c.id))
