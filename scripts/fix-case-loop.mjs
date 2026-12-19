@@ -66,7 +66,9 @@ function workList() {
 }
 
 async function handleCase(key) {
-  const started = await call('/api/v1/runs', { method: 'POST', body: JSON.stringify({ application: APP, environment: ENV, scope: { case_keys: [key] }, trigger_source: 'fix-case-loop', requested_by: 'fix-case-loop', metadata: { auto_fix: { enabled: true, max_attempts: ATTEMPTS } } }) });
+  // A SIT script case is a mirror of Sand Bench's own suite: there is nothing here for the fixer to patch, so it runs once, with no fix loop.
+  const mirror = key.startsWith('SIT-');
+  const started = await call('/api/v1/runs', { method: 'POST', body: JSON.stringify({ application: APP, environment: ENV, scope: { case_keys: [key] }, trigger_source: 'fix-case-loop', requested_by: 'fix-case-loop', metadata: { auto_fix: mirror ? { enabled: false } : { enabled: true, max_attempts: ATTEMPTS } } }) });
   if (started.status !== 202 && started.status !== 200) return { outcome: 'not-queued', note: `HTTP ${started.status} ${JSON.stringify(started.body).slice(0, 160)}`, retry: true };
   const runId = started.body.data?.run_id;
   // A case that has produced no answer for 45 minutes is let go (and retried later) so one stuck run cannot hold a slot for ever.
@@ -82,6 +84,7 @@ async function handleCase(key) {
       const r = (await call(`/api/v1/runs/${runId}`)).body.data || {};
       if (r.state === 'completed' || r.state === 'cancelled') {
         if (r.verdict === 'pass') return { outcome: 'passed', run: runId, retry: false };
+        if (mirror) return { outcome: 'sand-bench-side', run: runId, note: latestMessage(key), retry: false };
         // The engine opens the fix loop a moment after the run completes; only a loop that is still missing a minute later means there is none.
         doneAt ??= Date.now();
         if (Date.now() - doneAt > 60000) return { outcome: 'failed-no-loop', run: runId, retry: false };
@@ -150,7 +153,13 @@ function newestResultSays(key, pattern, minutes) {
   const q = key.replace(/'/g, "''");
   return sql(`select 1 from (select r.message, r.created_at from execution_results r join test_cases c on c.id = r.test_case_id where c.key = '${q}' order by r.created_at desc limit 1) x where x.message ~ '${pattern}' and x.created_at > now() - interval '${minutes} minutes'`).length > 0;
 }
-function rateLimited(key) { return newestResultSays(key, 'rate_limited|CONNECTION_REFUSED|ECONNREFUSED|ERR_EMPTY_RESPONSE', 10); }
+function rateLimited(key) { return newestResultSays(key, 'rate_limited|CONNECTION_REFUSED|ECONNREFUSED|ERR_EMPTY_RESPONSE' + (key.startsWith('SIT-') ? '|aborted due to timeout|fetch failed|Console did not mount|Timed out after' : ''), 10); }
+/** The newest result's message for a case, trimmed to one line. */
+function latestMessage(key) {
+  const q = key.replace(/'/g, "''");
+  const rows = sql(`select left(regexp_replace(coalesce(r.message,''), '[[:space:]]+', ' ', 'g'), 220) from execution_results r join test_cases c on c.id = r.test_case_id where c.key = '${q}' order by r.created_at desc limit 1`);
+  return rows[0]?.[0] || '';
+}
 /** A portal the case needs is not deployed in the local Sand Bench (Sand Bench Aurora has no service here); no fix to the case can change that. */
 function portalNotDeployed(key) { return newestResultSays(key, 'Sand Bench Aurora did not become healthy', 30); }
 
