@@ -6,7 +6,7 @@
  * repeat runs, and reverts it when it does not hold; the checks and the targeted revert are exposed by routes/quality-reviews.ts.
  */
 import { query } from './db/client.js';
-import { catalogCaseSourceKeys, findCaseSource } from './routes/catalog-source.js';
+import { catalogLiterals } from './routes/catalog-source.js';
 import { GOOD_ENOUGH, THIN, scoreSource, type Scorecard } from './catalog/quality-score.js';
 
 export interface QualityCandidate {
@@ -34,7 +34,8 @@ export interface CandidateList { eligible: number; below_target: number; candida
 export async function qualityCandidates(opts: CandidateOptions): Promise<CandidateList> {
   const thin = opts.thin ?? THIN, target = opts.target ?? GOOD_ENOUGH, limit = Math.max(1, Math.min(500, opts.limit ?? 50));
   const gapDays = Math.max(1, opts.gapDays ?? 14);
-  const keys = catalogCaseSourceKeys().filter((k) => !k.startsWith('SIT-'));
+  const literals = catalogLiterals();
+  const keys = [...literals.keys()].filter((k) => !k.startsWith('SIT-'));
   if (!keys.length) return { eligible: 0, below_target: 0, candidates: [] };
 
   const status = await query<{ key: string; version: number | null }>(
@@ -67,8 +68,8 @@ export async function qualityCandidates(opts: CandidateOptions): Promise<Candida
 
   const out: QualityCandidate[] = [];
   for (const row of status.rows) {
-    const src = findCaseSource(row.key);
-    if (!src || src.generated_from) continue;
+    const src = literals.get(row.key);
+    if (!src) continue;
     const card = scoreSource(src.text, { p50Ms: p50.get(row.key) ?? null }, { thin });
     if (card.score >= target || !card.focus) continue;
     out.push({ case_key: row.key, source_file: src.file, version: row.version, p50_ms: p50.get(row.key) ?? null, scorecard: card });

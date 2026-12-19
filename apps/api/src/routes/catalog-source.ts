@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 const CATALOG_DIR = resolve(fileURLToPath(import.meta.url), '../../catalog');
 const REPO_ROOT = resolve(CATALOG_DIR, '../../../..');
 
-interface Entry { file: string; relFile: string; mtimeMs: number; byKey: Map<string, { start: number; end: number }>; }
+interface Entry { file: string; relFile: string; mtimeMs: number; text: string; byKey: Map<string, { start: number; end: number }>; }
 const cache = new Map<string, Entry>();
 
 function listCatalogFiles(): string[] {
@@ -127,6 +127,7 @@ function ensureIndex(file: string): Entry {
     file,
     relFile: file.replace(REPO_ROOT, '').replace(/\\/g, '/').replace(/^\//, ''),
     mtimeMs: stat.mtimeMs,
+    text,
     byKey,
   };
   cache.set(file, entry);
@@ -245,6 +246,19 @@ export function findCaseSource(caseKey: string): CaseSource | null {
   }
   // No literal definition: the case may be generated from a table row.
   return findGeneratedSource(caseKey);
+}
+
+/**
+ * The literal text of every case that has its own definition, in one pass over the indexed files (no line numbers, no
+ * whole-file copy per case). findCaseSource costs about 40 ms a call, so scanning every case with it takes most of a minute.
+ */
+export function catalogLiterals(): Map<string, { file: string; text: string }> {
+  const out = new Map<string, { file: string; text: string }>();
+  for (const f of listCatalogFiles()) {
+    const e = ensureIndex(f);
+    for (const [key, r] of e.byKey) if (!out.has(key)) out.set(key, { file: e.relFile, text: e.text.slice(r.start, r.end + 1) });
+  }
+  return out;
 }
 
 /** Case keys that have patchable source definitions, used to keep the periodic reviewer query bounded. */

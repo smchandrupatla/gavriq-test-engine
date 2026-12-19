@@ -217,7 +217,8 @@ export async function fixProposalRoutes(app: FastifyInstance) {
         await query("UPDATE fix_proposals SET status='rejected',reason=$2,completed_at=now() WHERE id=$1 AND status='claimed'",[proposal.id,decision.error]);
         return reply.status(403).send(decision);
       }
-      if (proposal.rationale_inputs?.source === 'gpw' && ['false_positive','prod_defect'].includes(classification)) {
+      // A review of a case that passes never marks it a false positive or a production defect: that answer is just "no change".
+      if (REVIEW_SOURCES.includes(proposal.rationale_inputs?.source) && ['false_positive','prod_defect'].includes(classification)) {
         await query(
           `UPDATE fix_proposals SET status='no_change', classification=$2, rationale=$3,
             completed_at=now(), updated_at=now() WHERE id=$1`,

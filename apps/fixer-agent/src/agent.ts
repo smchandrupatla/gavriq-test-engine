@@ -148,6 +148,7 @@ function buildPrompt(claim: ClaimPayload): string {
   if (!claim.source) throw new Error(`No source found for case ${claim.case_key}`);
   const failure = claim.failure || {};
   const periodicReview = claim.rationale_inputs?.source === 'periodic_review';
+  if (claim.rationale_inputs?.source === 'quality_review') return buildQualityPrompt(claim);
   if (periodicReview) return [
     `You are the test quality reviewer for the Gavriq Test Engine. Review this existing test case for correctness, isolation, clear expectations, useful assertions, prerequisite clarity, cleanup, and maintainability.`,
     `Suggest a patch only when the case source itself gives enough evidence to make a safe improvement. Do not invent product behavior, endpoints, data, credentials, or expected values. Preserve the case's intent and key.`,
