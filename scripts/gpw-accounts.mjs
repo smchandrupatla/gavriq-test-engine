@@ -21,7 +21,7 @@ async function call(route, token, body, method=body?'POST':'GET', extra={}) {
   return response.json().catch(()=>({}));
 }
 async function login(username,password) {
-  const session=await call('session/login',null,{username,password});
+  const session=await call('session/login',null,{username,password}).catch(e=>{throw Error(e.message+' (sign-in as '+username+')')});
   if (!session.token) throw Error('No session for '+username);
   return session;
 }
@@ -84,6 +84,16 @@ export async function provision(count, raiseLimit=false) {
   mkdirSync(dir,{recursive:true,mode:0o700});
   const users=(await call(tenant+'users',auth)).data;
   const existing=new Set(users.map(u=>u.username));
+  // A test that renames the user it is signed in as leaves that worker account under another name, and creating the
+  // account again would fail because its email is taken. Give the account its worker name back instead.
+  for (const wanted of Object.values(roster).flatMap(n=>['te-worker-user-'+n,'gpw-admin-'+n])) {
+    if (existing.has(wanted)) continue;
+    const renamed=users.find(u=>u.email===wanted+'@example.test');
+    if (!renamed) continue;
+    await call(tenant+'users/'+renamed.id,auth,{username:wanted},'PATCH',{'if-match':renamed.etag});
+    console.log('Renamed',renamed.username,'back to',wanted);
+    existing.delete(renamed.username); existing.add(wanted);
+  }
   const roles=await call(tenant+'roles',auth);
   const role=(roles.data || roles.roles).find(r=>r.name==='Admin' && r.system===true);
   if (!role) throw Error('No system Admin role');
@@ -102,9 +112,16 @@ export async function provision(count, raiseLimit=false) {
     if (!existing.has(name)) {
       cred.initial=secret();
       save(file,cred);
-      await call(tenant+'users',auth,{username:name,email:name+'@example.test',displayName:'Test worker '+name,
-        password:cred.initial,securityQuestion:'Which automated test account is this?',securityAnswer:secret(),
-        dateOfBirth:'1990-01-01',...(admin?{roleIds:[role.id]}:{})});
+      try {
+        await call(tenant+'users',auth,{username:name,email:name+'@example.test',displayName:'Test worker '+name,
+          password:cred.initial,securityQuestion:'Which automated test account is this?',securityAnswer:secret(),
+          dateOfBirth:'1990-01-01',...(admin?{roleIds:[role.id]}:{})});
+      } catch (error) {
+        // Nothing was created, so the first password was never set: keep it out of the file, or a later run would sign in with it.
+        delete cred.initial;
+        save(file,cred);
+        throw error;
+      }
     }
     if (cred.initial) {
       const initial=await login(name,cred.initial);
