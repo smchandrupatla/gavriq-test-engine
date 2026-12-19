@@ -856,8 +856,8 @@ C.push(
   {
     key: 'SB-SCR-NAV-SECTIONS',
     name: 'Session is issued on sign-in (precursor to the sidebar modules)',
-    objective: 'After signing in, confirm the browser has stored a Sand Bench session token — the precursor to any sidebar / module navigation.',
-    description: 'The React sidebar bundle (/vendor/opsConsolePortal.js) is missing from the pinned staging build, so Rule Bench / Message Designer / Test Runs do not render visibly. This test verifies the signal the sidebar would key off: a stored session token (sbe_token in local or session storage).',
+    objective: 'After signing in, confirm the console accepted the sign-in: the "signed out" message is not shown, and the sign-in screen (with its Sign in button, username box and password box) stays out of sight. These are the signs that the browser holds a Sand Bench session, the precursor to any sidebar / module navigation.',
+    description: 'The React sidebar bundle (/vendor/opsConsolePortal.js) is missing from the pinned staging build, so Rule Bench / Message Designer / Test Runs do not render visibly. This test verifies the signals the sidebar would key off: a stored session token (sbe_token in local or session storage) keeps the operator signed in, so the "signed out" message is not shown and the sign-in screen, its Sign in button, its username box and its password box all stay hidden after sign-in.',
     suiteKey: 'sb-screen', testType: 'ui', method: 'playwright', severity: 'high', priority: 'p1',
     preconditions: 'Web/API reachable; demo operator identity enabled. This case performs its own sign-in.',
     steps: [
@@ -867,12 +867,18 @@ C.push(
       // Assert the next-best proof the console accepted the sign-in: the signed-out
       // note is NOT shown (hidden class present or element absent) — meaning the
       // operator is actively signed-in, which is the sidebar's precondition.
-      { action: 'wait_for_hidden', selector: '#signed-out-note', timeout_ms: 10000, description: 'operator is signed-in (sign-out note not shown)' },
+      { action: 'wait_for_hidden', selector: '#signed-out-note', timeout_ms: 10000, description: 'the "signed out" message is not shown, so the operator is signed in' },
+      // The sign-in screen must not come back once the operator is signed in. Its
+      // parts sit inside the sign-in screen, so each is hidden whenever the screen is.
+      { action: 'wait_for_hidden', selector: '#gate', timeout_ms: 10000, description: 'the sign-in screen is still out of sight (the console did not send the operator back to sign in)' },
+      { action: 'wait_for_hidden', selector: '#gate #login', timeout_ms: 10000, description: 'the Sign in button is no longer offered' },
+      { action: 'wait_for_hidden', selector: '#gate #username', timeout_ms: 10000, description: 'the username box is no longer offered' },
+      { action: 'wait_for_hidden', selector: '#gate #password', timeout_ms: 10000, description: 'the password box is no longer offered' },
     ],
     timeoutSeconds: 60,
     tags: ['screen', 'sand-bench', 'playwright', 'console'],
     dataProfile: SIGNIN_DATA,
-    expected: 'Sand Bench session token stored after sign-in.',
+    expected: 'Sand Bench keeps the operator signed in after sign-in: the "signed out" message is not shown, and the sign-in screen with its Sign in button, username box and password box all stay hidden.',
   },
   staticScreen('SB-SCR-STATIC-ABOUT', '/about.html', 'About — GARVIQ Labs', 'Good rules survive bad data.'),
   staticScreen('SB-SCR-STATIC-PITCH', '/pitch.html', 'Sand Bench — public URLs', 'Good rules survive bad data.'),
@@ -1547,18 +1553,25 @@ C.push(
   {
     key: 'TC-SB-CONSOLE-MOUNT',
     name: 'Baseline: operator signs in and the console shell responds under Selenium',
-    objective: 'Using the Selenium browser driver, open the console, sign in as the demo operator and confirm the mount signal fires (the sign-in gate hides).',
-    description: 'Selenium opens {{web}}/, signs in through the real gate form as the demo operator and waits for the mount signal (#gate gains "hidden"). The React sidebar bundle (/vendor/opsConsolePortal.js) is missing from the pinned staging build, so the sidebar nav items do not render; this test asserts the sign-in flow completes and the shell responds, which is what Selenium can verify in that case.',
+    objective: 'Using the Selenium browser driver, open the console and confirm the sign-in form is showing with its username box, password box and Sign in button; then sign in as the demo operator and confirm the sign-in form goes away (the console has started) and the page is still there.',
+    description: 'Selenium opens {{web}}/ and checks that the sign-in gate (#gate) is showing, not yet hidden, with its username box, password box and Sign in button. It then signs in through that real gate form as the demo operator, waits for the mount signal (#gate gains "hidden") and checks the gate now carries "hidden" while the page body is still present. The React sidebar bundle (/vendor/opsConsolePortal.js) is missing from the pinned staging build, so the sidebar nav items do not render; this test asserts the sign-in flow completes and the shell responds, which is what Selenium can verify in that case.',
     suiteKey: 'sb-selenium-baseline', testType: 'selenium-baseline', method: 'selenium', severity: 'critical', priority: 'p0',
     preconditions: 'Demo operator identity enabled; Chrome available to worker.',
     steps: [
-      ...CONSOLE_SIGNIN,
+      // The first two shared sign-in steps open the console and wait for the sign-in form; the checks below look at that form before the rest of the sign-in runs.
+      ...CONSOLE_SIGNIN.slice(0, 2),
+      { action: 'assert_selector_count_min', selector: '#gate:not(.hidden)', value: '1', description: 'before signing in, the sign-in form is showing (it has not been hidden yet)' },
+      { action: 'assert_selector_count_min', selector: '#gate #username', value: '1', description: 'the username box is on the sign-in form' },
+      { action: 'assert_selector_count_min', selector: '#gate #password', value: '1', description: 'the password box is on the sign-in form' },
+      { action: 'assert_selector_count_min', selector: '#gate #login', value: '1', description: 'the Sign in button is on the sign-in form' },
+      ...CONSOLE_SIGNIN.slice(2),
+      { action: 'assert_selector_count_min', selector: '#gate.hidden', value: '1', description: 'after signing in, the sign-in form has been hidden, which shows the console has started' },
       { action: 'assert_selector_count_min', selector: 'body', value: '1', description: 'body still present after sign-in' },
     ],
     timeoutSeconds: 60,
     tags: ['selenium-baseline', 'sand-bench', 'selenium', 'console'],
     dataProfile: SIGNIN_DATA,
-    expected: 'Gate hides after sign-in and the page is still mounted.',
+    expected: 'Before sign-in the sign-in form is showing with its username box, password box and Sign in button; after sign-in the form is hidden and the page is still mounted.',
   },
   {
     key: 'TC-SB-NAV-MODULES',
@@ -2749,14 +2762,14 @@ C.push(
   {
     key: 'SB-PT-JWT-ALG-NONE-REJECTED',
     name: 'JWT "alg":"none" attack is rejected',
-    objective: 'Present a forged token that claims to need no signature and confirm it is refused; accepting it would let anyone pose as an administrator.',
+    objective: 'Present a forged token that claims to need no signature and confirm it is refused with a clear "unauthorized" reply that does not repeat the forged administrator identity; accepting it would let anyone pose as an administrator.',
     description: 'ASVS V7: a classic alg-confusion probe — a JWT header claiming {"alg":"none"} with a plausible admin payload and an empty signature segment — must be rejected 401, verified live. If accepted, this would let an attacker mint arbitrary identities without knowing any secret.',
     suiteKey: 'sb-pen-auth', testType: 'security', method: 'http', severity: 'critical', priority: 'p0',
     preconditions: 'API up.',
-    steps: [{ action: 'request', method: 'GET', url: '{{api}}/api/v1/session/me', headers: { authorization: 'Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJ1c2VyX2lkIjoidXNlcl9kZW1vX2FjbWVfYWRtaW4iLCJ0ZW5hbnRfc2x1ZyI6ImFjbWUtZGVtbyIsInN1YiI6InVzZXJfZGVtb19hY21lX2FkbWluIn0.' }, expected_status: 401, description: 'alg:none JWT' }],
+    steps: [{ action: 'request', method: 'GET', url: '{{api}}/api/v1/session/me', headers: { authorization: 'Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJ1c2VyX2lkIjoidXNlcl9kZW1vX2FjbWVfYWRtaW4iLCJ0ZW5hbnRfc2x1ZyI6ImFjbWUtZGVtbyIsInN1YiI6InVzZXJfZGVtb19hY21lX2FkbWluIn0.' }, expected_status: 401, expect_json: [{ path: 'error.code', equals: 'unauthorized' }, { path: 'error.message', exists: true }, { path: 'error.details.requestId', matches: '^req-' }], expected_body_not_contains: 'user_demo_acme_admin', description: 'Show the forged "no signature" pass to the sign-in check. It must be refused with a 401, the reply must carry the error code "unauthorized", a readable message and a request reference, and it must not repeat the forged administrator identity.' }],
     tags: ['security', 'pen-test', 'sand-bench', 'asvs-v7', 'jwt'],
     dataProfile: { profile: 'injection-shaped', data: 'A hand-crafted JWT with header {"alg":"none","typ":"JWT"}, a plausible admin-shaped payload, and an empty signature segment.', source: 'Hand-crafted.' },
-    expected: '401 — the none-algorithm attack is rejected.',
+    expected: '401 — the forged pass is refused. The reply says "unauthorized" with a readable message and a request reference, and it never repeats the forged administrator identity, so the none-algorithm attack is rejected.',
   },
   {
     key: 'SB-PT-ADMIN-USERS-TOKENLESS',
@@ -3320,14 +3333,27 @@ C.push(
   {
     key: 'SB-CH-OVERSIZED-USERNAME',
     name: 'A 10,000-character username does not destabilise login',
-    objective: 'Try to sign in with a 10,000-character username and confirm a clean refusal, never an internal error.',
+    objective: 'Try to sign in with a username that is 10,000 characters long and confirm the system refuses it cleanly: the same ordinary "details are incorrect" answer it gives anyone it does not recognise, with no sign-in pass handed out, the long text not repeated back, and never an internal error.',
     description: 'A syntactically valid but wildly oversized username (10,000 characters) must be rejected cleanly (verified live: 401 unauthorized, same generic envelope as any other unknown credential) — never a 500 from an unbounded string being pushed into a downstream query or comparison without a length guard.',
     suiteKey: 'sb-chaos', testType: 'resilience', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'API up.',
-    steps: [{ action: 'request', method: 'POST', url: '{{api}}/api/v1/session/login', body: { username: 'x'.repeat(10000), password: 'x' }, expected_status: 401, expect_json: [{ path: 'error.code', equals: 'unauthorized' }], description: 'oversized username' }],
+    steps: [{
+      action: 'request', method: 'POST', url: '{{api}}/api/v1/session/login',
+      body: { username: 'x'.repeat(10000), password: 'x' },
+      expected_status: 401,
+      expect_json: [
+        { path: 'error.code', equals: 'unauthorized' },
+        { path: 'error.message', equals: 'Username, password or code is incorrect.' },
+        { path: 'error.details.requestId', matches: '^req-' },
+        { path: 'token', exists: false },
+      ],
+      expect_headers: [{ name: 'content-type', contains: 'application/json' }],
+      expected_body_not_contains: 'x'.repeat(50),
+      description: 'Try to sign in with a username made of 10,000 letters "x" and a made-up password; check the refusal is the normal "incorrect" answer (code unauthorized, the standard message, a tracking reference), that it comes back as a normal structured reply, that no sign-in pass is handed out, and that the long text is not repeated back',
+    }],
     tags: ['chaos', 'sand-bench', 'degradation'],
     dataProfile: { profile: 'oversized', data: 'A 10,000-character username string ("x" repeated).', source: 'Hand-crafted.' },
-    expected: '401 unauthorized, never a 500.',
+    expected: 'The sign-in is refused with status 401 and code unauthorized, using the same standard message "Username, password or code is incorrect." that any unknown person gets; the reply is a normal structured reply with a tracking reference, no sign-in pass is handed out, the 10,000-character text is not repeated back, and there is never an internal error (500).',
   },
   {
     key: 'SB-CH-RAPID-LOGIN-BURST',
@@ -3463,14 +3489,18 @@ C.push(
   {
     key: 'SB-CP-MASKING-EVIDENCE',
     name: 'Data-masking demonstration page is published',
-    objective: 'Confirm the data-masking demonstration page is published as visible evidence of the masking capability.',
+    objective: 'Confirm the data-masking demonstration page is published as visible evidence of the masking capability: it opens, it arrives as a normal web page, and it carries the masking title and the Sand Bench name.',
     description: 'The masking demo page ({{web}}/mask-demo.html, verified title "Masking slide — Sand Bench") must be served — the visible evidence of the masked-payload capability compliance reviewers look for.',
     suiteKey: 'sb-compliance', testType: 'other', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Web tier deployed.',
-    steps: [{ action: 'request', method: 'GET', url: '{{web}}/mask-demo.html', expected_status: 200, expected_body_contains: 'Masking', description: 'masking page' }],
+    steps: [
+      { action: 'request', method: 'GET', url: '{{web}}/mask-demo.html', expected_status: 200, expected_body_contains: 'Masking', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'open the masking page: it loads successfully, arrives as a normal web page and mentions masking' },
+      { action: 'request', method: 'GET', url: '{{web}}/mask-demo.html', expected_status: 200, expected_body_contains: 'Masking slide', description: 'open the masking page again: it carries the masking slide title' },
+      { action: 'request', method: 'GET', url: '{{web}}/mask-demo.html', expected_status: 200, expected_body_contains: 'Sand Bench', description: 'open the masking page once more: it names the Sand Bench product' }
+    ],
     tags: ['compliance', 'sand-bench', 'masking'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload.', source: 'n/a' },
-    expected: '200 with masking content.',
+    expected: 'The page loads successfully each time, arrives as a normal web page, mentions masking, shows the "Masking slide" title and names Sand Bench.',
   },
   {
     key: 'SB-CP-SENSITIVE-DATA-POLICY-COVERAGE',
@@ -3539,14 +3569,14 @@ C.push(
   {
     key: 'SB-CP-NAMING-GOVERNANCE-PUBLISHED',
     name: 'Artefact naming governance is published for review',
-    objective: 'Confirm the naming rules for every kind of artefact are published as governance evidence.',
-    description: 'GET /api/v1/naming-conventions must publish the naming patterns every artefact (rule, dataset, test_case, …) is expected to follow — governance evidence that artefact identifiers are standardised, not ad hoc, across the tenant.',
+    objective: 'Confirm the naming rules for every kind of artefact are published as governance evidence, and that the published list covers rules, datasets and test cases.',
+    description: 'GET /api/v1/naming-conventions must publish the naming patterns every artefact (rule, dataset, test_case, …) is expected to follow — governance evidence that artefact identifiers are standardised, not ad hoc, across the tenant. The reply must be JSON, hold at least one published convention, and name the rule, dataset and test_case kinds.',
     suiteKey: 'sb-compliance', testType: 'other', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Demo operator identity enabled.',
-    steps: [ADMIN_READ_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/naming-conventions', headers: ADMIN_READ_BEARER, expected_status: 200, expect_json: [{ path: 'data', min_length: 1 }], description: 'naming governance' }],
+    steps: [ADMIN_READ_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/naming-conventions', headers: ADMIN_READ_BEARER, expected_status: 200, expect_headers: [{ name: 'content-type', contains: 'application/json' }], expect_json: [{ path: 'data', min_length: 1 }, { path: 'data', contains: 'rule' }, { path: 'data', contains: 'dataset' }, { path: 'data', contains: 'test_case' }], description: 'naming governance: the published list is not empty and covers rules, datasets and test cases' }],
     tags: ['compliance', 'sand-bench', 'governance'],
     dataProfile: SIGNIN_DATA,
-    expected: '>= 1 published naming convention.',
+    expected: '>= 1 published naming convention, returned as JSON, and the list names the rule, dataset and test case kinds.',
   },
   {
     key: 'SB-CP-RESILIENCE-POSTURE-HONEST',
