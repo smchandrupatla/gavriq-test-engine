@@ -591,8 +591,8 @@ C.push(
   {
     key: 'SB-UC-security-MAIN',
     name: 'UC-security main flow: Security & cryptography',
-    objective: 'Walk through the "Security & cryptography" screen the way its main use case describes it: operator reviews health/policy, creates a supported synthetic protected record, and the system reports its encryption state honestly.',
-    description: 'Main flow of UC-security (Security & cryptography): operator reviews health/policy, creates a supported synthetic protected record, and the system reports its encryption state honestly. Touches GET /api/v1/security/health, POST /api/v1/security/records and GET /api/v1/security/records/:id. PATCH /security/encryption, POST /security/rotate and /security/remediate are NOT fired (see file header): they change the tenant\'s live encryption posture and key material for every historical and future record, well beyond this one case\'s blast radius.',
+    objective: 'Walk through the "Security & cryptography" screen the way its main use case describes it: operator reviews health/policy, creates a supported synthetic protected record, the system reports its encryption state honestly, and the test then removes the record it created so nothing is left behind.',
+    description: 'Main flow of UC-security (Security & cryptography): operator reviews health/policy, creates a supported synthetic protected record, and the system reports its encryption state honestly. Touches GET /api/v1/security/health, POST /api/v1/security/records and GET /api/v1/security/records/:id; the record is removed afterwards with DELETE /api/v1/security/records/:id and checked to be gone. PATCH /security/encryption, POST /security/rotate and /security/remediate are NOT fired (see file header): they change the tenant\'s live encryption posture and key material for every historical and future record, well beyond this one case\'s blast radius.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'high', priority: 'p1',
     preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled (security:manage).',
     steps: [
@@ -602,16 +602,21 @@ C.push(
       ADMIN_LOGIN,
       { action: 'request', method: 'POST', url: '{{api}}/api/v1/security/records', headers: ADMIN_BEARER, body: { resource: 'te-uc-security-{{ts}}', data: 'TE synthetic protected payload {{ts}}' }, expected_status: 200, expect_json: [{ path: 'id', exists: true }, { path: 'encryptionStatus', exists: true } ], save: { record_id: 'id' }, description: 'create a synthetic protected record' },
       { action: 'request', method: 'GET', url: '{{api}}/api/v1/security/records/{{record_id}}', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'id', equals: '{{record_id}}' }], description: 'reveal the record through the supported access path' },
-      /* ATOMICITY: this case persists one synthetic security record per run.
-       * The API has no /security/records/{id} delete route (noted in the file
-       * header: PATCH /security/encryption, POST /security/rotate and
-       * /security/remediate are NOT fired because they change tenant-wide key
-       * material). Marked `pending-cleanup` below until a cleanup route lands. */
     ],
+    cleanupSteps: [
+      { action: 'request', method: 'DELETE', url: '{{api}}/api/v1/security/records/{{record_id}}', headers: ADMIN_BEARER, skip_if_missing: ['record_id', 'adminToken'], expected_status: [200, 204, 404],
+        text: 'Remove the protected test record this test created',
+        expected: 'The record is removed, or was already gone.',
+        description: 'delete the case-owned protected record' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/security/records/{{record_id}}', headers: ADMIN_BEARER, skip_if_missing: ['record_id', 'adminToken'], expected_status: 404,
+        text: 'Check that the protected test record can no longer be opened',
+        expected: 'The system reports there is nothing there (not found).',
+        description: 'verify the case-owned protected record is gone' },
+    ],
+    cleanupTimeoutSeconds: 15,
     tags: ['usecase', 'sand-bench', 'main-flow', 'security'],
     dataProfile: { profile: 'synthetic-named', data: 'One synthetic protected record with a unique resource name/payload.', source: 'Generated per run.' },
-    expected: 'A real record id is created and independently readable back, with an honest encryptionStatus.',
-    atomicityNote: { reason: 'pending-cleanup', detail: 'Creates one /security/records row per run; the Sand Bench API has no corresponding delete route today, so the row persists. Follow-up: either add a cleanup endpoint on Sand Bench side or redesign the case around /security/health only.' },
+    expected: 'A real record id is created and independently readable back, with an honest encryptionStatus; the record is then removed and can no longer be opened.',
   },
   {
     key: 'SB-UC-security-ALT-1',
