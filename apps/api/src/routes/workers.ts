@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { query } from '../db/client.js';
 import { reclaimQuietly } from '../execution-reaper.js';
-import { REFUSAL_TEXT, refusals } from '../allocation.js';
+import { REFUSAL_TEXT, refusals, sitMayOverlapSql } from '../allocation.js';
 
 export async function workerRoutes(app: FastifyInstance) {
   app.get('/api/v1/workers', async (_req, reply) => {
@@ -33,7 +33,7 @@ export async function workerRoutes(app: FastifyInstance) {
       `SELECT COALESCE(r.metadata->>'requested_by', r.trigger_source, '?') AS holder,
               (SELECT count(*)::int FROM executions q WHERE q.status = 'queued' AND q.environment_id = r.environment_id
                 AND EXISTS (SELECT 1 FROM test_cases tc WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%'))) AS waiting
-         FROM executions r WHERE r.status IN ('running','preparing') AND r.metadata->>'serial_group' = 'sit'
+         FROM executions r WHERE r.status IN ('running','preparing') AND r.metadata->>'serial_group' = 'sit' AND NOT ${sitMayOverlapSql('r')}
          ORDER BY waiting DESC LIMIT 1`
     );
     const sitWait = sit[0] && Number(sit[0].waiting) > 0 ? sit[0] : null;

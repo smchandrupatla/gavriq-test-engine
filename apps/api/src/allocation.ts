@@ -68,3 +68,13 @@ export const LANES_EXHAUSTED_SQL = `(
       <= (SELECT count(*) FROM executions r
            WHERE r.environment_id = q.environment_id AND r.status IN ('running','preparing') AND r.metadata ? 'identity_lane')
 )`;
+
+/**
+ * SQL that is true when SIT executions of the environment of `alias` may overlap: the operator turned GPW_SIT_PARALLEL on, the stack runs in
+ * dedicated local mode and the environment has its worker list, so every worker signs in with its own administrator account. Otherwise it is
+ * the literal false and SIT keeps running one at a time on the environment.
+ */
+export function sitMayOverlapSql(alias: string): string {
+  if (process.env.GPW_DEDICATED_LOCAL !== '1' || process.env.GPW_SIT_PARALLEL !== '1') return 'false';
+  return `EXISTS (SELECT 1 FROM environments ov WHERE ov.id = ${alias}.environment_id AND ov.key = 'sand-bench-local' AND ov.config ? 'worker_lanes')`;
+}
