@@ -297,7 +297,12 @@ const PAGES: Array<{ code: string; path: string; name: string; publicPage?: bool
   { code: 'CONNECTIONS',        path: '/connections.html',                       name: 'Connections' },
   { code: 'CREATE-SCHEMA',      path: '/create-schema.html',                     name: 'Create schema' },
   { code: 'DATA-ACCESS',        path: '/data-access.html',                       name: 'Data access' },
-  { code: 'DATA-FEEDER-FORM',   path: '/data-feeder-form.html',                  name: 'Data feeder form' },
+  {"title":"New feeder","selector":"h1:visible","text":"New data feeder"},
+```
+
+Keep `title` as "New feeder", since that is the real tab title.
+
+Separately, line 355 of `sandbench-e2e-gui-cases.ts` has an uncommitted stray object, `{"title":"New drill set","selector":".opsc-crumbs b:visible",...},
   { code: 'DATA-FEEDERS',       path: '/data-feeders.html',                      name: 'Data feeders' },
   { code: 'DF-CURRENT-RUNS',    path: '/data-feeder-current-runs.html',          name: 'Data feeder · current runs' },
   { code: 'DF-PAST-RUNS',       path: '/data-feeder-past-runs.html',             name: 'Data feeder · past runs' },
@@ -352,7 +357,7 @@ const PAGES: Array<{ code: string; path: string; name: string; publicPage?: bool
   { code: 'TR-ACTIVE',          path: '/test-runs-active.html',                  name: 'Test runs · Active' },
   { code: 'TR-ALL',             path: '/test-runs-all.html',                     name: 'Test runs · All' },
   { code: 'TR-NEW',             path: '/test-runs-new.html',                     name: 'Test runs · New' },
-  { code: 'TS-FORM',            path: '/test-suite-form.html',                   name: 'Test suite form' },
+  {"title":"New drill set","selector":".opsc-crumbs b:visible","text":"New drill set"},
   { code: 'TS-NEW',             path: '/test-suite-new.html',                    name: 'Test suite · New' },
   { code: 'TS',                 path: '/test-suites.html',                       name: 'Test suites' },
   { code: 'UC-ACCEPTANCE',      path: '/use-case-acceptance.html',               name: 'Use case · acceptance tab' },
@@ -1262,7 +1267,7 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     objective:
       'In the password-reset flow, enter a username that does not exist and confirm the form behaves exactly as it would for a real account — it shows the stock security question — and that sending an answer is refused with the usual message. Nobody can use the reset form to find out which usernames exist, and no password is changed.',
     description:
-      'Open the reset card, type an unknown username ("no-such-user") into #reset-username and click #reset-load-question. The application answers with its stock question ("What is the name of your first pet?") for any name it does not know (apps/api/src/modules/identity.ts, loadSecurityQuestion), so the question step (#reset-step-2) appears. Type any answer and an acceptable new password, click #reset-submit, and confirm #reset-err reads "Username, security answer or code is incorrect." and the reset card stays on screen.',
+      'Open the reset card, type an unknown username ("no-such-user") into #reset-username. The reset card is a single page that always shows the application\'s stock question ("What is the name of your first pet?") in #reset-question-text for any name, known or not (apps/api/src/modules/identity.ts, loadSecurityQuestion), so there is no separate "load question" button. Type any answer and an acceptable new password, click #reset-submit, and confirm #reset-err reads "Username, security answer or code is incorrect." and the reset card stays on screen.',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -1276,10 +1281,9 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
       { action: 'click', selector: '#gate #forgot-password-link', description: 'open the reset flow' },
       { action: 'wait_for', selector: '#gate #reset-username', timeout_ms: 10000, description: 'the reset username field is shown' },
       { action: 'type', selector: '#gate #reset-username', value: 'no-such-user', description: 'an unknown username' },
-      { action: 'click', selector: '#gate #reset-load-question', description: 'ask for the security question' },
-      // The application never says whether a name exists: it shows the same stock
-      // question it would for anybody, and refuses only when the answer is sent.
-      { action: 'wait_for', selector: '#gate #reset-step-2', timeout_ms: 15000, description: 'the question step is shown, exactly as it would be for a real account' },
+      // The application never says whether a name exists: the reset card is one page that
+      // shows the same stock question for everybody, and refuses only when the answer is sent.
+      { action: 'wait_for', selector: '#gate #reset-question-text', timeout_ms: 15000, description: 'the question is shown, exactly as it would be for a real account' },
       { action: 'assert_selector_text', selector: '#gate #reset-question-text', expected: 'What is the name of your first pet?', description: 'the stock question is shown — nothing reveals that the name is unknown' },
       { action: 'type', selector: '#gate #reset-answer', value: 'not-a-real-answer', description: 'any answer' },
       { action: 'type', selector: '#gate #reset-new-password', value: 'Reset-Probe-2026-Stage!', description: 'a new password that would be acceptable' },
