@@ -11,10 +11,10 @@ const tenant = 'admin/tenants/tenant_default/';
 const dir = 'secrets/gpw';
 const secret = () => randomBytes(24).toString('base64url') + 'aZ9!';
 const docker = (args,input) => execFileSync('docker',args,{encoding:'utf8',input,windowsHide:true,timeout:60000,maxBuffer:16<<20});
-async function call(route, token, body, method=body?'POST':'GET') {
+async function call(route, token, body, method=body?'POST':'GET', extra={}) {
   const response = await fetch('http://127.0.0.1:8787/api/v1/'+route, {
     method,redirect:'error',signal:AbortSignal.timeout(30000),
-    headers:{'content-type':'application/json',...(token ? {authorization:'Bearer '+token} : {})},
+    headers:{'content-type':'application/json',...(token ? {authorization:'Bearer '+token} : {}),...extra},
     body:body ? JSON.stringify(body) : undefined,
   });
   if (!response.ok) throw Error(route+' returned HTTP '+response.status);
@@ -111,6 +111,12 @@ export async function provision(count, raiseLimit=false) {
       await call('session/change-password',initial.token,{currentPassword:cred.initial,newPassword:cred.password});
       delete cred.initial;
       save(file,cred);
+    }
+    if (admin) {
+      // The create route ignores roleIds, so the role is granted afterwards (and repaired when an earlier run left the account without it).
+      const mine=(await call(tenant+'users',auth)).data.find(x=>x.username===name);
+      if (!mine) throw Error('Account missing after creation: '+name);
+      if (!mine.roles?.some(r=>r.id===role.id)) await call(tenant+'users/'+mine.id,auth,{roleIds:[role.id]},'PATCH',{'if-match':mine.etag});
     }
     const session=await login(name,cred.password);
     try {
