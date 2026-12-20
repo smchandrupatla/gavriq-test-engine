@@ -549,16 +549,17 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-about-EXC-1",
     name: "UC-about exc flow 1: A failed static load is not replaced with unrelated marketing content.",
-    objective: 'Check that "About" fails safely: a failed static load is not replaced with unrelated marketing content.',
-    description: "Exception flow 1 of UC-about (About): \"A failed static load is not replaced with unrelated marketing content.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header.",
+    objective: 'Check that "About" fails safely: a failed static load is not replaced with unrelated marketing content. The About screen must open as a real web page that mentions "About", must not ask the visitor to sign in, must not show a "Not Found" error page in its place, and must come back the same way when it is opened a second time.',
+    description: "Exception flow 1 of UC-about (About): \"A failed static load is not replaced with unrelated marketing content.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header. The first load checks that the reply is a web page that mentions \"About\", that it does not ask for a sign-in, and that it is not an error page. The second load of the same screen checks that the same About page comes back again.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/about.html', expected_status: 200, expected_body_contains: "About", description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/about.html', expected_status: 200, expected_body_contains: "About", expected_body_not_contains: "Not Found", expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }], description: 'open the About screen without signing in and check it is the real About page: it loads, it mentions "About", it is a web page, it does not ask for a sign-in and it is not a "Not Found" error page' },
+      { action: 'request', method: 'GET', url: '{{web}}/about.html', expected_status: 200, expected_body_contains: "About", expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'open the About screen a second time and check the same About web page comes back, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","exception-flow","about"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the About screen is opened it loads, is a web page that mentions \"About\", asks for no sign-in and is not a \"Not Found\" error page.",
   },
   {
     key: "SB-UC-applicationEvents-MAIN",
@@ -713,16 +714,19 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-configurationDataRetention-MAIN",
     name: "UC-configurationDataRetention main flow: Data retention",
-    objective: 'Walk through the "Data retention" screen the way its main use case describes it: administrator opens Data retention. System identifies the displayed policy and covered data classes. Administrator reviews cutoff, timezone and exceptions before any policy change. A supported save confirms the policy; deletion evidence is reported separately.',
-    description: "Main flow of UC-configurationDataRetention (Data retention): Administrator opens Data retention. System identifies the displayed policy and covered data classes. Administrator reviews cutoff, timezone and exceptions before any policy change. A supported save confirms the policy; deletion evidence is reported separately. Touches the screen's real route (no backing API is registered for this use case).",
+    objective: 'Walk through the "Data retention" screen the way its main use case describes it: administrator opens Data retention. System identifies the displayed policy and covered data classes. Administrator reviews cutoff, timezone and exceptions before any policy change. A supported save confirms the policy; deletion evidence is reported separately. This case checks only what can be seen without signing in: the Data retention screen opens as a real web page that carries its own screen marker, is not an error page saying the page was not found, does not ask the visitor to sign in, and comes back the same way when it is opened a second time.',
+    description: "Main flow of UC-configurationDataRetention (Data retention): Administrator opens Data retention. System identifies the displayed policy and covered data classes. Administrator reviews cutoff, timezone and exceptions before any policy change. A supported save confirms the policy; deletion evidence is reported separately. Touches the screen's real route (no backing API is registered for this use case). The route is loaded twice: the first load must be 200, carry the screen marker, not contain '404 Not Found', be served as text/html and send no www-authenticate header; the second load must again be 200 with the same marker and text/html, so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "high", priority: "p1",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the Data retention screen', expected: 'The screen loads, it is the Data retention page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.', description: 'load screen and check it is the real Data retention web page: it loads, it carries the Data retention screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the Data retention screen a second time', expected: 'The same Data retention page comes back as a web page, so the first look was not a one-off.', description: 'load screen again and check the same Data retention web page with the same screen marker comes back, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","main-flow","configurationDataRetention"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape.",
+    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape. Both times the Data retention screen is opened it loads and is a web page that carries the Data retention screen marker; the first time it is also not an error page saying the page was not found and it asks for no sign-in.",
   },
   {
     key: "SB-UC-configurationDataRetention-ALT-1",
@@ -741,44 +745,51 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-configurationDataRetention-ALT-2",
     name: "UC-configurationDataRetention alt flow 2: Legal holds or explicit exceptions require separate policy decisions.",
-    objective: 'Check an alternative path of "Data retention": legal holds or explicit exceptions require separate policy decisions.',
-    description: "Alternate flow 2 of UC-configurationDataRetention (Data retention): \"Legal holds or explicit exceptions require separate policy decisions.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check an alternative path of "Data retention": legal holds or explicit exceptions require separate policy decisions. The Data retention screen must open as a real web page that carries its own screen marker, must not be a "404 Not Found" error page, must not ask the visitor to sign in, and must come back the same way when it is opened a second time.',
+    description: "Alternate flow 2 of UC-configurationDataRetention (Data retention): \"Legal holds or explicit exceptions require separate policy decisions.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above, checked twice so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }], description: 'open the Data retention screen and check it is the real screen: it loads, it carries the Data retention screen marker, it arrives as a normal web page, it does not ask for a sign-in and it is not a "404 Not Found" error page' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'open the Data retention screen a second time and check the same web page with the same screen marker comes back, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","configurationDataRetention"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the Data retention screen is opened it loads, is a web page that carries the Data retention screen marker, asks for no sign-in and is not a \"404 Not Found\" error page.",
   },
   {
     key: "SB-UC-configurationDataRetention-EXC-1",
     name: "UC-configurationDataRetention exc flow 1: A 90-day caption cannot prove records were deleted.",
-    objective: 'Check that "Data retention" fails safely: a 90-day caption cannot prove records were deleted.',
-    description: "Exception flow 1 of UC-configurationDataRetention (Data retention): \"A 90-day caption cannot prove records were deleted.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check that "Data retention" fails safely: a 90-day caption cannot prove records were deleted. This case checks only what can be seen without signing in: the Data retention screen opens as a real web page that carries its own screen marker, is not an error page saying the page was not found, does not ask the visitor to sign in, and comes back the same way when it is opened a second time. It does not itself prove that any records were deleted.',
+    description: "Exception flow 1 of UC-configurationDataRetention (Data retention): \"A 90-day caption cannot prove records were deleted.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above. The Data retention screen is opened twice without signing in. The first time it must load (200), carry the Data retention page marker, not contain \"404 Not Found\", come back as a web page (text/html) and not send a sign-in challenge (no www-authenticate header). The second time it must again load (200) with the same page marker and as a web page, so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the Data retention screen', expected: 'The screen loads, it is the Data retention page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.', description: 'load screen and check it is the real Data retention web page: it loads, it carries the Data retention screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the Data retention screen a second time', expected: 'The same Data retention page comes back as a web page, so the first look was not a one-off.', description: 'load screen again and check the same Data retention web page with the same screen marker comes back, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","exception-flow","configurationDataRetention"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the Data retention screen is opened it loads and is a web page that carries the Data retention screen marker; the first time it is also not an error page saying the page was not found and it asks for no sign-in.",
   },
   {
     key: "SB-UC-configurationDataRetention-EXC-2",
     name: "UC-configurationDataRetention exc flow 2: Failed deletion must not be reported as completed cleanup.",
-    objective: 'Check that "Data retention" fails safely: failed deletion must not be reported as completed cleanup.',
-    description: "Exception flow 2 of UC-configurationDataRetention (Data retention): \"Failed deletion must not be reported as completed cleanup.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header.",
+    objective: 'Check that "Data retention" fails safely: failed deletion must not be reported as completed cleanup. This case checks only what can be seen without signing in: the Data retention screen opens as a real web page that carries its own screen marker, is not an error page saying the page was not found, does not ask the visitor to sign in, and comes back the same way when it is opened a second time. It does not itself prove what happens when a deletion fails.',
+    description: "Exception flow 2 of UC-configurationDataRetention (Data retention): \"Failed deletion must not be reported as completed cleanup.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header. The Data retention screen is opened twice without signing in. The first time it must load (200), carry the Data retention page marker, not contain \"404 Not Found\", come back as a web page (text/html) and not send a sign-in challenge (no www-authenticate header). The second time it must again load (200) with the same page marker and as a web page, so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the Data retention screen', expected: 'The screen loads, it is the Data retention page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.', description: 'load screen and check it is the real Data retention web page: it loads, it carries the Data retention screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the Data retention screen a second time', expected: 'The same Data retention page comes back as a web page, so the first look was not a one-off.', description: 'load screen again and check the same Data retention web page with the same screen marker comes back, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","exception-flow","configurationDataRetention"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the Data retention screen is opened it loads and is a web page that carries the Data retention screen marker; the first time it is also not an error page saying the page was not found and it asks for no sign-in.",
   },
   {
     key: "SB-UC-configurationEnvironmentDefaults-MAIN",
@@ -811,16 +822,16 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-configurationEnvironmentDefaults-ALT-2",
     name: "UC-configurationEnvironmentDefaults alt flow 2: An individual run can use an explicit target where that run contract s",
-    objective: 'Check an alternative path of "Environment defaults": an individual run can use an explicit target where that run contract supports it.',
-    description: "Alternate flow 2 of UC-configurationEnvironmentDefaults (Environment defaults): \"An individual run can use an explicit target where that run contract supports it.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check an alternative path of "Environment defaults": an individual run can use an explicit target where that run contract supports it. The Environment defaults screen must open, arrive as a normal web page, carry its own screen marker and not show a "page not found" message.',
+    description: "Alternate flow 2 of UC-configurationEnvironmentDefaults (Environment defaults): \"An individual run can use an explicit target where that run contract supports it.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above. The screen load is checked for a successful answer, a web-page content type, the screen's own marker and the absence of a \"404 Not Found\" message.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-environment-defaults.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationEnvironmentDefaults"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-environment-defaults.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationEnvironmentDefaults"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'Open the Environment defaults screen: it loads successfully, arrives as a web page, carries its own screen marker and does not show a "404 Not Found" message' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","configurationEnvironmentDefaults"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves: the Environment defaults screen loads successfully as a web page, carries its own screen marker and shows no \"404 Not Found\" message; the flow's specific contract holds under the executable proxy described above.",
   },
   {
     key: "SB-UC-configurationEnvironmentDefaults-EXC-1",
