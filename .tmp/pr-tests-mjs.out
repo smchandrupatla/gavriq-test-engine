@@ -1,6 +1,0 @@
-not ok 6 - only the verified change is committed and the real index retains unrelated staged work
-not ok 7 - a stale or pending result set blocks the commit
-not ok 8 - pre-existing catalogue edits and a stale database cannot be overwritten
-not ok 9 - a lost SQL reply resumes using the durable repair marker without repeating the update
-not ok 10 - a concurrent edit during database verification stays out of history
-finished

@@ -360,8 +360,8 @@ const ROLES_FLOW_CASES: CaseDef[] = [
   {
     key: 'SB-UC-roles-EXC-1',
     name: 'UC-roles exc flow 1: Deleting a role that is assigned to a user is refused.',
-    objective: 'Check that "User roles" fails safely: a role that is still assigned to a user must not be deleted. The request must be refused as a conflict, so the user is not left holding a role that no longer exists (currently a known defect: the application retires the role anyway).',
-    description: 'Exception flow 1 of UC-roles (User roles): "Deleting a role that has at least one active assignment is rejected with 409 rather than silently orphaning the assignment." (also acceptance criterion AC-03). A case-owned role is assigned to a case-owned invited member (POST /api/v1/admin/users with functionalProfileId); DELETE /api/v1/admin/functional-access-profiles/:id must then answer 409 conflict and the role must stay active. Observed on a8d72039ae8e (2026-11-13): 200 {"id":"fap_...","deleted":true} and the role is listed with status "deleted" while the assignment is still active. deleteFunctionalAccessProfile (apps/api/src/modules/identity.ts) never looks at access_assignments; only DELETE /api/v1/admin/tenants/:tenantId/roles/:roleId (deleteTenantRole, tenantAdmin.ts) refuses with 409. This case asserts the documented refusal and stays red until the application is fixed.',
+    objective: 'Check that "User roles" fails safely: a role that is still assigned to a user must not be deleted. The request must be refused as a conflict, with a message saying why, and the role must stay in the list as active under its own name, so the user is not left holding a role that no longer exists (currently a known defect: the application retires the role anyway).',
+    description: 'Exception flow 1 of UC-roles (User roles): "Deleting a role that has at least one active assignment is rejected with 409 rather than silently orphaning the assignment." (also acceptance criterion AC-03). A case-owned role is assigned to a case-owned invited member (POST /api/v1/admin/users with functionalProfileId); DELETE /api/v1/admin/functional-access-profiles/:id must then answer 409 conflict with an error message, must not confirm a deletion, and the role must stay active. Observed on a8d72039ae8e (2026-11-13): 200 {"id":"fap_...","deleted":true} and the role is listed with status "deleted" while the assignment is still active. deleteFunctionalAccessProfile (apps/api/src/modules/identity.ts) never looks at access_assignments; only DELETE /api/v1/admin/tenants/:tenantId/roles/:roleId (deleteTenantRole, tenantAdmin.ts) refuses with 409. This case asserts the documented refusal and stays red until the application is fixed.',
     ...UC_FLOW, severity: 'medium', priority: 'p2',
     preconditions: ADMIN_PRECONDITIONS,
     steps: [
@@ -369,16 +369,19 @@ const ROLES_FLOW_CASES: CaseDef[] = [
       createRole(['rules:read']),
       { ...createMember({ functionalProfileId: '{{role_id}}' }), text: 'Add a temporary user and give them that role', description: 'create a case-owned invited member holding the role' },
       { action: 'request', method: 'DELETE', url: `${ACCESS_PROFILES}/{{role_id}}`, headers: ADMIN_BEARER,
-        expected_status: 409, expect_json: [{ path: 'error.code', equals: 'conflict' }],
+        expected_status: 409,
+        expect_json: [{ path: 'error.code', equals: 'conflict' }, { path: 'error.message', exists: true }],
+        expected_body_not_contains: '"deleted":true',
         text: 'Try to delete the role while the user still holds it',
-        expected: 'The application refuses: the role is still assigned to a user (conflict, 409).',
-        description: 'delete of an assigned role must be refused with 409 conflict (observed: 200 deleted)' },
-      rolesListShows({ id: '{{role_id}}', status: 'active' }, 'Ask for the list of roles', 'The role is still listed as active.'),
+        expected: 'The application refuses: the role is still assigned to a user (conflict, 409). It gives a message explaining the refusal and does not say the role was deleted.',
+        description: 'delete of an assigned role must be refused with 409 conflict, an error message and no deleted confirmation (observed: 200 deleted)' },
+      { ...rolesListShows({ id: '{{role_id}}', name: ROLE_NAME, status: 'active', 'permissions.0': 'rules:read' }, 'Ask for the list of roles', 'The role is still listed as active, under the same name and with the same permission it was created with.'),
+        expected_body_contains: ROLE_NAME },
     ],
     cleanupSteps: [...cleanupMember('user_id', 'user_etag'), ...cleanupRole('role_id')],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'roles', 'known-defect'],
     dataProfile: { profile: 'synthetic (case-owned)', data: 'One temporary role and one temporary user who is given that role; both removed when the test ends.', source: 'generated per run' },
-    expected: 'The delete is refused as a conflict and the role stays active.',
+    expected: 'The delete is refused as a conflict with an explanatory message, the role is not reported as deleted, and it stays active under its own name in the list of roles.',
   },
   {
     key: 'SB-UC-roles-EXC-2',
@@ -425,21 +428,27 @@ const USER_CREATE_FLOW_CASES: CaseDef[] = [
   {
     key: 'SB-UC-userCreate-ALT-1',
     name: 'UC-userCreate alt flow 1: A person is one identity attached to a membership, not a duplicate identity.',
-    objective: 'Check an alternative path of "Create new user": a person who already has an identity is attached to a new membership rather than given a second identity. On this single-organisation deployment the checkable part is that the application keeps the person and the membership as two separate records and reports both when a user is created.',
-    description: 'Alternate flow 1 of UC-userCreate (Create new user): "A person whose email already exists as a global user record is attached to a new tenant membership rather than a duplicate identity." Closest executable proxy: POST /api/v1/admin/users returns the identity (id "usr_...") and the membership (membershipId "mem_...") as two records, and GET /api/v1/admin/users lists the member with both. The cross-tenant half needs an email that exists with no membership in this tenant, i.e. a second tenant, and the application has no tenant delete route, so it cannot be exercised without leaving a tenant behind. Verified 2026-11-13 on a8d72039ae8e.',
+    objective: 'Check an alternative path of "Create new user": a person who already has an identity is attached to a new membership rather than given a second identity. On this single-organisation deployment the checkable part is that the application keeps the person and the membership as two separate records and reports both when a user is created. The list of users must then show both records together, with the name, username and email that were entered and the status "invited".',
+    description: 'Alternate flow 1 of UC-userCreate (Create new user): "A person whose email already exists as a global user record is attached to a new tenant membership rather than a duplicate identity." Closest executable proxy: POST /api/v1/admin/users returns the identity (id "usr_...") and the membership (membershipId "mem_...") as two records, and GET /api/v1/admin/users lists the member with both. The listed entry is also checked for the username, email and display name that were sent and for the status "invited", and the response must contain the membership identifier. The cross-tenant half needs an email that exists with no membership in this tenant, i.e. a second tenant, and the application has no tenant delete route, so it cannot be exercised without leaving a tenant behind. Verified 2026-11-13 on a8d72039ae8e.',
     ...UC_FLOW, severity: 'low', priority: 'p3',
     preconditions: ADMIN_PRECONDITIONS,
     steps: [
       ADMIN_SIGN_IN,
       createMember(),
       { action: 'request', method: 'GET', url: ADMIN_USERS, headers: ADMIN_BEARER, expected_status: 200,
-        expect_json: [{ path: 'data', some: { id: '{{user_id}}', membership_id: '{{membership_id}}', username: MEMBER_USERNAME } }],
-        text: 'Ask for the list of users', expected: 'The person is listed once, with the identity and the membership that were reported at creation.', description: 'identity and membership are separate records' },
+        expect_json: [
+          { path: 'data', exists: true, min_length: 1 },
+          { path: 'data', some: { id: '{{user_id}}', membership_id: '{{membership_id}}' } },
+          { path: 'data', some: { id: '{{user_id}}', username: MEMBER_USERNAME, email: MEMBER_EMAIL, display_name: MEMBER_DISPLAY } },
+          { path: 'data', some: { id: '{{user_id}}', membership_id: '{{membership_id}}', status: 'invited' } },
+        ],
+        expected_body_contains: '{{membership_id}}',
+        text: 'Ask for the list of users', expected: 'The person is found in the list with the identity and the membership that were reported at creation, with the same name, username and email that were entered, and still shown as invited.', description: 'identity and membership are separate records, listed together with the details that were entered' },
     ],
     cleanupSteps: cleanupMember('user_id', 'user_etag'),
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'userCreate'],
     dataProfile: MEMBER_DATA,
-    expected: 'The person and the membership are reported as two separate records.',
+    expected: 'The person and the membership are reported as two separate records, and the list of users shows both together with the name, username and email that were entered and the status invited.',
   },
   {
     key: 'SB-UC-userCreate-ALT-2',
@@ -521,16 +530,17 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-about-MAIN",
     name: "UC-about main flow: About",
-    objective: 'Walk through the "About" screen the way its main use case describes it: operator opens About. System displays the product purpose and scope. Operator follows the console link to begin work.',
-    description: "Main flow of UC-about (About): Operator opens About. System displays the product purpose and scope. Operator follows the console link to begin work. Touches the screen's real route (no backing API is registered for this use case).",
+    objective: 'Walk through the "About" screen the way its main use case describes it: operator opens About. System displays the product purpose and scope. Operator follows the console link to begin work. The About screen must open as a real web page that mentions "About", with no sign-in prompt and no "Not Found" error page, and must come back the same way when it is opened again.',
+    description: "Main flow of UC-about (About): Operator opens About. System displays the product purpose and scope. Operator follows the console link to begin work. Touches the screen's real route (no backing API is registered for this use case). The first load checks that the reply is a web page that mentions \"About\", that it does not ask for a sign-in and that it is not an error page. The second load of the same screen checks that the same About page comes back again.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "high", priority: "p1",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/about.html', expected_status: 200, expected_body_contains: "About", description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/about.html', expected_status: 200, expected_body_contains: "About", expected_body_not_contains: "Not Found", expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }], description: 'load the About screen and check it is the real About page: it loads, it mentions "About", it is a web page, it does not ask for a sign-in and it is not a "Not Found" error page' },
+      { action: 'request', method: 'GET', url: '{{web}}/about.html', expected_status: 200, expected_body_contains: "About", expected_body_not_contains: "Not Found", expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'open the About screen a second time and check the same About web page comes back, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","main-flow","about"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape.",
+    expected: "Screen route resolves. Both times the About screen is opened it loads, is a web page that mentions \"About\", asks for no sign-in and is not a \"Not Found\" error page.",
   },
   {
     key: "SB-UC-about-ALT-1",
@@ -675,16 +685,19 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-configurationApiAccess-ALT-2",
     name: "UC-configurationApiAccess alt flow 2: Session authentication remains a separate flow.",
-    objective: 'Check an alternative path of "API access": session authentication remains a separate flow.',
-    description: "Alternate flow 2 of UC-configurationApiAccess (API access): \"Session authentication remains a separate flow.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check an alternative path of "API access": session authentication remains a separate flow. This case checks only what can be seen without signing in: the API access screen opens as a real web page that carries its own screen marker, is not an error page saying the page was not found, and does not put up a sign-in demand of its own when it is opened, so signing in with a session stays a separate matter. The same result is expected when the screen is opened a second time.',
+    description: "Alternate flow 2 of UC-configurationApiAccess (API access): \"Session authentication remains a separate flow.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above. The route is loaded twice: each load must be 200, carry the screen marker, not contain '404 Not Found', be served as text/html and send no www-authenticate header, so opening the screen is not itself gated by a separate sign-in challenge and the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-api-access.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationApiAccess"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-api-access.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationApiAccess"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the API access screen', expected: 'The screen loads, it is the API access page, it is a web page, it is not an error page saying the page was not found, and it does not put up a sign-in demand of its own.', description: 'load screen and check it is the real API access web page: it loads, it carries the API access screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it sends no sign-in challenge of its own' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-api-access.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationApiAccess"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the API access screen a second time', expected: 'The same API access page comes back as a web page, is still not a "page not found" error and still puts up no sign-in demand of its own, so the first look was not a one-off.', description: 'load screen again and check the same API access web page with the same screen marker comes back, is still not a "404 Not Found" error page, is still a normal web page and still sends no sign-in challenge, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","configurationApiAccess"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the API access screen is opened it loads, is a web page that carries the API access screen marker, is not an error page saying the page was not found, and puts up no sign-in demand of its own.",
   },
   {
     key: "SB-UC-configurationApiAccess-EXC-1",
@@ -734,16 +747,19 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-configurationDataRetention-ALT-1",
     name: "UC-configurationDataRetention alt flow 1: Keep existing retention until a policy is agreed.",
-    objective: 'Check an alternative path of "Data retention": keep existing retention until a policy is agreed.',
-    description: "Alternate flow 1 of UC-configurationDataRetention (Data retention): \"Keep existing retention until a policy is agreed.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check an alternative path of "Data retention": keep existing retention until a policy is agreed. The Data retention screen must open as a real web page, must not be a "Not Found" page, must not ask the visitor to sign in, and must come back the same way when it is opened a second time.',
+    description: "Alternate flow 1 of UC-configurationDataRetention (Data retention): \"Keep existing retention until a policy is agreed.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above, checked twice so the first load is shown not to be a one-off. The first load must be 200, carry the screen marker, not contain '404 Not Found', be served as text/html and send no www-authenticate header; the second load must again be 200 with the same marker and text/html.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the Data retention screen', expected: 'The screen loads, it is the Data retention page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.', description: 'load screen and check it is the real Data retention screen: it loads, it carries the Data retention screen marker, it arrives as a normal web page, it does not ask for a sign-in and it is not a "404 Not Found" error page' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the Data retention screen a second time', expected: 'The same Data retention page comes back as a web page, so the first look was not a one-off.', description: 'load screen again and check the same Data retention web page with the same screen marker comes back, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","configurationDataRetention"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the Data retention screen is opened it loads and is a web page that carries the Data retention screen marker; the first time it is also not an error page saying the page was not found and it asks for no sign-in.",
   },
   {
     key: "SB-UC-configurationDataRetention-ALT-2",

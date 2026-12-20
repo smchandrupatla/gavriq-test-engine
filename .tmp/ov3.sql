@@ -1,3 +1,0 @@
-set search_path=test_engine;
-with latest as (select distinct on (er.test_case_id) er.test_case_id, er.status, er.classification, er.message from execution_results er join executions ex on ex.id=er.execution_id join test_cases tc on tc.id=er.test_case_id where ex.environment_id=(select id from environments where key='sand-bench-local') and tc.application_id=(select id from applications where key='sand-bench') order by er.test_case_id, er.created_at desc)
-select classification::text cls, left(regexp_replace(regexp_replace(split_part(coalesce(message,''),E'\n',1),'[0-9]+','#','g'),'\s+',' ','g'),110) m, count(*) from latest where status in ('failed','error','timed_out') group by 1,2 order by 3 desc limit 16;

@@ -1,3 +1,0 @@
-set search_path=test_engine;
-select e.status, case when w<=2 then 'light' when w<=4 then 'medium' else 'heavy' end cls, count(*) n, sum(w) units from (
- select e.status, GREATEST(1, ROUND(COALESCE((SELECT avg(CASE WHEN tc.execution_method='selenium' THEN 6 WHEN tc.execution_method='playwright' THEN CASE WHEN tc.estimated_duration IN ('5-15m','15-60m','60m+') THEN 6 ELSE 3 END WHEN tc.execution_method IN ('http','performance') THEN CASE WHEN tc.estimated_duration IN ('5-15m','15-60m','60m+') THEN 3 ELSE 1 END ELSE 3 END) FROM test_cases tc WHERE tc.id = ANY(e.test_case_ids)),1))::int) w from executions e where e.status in ('queued','running','preparing')) e group by 1,2 order by 1,2;
