@@ -128,14 +128,27 @@ C.push(
   {
     key: 'SB-SMOKE-API-HEALTH',
     name: 'API health endpoint answers with its role',
-    objective: 'Confirm the application\'s main service is up: when asked how it is, it answers that it is healthy, says it is the API and names the kind of deployment it is running as.',
-    description: 'GET {{api}}/health must return 200 with the API\'s own health contract: status "ok", role "api" and a deployment classification. Confirms the application API container is up and serving.',
+    objective: 'Confirm the application\'s main service is up: when asked how it is, it answers in a readable, machine-friendly reply that it is healthy, says it is the API, names the kind of deployment it is running as, and shows no sign of an error.',
+    description: 'GET {{api}}/health must return 200 with the API\'s own health contract: status "ok", role "api" and a non-blank deployment classification. The reply must be JSON (not a web page), must contain the word "ok" and no "Internal Server Error" text, and must not carry an error field. Confirms the application API container is up and serving.',
     suiteKey: 'sb-smoke', testType: 'smoke', method: 'http', severity: 'critical', priority: 'p0',
     preconditions: 'Sand Bench API container deployed and reachable from the worker.',
-    steps: [{ action: 'request', method: 'GET', url: '{{api}}/health', expected_status: 200, expect_json: [{ path: 'status', equals: 'ok' }, { path: 'role', equals: 'api' }, { path: 'classification', exists: true }], description: 'API /health' }],
+    steps: [{
+      action: 'request', method: 'GET', url: '{{api}}/health', expected_status: 200,
+      expect_headers: [{ name: 'content-type', contains: 'json' }],
+      expected_body_contains: '"ok"',
+      expected_body_not_contains: 'Internal Server Error',
+      expect_json: [
+        { path: 'status', equals: 'ok' },
+        { path: 'role', equals: 'api' },
+        { path: 'classification', exists: true },
+        { path: 'classification', matches: '\\S' },
+        { path: 'error', exists: false },
+      ],
+      description: 'Ask the application how it is. It must answer successfully in a machine-readable reply (not a web page), its status must read "ok", it must say it is the API, it must name the kind of deployment it is running as (not left blank), the reply must contain the word "ok", and there must be no error text and no error field.',
+    }],
     tags: ['smoke', 'sand-bench', 'health'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; a single GET.', source: 'n/a' },
-    expected: '200 with {"status":"ok","role":"api","classification":<env>}.',
+    expected: 'The request succeeds and the reply is machine-readable data, not a web page. The status reads "ok", the role reads "api" and the deployment name is present and not blank. The reply contains the word "ok", has no "Internal Server Error" text and has no error field. In short: 200 with {"status":"ok","role":"api","classification":<env>}.',
   },
   {
     key: 'SB-SMOKE-API-READY',
@@ -1240,10 +1253,10 @@ C.push(
     description: 'An unauthenticated request to a protected route ({{api}}/api/v1/message-types) must return the standard error envelope built by envelope() in apps/api/src/app.ts: HTTP 401 with error.code, error.message and the request id under error.details.requestId (the id moved from error.requestId into error.details), never a raw stack or bare string. Verified live 2026-11-13 on a8d72039ae8e: {"error":{"code":"unauthorized","message":"Authentication required","details":{"requestId":"req-…"}}}.',
     suiteKey: 'sb-regression', testType: 'regression', method: 'http', severity: 'high', priority: 'p1',
     preconditions: 'API up.',
-    steps: [{ action: 'request', method: 'GET', url: '{{api}}/api/v1/message-types', expected_status: 401, expect_json: [{ path: 'error.code', equals: 'unauthorized' }, { path: 'error.message', equals: 'Authentication required' }, { path: 'error.details.requestId', matches: '^req-' }], description: 'error envelope' }],
+    steps: [{ action: 'request', method: 'GET', url: '{{api}}/api/v1/message-types', expected_status: 401, expect_headers: [{ name: 'content-type', contains: 'json' }], expected_body_contains: '"error"', expected_body_not_contains: 'stack', expect_json: [{ path: 'error.code', equals: 'unauthorized' }, { path: 'error.message', equals: 'Authentication required' }, { path: 'error.details', exists: true }, { path: 'error.details.requestId', matches: '^req-' }, { path: 'error.requestId', exists: false }], description: 'Ask for the message types list without signing in. It must be refused with the standard error answer: sent back as JSON with an error section, the code "unauthorized", the message "Authentication required", a request id starting with "req-" kept under the error details (no longer at the top of the error), and no technical stack trace shown.' }],
     tags: ['regression', 'sand-bench', 'contract', 'errors'],
     dataProfile: { profile: 'negative', data: 'Request deliberately sent without an authorization header.', source: 'n/a' },
-    expected: '401 envelope with error.code="unauthorized", error.message="Authentication required" and error.details.requestId.',
+    expected: 'The request is refused with 401 and a standard error answer in JSON: the code is "unauthorized", the message is "Authentication required", a request id starting with "req-" is given under the error details, the old top-level request id is gone, and no stack trace is shown.',
   },
   {
     key: 'SB-REG-CHANNELS-STABLE',
@@ -1429,14 +1442,14 @@ C.push(
   {
     key: 'SB-REG-FAMILIES-ROW-SHAPE',
     name: 'Message-family rows keep code/label/description',
-    objective: 'Guard that message family rows keep their code, label and description.',
-    description: 'Each /api/v1/families row must keep code, label and description — the family filter on the Message Designer and catalogue screens binds to this exact shape.',
+    objective: 'Confirm that the list of message families is not empty and that the first family still shows a filled-in code and label plus a description, so the family filters on the screens keep working.',
+    description: 'Each /api/v1/families row must keep code, label and description — the family filter on the Message Designer and catalogue screens binds to this exact shape. The list must hold at least one family, the first family\'s code and label must not be blank, the reply must be JSON and it must carry no error.',
     suiteKey: 'sb-regression', testType: 'regression', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'API up.',
-    steps: [API_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/families', headers: BEARER, expected_status: 200, expect_json: [{ path: 'data.0.code', exists: true }, { path: 'data.0.label', exists: true }, { path: 'data.0.description', exists: true }], description: 'family row shape' }],
+    steps: [API_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/families', headers: BEARER, expected_status: 200, expect_json: [{ path: 'data', min_length: 1 }, { path: 'data.0.code', exists: true }, { path: 'data.0.code', matches: '\\S' }, { path: 'data.0.label', exists: true }, { path: 'data.0.label', matches: '\\S' }, { path: 'data.0.description', exists: true }, { path: 'error', exists: false }], expect_headers: [{ name: 'content-type', contains: 'json' }], expected_body_not_contains: '"error"', description: 'Ask for the list of message families, then check that it is not empty, that the first family has a code, a label and a description, that the code and label are not blank, that the reply is structured data and that it carries no error. Expected: the list comes back with at least one family whose code, label and description are all present.' }],
     tags: ['regression', 'sand-bench', 'contract'],
     dataProfile: SIGNIN_DATA,
-    expected: 'First family row exposes code/label/description.',
+    expected: 'The family list is not empty and the first family shows a filled-in code and label plus a description, with no error in the reply.',
   }
 );
 
@@ -2396,7 +2409,7 @@ C.push(
   {
     key: 'SB-RU-SCHEMAS-ENDPOINT-STABLE',
     name: 'Schema list endpoint still resolves for an N-2 client',
-    objective: 'Guard that the schema list still answers for an older Import Scheme screen build.',
+    objective: 'Guard that the list of imported schemas still shows a newly imported schema, with the name and file name it was given, so an older build of the Import Scheme screen keeps working after an upgrade.',
     description: 'GET /api/v1/schemas must keep resolving with a data array — an older Import Scheme screen build that lists previously imported schemas by this exact path must keep working across an upgrade.',
     suiteKey: 'sb-rolling-upgrade', testType: 'deployment', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Operator can sign in and import a schema.',
@@ -2405,9 +2418,22 @@ C.push(
       { action: 'request', method: 'POST', url: '{{api}}/api/v1/schemas', headers: BEARER,
         body: { name: 'n2-schema-{{rand}}', fileName: 'n2-{{rand}}.json', overrideMsgType: 'n2.{{rand}}.{{ts}}',
           content: '{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"reference":{"type":"string"}}}' },
-        expected_status: 200, save: { n2_schema_id: 'id', n2_message_type: 'msgType' }, expect_json: [{ path: 'id', exists: true }], description: 'import this case’s schema' },
+        expected_status: 200, save: { n2_schema_id: 'id', n2_message_type: 'msgType' },
+        expect_json: [
+          { path: 'id', exists: true },
+          { path: 'format', equals: 'json_schema' },
+          { path: 'msgType', equals: 'n2.{{rand}}.{{ts}}' },
+          { path: 'fieldCount', equals: 1 },
+        ],
+        description: 'import this case’s schema: it is accepted, recognised as a JSON schema, keeps the message type it was given and reports its one field' },
       { action: 'request', method: 'GET', url: '{{api}}/api/v1/schemas', headers: BEARER, expected_status: 200,
-        expect_json: [{ path: 'data', some: { id: '{{n2_schema_id}}' } }], description: 'find this case’s imported schema' },
+        expect_json: [
+          { path: 'data', some: { id: '{{n2_schema_id}}' } },
+          { path: 'data', some: { id: '{{n2_schema_id}}', name: 'n2-schema-{{rand}}' } },
+          { path: 'data', some: { id: '{{n2_schema_id}}', file_name: 'n2-{{rand}}.json' } },
+          { path: 'data', some: { id: '{{n2_schema_id}}', format: 'json_schema' } },
+        ],
+        description: 'find this case’s imported schema in the list, with the same name, file name and format it was imported with' },
     ],
     cleanupSteps: [
       ...cleanupVersionedFixture('schemas', 'n2_schema_id'),
@@ -2418,7 +2444,7 @@ C.push(
     ],
     tags: ['rolling-upgrade', 'sand-bench', 'contract'],
     dataProfile: { profile: 'synthetic', data: 'One minimal JSON Schema with a unique message type.', source: 'Created and removed by this case.' },
-    expected: 'The list contains this case’s schema; both its schema and message type are removed afterwards.',
+    expected: 'The imported schema is recognised as a JSON schema and keeps its message type; the list contains this case’s schema with the name, file name and format it was imported with; both its schema and message type are removed afterwards.',
   }
 );
 
@@ -2532,14 +2558,14 @@ C.push(
   {
     key: 'SB-NF-UNSUPPORTED-CONTENT-TYPE',
     name: 'Non-JSON content-type on a JSON route is refused as an unsupported format',
-    objective: 'Send the sign-in request as plain text instead of structured data and confirm it is refused with a clear message that only structured data is accepted.',
+    objective: 'Send the sign-in request as plain text instead of structured data and confirm it is refused with a clear message that only structured data is accepted, along with a reference number for the refused request.',
     description: 'POST to login with Content-Type: text/plain must be refused before the handler runs by the JSON content-type hook (apps/api/src/app.ts onRequest, IMP-APF046): 415 with error.code "unsupported_media_type", message "Content-Type must be application/json" and the request id under error.details.requestId — never a 500 from an unhandled parse path. (Until mid-October the same request reached the handler and answered 422 validation_failed.) Verified live 2026-11-13 on a8d72039ae8e.',
     suiteKey: 'sb-non-functional', testType: 'resilience', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'API up.',
-    steps: [{ action: 'request', method: 'POST', url: '{{api}}/api/v1/session/login', headers: { 'content-type': 'text/plain' }, body_raw: 'username=someone', expected_status: 415, expect_json: [{ path: 'error.code', equals: 'unsupported_media_type' }, { path: 'error.message', equals: 'Content-Type must be application/json' }, { path: 'error.details.requestId', matches: '^req-' }], description: 'text/plain content-type' }],
+    steps: [{ action: 'request', method: 'POST', url: '{{api}}/api/v1/session/login', headers: { 'content-type': 'text/plain' }, body_raw: 'username=someone', expected_status: 415, expected_body_contains: 'unsupported_media_type', expected_body_not_contains: 'validation_failed', expect_json: [{ path: 'error', exists: true }, { path: 'error.code', equals: 'unsupported_media_type' }, { path: 'error.message', equals: 'Content-Type must be application/json' }, { path: 'error.message', contains: 'application/json' }, { path: 'error.details', exists: true }, { path: 'error.details.requestId', matches: '^req-' }], description: 'Send the sign-in request as plain text. The system must refuse it as an unsupported format (not crash), answer in its standard error format, say in the message that only structured data is accepted, include a reference number for the request, and must not use the older "validation failed" answer.' }],
     tags: ['non-functional', 'sand-bench', 'robustness'],
     dataProfile: { profile: 'malformed', data: 'Raw body sent with Content-Type: text/plain instead of application/json.', source: 'Hand-crafted.' },
-    expected: '415 unsupported_media_type envelope, never a 500.',
+    expected: 'The plain-text sign-in request is refused as an unsupported format, never as a server crash. The answer is in the standard error format, names the accepted format in its message, carries a request reference number, and does not use the older "validation failed" wording.',
   },
   {
     key: 'SB-NF-NEGATIVE-PAGE-SIZE-CLAMPED',
@@ -2913,14 +2939,29 @@ C.push(
   {
     key: 'SB-PT-LOGIN-EMPTY',
     name: 'Login rejects missing credentials without a 500',
-    objective: 'Try to sign in with no details at all and confirm it is refused cleanly.',
-    description: 'ASVS V6: an empty credential submission must be rejected with a 4xx validation envelope (verified live: 422), proving no unauthenticated path slips through and no server error leaks internals.',
+    objective: 'Try to sign in with no details at all and confirm it is refused cleanly, with a clear message, no sign-in pass or session handed out, and no server-error text shown.',
+    description: 'ASVS V6: an empty credential submission must be rejected with a 4xx validation envelope (verified live: 422), proving no unauthenticated path slips through and no server error leaks internals. The reply must be JSON, must carry the exact message, must not contain a session token or set a session cookie, and must not contain server-error wording.',
     suiteKey: 'sb-pen-auth', testType: 'security', method: 'http', severity: 'critical', priority: 'p0',
     preconditions: 'API up.',
-    steps: [{ action: 'request', method: 'POST', url: '{{api}}/api/v1/session/login', body: {}, expected_status: 422, expect_json: [{ path: 'error.code', equals: 'validation_failed' }, { path: 'error.message', equals: 'username and password are required' }, { path: 'token', exists: false }], description: 'empty credentials' }],
+    steps: [{
+      action: 'request', method: 'POST', url: '{{api}}/api/v1/session/login', body: {},
+      expected_status: 422,
+      expect_json: [
+        { path: 'error.code', equals: 'validation_failed' },
+        { path: 'error.message', equals: 'username and password are required' },
+        { path: 'token', exists: false },
+      ],
+      expect_headers: [
+        { name: 'content-type', contains: 'application/json' },
+        { name: 'set-cookie', exists: false },
+      ],
+      expected_body_contains: 'validation_failed',
+      expected_body_not_contains: 'Internal Server Error',
+      description: 'send the sign-in with no details at all: it is refused with the "validation failed" answer and the message "username and password are required", the reply is written as JSON, no sign-in pass (token) and no session cookie is handed out, and no server-error wording appears',
+    }],
     tags: ['security', 'pen-test', 'sand-bench', 'asvs-v6'],
     dataProfile: { profile: 'negative-auth', data: 'Empty JSON credential object.', source: 'Hand-crafted.' },
-    expected: '422 validation_failed ("username and password are required"), no session, never a 500.',
+    expected: 'The sign-in is refused with the "validation failed" answer and the message "username and password are required". The reply is labelled as JSON, no sign-in pass or session cookie is handed out, and no server-error wording appears.',
   },
   {
     key: 'SB-PT-LOGIN-WRONG-PASSWORD',
