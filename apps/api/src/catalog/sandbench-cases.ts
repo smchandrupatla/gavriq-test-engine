@@ -2522,14 +2522,14 @@ C.push(
   {
     key: 'SB-VS-JSON-CONTENT-TYPE',
     name: 'API errors are typed application/json',
-    objective: 'Make sure error answers are labelled as structured data, so browsers cannot misinterpret them.',
-    description: 'Error responses (401 on a protected route) must declare content-type application/json — an untyped error body invites content-sniffing issues.',
+    objective: 'Make sure that when the system refuses a visitor who is not signed in, the refusal is labelled as structured data and really is structured data (a clear error code, message and reference number, not a web page), so browsers cannot misinterpret it.',
+    description: 'Error responses (401 on a protected route) must declare content-type application/json — an untyped error body invites content-sniffing issues. The body must also read as a proper structured error (code, message, request reference) and must not contain web-page markup.',
     suiteKey: 'sb-vuln-scan', testType: 'security', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'API up.',
-    steps: [{ action: 'request', method: 'GET', url: '{{api}}/api/v1/message-types', expected_status: 401, expect_headers: [{ name: 'content-type', contains: 'application/json' }], description: 'typed error' }],
+    steps: [{ action: 'request', method: 'GET', url: '{{api}}/api/v1/message-types', expected_status: 401, expect_headers: [{ name: 'content-type', contains: 'application/json' }], expect_json: [{ path: 'error.code', equals: 'unauthorized' }, { path: 'error.message', equals: 'Authentication required' }, { path: 'error.details.requestId', matches: '^req-' }], expected_body_not_contains: '<html', description: 'Ask for a protected list without signing in. The refusal must be labelled as structured data, must carry the error code "unauthorized", the message "Authentication required" and a request reference starting "req-", and must not be a web page.' }],
     tags: ['security', 'vuln-scan', 'sand-bench', 'headers'],
     dataProfile: { profile: 'negative', data: 'Unauthenticated GET to a protected route.', source: 'n/a' },
-    expected: '401 with application/json content type.',
+    expected: 'The request is refused with 401, the answer is labelled application/json, and its body is a structured error with code "unauthorized", message "Authentication required" and a request reference starting "req-", with no web-page markup.',
   },
   {
     key: 'SB-VS-CORS-NOT-REFLECTED',

@@ -190,17 +190,17 @@ C.push(
   {
     key: 'SB-UC-tcNew-ALT-2',
     name: 'UC-tcNew alt flow 2: The describe endpoint supplies a suggestion for analyst review, not a proven assertion.',
-    objective: 'Check an alternative path of "New test case": the describe endpoint supplies a suggestion for analyst review, not a proven assertion. the matching write returns a suggested objective string the analyst can accept or edit — it never itself creates a test case.',
-    description: 'Alternate flow 2 of UC-tcNew (New test case): "The describe endpoint supplies a suggestion for analyst review, not a proven assertion." POST /api/v1/test-cases/describe returns a suggested objective string the analyst can accept or edit — it never itself creates a test case.',
+    objective: 'Check an alternative path of "New test case": the describe step supplies a suggestion for the analyst to review, not a proven assertion, and it never creates a test case itself. The check confirms that the operator signs in and receives a sign-in token, that the application answers with structured data, that the suggested objective is present and not empty, and that the answer is only a suggestion and not a saved test case (it carries no record identifier of its own).',
+    description: 'Alternate flow 2 of UC-tcNew (New test case): "The describe endpoint supplies a suggestion for analyst review, not a proven assertion." POST /api/v1/test-cases/describe returns a suggested objective string the analyst can accept or edit — it never itself creates a test case. The answer must be JSON, its objective must be a non-empty string, and it must not carry an id (a saved test case would).',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/test-cases/describe', headers: BEARER, body: { objective: 'amount over threshold is flagged' }, expected_status: 200, expect_json: [{ path: 'objective', exists: true }], description: 'request a describe suggestion' },
+      { ...API_LOGIN, expect_json: [{ path: 'token', exists: true }], description: 'operator login: the application accepts the sign-in and hands back a sign-in token' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/test-cases/describe', headers: BEARER, body: { objective: 'amount over threshold is flagged' }, expected_status: 200, expect_json: [{ path: 'objective', exists: true }, { path: 'objective', min_length: 1 }, { path: 'id', exists: false }], expect_headers: [{ name: 'content-type', contains: 'json' }], description: 'request a describe suggestion: the application answers with structured data, the suggested objective is present and not empty, and the answer is only a suggestion (it has no record identifier, so no test case was saved)' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'tcNew'],
     dataProfile: { profile: 'none (read-only)', data: 'One describe request; no test case is created by it.', source: 'n/a' },
-    expected: '200 with a suggested objective string, distinct from case creation.',
+    expected: '200 with a suggested objective string, distinct from case creation. The sign-in returns a token; the describe answer is structured data, its suggested objective is present and not empty, and it carries no record identifier, which shows no test case was created.',
   },
   {
     key: 'SB-UC-tcNew-EXC-1',
@@ -220,17 +220,17 @@ C.push(
   {
     key: 'SB-UC-tcNew-EXC-2',
     name: 'UC-tcNew exc flow 2: A failed or uncertain save must not be displayed as a confirmed test-case creation.',
-    objective: 'Check that "New test case" fails safely: a failed or uncertain save must not be displayed as a confirmed test-case creation. A rejected create (blank name) returns no id at all — there is no identity to mistake for a confirmed creation.',
-    description: 'Exception flow 2 of UC-tcNew (New test case): "A failed or uncertain save must not be displayed as a confirmed test-case creation." A rejected create (blank name) returns no id at all — there is no identity to mistake for a confirmed creation.',
+    objective: 'Check that "New test case" fails safely: a failed or uncertain save must not be displayed as a confirmed test-case creation. A rejected create (blank name) is refused with a clear "validation failed" error and returns no id at all, neither on its own nor inside the error, so there is no identity to mistake for a confirmed creation.',
+    description: 'Exception flow 2 of UC-tcNew (New test case): "A failed or uncertain save must not be displayed as a confirmed test-case creation." A rejected create (blank name) is refused with a "validation failed" error and returns no id at all, neither on its own nor inside the error, so there is no identity to mistake for a confirmed creation.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/test-cases', headers: BEARER, body: { name: '' }, expected_status: 422, expect_json: [{ path: 'id', exists: false }], description: 'rejected create carries no id' },
+      { ...API_LOGIN, expect_json: [{ path: 'token', exists: true }, { path: 'token', min_length: 1 }], description: 'operator login: the sign-in must hand back a pass that is not empty, so the next step can use it' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/test-cases', headers: BEARER, body: { name: '' }, expected_status: 422, expect_json: [{ path: 'id', exists: false }, { path: 'error.code', equals: 'validation_failed' }, { path: 'error.id', exists: false }], expected_body_not_contains: '"id":', description: 'rejected create is refused as "validation failed" and carries no id anywhere, not on its own, not inside the error and not in the raw reply' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'tcNew'],
     dataProfile: { profile: 'negative', data: 'An empty name.', source: 'n/a' },
-    expected: '422 with no id field present anywhere in the error body.',
+    expected: '422 with a "validation_failed" error and no id field present anywhere in the error body.',
   }
 );
 
@@ -273,17 +273,17 @@ C.push(
   {
     key: 'SB-UC-trNew-ALT-2',
     name: 'UC-trNew alt flow 2: Boundary, injection, oversized or malformed generation is an explicit security test choice.',
-    objective: 'Check an alternative path of "New test run": boundary, injection, oversized or malformed generation is an explicit security test choice. A run explicitly requesting securityKind="boundary" is accepted as a distinct, named generation mode.',
-    description: 'Alternate flow 2 of UC-trNew (New test run): "Boundary, injection, oversized or malformed generation is an explicit security test choice." A run explicitly requesting securityKind="boundary" is accepted as a distinct, named generation mode.',
+    objective: 'Check an alternative path of "New test run": boundary, injection, oversized or malformed generation is an explicit security test choice. A run explicitly requesting securityKind="boundary" is accepted as a distinct, named generation mode. The check confirms the application accepts the request, gives the run a run number, generates exactly the one message that was asked for, reports a status, delivery details and a report, and returns no error.',
+    description: 'Alternate flow 2 of UC-trNew (New test run): "Boundary, injection, oversized or malformed generation is an explicit security test choice." A run explicitly requesting securityKind="boundary" is accepted as a distinct, named generation mode, with a run number, one generated message, a status, delivery details, a report and no error in the reply.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/runs', headers: BEARER, body: { messageTypeCode: 'pain.001.001.09', count: 1, channel: 'api', securityKind: 'boundary', seed: 'TE-UC-TRNEW-SEC-{{ts}}' }, expected_status: 202, expect_json: [{ path: 'accepted', equals: true }], description: 'explicit boundary security generation' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/runs', headers: BEARER, body: { messageTypeCode: 'pain.001.001.09', count: 1, channel: 'api', securityKind: 'boundary', seed: 'TE-UC-TRNEW-SEC-{{ts}}' }, expected_status: 202, expect_json: [{ path: 'accepted', equals: true }, { path: 'runId', exists: true }, { path: 'generated', equals: 1 }, { path: 'status', exists: true }, { path: 'delivery', exists: true }, { path: 'report', exists: true }, { path: 'error', exists: false }], description: 'ask for one boundary security generation; the application accepts it, gives it a run number, reports exactly one message generated, shows a status, delivery details and a report, and returns no error' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'trNew'],
     dataProfile: { profile: 'boundary', data: '1 boundary-profile generated message, an explicit security test choice.', source: 'Generated per run.' },
-    expected: '202 accepted=true for an explicitly requested boundary generation.',
+    expected: '202 accepted=true for an explicitly requested boundary generation, with a run number, exactly 1 message generated, a status, delivery details, a report and no error in the reply.',
   },
   {
     key: 'SB-UC-trNew-EXC-1',
@@ -346,18 +346,19 @@ C.push(
   {
     key: 'SB-UC-tsNew-ALT-1',
     name: 'UC-tsNew alt flow 1: An empty suite can be created as an incomplete grouping.',
-    objective: 'Check an alternative path of "New test suite": an empty suite can be created as an incomplete grouping. A suite created with no caseIds is accepted with zero members, not rejected.',
-    description: 'Alternate flow 1 of UC-tsNew (New test suite): "An empty suite can be created as an incomplete grouping." A suite created with no caseIds is accepted with zero members, not rejected.',
+    objective: 'Check an alternative path of "New test suite": an empty suite can be created as an incomplete grouping. A suite created with no caseIds is accepted with zero members, not rejected. The application must confirm the new suite with an identifier and the same name we gave it, and when we look the suite up again it must still be there with that name and no members.',
+    description: 'Alternate flow 1 of UC-tsNew (New test suite): "An empty suite can be created as an incomplete grouping." A suite created with no caseIds is accepted with zero members, not rejected. We check that the application confirms the new suite with an identifier and the same name we gave it, then look the suite up again and check that it has the same identifier and name and holds no members.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/test-suites', headers: BEARER, body: { name: 'TE-UC-TS-EMPTY-{{ts}}' }, expected_status: 201, expect_json: [{ path: 'id', exists: true }], save: { suite_id: 'id' }, description: 'create empty suite' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/test-suites', headers: BEARER, body: { name: 'TE-UC-TS-EMPTY-{{ts}}' }, expected_status: 201, expect_json: [{ path: 'id', exists: true }, { path: 'id', matches: '^su_' }, { path: 'name', equals: 'TE-UC-TS-EMPTY-{{ts}}' }], save: { suite_id: 'id' }, description: 'create a suite with a name but no members; the application accepts it and confirms it with an identifier and the same name we gave it' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/test-suites/{{suite_id}}', headers: BEARER, expected_status: 200, expect_json: [{ path: 'data.id', equals: '{{suite_id}}' }, { path: 'data.name', equals: 'TE-UC-TS-EMPTY-{{ts}}' }, { path: 'data.case_ids', max_length: 0 }], description: 'look the suite up again: it is there with the same identifier and name, and it has no members' },
     ],
     cleanupSteps: cleanupSuite('suite_id'),
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'tsNew'],
     dataProfile: { profile: 'synthetic-named', data: 'One suite with no case members.', source: 'Generated per run.' },
-    expected: '200 with an id; an empty grouping is a valid suite.',
+    expected: 'The empty suite is accepted and confirmed with an identifier and the same name we gave it; looking it up again shows the same identifier and name and no members, so an empty grouping is a valid suite.',
   },
   {
     key: 'SB-UC-tsNew-ALT-2',
@@ -385,17 +386,17 @@ C.push(
   {
     key: 'SB-UC-tsNew-EXC-1',
     name: 'UC-tsNew exc flow 1: Blank name is rejected.',
-    objective: 'Check that "New test suite" fails safely: blank name is rejected. POST with an empty name must fail, not create an unnamed suite.',
+    objective: 'Check that "New test suite" fails safely: blank name is rejected. POST with an empty name must fail with a clear refusal and a written reason, and must not create an unnamed suite (no suite id comes back).',
     description: 'Exception flow 1 of UC-tsNew (New test suite): "Blank name is rejected." POST with an empty name must fail, not create an unnamed suite.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/test-suites', headers: BEARER, body: { name: '' }, expected_status: 422, expect_json: [{ path: 'error.code', equals: 'validation_failed' }], description: 'blank name rejected' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/test-suites', headers: BEARER, body: { name: '' }, expected_status: 422, expect_json: [{ path: 'error.code', equals: 'validation_failed' }, { path: 'error.message', exists: true }, { path: 'id', exists: false }], expected_body_contains: 'validation_failed', expected_body_not_contains: '"id":', description: 'blank name rejected: the application refuses with "validation failed" and a written reason, and sends back no suite id anywhere in its answer, so no unnamed suite was made' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'tsNew'],
     dataProfile: { profile: 'negative', data: 'An empty name.', source: 'n/a' },
-    expected: '422 validation_failed; no suite row is created.',
+    expected: 'The application refuses with status 422 and the reason "validation_failed", gives a written error message, and returns no suite id anywhere in its answer (no id field and no id in the raw reply); no suite row is created.',
   },
   {
     key: 'SB-UC-tsNew-EXC-2',
