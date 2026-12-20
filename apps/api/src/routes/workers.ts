@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { query } from '../db/client.js';
 import { reclaimQuietly } from '../execution-reaper.js';
 import { REFUSAL_TEXT, refusals, sitMayOverlapSql } from '../allocation.js';
+import { capacitySnapshot, setCapacity } from '../capacity.js';
 
 export async function workerRoutes(app: FastifyInstance) {
   app.get('/api/v1/workers', async (_req, reply) => {
@@ -25,6 +26,7 @@ export async function workerRoutes(app: FastifyInstance) {
          (SELECT count(*)::int FROM executions WHERE status = 'queued') AS queued`
     );
     const row = rows[0];
+    const capacity = capacitySnapshot();
     const waiting = refusals.snapshot();
     const top = (Object.entries(waiting) as [keyof typeof REFUSAL_TEXT, number][]).sort((a, b) => b[1] - a[1])[0];
     // SIT executions run one at a time on an environment. When one is running and others wait, say so with who holds the slot:
@@ -39,10 +41,25 @@ export async function workerRoutes(app: FastifyInstance) {
     const sitWait = sit[0] && Number(sit[0].waiting) > 0 ? sit[0] : null;
     const summary = row!.queued > 0 && row!.idle > 0 && sitWait
       ? `${row!.idle} idle — ${sitWait.waiting} queued SIT part(s) wait for the one SIT run on the environment to finish (started by ${sitWait.holder}); SIT runs one at a time because its sign-ins end each other's sessions`
+      : row!.queued > 0 && row!.idle > 0 && top && top[0] === 'capacity' && top[1] > 0
+        ? `${row!.idle} idle on purpose — ${row!.queued} queued; the machine is carrying ${capacity.used} of the ${capacity.budget} units of work it can (${capacity.by_class.light} light, ${capacity.by_class.medium} medium, ${capacity.by_class.heavy} heavy running), so heavier work waits while lighter work still starts`
       : row!.queued > 0 && row!.idle > 0 && top && top[1] > 0
         ? `${row!.idle} idle — ${row!.queued} queued, ${REFUSAL_TEXT[top[0]]}`
         : null;
-    return reply.send({ data: { idle: row!.idle, queued: row!.queued, waiting, summary } });
+    return reply.send({ data: { idle: row!.idle, queued: row!.queued, waiting, summary, capacity } });
+  });
+
+  // The capacity governor (capacity.ts): the budget in weight units, what is using it, and why it last changed. PUT changes enabled/min/max until the engine restarts; a set budget is a new starting point the governor keeps adjusting.
+  app.get('/api/v1/capacity', async (_req, reply) => reply.send({ data: capacitySnapshot() }));
+  app.put<{ Body: { enabled?: unknown; budget?: unknown; min?: unknown; max?: unknown; soft_run_cap?: unknown } }>('/api/v1/capacity', async (req, reply) => {
+    const b = req.body || {};
+    const num = (v: unknown) => (v === undefined ? undefined : Number(v));
+    for (const [k, v] of Object.entries({ budget: num(b.budget), min: num(b.min), max: num(b.max) })) {
+      if (v !== undefined && (!Number.isFinite(v) || v < 1 || v > 1000)) return reply.status(400).send({ error: `${k} must be a number from 1 to 1000` });
+    }
+    if ((b.enabled !== undefined && typeof b.enabled !== 'boolean') || (b.soft_run_cap !== undefined && typeof b.soft_run_cap !== 'boolean')) return reply.status(400).send({ error: 'enabled and soft_run_cap must be true or false' });
+    setCapacity({ enabled: b.enabled as boolean | undefined, softRunCap: b.soft_run_cap as boolean | undefined, budget: num(b.budget), min: num(b.min), max: num(b.max) });
+    return reply.send({ data: capacitySnapshot() });
   });
 
   app.post<{ Body: Record<string, unknown> }>('/api/v1/workers/register', async (req, reply) => {

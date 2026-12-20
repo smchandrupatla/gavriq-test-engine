@@ -85,7 +85,7 @@ function newestResult(key, sinceIso) {
 /** One run of one case. With autoFix the engine's fix loop may correct a wrong assertion; without it the case must pass as it stands. */
 async function runOnce(key, autoFix) {
   const since = new Date(Date.now() - 2000).toISOString();
-  const started = await post('/api/v1/runs', { application: APP, environment: ENV, scope: { case_keys: [key] }, trigger_source: 'quality-loop', requested_by: 'quality-loop', metadata: { auto_fix: autoFix ? { enabled: true, max_attempts: 3 } : { enabled: false } } });
+  const started = await post('/api/v1/runs', { application: APP, environment: ENV, scope: { case_keys: [key] }, trigger_source: 'quality-loop', requested_by: 'quality-loop', metadata: { priority_tier: 3, auto_fix: autoFix ? { enabled: true, max_attempts: 3 } : { enabled: false } } });
   if (started.status !== 202 && started.status !== 200) return { pass: false, infra: true, note: `not queued: HTTP ${started.status}` };
   const runId = started.body.data?.run_id, deadline = Date.now() + 40 * 60000; let doneAt = null;
   for (;;) {
@@ -234,7 +234,7 @@ async function fillerTick() {
     where l.st = 'passed' and c.suspended_at is null and c.false_positive_at is null and c.lifecycle not in ('archived','deprecated') and c.key not in (${skip})
       ${FILLER_SCOPE === 'all' ? '' : "and c.key not like 'SIT-%'"} order by l.created_at asc limit ${n}`);
   const keys = rows.map((x) => x[0]); if (!keys.length) return;
-  const s = await post('/api/v1/runs', { application: APP, environment: ENV, scope: { case_keys: keys }, requested_workers: keys.length, trigger_source: 'quality-loop-filler', requested_by: 'quality-loop', metadata: { auto_fix: { enabled: false } } });
+  const s = await post('/api/v1/runs', { application: APP, environment: ENV, scope: { case_keys: keys }, requested_workers: keys.length, trigger_source: 'quality-loop-filler', requested_by: 'quality-loop', metadata: { priority_tier: 3, auto_fix: { enabled: false } } });
   if (s.status !== 202 && s.status !== 200) return;
   fillerRun = s.body.data?.run_id; state.filler.runs++; state.filler.cases += keys.length;
   log(`filler: ${keys.length} least-recently-run passing cases on ${idle} idle workers, machine ${Math.round(cpuNow * 100)}% busy (run ${fillerRun})`);

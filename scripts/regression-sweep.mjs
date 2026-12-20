@@ -21,6 +21,9 @@ const flag = (n, d) => { const i = args.indexOf(`--${n}`); return i === -1 ? d :
 const APP = flag('app', 'sand-bench'), ENV = flag('env', 'sand-bench-local');
 const CHUNK = Number(flag('chunk', 100)), WORKERS = Number(flag('workers', 5)), PASSES = Number(flag('passes', 2));
 const TARGET = Number(flag('target-passes', 0)), MAX_FAILS = Number(flag('max-fails', 2)), CPU_CEILING = Number(flag('cpu-ceiling', 0)); // 0 = no gate: on a saturated machine the sweep itself is what should keep the workers busy
+// --engine-allocates: the engine's capacity governor (apps/api/src/capacity.ts) decides how much runs at once from each case's weight class and the
+// machine's load, so the sweep stops limiting workers itself: every chunk is offered to all workers, and each lane keeps --lane-depth chunks in flight.
+const ENGINE_ALLOCATES = args.includes('--engine-allocates'), ALL_WORKERS = Number(flag('all-workers', 40)), LANE_DEPTH = Math.max(1, Number(flag('lane-depth', 2)));
 const API = process.env.TEST_ENGINE_API || 'http://127.0.0.1:8797';
 const DB = flag('db-container', 'gavriq-test-engine-sit-console-db-1');
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -31,9 +34,17 @@ const log = (m) => { const l = `${new Date().toISOString().slice(11, 19)} ${m}`;
 const state = existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : { pass: {}, regressed: {}, flaky: {} };
 const save = () => writeFileSync(STATE, JSON.stringify(state, null, 2));
 
+/** Runs one statement in the engine database. A deadlock (a catalogue reseed holds a table lock) or Docker restarting is waited out and tried again instead of ending the sweep. */
 function sql(q) {
-  return execFileSync('docker', ['exec', DB, 'psql', '-U', 'sitconsole', '-d', 'sitconsole', '-At', '-F', '|', '-c', q], { encoding: 'utf8', maxBuffer: 64 << 20 })
-    .split('\n').filter(Boolean).map((l) => l.split('|'));
+  for (let i = 0; ; i++) {
+    try {
+      return execFileSync('docker', ['exec', DB, 'psql', '-U', 'sitconsole', '-d', 'sitconsole', '-At', '-F', '|', '-c', q], { encoding: 'utf8', maxBuffer: 64 << 20 })
+        .split('\n').filter(Boolean).map((l) => l.split('|'));
+    } catch (e) {
+      if (i >= 90) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, /deadlock/i.test(String(e.stderr || e.message)) ? 5000 : 20000);
+    }
+  }
 }
 /** One engine call. A refused or dropped connection (the engine is being recreated) is retried for about 5 minutes before it is given up. */
 async function call(path, init = {}) {
@@ -56,8 +67,8 @@ function passedKeys() {
       where l.st = 'passed' and c.suspended_at is null order by c.key`).map((x) => x[0]);
 }
 
-async function runChunk(keys, workers = WORKERS) {
-  const started = await call('/api/v1/runs', { method: 'POST', body: JSON.stringify({ application: APP, environment: ENV, scope: { case_keys: keys }, requested_workers: workers, trigger_source: 'regression-sweep', requested_by: 'regression-sweep' }) });
+async function runChunk(keys, workers = WORKERS, tier = null) {
+  const started = await call('/api/v1/runs', { method: 'POST', body: JSON.stringify({ application: APP, environment: ENV, scope: { case_keys: keys }, requested_workers: workers, trigger_source: 'regression-sweep', requested_by: 'regression-sweep', ...(tier === null ? {} : { metadata: { priority_tier: tier } }) }) });
   if (started.status !== 202 && started.status !== 200) { log(`not queued: HTTP ${started.status} ${JSON.stringify(started.body).slice(0, 160)}`); return null; }
   const runId = started.body.data?.run_id;
   for (let i = 0; i < 720; i++) { // up to 2 hours
@@ -104,18 +115,21 @@ function belowTarget() {
   // A case whose newest result is "skipped" has no verdict at all (often left over from a worker that lacked a browser): it goes first, then the cases with the fewest passes.
   // Within a level the cases are interleaved across their SIT file / group (the key up to its second hyphen): a SIT file runs as ONE execution on ONE worker,
   // so a chunk taken in key order lands in one or two files and leaves most workers idle, while a chunk spread over many files keeps many workers busy.
-  return sql(`select key, passes, method from (
-      select c.key, p.passes, coalesce(c.execution_method, '') method, (p.latest_any = 'skipped') sk,
-             row_number() over (partition by substring(c.key from '^[^-]+-[^-]+'), (p.latest_any = 'skipped'), p.passes order by c.key) rn
-      from test_engine.test_cases c join (
+  // Priority (docs/EXECUTION-PRIORITY.md): a case that has not run, or whose newest result is skipped, is tier 0 and goes first; a passing case still short of the target is tier 2.
+  // Failing cases are the fix loop's (tier 1).
+  return sql(`select key, passes, method, sk from (
+      select c.key, coalesce(p.passes, 0) passes, coalesce(c.execution_method, '') method, (p.test_case_id is null or p.latest_any = 'skipped') sk,
+             row_number() over (partition by substring(c.key from '^[^-]+-[^-]+'), (p.test_case_id is null or p.latest_any = 'skipped'), coalesce(p.passes, 0) order by c.key) rn
+      from test_engine.test_cases c left join (
         select r.test_case_id, count(*) filter (where r.status = 'passed') passes,
                (array_agg(r.status::text order by r.created_at desc) filter (where r.status in ('passed','failed','error','timed_out')))[1] latest,
                (array_agg(r.status::text order by r.created_at desc))[1] latest_any
         from test_engine.execution_results r join test_engine.executions e on e.id = r.execution_id join test_engine.environments v on v.id = e.environment_id
         where v.key = '${ENV}' and r.status in ('passed','failed','error','timed_out','skipped') group by r.test_case_id) p on p.test_case_id = c.id
       where c.lifecycle = 'active' and c.suspended_at is null and c.false_positive_at is null
-        and ((p.latest = 'passed' and p.passes < ${TARGET}) or p.latest_any = 'skipped')) q
-    order by sk desc, passes, rn, key`).map((x) => ({ key: x[0], passes: Number(x[1]), method: x[2] }));
+        and c.application_id = (select id from test_engine.applications where key = '${APP}')
+        and (p.test_case_id is null or (p.latest = 'passed' and p.passes < ${TARGET}) or p.latest_any = 'skipped')) q
+    order by sk desc, passes, rn, key`).map((x) => ({ key: x[0], passes: Number(x[1]), method: x[2], tier: x[3] === 't' ? 0 : 2 }));
 }
 /** Failures of this chunk with their message, so a timeout (the machine was too busy) can be told from a real failure. */
 function failuresWithReason(keys, since) {
@@ -134,22 +148,28 @@ const LANES = [
   { name: 'browser (Playwright)', pick: (m) => m === 'playwright', max: Number(flag('browser-workers', 14)), start: 6, chunk: Number(flag('browser-chunk', 60)) },
   { name: 'long (Selenium)', pick: (m) => m === 'selenium', max: Number(flag('long-workers', 4)), start: 2, chunk: Number(flag('long-chunk', 16)) },
 ];
-async function laneLoop(lane, t) {
-  let w = Math.min(lane.max, lane.start);
-  log(`lane ${lane.name}: up to ${lane.max} workers (starting at ${w}), chunks of ${lane.chunk}`);
+const inFlight = new Set(); // cases a lane has queued right now, so the loops of one lane never pick the same case
+async function laneLoop(lane, t, slot = 0) {
+  let w = ENGINE_ALLOCATES ? ALL_WORKERS : Math.min(lane.max, lane.start);
+  if (slot) await sleep(slot * 30000); // the loops of a lane start apart, so each finds its own cases
+  log(ENGINE_ALLOCATES ? `lane ${lane.name} #${slot + 1}: the engine allocates (chunks of ${lane.chunk} offered to ${w} workers)` : `lane ${lane.name}: up to ${lane.max} workers (starting at ${w}), chunks of ${lane.chunk}`);
   for (;;) {
     await waitForSpace();
-    const all = belowTarget().filter((c) => lane.pick(c.method)), todo = all.filter((c) => (t.failed[c.key] || 0) < MAX_FAILS);
-    if (!todo.length) { log(`lane ${lane.name}: done, ${all.length} cases still below ${TARGET} passes (all set aside after failing)`); return; }
-    const chunk = todo.slice(0, lane.chunk).map((c) => c.key), since = new Date().toISOString();
-    const runId = await runChunk(chunk, w);
+    const all = belowTarget().filter((c) => lane.pick(c.method)), pending = all.filter((c) => (t.failed[c.key] || 0) < MAX_FAILS), todo = pending.filter((c) => !inFlight.has(c.key));
+    if (!pending.length) { log(`lane ${lane.name}: done, ${all.length} cases still below ${TARGET} passes (all set aside after failing)`); return; }
+    if (!todo.length) { await sleep(30000); continue; } // what is left is queued by another loop of this lane
+    // One tier per chunk: the not-run / skipped cases are taken before any passing case is run again, and never mixed into the same run.
+    const tier = todo[0].tier, chunk = todo.filter((c) => c.tier === tier).slice(0, lane.chunk).map((c) => c.key), since = new Date().toISOString();
+    chunk.forEach((k) => inFlight.add(k));
+    const runId = await runChunk(chunk, w, tier);
+    chunk.forEach((k) => inFlight.delete(k));
     if (!runId) { await sleep(60000); continue; }
     const got = Number(sql(`select count(distinct c.key) from test_engine.execution_results r join test_engine.test_cases c on c.id = r.test_case_id where c.key in (${chunk.map((k) => `'${k.replace(/'/g, "''")}'`).join(',')}) and r.created_at >= '${since}' and r.status <> 'cancelled'`)[0]?.[0] || 0);
     if (got < chunk.length * 0.2) { log(`${lane.name}: the run produced results for only ${got} of ${chunk.length} cases (held back by the engine?); waiting 3 minutes before trying again`); await sleep(180000); continue; }
     const fails = failuresWithReason(chunk, since), busyFails = fails.filter((f) => LOAD_FAILURE.test(f.msg));
     for (const f of fails) if (!LOAD_FAILURE.test(f.msg)) t.failed[f.key] = (t.failed[f.key] || 0) + 1; // a timeout under load is not the case's fault: it is tried again
     const was = w, share = busyFails.length / chunk.length;
-    if (share > 0.15) w = Math.max(2, w - 2); else if (share < 0.05) w = Math.min(lane.max, w + 2);
+    if (!ENGINE_ALLOCATES) { if (share > 0.15) w = Math.max(2, w - 2); else if (share < 0.05) w = Math.min(lane.max, w + 2); } // with --engine-allocates the engine's budget does this
     t.chunks++; (t.lane ||= {})[lane.name] = (t.lane[lane.name] || 0) + chunk.length; save();
     log(`${lane.name}: ${chunk.length} cases re-run (${chunk.length - fails.length} passed, ${busyFails.length} timed out); ${todo.length} left in this lane${w !== was ? `; timeouts were ${Math.round(share * 100)}%, workers ${was} -> ${w}` : ''}`);
   }
@@ -157,7 +177,7 @@ async function laneLoop(lane, t) {
 async function enduranceMode() {
   const t = (state.target ||= { failed: {}, chunks: 0, started: new Date().toISOString() });
   log(`endurance sweep on ${APP}/${ENV}: every passing case to ${TARGET} passes, set aside after ${MAX_FAILS} real failures; lanes: ${LANES.map((l) => l.name).join(', ')}`);
-  await Promise.all(LANES.map((l) => laneLoop(l, t)));
+  await Promise.all(LANES.flatMap((l) => Array.from({ length: ENGINE_ALLOCATES ? LANE_DEPTH : 1 }, (_, i) => laneLoop(l, t, i))));
   log('done: every lane finished');
   save();
 }

@@ -69,7 +69,7 @@ function workList() {
 async function handleCase(key) {
   // A SIT script case is a mirror of Sand Bench's own suite: there is nothing here for the fixer to patch, so it runs once, with no fix loop.
   const mirror = key.startsWith('SIT-');
-  const started = await call('/api/v1/runs', { method: 'POST', body: JSON.stringify({ application: APP, environment: ENV, scope: { case_keys: [key] }, trigger_source: 'fix-case-loop', requested_by: 'fix-case-loop', metadata: { auto_fix: mirror ? { enabled: false } : { enabled: true, max_attempts: ATTEMPTS } } }) });
+  const started = await call('/api/v1/runs', { method: 'POST', body: JSON.stringify({ application: APP, environment: ENV, scope: { case_keys: [key] }, trigger_source: 'fix-case-loop', requested_by: 'fix-case-loop', metadata: { priority_tier: 1, auto_fix: mirror ? { enabled: false } : { enabled: true, max_attempts: ATTEMPTS } } }) });
   if (started.status !== 202 && started.status !== 200) return { outcome: 'not-queued', note: `HTTP ${started.status} ${JSON.stringify(started.body).slice(0, 160)}`, retry: true };
   const runId = started.body.data?.run_id;
   // A case that has produced no answer for 45 minutes is let go (and retried later) so one stuck run cannot hold a slot for ever.

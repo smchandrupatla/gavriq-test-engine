@@ -13,6 +13,8 @@ import { shouldStandAside } from '../claim-spread.js';
 import { PREEMPT_AFTER_SECONDS, PREEMPT_CHECK_EVERY_MS, PREEMPT_FILLER_SQL } from '../filler-priority.js';
 import { LANES_EXHAUSTED_SQL, PUBLIC_READ_SQL, refusals, sitMayOverlapSql } from '../allocation.js';
 import { dealCases, parallelSlots, shardCountFor } from '../run-planner.js';
+import { AGED_OVERSHOOT, admits, capacityNow, executionWeightSql, weightClassOf } from '../capacity.js';
+import { PRIORITY_TIER_SQL } from '../priority.js';
 
 /** "<case name> — <timestamp>" for a single case, "<suite name> — <timestamp>" for many, else "Run — <timestamp>". */
 function runName(caseNames: string[], suiteName: string | null, at: Date): string {
@@ -109,6 +111,8 @@ async function admitExecution(
   client: ClaimClient,
   execution: { public_read?: boolean; environment_id?: string | null; test_case_ids?: string[] | null; metadata?: Record<string, unknown> | null },
   workerId: string,
+  /** The capacity governor is on and bounds the total work, so a run's own worker limit does not hold a free worker back. */
+  softRunCap = false,
 ): Promise<{ lane: number | null; serialGroup: string | null } | null> {
   const environmentId = execution.environment_id;
   const runGroup = String(execution.metadata?.run_group || '');
@@ -122,7 +126,7 @@ async function admitExecution(
   }
   const plan = execution.metadata?.sla_plan as Record<string, unknown> | undefined;
   const workerCap = Math.floor(Number(plan?.target_workers));
-  if (runGroup && !execution.metadata?.fan_out && Number.isFinite(workerCap) && workerCap > 0) {
+  if (runGroup && !execution.metadata?.fan_out && !softRunCap && Number.isFinite(workerCap) && workerCap > 0) {
     // Serialize distinct-worker admission for this run so simultaneous polls
     // cannot both pass the last available worker slot.
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`run:${runGroup}`]);
@@ -699,6 +703,18 @@ export async function executionRoutes(app: FastifyInstance) {
         // subsequent poll cannot put the worker back into service.
         const worker = await client.query('SELECT status FROM workers WHERE id=$1 FOR NO KEY UPDATE', [workerId]);
         if (worker.rows[0]?.status === 'draining') return null;
+        // Capacity governor (capacity.ts): one claim at a time decides against the weight already running, so two workers cannot both take the last room.
+        const cap = capacityNow();
+        let capUsed = 0;
+        if (cap.enabled) {
+          await client.query("SELECT pg_advisory_xact_lock(hashtext('capacity'))");
+          const { rows: u } = await client.query(`SELECT COALESCE(sum(${executionWeightSql('e')}), 0)::int AS used FROM executions e WHERE e.status IN ('running','preparing')`);
+          capUsed = Number(u[0]?.used || 0);
+          // Even an execution that has waited long is not let through past the overshoot: nothing can start, so skip the shortlist.
+          if (capUsed >= cap.budget * AGED_OVERSHOOT) { refusals.record('capacity'); return null; }
+        }
+        let pickedWeight: number | null = null;
+        let capacityBlocked = false; // counted once per claim, not once per candidate passed over
         // Spread available workers across suites before piling more shards onto
         // one suite. When every suite has active work, fall back to FIFO within
         // the least-loaded suite. An execution that has to wait — no identity lane free on its
@@ -722,7 +738,7 @@ export async function executionRoutes(app: FastifyInstance) {
              AND ($1::boolean OR NOT EXISTS (
                SELECT 1 FROM test_cases tc
                 WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%')))
-           ORDER BY (
+           ORDER BY ${PRIORITY_TIER_SQL('q')}, (
              SELECT count(*) FROM executions active
              WHERE active.environment_id IS NOT DISTINCT FROM q.environment_id
                AND active.test_suite_id IS NOT DISTINCT FROM q.test_suite_id
@@ -752,7 +768,13 @@ export async function executionRoutes(app: FastifyInstance) {
           // between cases. Keep standalone third-party runners independent.
           const gpw=declared?.includes('gpw.context');
           if (!gpw && (candidate.metadata?.gpw_revision || candidate.trigger_source==='app-assist')) continue;
-          const admitted = await admitExecution(client, candidate, workerId);
+          let weight: number | null = null;
+          if (cap.enabled) {
+            weight = Number(candidate.metadata?.weight) || null;
+            if (weight === null) { const { rows: w } = await client.query(`SELECT ${executionWeightSql('x')} AS w FROM executions x WHERE x.id = $1`, [candidate.id]); weight = Number(w[0]?.w || 1); }
+            if (!admits({ enabled: true, budget: cap.budget, used: capUsed, weight, waitedMs: Date.now() - new Date(candidate.created_at).getTime() })) { capacityBlocked = true; continue; }
+          }
+          const admitted = await admitExecution(client, candidate, workerId, cap.enabled && cap.softRunCap);
           if (!admitted) continue;
           // A case suspended after this execution was queued is not run: it is
           // recorded as "Skipped – suspended" and the worker gets the rest
@@ -783,12 +805,14 @@ export async function executionRoutes(app: FastifyInstance) {
             context=workerContext(decision.context);
           }
           picked = candidate;
+          pickedWeight = weight;
           runnable = remaining;
           lane = admitted.lane;
           serialGroup = admitted.serialGroup;
           break;
         }
         if (!picked) {
+          if (capacityBlocked) refusals.record('capacity');
           // Executions held back by the SIT slot are left out of the candidates above, so say so here: the console shows why workers stay idle.
           const { rows: heldBySit } = await client.query(
             `SELECT 1 FROM executions q WHERE q.status = 'queued' AND EXISTS (SELECT 1 FROM executions r WHERE r.environment_id = q.environment_id AND r.status IN ('running','preparing') AND r.metadata->>'serial_group' = 'sit') AND EXISTS (SELECT 1 FROM test_cases tc WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%')) AND NOT ${sitMayOverlapSql('q')} LIMIT 1`
@@ -809,8 +833,9 @@ export async function executionRoutes(app: FastifyInstance) {
                   || CASE WHEN $3::int IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('identity_lane', $3::int) END
                   || CASE WHEN $4::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('serial_group', $4::text) END
                   || $5::jsonb
+                  || CASE WHEN $6::int IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('weight', $6::int, 'weight_class', $7::text) END
            WHERE e.id = $1 RETURNING *`,
-          [picked.id, workerId, lane, serialGroup, JSON.stringify(context?{gpw_revision:context.revision,application_key:context.application}:{})]
+          [picked.id, workerId, lane, serialGroup, JSON.stringify(context?{gpw_revision:context.revision,application_key:context.application}:{}), pickedWeight, pickedWeight === null ? null : weightClassOf(pickedWeight)]
         );
         await client.query(
           `UPDATE workers SET last_heartbeat = now(), status = 'busy', current_load = current_load + 1

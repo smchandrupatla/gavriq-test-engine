@@ -2,13 +2,14 @@
  * Why a worker that asked for work was refused, counted so the console can say it
  * ("5 idle — 312 queued waiting for a free sign-in") instead of leaving workers idle with no explanation.
  */
-export type Refusal = 'lane' | 'serial_group' | 'capability' | 'run_worker_cap';
+export type Refusal = 'lane' | 'serial_group' | 'capability' | 'run_worker_cap' | 'capacity';
 
 export const REFUSAL_TEXT: Record<Refusal, string> = {
   lane: 'waiting for a free sign-in on the environment',
   serial_group: 'another SIT file is running on the environment',
   capability: 'no online worker has the capability',
   run_worker_cap: "the run's worker limit is reached",
+  capacity: 'the machine is carrying all the work it can; heavier work waits for room (lighter work still starts)',
 };
 
 const WINDOW_MS = 60_000;
@@ -25,7 +26,7 @@ export function createRefusalCounter(): RefusalCounter {
     record(reason, at = Date.now()) { events.push({ reason, at }); prune(at); },
     snapshot(at = Date.now()) {
       prune(at);
-      const out: Record<Refusal, number> = { lane: 0, serial_group: 0, capability: 0, run_worker_cap: 0 };
+      const out: Record<Refusal, number> = { lane: 0, serial_group: 0, capability: 0, run_worker_cap: 0, capacity: 0 };
       for (const e of events) out[e.reason]++;
       return out;
     },

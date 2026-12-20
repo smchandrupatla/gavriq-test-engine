@@ -63,6 +63,7 @@ import { catalogSourceRoutes } from './routes/catalog-source.js';
 import { webhookRoutes } from './routes/webhook.js';
 import { securityScanRoutes } from './routes/security-scans.js';
 import { startTestImprovementTicker } from './test-improvement-agent.js';
+import { startCapacityLoop } from './capacity.js';
 import { resolveActorAsync, requirePermission } from './middleware/rbac.js';
 
 const port = Number(process.env.PORT || process.env.TEST_ENGINE_PORT || 8787);
@@ -322,6 +323,8 @@ async function main() {
   startScheduleTicker();
   // Slowly sweep the catalogue and enqueue per-case review work for the host fixer agent.
   startTestImprovementTicker();
+  // Capacity governor: keeps the budget of work the machine can carry current and stamps a weight on queued executions (capacity.ts).
+  startCapacityLoop(query, 30_000, (msg, extra) => app.log.info(extra ?? {}, msg));
   // Daily Quality Insights per application (insights/daily.ts; INSIGHTS_DAILY=false turns it off).
   startDailyInsightsTicker(app.log);
 
