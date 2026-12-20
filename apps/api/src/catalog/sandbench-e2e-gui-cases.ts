@@ -2793,7 +2793,7 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     objective:
       'After a refused sign-in, confirm the username field still holds what the operator typed — the operator fixes the password, not re-enters the whole identity.',
     description:
-      'Open {{web}}/, type the demo username and a wrong password, click Sign in and wait for the refusal ("Username, password or code is incorrect."). Then empty the password box and click Sign in again: the form must ask for a password only ("Enter a username and password.", password box marked, username box not marked) — its own proof that the username is still in place.',
+      'Open {{web}}/, type the demo username and a wrong password, click Sign in and wait for the refusal ("Username, password or code is incorrect."). Along the way the username box, the password box and the Sign in button must stay on the form. Then empty the password box and click Sign in again: the form must ask for a password only ("Enter a username and password.", password box marked, username box not marked) — its own proof that the username is still in place.',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -2803,18 +2803,25 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     steps: [
       { action: 'navigate', value: '{{web}}/', description: 'open the console' },
       { action: 'wait_for', selector: '#gate #login', timeout_ms: 15000, description: 'the gate is shown' },
+      { action: 'assert_selector_count_min', selector: '#gate #username', value: '1', description: 'the username box is on the sign-in form before anything is typed' },
+      { action: 'assert_selector_count_min', selector: '#gate #password', value: '1', description: 'the password box is on the sign-in form next to the username box' },
       { action: 'type', selector: '#gate #username', value: '{{username}}', description: 'demo operator username' },
       { action: 'type', selector: '#gate #password', value: 'not-the-right-password', description: 'a wrong password' },
       { action: 'click', selector: '#gate #login', description: 'Sign in' },
       ...gateSays(MSG_REFUSED),
       { action: 'wait_for', selector: '#gate #login:not([disabled])', timeout_ms: 5000, description: 'the Sign in button is ready for another attempt' },
+      { action: 'assert_selector_text', selector: '#gate #login', expected: 'Sign in', description: 'the button still reads "Sign in", so the operator can try again' },
+      { action: 'assert_selector_count_min', selector: '#gate #username:visible', value: '1', description: 'the username box can still be seen after the refusal — it was not removed or replaced' },
+      { action: 'assert_selector_count_min', selector: '#gate #password:visible', value: '1', description: 'the password box can still be seen after the refusal, ready for a corrected password' },
       // The form itself says whether the name is still there: with the password box
       // emptied it asks for a password only, and leaves the username box unmarked.
       { action: 'type', selector: '#gate #password', value: '', description: 'empty the password box, leave the username alone' },
       { action: 'click', selector: '#gate #login', description: 'Sign in with the password box empty' },
       ...gateSays(MSG_INCOMPLETE),
       { action: 'wait_for', selector: '#gate #password[aria-invalid="true"]', timeout_ms: 5000, description: 'the password box is the one marked as missing', text: 'Check the password box is marked as needing a value' },
+      { action: 'assert_attribute', selector: '#gate #password', value: 'aria-invalid', must_contain: 'true', expected: 'The password box is marked as missing', description: 'the password box is really marked as missing, so the form is asking for the password only' },
       { action: 'wait_for', selector: '#gate #username:not([aria-invalid="true"])', timeout_ms: 5000, description: 'the username box is not marked — it still holds what the operator typed', text: 'Check the username box is not marked as missing' },
+      { action: 'assert_selector_count_min', selector: '#gate #username:visible', value: '1', description: 'the username box is still shown and not marked as missing, so what the operator typed was kept' },
     ],
     timeoutSeconds: 45,
     validationRules: UI_RULES,
@@ -2824,7 +2831,8 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
       data: 'The demo username with a wrong password; after refusal, the username field is checked.',
       source: 'Literal in the catalog; no real credential involved.',
     },
-    expected: 'The username field keeps the typed value after a refused sign-in.',
+    expected:
+      'After a refused sign-in the username box and the password box stay on the form and the Sign in button still reads "Sign in". With the password emptied, the form asks for the password only: the password box is marked as missing and the username box is not, so the username kept the typed value.',
   },
   {
     key: 'SB-E2E-GUI-AGENT-NAVIGATES-TO-NOT-PRODUCTION',
