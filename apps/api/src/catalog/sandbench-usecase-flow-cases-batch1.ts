@@ -2160,16 +2160,19 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-repSuites-MAIN",
     name: "UC-repSuites main flow: Test suite reports",
-    objective: 'Walk through the "Test suite reports" screen the way its main use case describes it: reviewer opens suite evidence and enters the intended suite ID. System resolves the suite and its evidence source. Reviewer requests the package. System returns a supported representation with suite and result context. Reviewer opens the package and checks totals against included cases.',
-    description: "Main flow of UC-repSuites (Test suite reports): Reviewer opens suite evidence and enters the intended suite ID. System resolves the suite and its evidence source. Reviewer requests the package. System returns a supported representation with suite and result context. Reviewer opens the package and checks totals against included cases. Touches the screen's real route (no backing API is registered for this use case).",
+    objective: 'Walk through the "Test suite reports" screen the way its main use case describes it: reviewer opens suite evidence and enters the intended suite ID. System resolves the suite and its evidence source. Reviewer requests the package. System returns a supported representation with suite and result context. Reviewer opens the package and checks totals against included cases. This case checks only what can be seen without signing in: the Test suite reports screen opens as a real web page that carries its own screen marker, is not an error page saying the page was not found, does not ask the visitor to sign in, and comes back the same way when it is opened a second time.',
+    description: "Main flow of UC-repSuites (Test suite reports): Reviewer opens suite evidence and enters the intended suite ID. System resolves the suite and its evidence source. Reviewer requests the package. System returns a supported representation with suite and result context. Reviewer opens the package and checks totals against included cases. Touches the screen's real route (no backing API is registered for this use case). The route is loaded twice: the first load must be 200, carry the screen marker, not contain '404 Not Found', be served as text/html and send no www-authenticate header; the second load must again be 200 with the same marker, no '404 Not Found' and text/html, so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "high", priority: "p1",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the Test suite reports screen', expected: 'The screen loads, it is the Test suite reports page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.', description: 'load screen and check it is the real Test suite reports web page: it loads, it carries the Test suite reports screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the Test suite reports screen a second time', expected: 'The same Test suite reports page comes back as a web page and is still not a "page not found" error, so the first look was not a one-off.', description: 'load screen again and check the same Test suite reports web page with the same screen marker comes back, is still not a "404 Not Found" error page and is still a normal web page, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","main-flow","repSuites"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape.",
+    expected: "Screen route resolves. Both times the Test suite reports screen is opened it loads and is a web page that carries the Test suite reports screen marker and is not an error page saying the page was not found; the first time it also asks for no sign-in.",
   },
   {
     key: "SB-UC-repSuites-ALT-1",
@@ -2401,16 +2404,17 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-ruleCanvas-MAIN",
     name: "UC-ruleCanvas main flow: Rule Canvas",
-    objective: 'Walk through the "Rule Canvas" screen the way its main use case describes it: analyst opens the companion canvas from a creation screen. System opens the standalone canvas. Analyst sketches the intended logic and inspects the representation. Analyst returns to the rule form for its supported save and validation workflow.',
-    description: "Main flow of UC-ruleCanvas (Rule Canvas): Analyst opens the companion canvas from a creation screen. System opens the standalone canvas. Analyst sketches the intended logic and inspects the representation. Analyst returns to the rule form for its supported save and validation workflow. Touches the screen's real route (no backing API is registered for this use case).",
+    objective: 'Walk through the "Rule Canvas" screen the way its main use case describes it: analyst opens the companion canvas from a creation screen. System opens the standalone canvas. Analyst sketches the intended logic and inspects the representation. Analyst returns to the rule form for its supported save and validation workflow. This case opens the standalone canvas and checks it is the real Rule Canvas page: it loads, it is an ordinary web page, it carries the Rule Canvas label, it does not ask for a sign-in and it is not an error page. It then opens the canvas a second time to check the same page comes back.',
+    description: "Main flow of UC-ruleCanvas (Rule Canvas): Analyst opens the companion canvas from a creation screen. System opens the standalone canvas. Analyst sketches the intended logic and inspects the representation. Analyst returns to the rule form for its supported save and validation workflow. Touches the screen's real route (no backing API is registered for this use case), which is now checked more closely: the canvas opens as the genuine Rule Canvas page (right page marker, web-page content type, no sign-in request, no \"404 Not Found\" error text) and opens the same way a second time.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "high", priority: "p1",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }], description: 'load screen: open the standalone Rule Canvas and check it is the real Rule Canvas page: it loads, it carries the Rule Canvas page marker, it is an ordinary web page, it does not ask for a sign-in and it is not a "404 Not Found" error page' },
+      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'return to the canvas: open the Rule Canvas screen a second time and check the same Rule Canvas web page comes back, so the standalone canvas stays available after the first visit' }
     ],
     tags: ["usecase","sand-bench","main-flow","ruleCanvas"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape.",
+    expected: "The Rule Canvas screen route resolves both times as an ordinary web page carrying the Rule Canvas page marker, needs no sign-in and is not a \"404 Not Found\" error page; no backing API is registered for this use case, so there are no read APIs to check.",
   },
   {
     key: "SB-UC-ruleCanvas-ALT-1",
@@ -2429,44 +2433,47 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-ruleCanvas-ALT-2",
     name: "UC-ruleCanvas alt flow 2: A local canvas export, if offered, is distinct from rule catalogue per",
-    objective: 'Check an alternative path of "Rule Canvas": a local canvas export, if offered, is distinct from rule catalogue persistence.',
-    description: "Alternate flow 2 of UC-ruleCanvas (Rule Canvas): \"A local canvas export, if offered, is distinct from rule catalogue persistence.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check an alternative path of "Rule Canvas": a local canvas export, if offered, is distinct from rule catalogue persistence. This case opens the Rule Canvas screen twice, without signing in, and checks that it is the real Rule Canvas page each time: it loads, it is an ordinary web page, it carries the Rule Canvas label and it is not an error page.',
+    description: "Alternate flow 2 of UC-ruleCanvas (Rule Canvas): \"A local canvas export, if offered, is distinct from rule catalogue persistence.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above, which is now checked more closely: the canvas screen opens on its own without a sign-in, opens as the genuine Rule Canvas page (not an error page), and opens the same way a second time.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }], description: 'open the Rule Canvas screen without signing in and check it is the real Rule Canvas page: it loads, it is an ordinary web page, it is labelled as the Rule Canvas, it does not ask for a sign-in and it is not a "Not Found" error page' },
+      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'open the Rule Canvas screen a second time and check the same Rule Canvas page comes back, so looking at the canvas again gives the same standalone screen' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","ruleCanvas"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "The Rule Canvas screen opens both times as an ordinary web page, is labelled as the Rule Canvas, needs no sign-in and is not an error page; the flow's specific contract holds under the executable proxy described above.",
   },
   {
     key: "SB-UC-ruleCanvas-EXC-1",
     name: "UC-ruleCanvas exc flow 1: A canvas load failure leaves the original form available.",
-    objective: 'Check that "Rule Canvas" fails safely: a canvas load failure leaves the original form available.',
-    description: "Exception flow 1 of UC-ruleCanvas (Rule Canvas): \"A canvas load failure leaves the original form available.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header.",
+    objective: 'Check that "Rule Canvas" fails safely: a canvas load failure leaves the original form available. The screen opens without signing in, it is the real Rule Canvas web page and not an error page, and it opens the same way a second time.',
+    description: "Exception flow 1 of UC-ruleCanvas (Rule Canvas): \"A canvas load failure leaves the original form available.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header. The case opens the screen, checks it is the genuine Rule Canvas web page (right page marker, web-page content type, no sign-in request, no \"404 Not Found\" error text) and opens it again to confirm the screen stays available.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }], description: 'open the Rule Canvas screen without signing in and check it is the real Rule Canvas page: it loads, it carries the Rule Canvas page marker, it is a web page, it does not ask for a sign-in and it is not a "404 Not Found" error page' },
+      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'open the Rule Canvas screen a second time and check the same Rule Canvas web page comes back, so the first load was not a one-off and the screen stays available' }
     ],
     tags: ["usecase","sand-bench","exception-flow","ruleCanvas"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "The Rule Canvas screen opens without signing in and is the genuine Rule Canvas web page (right page marker, web-page content type, no sign-in request, no \"404 Not Found\" error text), and opening it a second time gives the same page; the flow's specific contract holds under the executable proxy described above.",
   },
   {
     key: "SB-UC-ruleCanvas-EXC-2",
     name: "UC-ruleCanvas exc flow 2: Unsupported logic cannot be advertised as executable merely because it",
-    objective: 'Check that "Rule Canvas" fails safely: unsupported logic cannot be advertised as executable merely because it is drawn.',
-    description: "Exception flow 2 of UC-ruleCanvas (Rule Canvas): \"Unsupported logic cannot be advertised as executable merely because it is drawn.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check that "Rule Canvas" fails safely: unsupported logic cannot be advertised as executable merely because it is drawn. The screen opens without signing in, it is the real Rule Canvas web page and not an error page, and it opens the same way a second time.',
+    description: "Exception flow 2 of UC-ruleCanvas (Rule Canvas): \"Unsupported logic cannot be advertised as executable merely because it is drawn.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header. The case opens the screen, checks it is the genuine Rule Canvas web page (right page marker, web-page content type, no sign-in request, no \"404 Not Found\" error text) and opens it again to confirm the screen stays available.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }], description: 'open the Rule Canvas screen without signing in and check it is the real Rule Canvas page: it loads, it carries the Rule Canvas page marker, it is a web page, it does not ask for a sign-in and it is not a "404 Not Found" error page' },
+      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'open the Rule Canvas screen a second time and check the same Rule Canvas web page comes back, so the first load was not a one-off and the screen stays available' }
     ],
     tags: ["usecase","sand-bench","exception-flow","ruleCanvas"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "The Rule Canvas screen opens without signing in and is the genuine Rule Canvas web page (right page marker, web-page content type, no sign-in request, no \"404 Not Found\" error text), and opening it a second time gives the same page; the flow's specific contract holds under the executable proxy described above.",
   },
   {
     key: "SB-UC-schAll-MAIN",

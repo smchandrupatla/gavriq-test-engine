@@ -268,17 +268,17 @@ C.push(
   {
     key: 'SB-UC-msgImportSchema-ALT-1',
     name: 'UC-msgImportSchema alt flow 1 (A1 — Import without accompanying Markdown): parses and skips the coverage check.',
-    objective: 'Check an alternative path of "Import schema": the system parses the schema or field-layout input and skips the accompanying-documentation coverage check. Parsing alone succeeds with no markdowns supplied at all.',
-    description: 'Alternate flow 1 of UC-msgImportSchema (Import schema): "The system parses the schema or field-layout input and skips the accompanying-documentation coverage check." Parsing alone succeeds with no markdowns supplied at all.',
+    objective: 'Check an alternative path of "Import schema": the system parses the schema or field-layout input and skips the accompanying-documentation coverage check. Parsing alone succeeds with no markdowns supplied at all: the schema is recognised as an XSD, its single "Currency" field is found and named correctly, and no problems are reported about it.',
+    description: 'Alternate flow 1 of UC-msgImportSchema (Import schema): "The system parses the schema or field-layout input and skips the accompanying-documentation coverage check." Parsing alone succeeds with no markdowns supplied at all, and the result shows the format (xsd), exactly one field named Currency at the top level of the schema, and no problems found.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/catalog/iso/parse', headers: BEARER, body: { content: '<?xml version="1.0"?><xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="Currency" type="xs:string"/></xs:schema>', fileName: 'te-uc-import-nomd-{{ts}}.xsd' }, expected_status: 200, expect_json: [{ path: 'format', equals: 'xsd' }], description: 'parse with no Markdown involved at all' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/catalog/iso/parse', headers: BEARER, body: { content: '<?xml version="1.0"?><xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="Currency" type="xs:string"/></xs:schema>', fileName: 'te-uc-import-nomd-{{ts}}.xsd' }, expected_status: 200, expect_json: [{ path: 'format', equals: 'xsd' }, { path: 'fieldCount', equals: 1 }, { path: 'fields.0.id', equals: 'Currency' }, { path: 'fields.0.xpath', equals: '/Currency' }, { path: 'findings', max_length: 0 }], expected_body_contains: 'Currency', expected_body_not_contains: 'not_well_formed', description: 'parse with no Markdown involved at all: the schema is read as an XSD, its one field "Currency" is found, and no problem is reported' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'msgImportSchema'],
     dataProfile: { profile: 'synthetic-inline', data: 'One minimal inline XSD fragment, no Markdown.', source: 'Generated per run.' },
-    expected: 'Parsing succeeds alone; no coverage check is implied or required.',
+    expected: 'Parsing succeeds alone; no coverage check is implied or required. The schema is reported as an XSD with one field named Currency and no problems found.',
   },
   {
     key: 'SB-UC-msgImportSchema-ALT-2',
