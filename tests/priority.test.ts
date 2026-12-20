@@ -31,10 +31,11 @@ test("the claim takes the lowest tier first, before the suite spread and the que
   assert.match(claim, /import \{ PRIORITY_TIER_SQL \} from '\.\.\/priority\.js'/);
 });
 
-test("the fix loop is tier 1, the quality loop and its filler tier 3, and the sweep names a tier per chunk", () => {
+test("the fix loop is tier 1, the quality loop and its filler tier 3 (its stability mode tier 2), and the sweep names a tier per chunk", () => {
   assert.match(src("scripts/fix-case-loop.mjs"), /metadata: \{ priority_tier: 1, auto_fix:/);
   const q = src("scripts/quality-loop.mjs");
-  assert.equal((q.match(/priority_tier: 3/g) || []).length, 2, "rewrite validation and filler");
+  assert.equal((q.match(/priority_tier: 3/g) || []).length, 1, "the filler");
+  assert.match(q, /priority_tier: STABILITY \? 2 : 3/, "rewrite validation: tier 3 for a quality rewrite, tier 2 for the stability step (steadying flaky cases is part of reaching 10 runs)");
   const s = src("scripts/regression-sweep.mjs");
   assert.match(s, /metadata: \{ priority_tier: tier \}/);
   assert.match(s, /tier: x\[3\] === 't' \? 0 : 2/, "not run or skipped is tier 0, a passing case still short of the target is tier 2");

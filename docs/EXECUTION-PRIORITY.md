@@ -29,3 +29,5 @@ A skipped case is not "done": it has no verdict. There are two kinds.
 ## The 10 runs
 
 "10 runs" means 10 results with a verdict on the environment. The Overview chart *How many of the last 10 runs passed* shows where the cases stand. A case that has passed every run it has had counts as steady once it has 10; one that has failed in its last 10 is flaky and goes to the fix loop.
+
+**Flaky cases** (passes and failures mixed) are looked at on recent results only, so failures left over from an overloaded spell that has since been fixed are not blamed on the case. The stability step (`node scripts/quality-loop.mjs --mode stability`, design: `docs/superpowers/specs/2026-12-20-flaky-case-stability-design.md`) leaves alone the cases whose failures are only the busy machine, rewrites the ones the case itself can fix (without checking less), proves each rewrite with six plain runs at tier 2, and `GET /api/v1/quality-reviews/stability-report` shows where the flakiness is across every case.
