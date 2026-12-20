@@ -1,0 +1,3 @@
+set search_path=test_engine;
+with latest as (select distinct on (er.test_case_id) er.test_case_id, tc.key, tc.execution_method meth, er.status, er.message, er.created_at from execution_results er join executions ex on ex.id=er.execution_id join test_cases tc on tc.id=er.test_case_id where ex.environment_id=(select id from environments where key='sand-bench-local') and tc.application_id=(select id from applications where key='sand-bench') and tc.suspended_at is null order by er.test_case_id, er.created_at desc)
+select key, meth, left(replace(message,E'\n',' / '),230) from latest where status in ('skipped','blocked') and message not ilike '%chromium browser is not installed%' and message not ilike '%No agent model%' order by key limit 60;

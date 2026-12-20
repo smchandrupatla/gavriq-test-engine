@@ -1,0 +1,109 @@
+{
+  "startedAt": "2026-12-20T04:53:19.172Z",
+  "status": "reclaimed",
+  "reason": "",
+  "dryRun": false,
+  "minAge": "10m",
+  "steps": [
+    {
+      "what": "stopped containers",
+      "command": "docker container prune -f --filter until=10m",
+      "ok": true,
+      "bytes": 0,
+      "error": ""
+    },
+    {
+      "what": "unused images",
+      "command": "docker image prune -a -f --filter until=10m",
+      "ok": true,
+      "bytes": 0,
+      "error": ""
+    },
+    {
+      "what": "unused networks",
+      "command": "docker network prune -f --filter until=10m",
+      "ok": true,
+      "bytes": 0,
+      "error": ""
+    },
+    {
+      "what": "build cache",
+      "command": "docker builder prune -a -f --filter until=10m",
+      "ok": true,
+      "bytes": 0,
+      "error": ""
+    },
+    {
+      "what": "build history",
+      "command": "docker buildx history rm --all",
+      "ok": true,
+      "bytes": 0,
+      "error": ""
+    }
+  ],
+  "before": [
+    {
+      "type": "Images",
+      "count": 17,
+      "active": 14,
+      "bytes": 29110000000,
+      "reclaimableBytes": 4847000000
+    },
+    {
+      "type": "Containers",
+      "count": 60,
+      "active": 60,
+      "bytes": 1114000000,
+      "reclaimableBytes": 0
+    },
+    {
+      "type": "Local Volumes",
+      "count": 23,
+      "active": 20,
+      "bytes": 8095000000,
+      "reclaimableBytes": 284000000
+    },
+    {
+      "type": "Build Cache",
+      "count": 0,
+      "active": 0,
+      "bytes": 0,
+      "reclaimableBytes": 0
+    }
+  ],
+  "after": [
+    {
+      "type": "Images",
+      "count": 17,
+      "active": 14,
+      "bytes": 29110000000,
+      "reclaimableBytes": 4847000000
+    },
+    {
+      "type": "Containers",
+      "count": 60,
+      "active": 60,
+      "bytes": 1124000000,
+      "reclaimableBytes": 0
+    },
+    {
+      "type": "Local Volumes",
+      "count": 23,
+      "active": 20,
+      "bytes": 8095000000,
+      "reclaimableBytes": 284000000
+    },
+    {
+      "type": "Build Cache",
+      "count": 0,
+      "active": 0,
+      "bytes": 0,
+      "reclaimableBytes": 0
+    }
+  ],
+  "reclaimedBytes": 0,
+  "diskFileBytes": 58250493952,
+  "notes": [
+    "worker temp: removed 12 browser profile folder(s) older than 10 min in 42 of 42 workers; 20 still in use by a live browser, kept"
+  ]
+}

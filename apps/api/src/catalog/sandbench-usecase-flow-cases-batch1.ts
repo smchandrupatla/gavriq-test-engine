@@ -549,16 +549,17 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-about-EXC-1",
     name: "UC-about exc flow 1: A failed static load is not replaced with unrelated marketing content.",
-    objective: 'Check that "About" fails safely: a failed static load is not replaced with unrelated marketing content.',
-    description: "Exception flow 1 of UC-about (About): \"A failed static load is not replaced with unrelated marketing content.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header.",
+    objective: 'Check that "About" fails safely: a failed static load is not replaced with unrelated marketing content. The About screen must open as a real web page that mentions "About", must not ask the visitor to sign in, must not show a "Not Found" error page in its place, and must come back the same way when it is opened a second time.',
+    description: "Exception flow 1 of UC-about (About): \"A failed static load is not replaced with unrelated marketing content.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header. The first load checks that the reply is a web page that mentions \"About\", that it does not ask for a sign-in, and that it is not an error page. The second load of the same screen checks that the same About page comes back again.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/about.html', expected_status: 200, expected_body_contains: "About", description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/about.html', expected_status: 200, expected_body_contains: "About", expected_body_not_contains: "Not Found", expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }], description: 'open the About screen without signing in and check it is the real About page: it loads, it mentions "About", it is a web page, it does not ask for a sign-in and it is not a "Not Found" error page' },
+      { action: 'request', method: 'GET', url: '{{web}}/about.html', expected_status: 200, expected_body_contains: "About", expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'open the About screen a second time and check the same About web page comes back, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","exception-flow","about"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the About screen is opened it loads, is a web page that mentions \"About\", asks for no sign-in and is not a \"Not Found\" error page.",
   },
   {
     key: "SB-UC-applicationEvents-MAIN",
@@ -657,16 +658,19 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-configurationApiAccess-ALT-1",
     name: "UC-configurationApiAccess alt flow 1: Keep programmatic access disabled.",
-    objective: 'Check an alternative path of "API access": keep programmatic access disabled.',
-    description: "Alternate flow 1 of UC-configurationApiAccess (API access): \"Keep programmatic access disabled.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check an alternative path of "API access": keep programmatic access disabled. This case checks only what can be seen without signing in: the API access screen opens as a real web page that carries its own screen marker, is not an error page saying the page was not found, does not ask the visitor to sign in, and comes back the same way when it is opened a second time.',
+    description: "Alternate flow 1 of UC-configurationApiAccess (API access): \"Keep programmatic access disabled.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above. The route is loaded twice: the first load must be 200, carry the screen marker, not contain '404 Not Found', be served as text/html and send no www-authenticate header; the second load must again be 200 with the same marker, no '404 Not Found' and text/html, so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-api-access.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationApiAccess"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-api-access.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationApiAccess"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the API access screen', expected: 'The screen loads, it is the API access page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.', description: 'load screen and check it is the real API access web page: it loads, it carries the API access screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-api-access.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationApiAccess"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the API access screen a second time', expected: 'The same API access page comes back as a web page and is still not a "page not found" error, so the first look was not a one-off.', description: 'load screen again and check the same API access web page with the same screen marker comes back, is still not a "404 Not Found" error page and is still a normal web page, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","configurationApiAccess"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the API access screen is opened it loads and is a web page that carries the API access screen marker and is not an error page saying the page was not found; the first time it also asks for no sign-in.",
   },
   {
     key: "SB-UC-configurationApiAccess-ALT-2",
@@ -713,16 +717,19 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-configurationDataRetention-MAIN",
     name: "UC-configurationDataRetention main flow: Data retention",
-    objective: 'Walk through the "Data retention" screen the way its main use case describes it: administrator opens Data retention. System identifies the displayed policy and covered data classes. Administrator reviews cutoff, timezone and exceptions before any policy change. A supported save confirms the policy; deletion evidence is reported separately.',
-    description: "Main flow of UC-configurationDataRetention (Data retention): Administrator opens Data retention. System identifies the displayed policy and covered data classes. Administrator reviews cutoff, timezone and exceptions before any policy change. A supported save confirms the policy; deletion evidence is reported separately. Touches the screen's real route (no backing API is registered for this use case).",
+    objective: 'Walk through the "Data retention" screen the way its main use case describes it: the administrator opens it, the system shows the displayed policy and the data it covers, and the administrator reviews cutoff, timezone and exceptions before any change. This case checks only what can be seen without signing in: the screen opens as a real web page with its own screen marker, is not a "not found" page, does not ask the visitor to sign in, and comes back the same way a second time.',
+    description: "Main flow of UC-configurationDataRetention (Data retention): Administrator opens Data retention. System identifies the displayed policy and covered data classes. Administrator reviews cutoff, timezone and exceptions before any policy change. A supported save confirms the policy; deletion evidence is reported separately. Touches the screen's real route (no backing API is registered for this use case). The route is loaded twice: the first load must be 200, carry the screen marker, not contain '404 Not Found', be served as text/html and send no www-authenticate header; the second load must again be 200 with the same marker and text/html, so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "high", priority: "p1",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the Data retention screen', expected: 'The screen loads, it is the Data retention page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.', description: 'load screen and check it is the real Data retention web page: it loads, it carries the Data retention screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the Data retention screen a second time', expected: 'The same Data retention page comes back as a web page, so the first look was not a one-off.', description: 'load screen again and check the same Data retention web page with the same screen marker comes back, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","main-flow","configurationDataRetention"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape.",
+    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape. Both times the Data retention screen is opened it loads and is a web page that carries the Data retention screen marker; the first time it is also not an error page saying the page was not found and it asks for no sign-in.",
   },
   {
     key: "SB-UC-configurationDataRetention-ALT-1",
@@ -741,58 +748,65 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-configurationDataRetention-ALT-2",
     name: "UC-configurationDataRetention alt flow 2: Legal holds or explicit exceptions require separate policy decisions.",
-    objective: 'Check an alternative path of "Data retention": legal holds or explicit exceptions require separate policy decisions.',
-    description: "Alternate flow 2 of UC-configurationDataRetention (Data retention): \"Legal holds or explicit exceptions require separate policy decisions.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check an alternative path of "Data retention": legal holds or explicit exceptions require separate policy decisions. The Data retention screen must open as a real web page that carries its own screen marker, must not be a "Not Found" page, must not ask the visitor to sign in, and must come back the same way when it is opened a second time.',
+    description: "Alternate flow 2 of UC-configurationDataRetention (Data retention): \"Legal holds or explicit exceptions require separate policy decisions.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above, checked twice so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }], description: 'open the Data retention screen and check it is the real screen: it loads, it carries the Data retention screen marker, it arrives as a normal web page, it does not ask for a sign-in and it is not a "404 Not Found" error page' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'open the Data retention screen a second time and check the same web page with the same screen marker comes back, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","configurationDataRetention"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the Data retention screen is opened it loads, is a web page that carries the Data retention screen marker, asks for no sign-in and is not a \"404 Not Found\" error page.",
   },
   {
     key: "SB-UC-configurationDataRetention-EXC-1",
     name: "UC-configurationDataRetention exc flow 1: A 90-day caption cannot prove records were deleted.",
-    objective: 'Check that "Data retention" fails safely: a 90-day caption cannot prove records were deleted.',
-    description: "Exception flow 1 of UC-configurationDataRetention (Data retention): \"A 90-day caption cannot prove records were deleted.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check that "Data retention" fails safely: a 90-day caption cannot prove records were deleted. This case checks only what can be seen without signing in: the Data retention screen opens as a real web page that carries its own screen marker, is not an error page saying the page was not found, does not ask the visitor to sign in, and comes back the same way when it is opened a second time. It does not itself prove that any records were deleted.',
+    description: "Exception flow 1 of UC-configurationDataRetention (Data retention): \"A 90-day caption cannot prove records were deleted.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above. The Data retention screen is opened twice without signing in. The first time it must load (200), carry the Data retention page marker, not contain \"404 Not Found\", come back as a web page (text/html) and not send a sign-in challenge (no www-authenticate header). The second time it must again load (200) with the same page marker and as a web page, so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the Data retention screen', expected: 'The screen loads, it is the Data retention page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.', description: 'load screen and check it is the real Data retention web page: it loads, it carries the Data retention screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the Data retention screen a second time', expected: 'The same Data retention page comes back as a web page, so the first look was not a one-off.', description: 'load screen again and check the same Data retention web page with the same screen marker comes back, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","exception-flow","configurationDataRetention"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the Data retention screen is opened it loads and is a web page that carries the Data retention screen marker; the first time it is also not an error page saying the page was not found and it asks for no sign-in.",
   },
   {
     key: "SB-UC-configurationDataRetention-EXC-2",
     name: "UC-configurationDataRetention exc flow 2: Failed deletion must not be reported as completed cleanup.",
-    objective: 'Check that "Data retention" fails safely: failed deletion must not be reported as completed cleanup.',
-    description: "Exception flow 2 of UC-configurationDataRetention (Data retention): \"Failed deletion must not be reported as completed cleanup.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header.",
+    objective: 'Check that "Data retention" fails safely: failed deletion must not be reported as completed cleanup. This case checks only what can be seen without signing in: the Data retention screen opens as a real web page that carries its own screen marker, is not an error page saying the page was not found, does not ask the visitor to sign in, and comes back the same way when it is opened a second time. It does not itself prove what happens when a deletion fails.',
+    description: "Exception flow 2 of UC-configurationDataRetention (Data retention): \"Failed deletion must not be reported as completed cleanup.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header. The Data retention screen is opened twice without signing in. The first time it must load (200), carry the Data retention page marker, not contain \"404 Not Found\", come back as a web page (text/html) and not send a sign-in challenge (no www-authenticate header). The second time it must again load (200) with the same page marker and as a web page, so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the Data retention screen', expected: 'The screen loads, it is the Data retention page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.', description: 'load screen and check it is the real Data retention web page: it loads, it carries the Data retention screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-data-retention.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationDataRetention"', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the Data retention screen a second time', expected: 'The same Data retention page comes back as a web page, so the first look was not a one-off.', description: 'load screen again and check the same Data retention web page with the same screen marker comes back, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","exception-flow","configurationDataRetention"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the Data retention screen is opened it loads and is a web page that carries the Data retention screen marker; the first time it is also not an error page saying the page was not found and it asks for no sign-in.",
   },
   {
     key: "SB-UC-configurationEnvironmentDefaults-MAIN",
     name: "UC-configurationEnvironmentDefaults main flow: Environment defaults",
-    objective: 'Walk through the "Environment defaults" screen the way its main use case describes it: administrator opens Environment defaults. System shows the available default or clearly labels preview-only content. Administrator reviews the effect on future runs. A supported save must confirm the effective value before it is relied on.',
-    description: "Main flow of UC-configurationEnvironmentDefaults (Environment defaults): Administrator opens Environment defaults. System shows the available default or clearly labels preview-only content. Administrator reviews the effect on future runs. A supported save must confirm the effective value before it is relied on. Touches the screen's real route (no backing API is registered for this use case).",
+    objective: 'Walk through the "Environment defaults" screen the way its main use case describes it: the administrator opens it, the system shows the available default (or labels it preview-only), and the administrator reviews the effect on future runs. Here the screen must open, arrive as a normal web page, show its own screen marker and not show a "Not Found" message.',
+    description: "Main flow of UC-configurationEnvironmentDefaults (Environment defaults): Administrator opens Environment defaults. System shows the available default or clearly labels preview-only content. Administrator reviews the effect on future runs. A supported save must confirm the effective value before it is relied on. Touches the screen's real route (no backing API is registered for this use case). The screen load is checked for a successful answer, a web-page content type, the screen's own marker and the absence of a \"404 Not Found\" message.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "high", priority: "p1",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-environment-defaults.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationEnvironmentDefaults"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-environment-defaults.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationEnvironmentDefaults"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'Open the Environment defaults screen: it loads successfully, arrives as a web page, carries its own screen marker and does not show a "404 Not Found" message' }
     ],
     tags: ["usecase","sand-bench","main-flow","configurationEnvironmentDefaults"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape.",
+    expected: 'The Environment defaults screen opens successfully, arrives as a web page, carries its own screen marker and does not show a "404 Not Found" message.',
   },
   {
     key: "SB-UC-configurationEnvironmentDefaults-ALT-1",
@@ -811,16 +825,16 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-configurationEnvironmentDefaults-ALT-2",
     name: "UC-configurationEnvironmentDefaults alt flow 2: An individual run can use an explicit target where that run contract s",
-    objective: 'Check an alternative path of "Environment defaults": an individual run can use an explicit target where that run contract supports it.',
-    description: "Alternate flow 2 of UC-configurationEnvironmentDefaults (Environment defaults): \"An individual run can use an explicit target where that run contract supports it.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check an alternative path of "Environment defaults": an individual run can use an explicit target where that run contract supports it. The Environment defaults screen must open, arrive as a normal web page, carry its own screen marker and not show a "page not found" message.',
+    description: "Alternate flow 2 of UC-configurationEnvironmentDefaults (Environment defaults): \"An individual run can use an explicit target where that run contract supports it.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above. The screen load is checked for a successful answer, a web-page content type, the screen's own marker and the absence of a \"404 Not Found\" message.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-environment-defaults.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationEnvironmentDefaults"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-environment-defaults.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationEnvironmentDefaults"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'Open the Environment defaults screen: it loads successfully, arrives as a web page, carries its own screen marker and does not show a "404 Not Found" message' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","configurationEnvironmentDefaults"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves: the Environment defaults screen loads successfully as a web page, carries its own screen marker and shows no \"404 Not Found\" message; the flow's specific contract holds under the executable proxy described above.",
   },
   {
     key: "SB-UC-configurationEnvironmentDefaults-EXC-1",
@@ -853,16 +867,16 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-configurationNotifications-MAIN",
     name: "UC-configurationNotifications main flow: Notifications",
-    objective: 'Walk through the "Notifications" screen the way its main use case describes it: administrator opens Notifications. System identifies the available notification preferences. Administrator selects event categories and supported delivery channels. A supported save confirms preferences; actual delivery is reviewed separately.',
+    objective: 'Walk through the "Notifications" screen the way its main use case describes it: administrator opens Notifications. System identifies the available notification preferences. Administrator selects event categories and supported delivery channels. A supported save confirms preferences; actual delivery is reviewed separately. This check confirms the Notifications screen opens as a real web page, is identified as the Notifications screen, and is not a "not found" page.',
     description: "Main flow of UC-configurationNotifications (Notifications): Administrator opens Notifications. System identifies the available notification preferences. Administrator selects event categories and supported delivery channels. A supported save confirms preferences; actual delivery is reviewed separately. Touches the screen's real route (no backing API is registered for this use case).",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "high", priority: "p1",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-notifications.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationNotifications"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-notifications.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationNotifications"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'load the Notifications screen and confirm it comes back as a real web page that identifies itself as the Notifications screen, not a "not found" page' }
     ],
     tags: ["usecase","sand-bench","main-flow","configurationNotifications"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape.",
+    expected: "The Notifications screen address opens successfully as a web page, the page identifies itself as the Notifications screen, and it is not a \"not found\" page; registered read APIs respond 200 with their documented shape.",
   },
   {
     key: "SB-UC-configurationNotifications-ALT-1",
@@ -895,100 +909,128 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-configurationNotifications-EXC-1",
     name: "UC-configurationNotifications exc flow 1: Invalid recipients need an explicit validation result.",
-    objective: 'Check that "Notifications" fails safely: invalid recipients need an explicit validation result.',
-    description: "Exception flow 1 of UC-configurationNotifications (Notifications): \"Invalid recipients need an explicit validation result.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check that "Notifications" fails safely: invalid recipients need an explicit validation result. Today this is shown by opening the Notifications screen twice and checking each time that it opens successfully, is the right screen, arrives as a normal web page and shows no "not found" message.',
+    description: "Exception flow 1 of UC-configurationNotifications (Notifications): \"Invalid recipients need an explicit validation result.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above. The screen is opened twice. Each time the test checks that the page opens successfully, that it is the Notifications screen, that it is a normal web page, and that it does not show a \"404 Not Found\" message. Opening it a second time shows the answer is the same and not a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-notifications.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationNotifications"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-notifications.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationNotifications"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'load screen: it opens successfully, is the Notifications screen, is a normal web page and shows no "not found" message' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-notifications.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationNotifications"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'load screen again: opening it a second time gives the same Notifications screen, so the result is stable' }
     ],
     tags: ["usecase","sand-bench","exception-flow","configurationNotifications"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the screen is opened it succeeds, is identified as the Notifications screen, comes back as a normal web page and shows no \"404 Not Found\" message.",
   },
   {
     key: "SB-UC-configurationNotifications-EXC-2",
     name: "UC-configurationNotifications exc flow 2: A saved preference does not mean a notification was delivered.",
-    objective: 'Check that "Notifications" fails safely: a saved preference does not mean a notification was delivered.',
+    objective: 'Check that "Notifications" fails safely: a saved preference does not mean a notification was delivered. This case confirms the Notifications screen opens as a normal web page, says it is the Notifications screen, and is not an error or "not found" page.',
     description: "Exception flow 2 of UC-configurationNotifications (Notifications): \"A saved preference does not mean a notification was delivered.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-notifications.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationNotifications"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-notifications.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationNotifications"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'Open the Notifications screen and confirm it loads as a normal web page, identifies itself as the Notifications screen, and is not a "404 Not Found" page' }
     ],
     tags: ["usecase","sand-bench","exception-flow","configurationNotifications"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "The Notifications screen opens successfully as a web page, it identifies itself as the Notifications screen, and it does not show a \"404 Not Found\" message; the flow's specific contract holds under the executable proxy described above.",
   },
   {
     key: "SB-UC-configurationUserRoles-MAIN",
     name: "UC-configurationUserRoles main flow: User roles",
-    objective: 'Walk through the "User roles" screen the way its main use case describes it: operator opens User roles under Configuration. System displays the available role setting or clearly labelled informational row. Operator follows a supported access-management path where available. Actual assignments are reviewed using their registered contract.',
-    description: "Main flow of UC-configurationUserRoles (User roles): Operator opens User roles under Configuration. System displays the available role setting or clearly labelled informational row. Operator follows a supported access-management path where available. Actual assignments are reviewed using their registered contract. Touches the screen's real route (no backing API is registered for this use case).",
+    objective: 'Walk through the "User roles" screen the way its main use case describes it: the operator opens User roles under Configuration, the system shows the available role setting or a clearly labelled informational row, and the operator follows a supported access-management path where one exists. The case also checks that the screen is a normal web page with nothing to type into or save, is not a "Not Found" page, and looks the same when opened a second time.',
+    description: "Main flow of UC-configurationUserRoles (User roles): Operator opens User roles under Configuration. System displays the available role setting or clearly labelled informational row. Operator follows a supported access-management path where available. Actual assignments are reviewed using their registered contract. Touches the screen's real route (no backing API is registered for this use case). Each read of the screen must answer 200, identify itself with data-sbe-page=\"configurationUserRoles\" and be served as text/html; the first read also contains no form element and the second read is not a \"404 Not Found\" page.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "high", priority: "p1",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationUserRoles"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationUserRoles"', expected_body_not_contains: '<form', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the User roles screen under Configuration',
+        expected: 'The screen opens, it is the User roles screen, it arrives as a normal web page, and it has no form for typing or saving anything.',
+        description: 'load screen' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationUserRoles"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the User roles screen a second time',
+        expected: 'The same User roles screen opens again as a normal web page and is not a "Not Found" error page, so the first answer was not a one-off.',
+        description: 'load the screen again and check the same screen comes back' }
     ],
     tags: ["usecase","sand-bench","main-flow","configurationUserRoles"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape.",
+    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape. The User roles screen opens twice with the same screen marker, as a normal web page, with no form for typing or saving and no \"Not Found\" error page.",
   },
   {
     key: "SB-UC-configurationUserRoles-ALT-1",
     name: "UC-configurationUserRoles alt flow 1: The operator reads the role summary without changing anything.",
-    objective: 'Check an alternative path of "User roles": the operator reads the role summary without changing anything.',
-    description: "Alternate flow 1 of UC-configurationUserRoles (User roles): \"The operator reads the role summary without changing anything.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check an alternative path of "User roles": the operator reads the role summary without changing anything. The screen opens as a normal web page, offers nothing to type into or save, and opening it a second time gives the same result.',
+    description: "Alternate flow 1 of UC-configurationUserRoles (User roles): \"The operator reads the role summary without changing anything.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above. Each read of the screen must answer 200, identify itself with data-sbe-page=\"configurationUserRoles\", be served as text/html and contain no form element, so there is nothing on it that could change data; the second read repeats the same checks.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationUserRoles"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationUserRoles"', expected_body_not_contains: '<form', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the User roles screen to read the role summary', expected: 'The screen opens, it is the User roles screen, it arrives as a normal web page, and it has no form for typing or saving anything.', description: 'load screen' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationUserRoles"', expected_body_not_contains: '<form', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the User roles screen a second time', expected: 'The screen opens again, is still the User roles screen and still has no form for typing or saving anything, so reading it changed nothing.', description: 'read the screen again, nothing changed' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","configurationUserRoles"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both reads show the User roles screen as a web page with nothing to type into or save.",
   },
   {
     key: "SB-UC-configurationUserRoles-ALT-2",
     name: "UC-configurationUserRoles alt flow 2: Functional and data access profiles are inspected separately.",
-    objective: 'Check an alternative path of "User roles": functional and data access profiles are inspected separately.',
+    objective: 'Check an alternative path of "User roles": functional and data access profiles are inspected separately. This case opens the User roles screen twice and checks each time that it loads, arrives as a normal web page, carries the User roles screen marker and is not a "Not Found" error page.',
     description: "Alternate flow 2 of UC-configurationUserRoles (User roles): \"Functional and data access profiles are inspected separately.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationUserRoles"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationUserRoles"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the User roles screen',
+        expected: 'The screen loads, arrives as a normal web page, carries the User roles screen marker and is not a "Not Found" error page.',
+        description: 'load the User roles screen and check it is the real screen: it loads, it is a web page, it carries the User roles screen marker and it is not a "Not Found" error page' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationUserRoles"',
+        text: 'Open the User roles screen a second time',
+        expected: 'The same User roles screen loads again with the same marker, so the first load was not a one-off.',
+        description: 'load the User roles screen a second time and check the same screen comes back with the same marker' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","configurationUserRoles"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves, arrives as a normal web page and is not an error page, and the same screen comes back on a second load; the flow's specific contract holds under the executable proxy described above.",
   },
   {
     key: "SB-UC-configurationUserRoles-EXC-1",
     name: "UC-configurationUserRoles exc flow 1: A generic on/off row cannot create roles.",
-    objective: 'Check that "User roles" fails safely: a generic on/off row cannot create roles.',
-    description: "Exception flow 1 of UC-configurationUserRoles (User roles): \"A generic on/off row cannot create roles.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check that "User roles" fails safely: a generic on/off row cannot create roles. The screen opens as a normal web page and offers nothing to type into or save, so no role can be created from it, and opening it a second time gives the same result.',
+    description: "Exception flow 1 of UC-configurationUserRoles (User roles): \"A generic on/off row cannot create roles.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above. Each read of the screen must answer 200, identify itself with data-sbe-page=\"configurationUserRoles\", be served as text/html and contain no form element, so there is no way on it to create a role; the second read repeats the same checks.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationUserRoles"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationUserRoles"', expected_body_not_contains: '<form', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the User roles screen and look for a way to create a role', expected: 'The screen opens, it is the User roles screen, it arrives as a normal web page, and it has no form for typing or saving anything, so no role can be created from it.', description: 'load screen' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationUserRoles"', expected_body_not_contains: '<form', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the User roles screen a second time', expected: 'The screen opens again, is still the User roles screen and still has no form for typing or saving anything, so there is still no way to create a role from it.', description: 'read the screen again, still no way to create a role' }
     ],
     tags: ["usecase","sand-bench","exception-flow","configurationUserRoles"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both reads show the User roles screen as a web page with no form for creating a role.",
   },
   {
     key: "SB-UC-configurationUserRoles-EXC-2",
     name: "UC-configurationUserRoles exc flow 2: Role labels must not imply assignments that were never loaded.",
-    objective: 'Check that "User roles" fails safely: role labels must not imply assignments that were never loaded.',
-    description: "Exception flow 2 of UC-configurationUserRoles (User roles): \"Role labels must not imply assignments that were never loaded.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check that "User roles" fails safely: role labels must not imply assignments that were never loaded. This case opens the User roles screen twice and checks each time that it loads, arrives as a normal web page, carries the User roles screen marker and is not a "Not Found" error page, so the screen shows a real, consistent page and not a broken or half-loaded one.',
+    description: "Exception flow 2 of UC-configurationUserRoles (User roles): \"Role labels must not imply assignments that were never loaded.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above. Each read of the screen must answer 200, identify itself with data-sbe-page=\"configurationUserRoles\", be served as text/html and not be a \"404 Not Found\" error page; the second read repeats the same checks, so the first load was not a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationUserRoles"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationUserRoles"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the User roles screen',
+        expected: 'The screen loads, arrives as a normal web page, carries the User roles screen marker and is not a "Not Found" error page.',
+        description: 'load the User roles screen and check it is the real screen: it loads, it is a web page, it carries the User roles screen marker and it is not a "Not Found" error page' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-user-roles.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationUserRoles"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the User roles screen a second time',
+        expected: 'The same User roles screen loads again as a normal web page with the same marker and is still not a "Not Found" error page, so the first load was not a one-off.',
+        description: 'load the User roles screen a second time and check the same real screen comes back: it loads, it is a web page, it carries the same marker and it is not a "Not Found" error page' }
     ],
     tags: ["usecase","sand-bench","exception-flow","configurationUserRoles"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves, arrives as a normal web page and is not an error page, and the same screen comes back on a second load; the flow's specific contract holds under the executable proxy described above.",
   },
   {
     key: "SB-UC-dsAll-MAIN",
@@ -1073,16 +1115,17 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-help-MAIN",
     name: "UC-help main flow: Help",
-    objective: 'Walk through the "Help" screen the way its main use case describes it: operator opens Help. System displays available topics and shortcuts. Operator searches or selects a topic. System shows the matching topic and an available return path.',
-    description: "Main flow of UC-help (Help): Operator opens Help. System displays available topics and shortcuts. Operator searches or selects a topic. System shows the matching topic and an available return path. Touches the screen's real route (no backing API is registered for this use case).",
+    objective: 'Walk through the "Help" screen the way its main use case describes it: operator opens Help. System displays available topics and shortcuts. Operator searches or selects a topic. System shows the matching topic and an available return path. The walk-through also confirms the Help page arrives as a normal web page, shows the word "Help", carries no "page cannot be found" message, and opens the same way when the operator comes back to it a second time.',
+    description: "Main flow of UC-help (Help): Operator opens Help. System displays available topics and shortcuts. Operator searches or selects a topic. System shows the matching topic and an available return path. Touches the screen's real route (no backing API is registered for this use case). Checks on the first visit: the page opens (status 200), it is delivered as a web page, it shows the word Help and it contains no \"Cannot GET\" error text. Checks on the second visit: the page opens again with the word Help still shown.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "high", priority: "p1",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/help.html', expected_status: 200, expected_body_contains: "Help", description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/help.html', expected_status: 200, expected_body_contains: "Help", expected_body_not_contains: "Cannot GET /help.html", expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'load screen: the operator opens the Help page; it must open, arrive as a normal web page, show the word Help and show no "page cannot be found" message' },
+      { action: 'request', method: 'GET', url: '{{web}}/help.html', expected_status: 200, expected_body_contains: "Help", description: 'open the Help page a second time, as an operator does when returning to it after reading a topic; it must open again and still show the word Help' }
     ],
     tags: ["usecase","sand-bench","main-flow","help"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape.",
+    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape. The Help page opens, arrives as a normal web page, shows the word Help, shows no \"Cannot GET\" error text, and opens the same way on a second visit.",
   },
   {
     key: "SB-UC-help-ALT-1",
@@ -1223,44 +1266,45 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-messageDesignerFields-MAIN",
     name: "UC-messageDesignerFields main flow: Select fields",
-    objective: 'Walk through the "Select fields" screen the way its main use case describes it: system displays the selected message field hierarchy. Analyst expands branches and inspects paths. Analyst includes or excludes optional fields; required fields stay selected. Analyst reviews the selection and continues to the workspace.',
+    objective: 'Walk through the "Select fields" screen the way its main use case describes it: system displays the selected message field hierarchy. Analyst expands branches and inspects paths. Analyst includes or excludes optional fields; required fields stay selected. Analyst reviews the selection and continues to the workspace. The Message Designer screen that hosts this step must load successfully as a normal web page, be the right screen, not show a "not found" message and not ask for a sign-in.',
     description: "Main flow of UC-messageDesignerFields (Select fields): System displays the selected message field hierarchy. Analyst expands branches and inspects paths. Analyst includes or excludes optional fields; required fields stay selected. Analyst reviews the selection and continues to the workspace. Touches the screen's real route (no backing API is registered for this use case).",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "high", priority: "p1",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/message-designer.html', expected_status: 200, expected_body_contains: 'data-sbe-page="messageDesigner"', description: 'load host screen (wizard step 2: build)' }
+      { action: 'request', method: 'GET', url: '{{web}}/message-designer.html', expected_status: 200, expected_body_contains: 'data-sbe-page="messageDesigner"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'content-type', not_contains: 'json' }, { name: 'www-authenticate', exists: false }], description: 'load host screen (wizard step 2: build): it loads successfully, arrives as a normal web page (not data), is the Message Designer screen, does not show a "not found" message and does not ask for a sign-in' }
     ],
     tags: ["usecase","sand-bench","main-flow","messageDesignerFields"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape.",
+    expected: "The Message Designer screen loads successfully as a normal web page, is the right screen, does not show a \"not found\" message and does not ask for a sign-in.",
   },
   {
     key: "SB-UC-messageDesignerFields-ALT-1",
     name: "UC-messageDesignerFields alt flow 1: Back returns to message selection.",
-    objective: 'Check an alternative path of "Select fields": back returns to message selection.',
+    objective: 'Check an alternative path of "Select fields": back returns to message selection. The Message Designer screen must load successfully as a normal web page, be the right screen, and not show a "not found" message.',
     description: "Alternate flow 1 of UC-messageDesignerFields (Select fields): \"Back returns to message selection.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/message-designer.html', expected_status: 200, expected_body_contains: 'data-sbe-page="messageDesigner"', description: 'load host screen (wizard step 2: build)' }
+      { action: 'request', method: 'GET', url: '{{web}}/message-designer.html', expected_status: 200, expected_body_contains: 'data-sbe-page="messageDesigner"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'load host screen (wizard step 2: build): it loads successfully, arrives as a normal web page, is the Message Designer screen and does not show a "not found" message' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","messageDesignerFields"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "The Message Designer screen loads successfully as a normal web page and does not show a \"not found\" message; the flow's specific contract holds under the executable proxy described above.",
   },
   {
     key: "SB-UC-messageDesignerFields-ALT-2",
     name: "UC-messageDesignerFields alt flow 2: Draft-save controls, where offered, must describe what is actually per",
-    objective: 'Check an alternative path of "Select fields": draft-save controls, where offered, must describe what is actually persisted.',
+    objective: 'Check an alternative path of "Select fields": draft-save controls, where offered, must describe what is actually persisted. The only thing this case can see is the screen that hosts those controls, so it checks that the Message Designer screen opens, is a real web page rather than a "Not Found" page, asks for no sign-in challenge, and opens the same way a second time.',
     description: "Alternate flow 2 of UC-messageDesignerFields (Select fields): \"Draft-save controls, where offered, must describe what is actually persisted.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/message-designer.html', expected_status: 200, expected_body_contains: 'data-sbe-page="messageDesigner"', description: 'load host screen (wizard step 2: build)' }
+      { action: 'request', method: 'GET', url: '{{web}}/message-designer.html', expected_status: 200, expected_body_contains: 'data-sbe-page="messageDesigner"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }], description: 'open the Message Designer screen (wizard step 2: build) and check it is the real Message Designer page: it loads, it is a web page, it is not a "Not Found" error page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/message-designer.html', expected_status: 200, expected_body_contains: 'data-sbe-page="messageDesigner"', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'open the Message Designer screen a second time and check the same Message Designer web page comes back, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","messageDesignerFields"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "The Message Designer screen opens both times, comes back as a normal web page that is not a \"Not Found\" error and asks for no sign-in; the flow's specific contract holds under the executable proxy described above.",
   },
   {
     key: "SB-UC-messageDesignerFields-EXC-1",
@@ -2116,30 +2160,36 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-repSuites-MAIN",
     name: "UC-repSuites main flow: Test suite reports",
-    objective: 'Walk through the "Test suite reports" screen the way its main use case describes it: reviewer opens suite evidence and enters the intended suite ID. System resolves the suite and its evidence source. Reviewer requests the package. System returns a supported representation with suite and result context. Reviewer opens the package and checks totals against included cases.',
-    description: "Main flow of UC-repSuites (Test suite reports): Reviewer opens suite evidence and enters the intended suite ID. System resolves the suite and its evidence source. Reviewer requests the package. System returns a supported representation with suite and result context. Reviewer opens the package and checks totals against included cases. Touches the screen's real route (no backing API is registered for this use case).",
+    objective: 'Walk through the "Test suite reports" screen the way its main use case describes it: the reviewer opens suite evidence, enters the suite, requests the package and checks its totals against the included cases. This case checks only what can be seen without signing in: the screen opens as a real web page with its own screen marker, is not a "not found" page, does not ask the visitor to sign in, and comes back the same way a second time.',
+    description: "Main flow of UC-repSuites (Test suite reports): Reviewer opens suite evidence and enters the intended suite ID. System resolves the suite and its evidence source. Reviewer requests the package. System returns a supported representation with suite and result context. Reviewer opens the package and checks totals against included cases. Touches the screen's real route (no backing API is registered for this use case). The route is loaded twice: the first load must be 200, carry the screen marker, not contain '404 Not Found', be served as text/html and send no www-authenticate header; the second load must again be 200 with the same marker, no '404 Not Found' and text/html, so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "high", priority: "p1",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the Test suite reports screen', expected: 'The screen loads, it is the Test suite reports page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.', description: 'load screen and check it is the real Test suite reports web page: it loads, it carries the Test suite reports screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the Test suite reports screen a second time', expected: 'The same Test suite reports page comes back as a web page and is still not a "page not found" error, so the first look was not a one-off.', description: 'load screen again and check the same Test suite reports web page with the same screen marker comes back, is still not a "404 Not Found" error page and is still a normal web page, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","main-flow","repSuites"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape.",
+    expected: "Screen route resolves. Both times the Test suite reports screen is opened it loads and is a web page that carries the Test suite reports screen marker and is not an error page saying the page was not found; the first time it also asks for no sign-in.",
   },
   {
     key: "SB-UC-repSuites-ALT-1",
     name: "UC-repSuites alt flow 1: An empty suite needs an explicit no-evidence outcome.",
-    objective: 'Check an alternative path of "Test suite reports": an empty suite needs an explicit no-evidence outcome.',
-    description: "Alternate flow 1 of UC-repSuites (Test suite reports): \"An empty suite needs an explicit no-evidence outcome.\" No backing API is registered for this use case; this claim is evidenced only by the plain navigation above.",
+    objective: 'Check an alternative path of "Test suite reports": an empty suite needs an explicit no-evidence outcome. This case checks only what can be seen without signing in: the Test suite reports screen opens as a real web page that carries its own screen marker, is not an error page saying the page was not found, does not ask the visitor to sign in, and comes back the same way when it is opened a second time.',
+    description: "Alternate flow 1 of UC-repSuites (Test suite reports): \"An empty suite needs an explicit no-evidence outcome.\" No backing API is registered for this use case; this claim is evidenced only by the plain navigation above. The route is loaded twice: the first load must be 200, carry the screen marker, not contain '404 Not Found', be served as text/html and send no www-authenticate header; the second load must again be 200 with the same marker, no '404 Not Found' and text/html, so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the Test suite reports screen', expected: 'The screen loads, it is the Test suite reports page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.', description: 'load screen and check it is the real Test suite reports web page: it loads, it carries the Test suite reports screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the Test suite reports screen a second time', expected: 'The same Test suite reports page comes back as a web page and is still not a "page not found" error, so the first look was not a one-off.', description: 'load screen again and check the same Test suite reports web page with the same screen marker comes back, is still not a "404 Not Found" error page and is still a normal web page, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","repSuites"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the Test suite reports screen is opened it loads and is a web page that carries the Test suite reports screen marker and is not an error page saying the page was not found; the first time it also asks for no sign-in.",
   },
   {
     key: "SB-UC-repSuites-ALT-2",
@@ -2158,30 +2208,36 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-repSuites-EXC-1",
     name: "UC-repSuites exc flow 1: An unavailable endpoint or unknown suite cannot produce a successful e",
-    objective: 'Check that "Test suite reports" fails safely: an unavailable endpoint or unknown suite cannot produce a successful empty pack.',
-    description: "Exception flow 1 of UC-repSuites (Test suite reports): \"An unavailable endpoint or unknown suite cannot produce a successful empty pack.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header.",
+    objective: 'Check that "Test suite reports" fails safely: an unavailable endpoint or unknown suite cannot produce a successful empty pack. This case checks only what can be seen without signing in: the Test suite reports screen opens as a real web page that carries its own screen marker, is not an error page saying the page was not found, does not ask the visitor to sign in, and comes back the same way when it is opened a second time.',
+    description: "Exception flow 1 of UC-repSuites (Test suite reports): \"An unavailable endpoint or unknown suite cannot produce a successful empty pack.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header. The route is loaded twice: the first load must be 200, carry the screen marker, not contain '404 Not Found', be served as text/html and send no www-authenticate header; the second load must again be 200 with the same marker, no '404 Not Found' and text/html, so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the Test suite reports screen', expected: 'The screen loads, it is the Test suite reports page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.', description: 'load screen and check it is the real Test suite reports web page: it loads, it carries the Test suite reports screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the Test suite reports screen a second time', expected: 'The same Test suite reports page comes back as a web page and is still not a "page not found" error, so the first look was not a one-off.', description: 'load screen again and check the same Test suite reports web page with the same screen marker comes back, is still not a "404 Not Found" error page and is still a normal web page, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","exception-flow","repSuites"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the Test suite reports screen is opened it loads and is a web page that carries the Test suite reports screen marker and is not an error page saying the page was not found; the first time it also asks for no sign-in.",
   },
   {
     key: "SB-UC-repSuites-EXC-2",
     name: "UC-repSuites exc flow 2: A live rerun must not replace historical evidence silently.",
-    objective: 'Check that "Test suite reports" fails safely: a live rerun must not replace historical evidence silently.',
-    description: "Exception flow 2 of UC-repSuites (Test suite reports): \"A live rerun must not replace historical evidence silently.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check that "Test suite reports" fails safely: a live rerun must not replace historical evidence silently. This case checks only what can be seen without signing in: the Test suite reports screen opens as a real web page that carries its own screen marker, is not an error page saying the page was not found, does not ask the visitor to sign in, and comes back the same way when it is opened a second time.',
+    description: "Exception flow 2 of UC-repSuites (Test suite reports): \"A live rerun must not replace historical evidence silently.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without the visitor being asked to sign in. The route is loaded twice: the first load must be 200, carry the screen marker, not contain '404 Not Found', be served as text/html and send no www-authenticate header; the second load must again be 200 with the same marker, no '404 Not Found' and text/html, so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the Test suite reports screen', expected: 'The screen loads, it is the Test suite reports page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.', description: 'load screen and check it is the real Test suite reports web page: it loads, it carries the Test suite reports screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the Test suite reports screen a second time', expected: 'The same Test suite reports page comes back as a web page and is still not a "page not found" error, so the first look was not a one-off.', description: 'load screen again and check the same Test suite reports web page with the same screen marker comes back, is still not a "404 Not Found" error page and is still a normal web page, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","exception-flow","repSuites"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the Test suite reports screen is opened it loads and is a web page that carries the Test suite reports screen marker and is not an error page saying the page was not found; the first time it also asks for no sign-in.",
   },
   ...ROLE_CREATE_FLOW_CASES,
   ...ROLES_FLOW_CASES,
@@ -2348,16 +2404,17 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-ruleCanvas-MAIN",
     name: "UC-ruleCanvas main flow: Rule Canvas",
-    objective: 'Walk through the "Rule Canvas" screen the way its main use case describes it: analyst opens the companion canvas from a creation screen. System opens the standalone canvas. Analyst sketches the intended logic and inspects the representation. Analyst returns to the rule form for its supported save and validation workflow.',
-    description: "Main flow of UC-ruleCanvas (Rule Canvas): Analyst opens the companion canvas from a creation screen. System opens the standalone canvas. Analyst sketches the intended logic and inspects the representation. Analyst returns to the rule form for its supported save and validation workflow. Touches the screen's real route (no backing API is registered for this use case).",
+    objective: 'Walk through the "Rule Canvas" screen the way its main use case describes it: the analyst opens the companion canvas from a creation screen, sketches the intended logic, then returns to the rule form to save and validate. This case opens the standalone canvas and checks it is the real Rule Canvas page: it loads as an ordinary web page, carries the Rule Canvas label, does not ask for a sign-in and is not an error page, and the same page comes back when it is opened a second time.',
+    description: "Main flow of UC-ruleCanvas (Rule Canvas): Analyst opens the companion canvas from a creation screen. System opens the standalone canvas. Analyst sketches the intended logic and inspects the representation. Analyst returns to the rule form for its supported save and validation workflow. Touches the screen's real route (no backing API is registered for this use case), which is now checked more closely: the canvas opens as the genuine Rule Canvas page (right page marker, web-page content type, no sign-in request, no \"404 Not Found\" error text) and opens the same way a second time.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "high", priority: "p1",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }], description: 'load screen: open the standalone Rule Canvas and check it is the real Rule Canvas page: it loads, it carries the Rule Canvas page marker, it is an ordinary web page, it does not ask for a sign-in and it is not a "404 Not Found" error page' },
+      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'return to the canvas: open the Rule Canvas screen a second time and check the same Rule Canvas web page comes back, so the standalone canvas stays available after the first visit' }
     ],
     tags: ["usecase","sand-bench","main-flow","ruleCanvas"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape.",
+    expected: "The Rule Canvas screen route resolves both times as an ordinary web page carrying the Rule Canvas page marker, needs no sign-in and is not a \"404 Not Found\" error page; no backing API is registered for this use case, so there are no read APIs to check.",
   },
   {
     key: "SB-UC-ruleCanvas-ALT-1",
@@ -2376,44 +2433,47 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-ruleCanvas-ALT-2",
     name: "UC-ruleCanvas alt flow 2: A local canvas export, if offered, is distinct from rule catalogue per",
-    objective: 'Check an alternative path of "Rule Canvas": a local canvas export, if offered, is distinct from rule catalogue persistence.',
-    description: "Alternate flow 2 of UC-ruleCanvas (Rule Canvas): \"A local canvas export, if offered, is distinct from rule catalogue persistence.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check an alternative path of "Rule Canvas": a local canvas export, if offered, is distinct from rule catalogue persistence. This case opens the Rule Canvas screen twice, without signing in, and checks that it is the real Rule Canvas page each time: it loads, it is an ordinary web page, it carries the Rule Canvas label and it is not an error page.',
+    description: "Alternate flow 2 of UC-ruleCanvas (Rule Canvas): \"A local canvas export, if offered, is distinct from rule catalogue persistence.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above, which is now checked more closely: the canvas screen opens on its own without a sign-in, opens as the genuine Rule Canvas page (not an error page), and opens the same way a second time.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }], description: 'open the Rule Canvas screen without signing in and check it is the real Rule Canvas page: it loads, it is an ordinary web page, it is labelled as the Rule Canvas, it does not ask for a sign-in and it is not a "Not Found" error page' },
+      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'open the Rule Canvas screen a second time and check the same Rule Canvas page comes back, so looking at the canvas again gives the same standalone screen' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","ruleCanvas"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "The Rule Canvas screen opens both times as an ordinary web page, is labelled as the Rule Canvas, needs no sign-in and is not an error page; the flow's specific contract holds under the executable proxy described above.",
   },
   {
     key: "SB-UC-ruleCanvas-EXC-1",
     name: "UC-ruleCanvas exc flow 1: A canvas load failure leaves the original form available.",
-    objective: 'Check that "Rule Canvas" fails safely: a canvas load failure leaves the original form available.',
-    description: "Exception flow 1 of UC-ruleCanvas (Rule Canvas): \"A canvas load failure leaves the original form available.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header.",
+    objective: 'Check that "Rule Canvas" fails safely: a canvas load failure leaves the original form available. The screen opens without signing in, it is the real Rule Canvas web page and not an error page, and it opens the same way a second time.',
+    description: "Exception flow 1 of UC-ruleCanvas (Rule Canvas): \"A canvas load failure leaves the original form available.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header. The case opens the screen, checks it is the genuine Rule Canvas web page (right page marker, web-page content type, no sign-in request, no \"404 Not Found\" error text) and opens it again to confirm the screen stays available.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }], description: 'open the Rule Canvas screen without signing in and check it is the real Rule Canvas page: it loads, it carries the Rule Canvas page marker, it is a web page, it does not ask for a sign-in and it is not a "404 Not Found" error page' },
+      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'open the Rule Canvas screen a second time and check the same Rule Canvas web page comes back, so the first load was not a one-off and the screen stays available' }
     ],
     tags: ["usecase","sand-bench","exception-flow","ruleCanvas"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "The Rule Canvas screen opens without signing in and is the genuine Rule Canvas web page (right page marker, web-page content type, no sign-in request, no \"404 Not Found\" error text), and opening it a second time gives the same page; the flow's specific contract holds under the executable proxy described above.",
   },
   {
     key: "SB-UC-ruleCanvas-EXC-2",
     name: "UC-ruleCanvas exc flow 2: Unsupported logic cannot be advertised as executable merely because it",
-    objective: 'Check that "Rule Canvas" fails safely: unsupported logic cannot be advertised as executable merely because it is drawn.',
-    description: "Exception flow 2 of UC-ruleCanvas (Rule Canvas): \"Unsupported logic cannot be advertised as executable merely because it is drawn.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check that "Rule Canvas" fails safely: unsupported logic cannot be advertised as executable merely because it is drawn. The screen opens without signing in, it is the real Rule Canvas web page and not an error page, and it opens the same way a second time.',
+    description: "Exception flow 2 of UC-ruleCanvas (Rule Canvas): \"Unsupported logic cannot be advertised as executable merely because it is drawn.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header. The case opens the screen, checks it is the genuine Rule Canvas web page (right page marker, web-page content type, no sign-in request, no \"404 Not Found\" error text) and opens it again to confirm the screen stays available.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }], description: 'open the Rule Canvas screen without signing in and check it is the real Rule Canvas page: it loads, it carries the Rule Canvas page marker, it is a web page, it does not ask for a sign-in and it is not a "404 Not Found" error page' },
+      { action: 'request', method: 'GET', url: '{{web}}/rule-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="ruleCanvas"', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'open the Rule Canvas screen a second time and check the same Rule Canvas web page comes back, so the first load was not a one-off and the screen stays available' }
     ],
     tags: ["usecase","sand-bench","exception-flow","ruleCanvas"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "The Rule Canvas screen opens without signing in and is the genuine Rule Canvas web page (right page marker, web-page content type, no sign-in request, no \"404 Not Found\" error text), and opening it a second time gives the same page; the flow's specific contract holds under the executable proxy described above.",
   },
   {
     key: "SB-UC-schAll-MAIN",

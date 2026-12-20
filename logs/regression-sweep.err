@@ -1,0 +1,57 @@
+ERROR:  deadlock detected
+LINE 1: ... c.key) from test_engine.execution_results r join test_engin...
+                                                             ^
+DETAIL:  Process 100890 waits for AccessShareLock on relation 16855 of database 16384; blocked by process 100866.
+Process 100866 waits for AccessExclusiveLock on relation 17135 of database 16384; blocked by process 100890.
+HINT:  See server log for query details.
+node:internal/errors:999
+  const err = new Error(message);
+              ^
+
+Error: Command failed: docker exec gavriq-test-engine-sit-console-db-1 psql -U sitconsole -d sitconsole -At -F | -c select count(distinct c.key) from test_engine.execution_results r join test_engine.test_cases c on c.id = r.test_case_id where c.key in ('SIT-100_UI_SPEC_BUG_FIXES-KAN-1979-ANALYTICS-INGEST-NEEDS-AN-ADMINISTRATOR-AND-REFUSES-MALFORMED-OR-OVERSIZED-BODIES','SIT-105_BUSINESS_USE_CASE_TELECOM_BILLING_CDR_RATING_VALIDATION-BUC06-5-THE-CDR-DATA-RUNS-OVER-THE-FILE-CHANNEL-INTO-THE','SIT-107_BUSINESS_USE_CASE_CUSTOMS_TRADE_DECLARATION_TESTING-BUC08-5-A-TEST-CASE-AND-TEST-SUITE-ASSEMBLE-THE-COMPLIANCE-S','SIT-129_BUSINESS_USE_CASE_BILL_OF_LADING_FRAUD_DETECTION-BUC076-5-AN-AGGREGATE-CONDITION-WITH-NO-GROUPBY-OR-A-NON-WHOLE','SIT-129_BUSINESS_USE_CASE_CORRESPONDENT_BANKING_SANCTIONS_NEAR_MATCH_GAP-BUC01G-REALISTIC-SANCTIONS-NEAR-MATCH-WORKAROUN','SIT-129_BUSINESS_USE_CASE_CRYPTO_DIGITAL_ASSETS-CRY-3-CASE-039-THE-BACKING-RATIO-SHORTFALL-CHECK-FIRES-BELOW-1-1-AND-NOT','SIT-129_BUSINESS_USE_CASE_FINTECH_WALLET_TAKEOVER_VELOCITY-BUC036-2-EDGE-CASE-AN-AGGREGATE-THRESHOLD-MUST-BE-A-WHOLE-NUM','SIT-129_BUSINESS_USE_CASE_GIFT_CARD_FRAUD_DETECTION-BUC072-EDGE-CASE-AN-EXTERNAL-SYSTEM-SAVED-WITH-NO-ENDPOINT-FALLS-BAC','SIT-129_BUSINESS_USE_CASE_HEALTHCARE_RULE_TAXONOMY-BUC-046-MEDICARE-MEDICAID-PHANTOM-BILLING-RULE-CATEGORY-FRAUD-IS-A-RE','SIT-129_BUSINESS_USE_CASE_HOTEL_BOOKING_FRAUD_DETECTION-BUC79-3-EDGE-BOUNDARY-A-WHOLE-NUMBER-COUNT-THRESHOLD-OF-EXACTLY','SIT-129_BUSINESS_USE_CASE_INSURANCE_UNDERWRITING_PII_MASKING_GAP-BUC-041-LIFE-INSURANCE-UNDERWRITING-REALISTIC-PATH-SSN','SIT-129_BUSINESS_USE_CASE_LAW_FIRM_TRUST_ACCOUNT_AML-BUC059-TRUST-ACCOUNT-AML-AN-AGGREGATE-CONDITION-WITH-A-ZERO-INVALID','SIT-129_BUSINESS_USE_CASE_LUXURY_GOODS_HIGH_VALUE_ASSET_AML-BUC101-1-CATEGORY-SALE-AT-OR-ABOVE-ITS-OWN-EUR-THRESHOLD-EUR','SIT-129_BUSINESS_USE_CASE_MANUFACTURING_RULE_CANVAS_CATEGORY_GAP-BUC18-78-101-MANUFACTURING-RULE-CANVAS-CATEGORY-GAP-ADV','SIT-129_BUSINESS_USE_CASE_MEDICARE_MEDICAID_FRAUD_DETECTION-BUC-46-GAP-THE-PHANTOM-BILLING-RULE-AS-SCOPED-CROSS-DATASET','SIT-129_BUSINESS_USE_CASE_ONLINE_GAMBLING_AML_KYC-BUC-081-ADVERSARIAL-CASE-THE-DEPOSIT-TO-WITHDRAWAL-RATIO-CANNOT-BE-BUI') and r.created_at >= '2026-12-20T00:27:11.792Z' and r.status <> 'cancelled'
+ERROR:  deadlock detected
+LINE 1: ... c.key) from test_engine.execution_results r join test_engin...
+                                                             ^
+DETAIL:  Process 100890 waits for AccessShareLock on relation 16855 of database 16384; blocked by process 100866.
+Process 100866 waits for AccessExclusiveLock on relation 17135 of database 16384; blocked by process 100890.
+HINT:  See server log for query details.
+
+    at genericNodeError (node:internal/errors:999:15)
+    at wrappedFn (node:internal/errors:544:14)
+    at checkExecSyncError (node:child_process:990:11)
+    at execFileSync (node:child_process:1026:15)
+    at sql (file:///D:/smchandrupatla/gavriq-test-engine/scripts/regression-sweep.mjs:34:10)
+    at laneLoop (file:///D:/smchandrupatla/gavriq-test-engine/scripts/regression-sweep.mjs:147:24)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async Promise.all (index 2)
+    at async enduranceMode (file:///D:/smchandrupatla/gavriq-test-engine/scripts/regression-sweep.mjs:160:3)
+    at async file:///D:/smchandrupatla/gavriq-test-engine/scripts/regression-sweep.mjs:164:15 {
+  status: 1,
+  signal: null,
+  output: [
+    null,
+    '',
+    'ERROR:  deadlock detected\n' +
+      'LINE 1: ... c.key) from test_engine.execution_results r join test_engin...\n' +
+      '                                                             ^\n' +
+      'DETAIL:  Process 100890 waits for AccessShareLock on relation 16855 of database 16384; blocked by process 100866.\n' +
+      'Process 100866 waits for AccessExclusiveLock on relation 17135 of database 16384; blocked by process 100890.\n' +
+      'HINT:  See server log for query details.\n'
+  ],
+  pid: 6288,
+  stdout: '',
+  stderr: 'ERROR:  deadlock detected\n' +
+    'LINE 1: ... c.key) from test_engine.execution_results r join test_engin...\n' +
+    '                                                             ^\n' +
+    'DETAIL:  Process 100890 waits for AccessShareLock on relation 16855 of database 16384; blocked by process 100866.\n' +
+    'Process 100866 waits for AccessExclusiveLock on relation 17135 of database 16384; blocked by process 100890.\n' +
+    'HINT:  See server log for query details.\n'
+}
+
+Node.js v26.13.1
+ERROR:  deadlock detected
+LINE 1: ... c.key) from test_engine.execution_results r join test_engin...
+                                                             ^
+DETAIL:  Process 146000 waits for AccessShareLock on relation 16855 of database 16384; blocked by process 145703.
+Process 145703 waits for AccessExclusiveLock on relation 17135 of database 16384; blocked by process 146000.
+HINT:  See server log for query details.

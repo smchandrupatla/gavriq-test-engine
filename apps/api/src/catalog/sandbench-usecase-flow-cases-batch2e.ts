@@ -85,17 +85,17 @@ C.push(
   {
     key: 'SB-UC-useCaseEditor-ALT-2',
     name: 'UC-useCaseEditor alt flow 2: An unlinked catalogue case can be opened by its page key.',
-    objective: 'Check an alternative path of "Use case": an unlinked catalogue case can be opened by its page key. A second, different real page key (schAll) opens its own distinct specification by key, independent of the first.',
-    description: 'Alternate flow 2 of UC-useCaseEditor (Use case): "An unlinked catalogue case can be opened by its page key." A second, different real page key (schAll) opens its own distinct specification by key, independent of the first.',
+    objective: 'Check an alternative path of "Use case": an unlinked catalogue case can be opened by its page key. A second, different real page key (schAll) opens its own distinct specification by key, independent of the first. The answer must name that same page, must not be a "not found" reply, and must come back as ordinary data without asking to sign in again.',
+    description: 'Alternate flow 2 of UC-useCaseEditor (Use case): "An unlinked catalogue case can be opened by its page key." A second, different real page key (schAll) opens its own distinct specification by key, independent of the first. The answer is checked to name that same page, to be ordinary data and not a "not found" reply, and not to ask for a new sign-in.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/use-cases/schAll', headers: BEARER, expected_status: 200, expect_json: [{ path: 'page', equals: 'schAll' }], description: 'open a different page by key' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/use-cases/schAll', headers: BEARER, expected_status: 200, expect_json: [{ path: 'page', equals: 'schAll' }, { path: 'error', exists: false }], expected_body_contains: 'schAll', expected_body_not_contains: 'use_case_not_found', expect_headers: [{ name: 'content-type', contains: 'json' }, { name: 'www-authenticate', exists: false }], description: 'open a different page by key and check it is that exact page: the answer names the page that was asked for, it carries no error, it does not say the page is unknown, it comes back as ordinary data, and the signed-in operator is not asked to sign in again' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'useCaseEditor'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload.', source: 'n/a' },
-    expected: 'The requested page key is opened exactly, independent of any other open case.',
+    expected: 'The requested page key is opened exactly and the answer names that same page, independent of any other open case. It is not a "not found" reply, it comes back as ordinary data, and the operator is not asked to sign in again.',
   },
   {
     key: 'SB-UC-useCaseEditor-EXC-1',
@@ -115,17 +115,17 @@ C.push(
   {
     key: 'SB-UC-useCaseEditor-EXC-2',
     name: 'UC-useCaseEditor exc flow 2: Failed saving is not a confirmed new revision.',
-    objective: 'Check that "Use case" fails safely: failed saving is not a confirmed new revision. No PUT is fired against this shared, hand-authored documentation catalogue by policy (other sessions may be actively editing it); this case instead confirms the revision history for a real page is independently readable, the precondition for ever being able to tell a confirmed revision apart from a failed one.',
-    description: 'Exception flow 2 of UC-useCaseEditor (Use case): "Failed saving is not a confirmed new revision." No PUT is fired against this shared, hand-authored documentation catalogue by policy (other sessions may be actively editing it); this case instead confirms the revision history for a real page is independently readable, the precondition for ever being able to tell a confirmed revision apart from a failed one.',
+    objective: 'Check that "Use case" fails safely: failed saving is not a confirmed new revision. No PUT is fired against this shared, hand-authored documentation catalogue by policy (other sessions may be actively editing it); this case instead confirms the revision history for a real page is independently readable, and that the answer is a real history rather than an error message or a "page not found" reply, the precondition for ever being able to tell a confirmed revision apart from a failed one.',
+    description: 'Exception flow 2 of UC-useCaseEditor (Use case): "Failed saving is not a confirmed new revision." No PUT is fired against this shared, hand-authored documentation catalogue by policy (other sessions may be actively editing it); this case instead confirms the revision history for a real page is independently readable, the precondition for ever being able to tell a confirmed revision apart from a failed one. It now also checks that the sign-in hands back a pass, and that the history answer carries no error message and never says the page is unknown.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/use-cases/overview/revisions', headers: BEARER, expected_status: 200, description: 'revision history is independently readable' },
+      { ...API_LOGIN, expect_json: [{ path: 'token', exists: true }], description: 'operator login: the sign-in hands back a pass for the next step' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/use-cases/overview/revisions', headers: BEARER, expected_status: 200, expect_json: [{ path: 'error', exists: false }], expected_body_not_contains: 'use_case_not_found', description: 'revision history is independently readable: the answer is not an error message and does not say the page is unknown' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'useCaseEditor'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload — no write is fired by policy.', source: 'n/a' },
-    expected: '200; revision history is independently inspectable.',
+    expected: '200; revision history is independently inspectable, the answer carries no error message and does not report the page as unknown.',
   }
 );
 

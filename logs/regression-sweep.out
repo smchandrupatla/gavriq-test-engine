@@ -1135,3 +1135,189 @@
 06:57:14 pass 2: TC-SB-SMOKE-HOME no longer passes
 06:57:14 pass 2: 5235/5235 re-run, 1148 regressed so far
 06:57:14 done. regressed 1148, flaky 560
+22:47:04 endurance sweep on sand-bench/sand-bench-local: every passing case to 5 passes, chunks of 120 on 24 workers, set aside after 2 failures
+22:47:10 the machine is above 90% busy; waiting
+22:51:23 endurance sweep on sand-bench/sand-bench-local: every passing case to 5 passes, chunks of 120 on 16 workers, set aside after 2 failures
+22:58:29 chunk 1: 120 cases re-run (115 passed); before it 5230 cases below 5 passes, by passes so far {"1":1377,"2":1926,"3":1303,"4":624}; 5 failed at least once
+23:07:21 endurance sweep on sand-bench/sand-bench-local: every passing case to 5 passes, chunks of 120 on 16 workers, set aside after 2 failures
+23:13:02 endurance sweep on sand-bench/sand-bench-local: every passing case to 5 passes, set aside after 2 real failures; lanes: light (API), browser (Playwright), long (Selenium)
+23:13:02 lane light (API): up to 16 workers (starting at 10), chunks of 120
+23:13:02 lane browser (Playwright): up to 14 workers (starting at 6), chunks of 60
+23:13:02 lane long (Selenium): up to 4 workers (starting at 2), chunks of 16
+23:16:00 light (API): 120 cases re-run (72 passed, 1 timed out); 1619 left in this lane; timeouts were 1%, workers 10 -> 12
+23:20:59 light (API): 120 cases re-run (30 passed, 2 timed out); 1604 left in this lane; timeouts were 2%, workers 12 -> 14
+23:22:09 long (Selenium): 16 cases re-run (3 passed, 0 timed out); 879 left in this lane; timeouts were 0%, workers 2 -> 4
+23:22:11 light (API): 120 cases re-run (119 passed, 0 timed out); 1515 left in this lane; timeouts were 0%, workers 14 -> 16
+23:22:25 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:22:27 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:22:40 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:22:43 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:22:56 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:22:57 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:23:09 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:23:14 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:23:28 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:23:30 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:23:43 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:23:44 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:23:58 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:24:00 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:24:13 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:24:15 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:24:27 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:24:32 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:24:45 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:24:57 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:24:58 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:25:09 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:25:13 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:25:26 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:25:28 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:25:41 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:25:50 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:25:53 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:26:02 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:26:06 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:26:17 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:26:19 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:26:31 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:26:32 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:26:44 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:26:46 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:26:58 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:26:59 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:27:11 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:27:14 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:27:27 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:27:28 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:27:41 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:27:44 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:27:55 light (API): 120 cases re-run (120 passed, 0 timed out); 1512 left in this lane
+23:27:56 long (Selenium): 16 cases re-run (16 passed, 0 timed out); 879 left in this lane
+23:34:37 endurance sweep on sand-bench/sand-bench-local: every passing case to 5 passes, set aside after 2 real failures; lanes: light (API), browser (Playwright), long (Selenium)
+23:34:37 lane light (API): up to 16 workers (starting at 10), chunks of 120
+23:34:37 lane browser (Playwright): up to 14 workers (starting at 6), chunks of 60
+23:34:37 lane long (Selenium): up to 4 workers (starting at 2), chunks of 16
+23:40:34 light (API): 120 cases re-run (117 passed, 0 timed out); 1512 left in this lane; timeouts were 0%, workers 10 -> 12
+23:42:52 light (API): 120 cases re-run (86 passed, 3 timed out); 1506 left in this lane; timeouts were 3%, workers 12 -> 14
+23:44:09 long (Selenium): 16 cases re-run (0 passed, 0 timed out); 879 left in this lane; timeouts were 0%, workers 2 -> 4
+23:45:30 light (API): 120 cases re-run (120 passed, 0 timed out); 1472 left in this lane; timeouts were 0%, workers 14 -> 16
+23:46:18 light (API): 120 cases re-run (120 passed, 0 timed out); 1466 left in this lane
+23:47:47 light (API): 120 cases re-run (103 passed, 6 timed out); 1466 left in this lane
+23:48:01 browser (Playwright): 60 cases re-run (42 passed, 17 timed out); 2690 left in this lane; timeouts were 28%, workers 6 -> 4
+23:48:03 long (Selenium): 16 cases re-run (0 passed, 0 timed out); 866 left in this lane
+23:49:30 light (API): 120 cases re-run (97 passed, 1 timed out); 1449 left in this lane
+23:53:18 light (API): 120 cases re-run (36 passed, 4 timed out); 1420 left in this lane
+23:54:22 long (Selenium): 16 cases re-run (0 passed, 0 timed out); 863 left in this lane
+23:55:46 light (API): 120 cases re-run (97 passed, 0 timed out); 1341 left in this lane
+00:08:32 light (API): the run produced results for only 2 of 120 cases (held back by the engine?); waiting 3 minutes before trying again
+00:08:33 browser (Playwright): 60 cases re-run (17 passed, 43 timed out); 2674 left in this lane; timeouts were 72%, workers 4 -> 2
+00:09:58 endurance sweep on sand-bench/sand-bench-local: every passing case to 5 passes, set aside after 2 real failures; lanes: light (API), browser (Playwright), long (Selenium)
+00:09:58 lane light (API): up to 16 workers (starting at 10), chunks of 120
+00:09:58 lane browser (Playwright): up to 14 workers (starting at 6), chunks of 60
+00:09:58 lane long (Selenium): up to 4 workers (starting at 2), chunks of 16
+00:14:00 light (API): 120 cases re-run (104 passed, 0 timed out); 1428 left in this lane; timeouts were 0%, workers 10 -> 12
+00:17:23 light (API): 120 cases re-run (107 passed, 0 timed out); 1408 left in this lane; timeouts were 0%, workers 12 -> 14
+00:19:37 browser (Playwright): 60 cases re-run (54 passed, 4 timed out); 3516 left in this lane
+00:20:17 long (Selenium): 16 cases re-run (3 passed, 0 timed out); 845 left in this lane; timeouts were 0%, workers 2 -> 4
+00:20:21 light (API): 120 cases re-run (95 passed, 0 timed out); 1391 left in this lane; timeouts were 0%, workers 14 -> 16
+00:24:23 long (Selenium): 16 cases re-run (0 passed, 0 timed out); 837 left in this lane
+00:25:19 light (API): 120 cases re-run (88 passed, 2 timed out); 1365 left in this lane
+00:27:07 long (Selenium): 16 cases re-run (11 passed, 0 timed out); 821 left in this lane
+00:39:56 endurance sweep on sand-bench/sand-bench-local: every passing case to 5 passes, set aside after 2 real failures; lanes: light (API), browser (Playwright), long (Selenium)
+00:39:56 lane light (API) #1: the engine allocates (chunks of 120 offered to 40 workers)
+00:39:56 lane browser (Playwright) #1: the engine allocates (chunks of 60 offered to 40 workers)
+00:39:56 lane long (Selenium) #1: the engine allocates (chunks of 16 offered to 40 workers)
+00:40:26 lane light (API) #2: the engine allocates (chunks of 120 offered to 40 workers)
+00:40:29 lane browser (Playwright) #2: the engine allocates (chunks of 60 offered to 40 workers)
+00:40:30 lane long (Selenium) #2: the engine allocates (chunks of 16 offered to 40 workers)
+00:42:24 long (Selenium): 16 cases re-run (14 passed, 0 timed out); 810 left in this lane
+00:43:29 light (API): 120 cases re-run (86 passed, 0 timed out); 1292 left in this lane
+00:44:50 long (Selenium): 16 cases re-run (8 passed, 0 timed out); 794 left in this lane
+00:45:32 light (API): 120 cases re-run (109 passed, 1 timed out); 1172 left in this lane
+00:48:44 long (Selenium): 16 cases re-run (12 passed, 1 timed out); 795 left in this lane
+00:49:08 long (Selenium): 16 cases re-run (5 passed, 0 timed out); 787 left in this lane
+00:50:08 light (API): 120 cases re-run (97 passed, 0 timed out); 1163 left in this lane
+00:54:59 light (API): 120 cases re-run (87 passed, 0 timed out); 1153 left in this lane
+00:55:36 long (Selenium): 16 cases re-run (9 passed, 2 timed out); 783 left in this lane
+00:58:27 light (API): 120 cases re-run (116 passed, 1 timed out); 1129 left in this lane
+00:59:03 long (Selenium): 16 cases re-run (11 passed, 0 timed out); 772 left in this lane
+00:59:42 light (API): 120 cases re-run (87 passed, 2 timed out); 1096 left in this lane
+01:00:58 browser (Playwright): 60 cases re-run (58 passed, 2 timed out); 3523 left in this lane
+01:05:12 long (Selenium): 16 cases re-run (8 passed, 0 timed out); 766 left in this lane
+01:07:10 long (Selenium): 16 cases re-run (2 passed, 3 timed out); 762 left in this lane
+01:07:58 light (API): 120 cases re-run (86 passed, 11 timed out); 1090 left in this lane
+01:10:15 light (API): 120 cases re-run (113 passed, 7 timed out); 1056 left in this lane
+01:11:34 endurance sweep on sand-bench/sand-bench-local: every passing case to 10 passes, set aside after 2 real failures; lanes: light (API), browser (Playwright), long (Selenium)
+01:11:34 lane light (API) #1: the engine allocates (chunks of 120 offered to 40 workers)
+01:11:34 lane browser (Playwright) #1: the engine allocates (chunks of 60 offered to 40 workers)
+01:11:34 lane long (Selenium) #1: the engine allocates (chunks of 16 offered to 40 workers)
+01:12:04 lane light (API) #2: the engine allocates (chunks of 120 offered to 40 workers)
+01:12:06 lane browser (Playwright) #2: the engine allocates (chunks of 60 offered to 40 workers)
+01:12:08 lane long (Selenium) #2: the engine allocates (chunks of 16 offered to 40 workers)
+01:51:19 browser (Playwright): 60 cases re-run (49 passed, 11 timed out); 4665 left in this lane
+01:51:33 light (API): 120 cases re-run (120 passed, 0 timed out); 1157 left in this lane
+01:52:08 browser (Playwright): 60 cases re-run (51 passed, 9 timed out); 4605 left in this lane
+02:00:29 browser (Playwright): 60 cases re-run (59 passed, 1 timed out); 4598 left in this lane
+02:07:40 browser (Playwright): 60 cases re-run (56 passed, 4 timed out); 4589 left in this lane
+02:10:47 browser (Playwright): 60 cases re-run (59 passed, 1 timed out); 4588 left in this lane
+02:14:25 browser (Playwright): 60 cases re-run (60 passed, 0 timed out); 4584 left in this lane
+02:19:32 browser (Playwright): 60 cases re-run (56 passed, 4 timed out); 4586 left in this lane
+02:25:13 browser (Playwright): 60 cases re-run (57 passed, 3 timed out); 4587 left in this lane
+02:29:55 browser (Playwright): 60 cases re-run (57 passed, 3 timed out); 4585 left in this lane
+02:34:37 browser (Playwright): 60 cases re-run (54 passed, 5 timed out); 4584 left in this lane
+02:39:57 light (API): 120 cases re-run (120 passed, 0 timed out); 1037 left in this lane
+02:40:40 browser (Playwright): 60 cases re-run (57 passed, 3 timed out); 4583 left in this lane
+02:40:43 light (API): 120 cases re-run (120 passed, 0 timed out); 1038 left in this lane
+02:49:38 browser (Playwright): 60 cases re-run (27 passed, 33 timed out); 4577 left in this lane
+03:00:36 browser (Playwright): 60 cases re-run (22 passed, 38 timed out); 4577 left in this lane
+03:06:16 browser (Playwright): 60 cases re-run (48 passed, 12 timed out); 4544 left in this lane
+03:06:24 light (API): 120 cases re-run (119 passed, 0 timed out); 1038 left in this lane
+03:09:31 light (API): 120 cases re-run (120 passed, 0 timed out); 1038 left in this lane
+03:11:34 long (Selenium): 16 cases re-run (13 passed, 0 timed out); 783 left in this lane
+03:11:37 browser (Playwright): 60 cases re-run (60 passed, 0 timed out); 4506 left in this lane
+03:16:00 browser (Playwright): 60 cases re-run (56 passed, 4 timed out); 4496 left in this lane
+03:17:20 light (API): 120 cases re-run (115 passed, 0 timed out); 1037 left in this lane
+03:22:19 browser (Playwright): 60 cases re-run (58 passed, 2 timed out); 4497 left in this lane
+03:26:45 browser (Playwright): 59 cases re-run (55 passed, 4 timed out); 4496 left in this lane
+03:27:23 light (API): 120 cases re-run (120 passed, 0 timed out); 1037 left in this lane
+03:27:26 run run-mxv5ikbx-2453ff did not finish in 2 hours; cancelling it by its own id
+03:27:29 long (Selenium): 16 cases re-run (14 passed, 0 timed out); 767 left in this lane
+03:28:12 light (API): 120 cases re-run (119 passed, 0 timed out); 1032 left in this lane
+03:33:01 long (Selenium): 16 cases re-run (12 passed, 0 timed out); 764 left in this lane
+03:34:46 light (API): 120 cases re-run (120 passed, 0 timed out); 1032 left in this lane
+03:37:52 light (API): 120 cases re-run (120 passed, 0 timed out); 1031 left in this lane
+03:40:42 browser (Playwright): 60 cases re-run (53 passed, 5 timed out); 4495 left in this lane
+03:43:09 light (API): 120 cases re-run (120 passed, 0 timed out); 1031 left in this lane
+03:45:31 long (Selenium): 16 cases re-run (11 passed, 0 timed out); 762 left in this lane
+03:46:08 light (API): 120 cases re-run (119 passed, 1 timed out); 1031 left in this lane
+03:50:47 light (API): 120 cases re-run (110 passed, 1 timed out); 1031 left in this lane
+03:52:11 browser (Playwright): 60 cases re-run (58 passed, 2 timed out); 4491 left in this lane
+03:53:35 long (Selenium): 16 cases re-run (14 passed, 0 timed out); 758 left in this lane
+03:53:50 light (API): 120 cases re-run (114 passed, 0 timed out); 1030 left in this lane
+04:01:14 light (API): 120 cases re-run (119 passed, 0 timed out); 1020 left in this lane
+04:02:57 light (API): 120 cases re-run (95 passed, 0 timed out); 1014 left in this lane
+04:05:17 long (Selenium): 16 cases re-run (9 passed, 2 timed out); 753 left in this lane
+04:06:28 long (Selenium): 16 cases re-run (4 passed, 2 timed out); 751 left in this lane
+04:09:09 long (Selenium): 2 cases re-run (0 passed, 0 timed out); 746 left in this lane
+04:09:40 browser (Playwright): 60 cases re-run (53 passed, 7 timed out); 4491 left in this lane
+04:14:40 light (API): 120 cases re-run (108 passed, 8 timed out); 1013 left in this lane
+04:18:51 light (API): 120 cases re-run (113 passed, 6 timed out); 988 left in this lane
+04:26:02 long (Selenium): 16 cases re-run (2 passed, 6 timed out); 748 left in this lane
+04:26:49 light (API): 120 cases re-run (88 passed, 4 timed out); 977 left in this lane
+04:27:22 light (API): 4 cases re-run (4 passed, 0 timed out); 942 left in this lane
+04:28:53 light (API): 120 cases re-run (116 passed, 4 timed out); 970 left in this lane
+04:30:41 long (Selenium): 16 cases re-run (4 passed, 2 timed out); 732 left in this lane
+04:31:37 browser (Playwright): 60 cases re-run (42 passed, 18 timed out); 4494 left in this lane
+04:34:24 light (API): 120 cases re-run (120 passed, 0 timed out); 942 left in this lane
+04:37:57 light (API): 120 cases re-run (116 passed, 0 timed out); 939 left in this lane
+04:40:05 browser (Playwright): 60 cases re-run (56 passed, 4 timed out); 4495 left in this lane
+04:41:05 light (API): 120 cases re-run (120 passed, 0 timed out); 939 left in this lane
+04:41:22 long (Selenium): 1 cases re-run (0 passed, 0 timed out); 707 left in this lane
+04:44:21 long (Selenium): 16 cases re-run (14 passed, 0 timed out); 718 left in this lane
+04:46:08 light (API): 120 cases re-run (120 passed, 0 timed out); 935 left in this lane
+04:50:41 light (API): 120 cases re-run (120 passed, 0 timed out); 935 left in this lane
+04:52:22 light (API): 120 cases re-run (120 passed, 0 timed out); 935 left in this lane
+04:52:33 long (Selenium): 16 cases re-run (14 passed, 1 timed out); 706 left in this lane
+04:54:58 browser (Playwright): 60 cases re-run (48 passed, 12 timed out); 4479 left in this lane
+04:56:15 long (Selenium): 16 cases re-run (15 passed, 1 timed out); 704 left in this lane
