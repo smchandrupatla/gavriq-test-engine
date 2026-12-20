@@ -117,17 +117,17 @@ C.push(
   {
     key: 'SB-UC-dsNew-EXC-1',
     name: 'UC-dsNew exc flow 1: Blank names are rejected.',
-    objective: 'Check that "Create new dataset" fails safely: blank names are rejected. POST with an empty/blank name must fail validation, not create an unnamed shell.',
-    description: 'Exception flow 1 of UC-dsNew (Create new dataset): "Blank names are rejected." POST with an empty/blank name must fail validation, not create an unnamed shell.',
+    objective: 'Check that "Create new dataset" fails safely: blank names are rejected. POST with an empty/blank name must fail validation, not create an unnamed shell. The refusal must name the problem (validation failed), carry a readable error message and a request reference, and must not hand back a dataset id, which proves no unnamed dataset was created.',
+    description: 'Exception flow 1 of UC-dsNew (Create new dataset): "Blank names are rejected." POST with an empty/blank name must fail validation, not create an unnamed shell. The refusal must name the problem (validation failed), carry a readable error message and a request reference, and must not hand back a dataset id, which proves no unnamed dataset was created.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/datasets', headers: BEARER, body: { name: '   ' }, expected_status: 422, expect_json: [{ path: 'error.code', equals: 'validation_failed' }], description: 'blank name rejected' },
+      { ...API_LOGIN, expect_json: [{ path: 'token', exists: true }], description: 'operator login: the sign-in hands back a pass for the next step' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/datasets', headers: BEARER, body: { name: '   ' }, expected_status: 422, expect_json: [{ path: 'error.code', equals: 'validation_failed' }, { path: 'error.message', exists: true }, { path: 'error.details.requestId', exists: true }, { path: 'id', exists: false }], description: 'blank name rejected: the answer is a refusal that says validation failed, gives an error message and a request reference, and returns no dataset id' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'dsNew'],
     dataProfile: { profile: 'negative', data: 'A whitespace-only name.', source: 'n/a' },
-    expected: '422 validation_failed; no dataset row is created.',
+    expected: '422 validation_failed with an error message and a request reference; no dataset id is returned, so no unnamed dataset row is created.',
   },
   {
     key: 'SB-UC-dsNew-EXC-2',
