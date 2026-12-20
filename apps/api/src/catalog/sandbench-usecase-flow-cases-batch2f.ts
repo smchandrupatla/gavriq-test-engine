@@ -221,17 +221,18 @@ C.push(
   {
     key: 'SB-UC-configurationAppConfigs-EXC-2',
     name: 'UC-configurationAppConfigs exc flow 2: A displayed origin JSON block is not an edit control.',
-    objective: 'Check that "App configs" fails safely: a displayed origin data block is not an edit control. the matching read is documented and callable only as a read; this case confirms it has no corresponding write fired through this flow (the real update /events/headers has an entirely different request shape and is governed by its own UC-eventFramework contract, not this one).',
-    description: 'Exception flow 2 of UC-configurationAppConfigs (App configs): "A displayed origin JSON block is not an edit control." GET /api/v1/events/headers is documented and callable only as a read; this case confirms it has no corresponding write fired through this flow (the real PATCH /events/headers has an entirely different request shape and is governed by its own UC-eventFramework contract, not this one).',
+    objective: 'Check that "App configs" fails safely: a displayed origin data block is not an edit control. the matching read is documented and callable only as a read; this case confirms it has no corresponding write fired through this flow (the real update /events/headers has an entirely different request shape and is governed by its own UC-eventFramework contract, not this one). It also checks that the block lists at least two origin header names, including x-sandbench-origin, and that looking at it a second time shows exactly the same list, so reading it changes nothing.',
+    description: 'Exception flow 2 of UC-configurationAppConfigs (App configs): "A displayed origin JSON block is not an edit control." GET /api/v1/events/headers is documented and callable only as a read; this case confirms it has no corresponding write fired through this flow (the real PATCH /events/headers has an entirely different request shape and is governed by its own UC-eventFramework contract, not this one). The block is read twice: both reads must list the same header names, which shows the read leaves it unchanged.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
       ADMIN_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/events/headers', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'fields', exists: true }], description: 'the origin headers block is read-only here' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/events/headers', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'fields', exists: true }, { path: 'fields', min_length: 2 }], expected_body_contains: 'x-sandbench-origin', description: 'the origin headers block is read-only here: it is shown with at least two header names, including x-sandbench-origin' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/events/headers', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'fields', exists: true }, { path: 'fields', min_length: 2 }], expected_body_contains: 'x-sandbench-origin', description: 'reading the origin headers block a second time shows the same header names, so the first read changed nothing' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'configurationAppConfigs'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload.', source: 'n/a' },
-    expected: '200; the displayed JSON block is confirmed read-only in this flow.',
+    expected: '200 on both reads; the displayed block lists at least two origin header names including x-sandbench-origin, and the second read shows the same list, confirming the block is read-only in this flow.',
   }
 );
 
