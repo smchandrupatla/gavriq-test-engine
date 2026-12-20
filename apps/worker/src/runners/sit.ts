@@ -594,6 +594,8 @@ export interface TapTest {
   name: string;
   ok: boolean;
   skipped: boolean;
+  /** Why it was skipped: the text after `# SKIP` (what the case waits for), or after `# TODO` (the known defect it is tracked under). */
+  reason?: string;
   depth: number;
   duration_ms?: number;
   /** First line of the failure's `error:` field. */
@@ -612,8 +614,11 @@ export function parseTapTests(stdout: string): TapTest[] {
     if (!m) continue;
     let name = m[3]!;
     let skipped = false;
+    let reason: string | undefined;
     const directive = /\s+# (SKIP|TODO)\b.*$/i.exec(name);
     if (directive) {
+      const said = directive[0].replace(/^\s+# (SKIP|TODO)\b\s*/i, '').replace(/\\([#\\])/g, '$1').trim().slice(0, 300);
+      reason = said ? (/todo/i.test(directive[1]!) ? `known defect: ${said}` : said) : undefined;
       // A TODO test is a known, tracked defect: node:test does not count its failure
       // (exit code 0). It is reported as not run (skipped) with its ticket in the name,
       // and a TODO that passes counts as a pass.
@@ -652,6 +657,7 @@ export function parseTapTests(stdout: string): TapTest[] {
       name: name.trim().replace(/\\([#\\])/g, '$1'),
       ok: m[2] === 'ok',
       skipped,
+      reason: skipped ? reason : undefined,
       depth: Math.floor(m[1]!.length / 4),
       duration_ms: duration,
       error,
@@ -801,7 +807,9 @@ export async function runSitGroup(input: SitGroupInput): Promise<Map<string, Sit
     const ranOk = matched.filter((x) => x.ok && !x.skipped);
     const text = matched.map((x) => x.block).join('\n');
     const duration_ms = Math.round(matched.reduce((n, x) => n + (x.duration_ms || 0), 0));
-    const counts = { ...metrics, tests: matched.length, passed: ranOk.length, failed: failed.length, skipped: matched.length - ranOk.length - failed.length };
+    // What a skipped test was waiting for (its `# SKIP` / `# TODO` text) goes into the result, so the screen can say what has to be cleared.
+    const why = [...new Set(matched.filter((x) => x.skipped && x.reason).map((x) => x.reason!))].slice(0, 3);
+    const counts = { ...metrics, tests: matched.length, passed: ranOk.length, failed: failed.length, skipped: matched.length - ranOk.length - failed.length, ...(why.length ? { skip_reasons: why } : {}) };
     if (failed.length) {
       results.set(t.id, {
         status: 'failed',
@@ -814,7 +822,9 @@ export async function runSitGroup(input: SitGroupInput): Promise<Map<string, Sit
     } else {
       results.set(t.id, {
         status: ranOk.length ? 'passed' : 'skipped',
-        message: matched.length === 1 ? matched[0]!.name : `${ranOk.length}/${matched.length} passed${counts.skipped ? `, ${counts.skipped} skipped` : ''}`,
+        message: (matched.length === 1
+          ? (matched[0]!.skipped && why.length ? `${matched[0]!.name} — skipped: ${why[0]}` : matched[0]!.name)
+          : `${ranOk.length}/${matched.length} passed${counts.skipped ? `, ${counts.skipped} skipped${why.length ? ` (${why.join('; ')})` : ''}` : ''}`).slice(0, 900),
         duration_ms,
         metrics: counts,
         output: cap(text),

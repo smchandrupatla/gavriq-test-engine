@@ -7,6 +7,7 @@ import { canDiagnose } from '../gpw-diagnosis.js';
 import { destination } from '../gpw-confluence.js';
 import { authorize, statusOf } from '../gpw-context.js';
 import { roles } from '../../../worker/src/gpw-roles.js';
+import { computeOverviewInsights } from '../overview-insights.js';
 
 /**
  * Lean read models for the unified console (apps/api/public/catalog).
@@ -450,6 +451,26 @@ export async function uiRoutes(app: FastifyInstance) {
         by_type: byType,
       },
     });
+  });
+
+  /**
+   * Overview-insights: the charts at the top of the Overview — how many of each case's last 10 runs passed, why cases fail, what the skipped
+   * ones wait for, and how busy the workers were over the last 24 hours (overview-insights.ts). A few small queries, kept 30 seconds.
+   */
+  const insightsCache = new Map<string, { at: number; data: unknown }>();
+  app.get('/api/v1/ui/overview-insights', async (req, reply) => {
+    const q = req.query as Record<string, string>;
+    const appKey = q.application_key || 'sand-bench';
+    const envId = await resolveEnvironmentId(q.environment_id);
+    const cacheKey = `${appKey}|${envId ?? ''}`;
+    const hit = insightsCache.get(cacheKey);
+    if (!hit || Date.now() - hit.at > 30_000 || q.fresh === '1') {
+      const classify = await getClassifyCache(appKey);
+      const data = await computeOverviewInsights(query, [...classify.typeByCaseId.keys()], envId);
+      insightsCache.set(cacheKey, { at: Date.now(), data });
+    }
+    reply.header('Cache-Control', 'private, max-age=5');
+    return reply.send({ data: insightsCache.get(cacheKey)!.data });
   });
 
   app.get('/api/v1/ui/live', async (req, reply) => {
