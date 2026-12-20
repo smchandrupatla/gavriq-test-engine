@@ -291,19 +291,19 @@ C.push(
   {
     key: 'SB-UC-ruleBenchStage-ALT-2',
     name: 'UC-ruleBenchStage alt flow 2: A transition through the wider lifecycle endpoint includes its required If-Match value.',
-    objective: 'Check an alternative path of "Stage rules": a transition through the wider lifecycle endpoint includes its required If-Match value. The general /transitions endpoint (as opposed to the /stage alias) is exercised directly with transition="stage" and a real If-Match.',
+    objective: 'Check that a rule can be moved to the staged step through the general-purpose change request, as long as the request carries the version marker the rule was given when it was created. The rule that comes back should be the same one we created, now marked as staged.',
     description: 'Alternate flow 2 of UC-ruleBenchStage (Stage rules): "A transition through the wider lifecycle endpoint includes its required If-Match value." The general /transitions endpoint (as opposed to the /stage alias) is exercised directly with transition="stage" and a real If-Match.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/rules', headers: BEARER, body: { name: 'TE-UC-RULE-TRANS-{{ts}}', category: 'fraud', severity: 'medium', condition: { kind: 'amount_gte', field: 'instdAmt', value: 10000 } }, expected_status: 200, save: { rule_id: 'id', rule_etag: 'etag' }, description: 'create a rule' },
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/rules/{{rule_id}}/transitions', headers: { authorization: 'Bearer {{token}}', 'if-match': '{{rule_etag}}' }, body: { transition: 'stage', environment: 'lab' }, expected_status: 200, expect_json: [{ path: 'status', equals: 'staged' }], description: 'transition via the general endpoint' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/rules', headers: BEARER, body: { name: 'TE-UC-RULE-TRANS-{{ts}}', category: 'fraud', severity: 'medium', condition: { kind: 'amount_gte', field: 'instdAmt', value: 10000 } }, expected_status: 200, expect_json: [{ path: 'id', exists: true }, { path: 'etag', exists: true }, { path: 'status', equals: 'in_review' }, { path: 'name', equals: 'TE-UC-RULE-TRANS-{{ts}}' }], save: { rule_id: 'id', rule_etag: 'etag' }, description: 'create a rule and confirm it comes back with an identifier, a version marker, the "in review" starting status and the name we gave it', expected: 'The new rule is saved with the name we gave it, an identifier, a version marker and the "in review" status, so it is ready to be staged.' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/rules/{{rule_id}}/transitions', headers: { authorization: 'Bearer {{token}}', 'if-match': '{{rule_etag}}' }, body: { transition: 'stage', environment: 'lab' }, expected_status: 200, expect_json: [{ path: 'status', equals: 'staged' }, { path: 'id', equals: '{{rule_id}}' }], expected_body_contains: 'staged', description: 'move the rule to staged through the general change request, sending the version marker from the create step, and confirm the same rule comes back marked as staged', expected: 'The change is accepted, the answer is for the same rule we created, and that rule is now marked "staged".' },
     ],
     cleanupSteps: cleanupRule('rule_id'),
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'ruleBenchStage'],
     dataProfile: { profile: 'synthetic-named', data: 'One rule we create, then transition via the general endpoint.', source: 'Generated per run.' },
-    expected: '200 with status "staged", called via /transitions with an explicit If-Match.',
+    expected: 'A rule we create starts as "in review" with its name, identifier and version marker; moving it to staged through the general change request with that version marker succeeds, the same rule comes back, and it is marked "staged".',
   },
   {
     key: 'SB-UC-ruleBenchStage-EXC-1',

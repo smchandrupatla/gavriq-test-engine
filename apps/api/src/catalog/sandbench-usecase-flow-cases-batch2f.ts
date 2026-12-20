@@ -623,17 +623,17 @@ C.push(
   {
     key: 'SB-UC-security-ALT-1',
     name: 'UC-security alt flow 1: Rotate the key while retaining supported historical-key decryption.',
-    objective: 'Check an alternative path of "Security & cryptography": rotate the key while retaining supported historical-key decryption. the matching write is NOT fired here by policy (see file header) — rotating the tenant\'s live encryption key is irreversible-in-effect and would touch every historical record, not a single scoped resource.',
-    description: 'Alternate flow 1 of UC-security (Security & cryptography): "Rotate the key while retaining supported historical-key decryption." POST /api/v1/security/rotate is NOT fired here by policy (see file header) — rotating the tenant\'s live encryption key is irreversible-in-effect and would touch every historical record, not a single scoped resource. This case instead confirms the health endpoint already reports the current key/vault posture that a real rotation would need to change.',
+    objective: 'Check the alternative path of "Security & cryptography" where the encryption key is replaced but older records can still be read with earlier keys. Replacing the live key cannot be undone and would touch every old record, so this check does not do it; it only confirms that the security health report shows the current key and vault state that a real replacement would change.',
+    description: 'Alternate flow 1 of UC-security (Security & cryptography): "Rotate the key while retaining supported historical-key decryption." POST /api/v1/security/rotate is NOT fired here by policy (see file header) — rotating the tenant\'s live encryption key is irreversible-in-effect and would touch every historical record, not a single scoped resource. This case instead confirms the health endpoint already reports the current key/vault posture that a real rotation would need to change: the report must show its overall status, the encryption section, the key vault and the vault\'s encryption service.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/security/health', headers: BEARER, expected_status: 200, expect_json: [{ path: 'vault', exists: true }, { path: 'vaultTransit', exists: true }], description: 'current key/vault posture' },
+      { ...API_LOGIN, expect_json: [{ path: 'token', exists: true }], expected_body_contains: 'token', description: 'Sign in as the demo operator. The sign-in must succeed and hand back a session pass (a token) that the next step uses to prove who is asking.' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/security/health', headers: BEARER, expected_status: 200, expect_json: [{ path: 'vault', exists: true }, { path: 'vaultTransit', exists: true }, { path: 'overall', exists: true }, { path: 'encryption', exists: true }], expected_body_contains: 'vaultTransit', expect_headers: [{ name: 'content-type', contains: 'application/json' }], description: 'Ask for the security health report, which shows the current state of the key vault and its encryption service, the same state a real key replacement would have to change. The report must come back successfully in the standard data format and must include its overall status, the encryption section, the key vault and the vault\'s encryption service.' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'security'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload — rotation intentionally not fired.', source: 'n/a' },
-    expected: '200 with the current vault/key posture, the state a real rotation would act on.',
+    expected: 'The sign-in succeeds and gives a session pass. The security health report then comes back successfully in the standard data format and shows its overall status, the encryption section, the key vault and the vault\'s encryption service: the current state a real key replacement would act on. Nothing is replaced or changed.',
   },
   {
     key: 'SB-UC-security-ALT-2',
