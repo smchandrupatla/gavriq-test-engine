@@ -688,17 +688,26 @@ C.push(
   {
     key: 'SB-FTP-PORTAL-ROOT-ADVERTISED',
     name: 'FTP portal advertises the FTP root it reads from',
-    objective: 'Confirm the portal tells operators which folder it is reading from, so a wrong mount is obvious — here the folder Sand Bench shares with it.',
+    objective: 'Confirm the portal tells operators which folder it is reading from, so a wrong mount is obvious — here the folder Sand Bench shares with it. The check also makes sure the folder named is the "sandbench" folder itself: not the whole shared volume, and not a folder placed inside itself.',
     description: 'GET {{ftpPortal}}/health returns root "/ftp/sandbench": the "sandbench" folder of the volume the staging Sand Bench stack shares with the portal (sbe-shared-ftp mounted at /ftp).',
     suiteKey: 'sb-ftp-portal', testType: 'integration', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'FTP portal deployed with deploy/portals/deploy.mjs (shared volume mounted at /ftp).',
     steps: [
       { action: 'request', method: 'GET', url: '{{ftpPortal}}/health', expected_status: 200,
-        expect_json: [{ path: 'root', equals: '/ftp/sandbench' }], description: 'portal /health root' },
+        expect_json: [
+          { path: 'root', exists: true },
+          { path: 'root', equals: '/ftp/sandbench' },
+          { path: 'root', matches: '^/ftp/' },
+          { path: 'root', contains: 'sandbench' },
+          { path: 'root', matches: '^(?!/ftp/?$)' },
+        ],
+        expected_body_contains: '/ftp/sandbench',
+        expected_body_not_contains: '/ftp/sandbench/sandbench',
+        description: 'Ask the portal how it is doing and check the folder it says it reads from: it must answer successfully, name that folder, and name exactly the "sandbench" folder of the shared volume' },
     ],
     tags: ['integration', 'portal', 'ftp', 'contract'],
     dataProfile: READ_ONLY,
-    expected: '200 with root "/ftp/sandbench".',
+    expected: 'The portal answers successfully and names its reading folder as "/ftp/sandbench": the answer has a folder entry, the folder sits inside the shared volume at /ftp, it is the "sandbench" folder, it is not the whole shared volume, and the folder name is not repeated inside itself.',
   },
 );
 
