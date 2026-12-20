@@ -1254,9 +1254,9 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     key: 'SB-E2E-GUI-BACK-TO-SIGNIN-FROM-RESET',
     name: '"Back to sign in" from the reset form returns to the sign-in card',
     objective:
-      'From the password-reset card, click the "Back to sign in" link and confirm the sign-in card is shown again — the operator can abandon a reset and sign in normally.',
+      'From the password-reset form, click the "Back to sign in" link and confirm the sign-in form is shown again with its Sign in button. A person can give up on a reset and sign in normally.',
     description:
-      'Open {{web}}/, open the password-reset flow by clicking #forgot-password-link, then click #back-to-signin-link and confirm the sign-in card (#signin-card) is shown and the Sign in button (#login) is visible again.',
+      'Open {{web}}/, wait for the sign-in gate and check that the sign-in card (#signin-card) and the Sign in button (#login) are shown. Open the password-reset flow by clicking #forgot-password-link, then confirm the sign-in card is no longer shown and #back-to-signin-link reads "Back to sign in". Click #back-to-signin-link and confirm the sign-in card (#signin-card) is shown again and the Sign in button (#login) is visible again inside it.',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -1266,17 +1266,23 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     steps: [
       { action: 'navigate', value: '{{web}}/', description: 'open the console' },
       { action: 'wait_for', selector: '#gate #forgot-password-link', timeout_ms: 15000, description: 'the gate is shown' },
+      { action: 'wait_for', selector: '#gate #signin-card', timeout_ms: 10000, description: 'before opening the reset flow, the sign-in card is the form on screen' },
+      { action: 'wait_for', selector: '#gate #login', timeout_ms: 10000, description: 'before opening the reset flow, the Sign in button is shown' },
       { action: 'click', selector: '#gate #forgot-password-link', description: 'open the reset flow' },
       { action: 'wait_for', selector: '#gate #back-to-signin-link', timeout_ms: 10000, description: 'the back-to-sign-in link is shown' },
+      { action: 'wait_for_hidden', selector: '#gate #signin-card', timeout_ms: 10000, description: 'while the reset flow is open, the sign-in card is no longer shown, so there is something to go back from' },
+      { action: 'assert_selector_text', selector: '#gate #back-to-signin-link', expected: 'Back to sign in', description: 'the link reads "Back to sign in", so this is the right link to click' },
       { action: 'click', selector: '#gate #back-to-signin-link', description: 'click Back to sign in' },
       { action: 'wait_for', selector: '#gate #signin-card', timeout_ms: 10000, description: 'the sign-in card is back' },
       { action: 'wait_for', selector: '#gate #login', timeout_ms: 10000, description: 'the Sign in button is back' },
+      { action: 'assert_selector_count_min', selector: '#gate #signin-card', value: '1', description: 'the sign-in card is on the page again after going back' },
+      { action: 'assert_selector_count_min', selector: '#gate #signin-card #login', value: '1', description: 'the Sign in button belongs to the sign-in card that came back' },
     ],
     timeoutSeconds: 45,
     validationRules: UI_RULES,
     tags: ['e2e-gui', 'sand-bench', 'playwright', 'gate', 'password-reset', 'navigation'],
     dataProfile: PUBLIC_READ,
-    expected: 'The sign-in card and its Sign in button are back after Back to sign in.',
+    expected: 'Before the reset flow is opened, the sign-in card and its Sign in button are shown. While the reset flow is open, the sign-in card is gone and the link reads "Back to sign in". After clicking it, the sign-in card is back on the page and its Sign in button is visible again.',
   },
   {
     key: 'SB-E2E-GUI-RESET-UNKNOWN-USERNAME-SHOWS-ERROR',
@@ -2084,7 +2090,7 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     objective:
       'Type a password, reload the page, and confirm the password field is empty afterwards — a reload must not keep a password visible to the next operator at the same screen.',
     description:
-      'Open {{web}}/, type a password into #gate #password, reload the page by navigating to {{web}}/, then type only a username and press Sign in. The form must answer "Enter a username and password." and mark the password box as missing — its own proof that nothing was kept in the password box across the reload.',
+      'Open {{web}}/, type a password into #gate #password, reload the page by navigating to {{web}}/, then type only a username and press Sign in. Before pressing Sign in, the reloaded form must still hide what is typed, show no earlier warning, have no box marked as missing and not have let anyone in. After pressing Sign in the form must answer "Enter a username and password." and mark the password box as missing — its own proof that nothing was kept in the password box across the reload.',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -2097,12 +2103,17 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
       { action: 'type', selector: '#gate #password', value: 'not-a-real-password', description: 'any password' },
       { action: 'navigate', value: '{{web}}/', description: 'reload the console' },
       { action: 'wait_for', selector: '#gate #password', timeout_ms: 15000, description: 'the password field is shown after the reload' },
+      { action: 'assert_attribute', selector: '#gate #password', value: 'type', must_contain: 'password', expected: 'The reloaded field is still a password field, so what is typed stays hidden', description: 'the reloaded field still hides what is typed' },
+      { action: 'wait_for', selector: '#gate #login-err:has-text("Enter a username and password.")', state: 'detached', timeout_ms: 5000, description: 'no "enter a username and password" warning is showing before Sign in is pressed', text: 'Check the warning is not on the page yet' },
+      { action: 'wait_for', selector: '#gate #password[aria-invalid="true"]', state: 'detached', timeout_ms: 5000, description: 'the password box is not marked as missing before Sign in is pressed', text: 'Check the password box is not marked yet' },
+      { action: 'wait_for', selector: '.opsc-sidebar', state: 'detached', timeout_ms: 5000, description: 'the reload did not let anyone into the console', text: 'Check the console menu is not on the page after the reload' },
       // The form itself says whether the password box is empty: with a name typed and
       // nothing in the password box it asks for a password instead of trying to sign in.
       { action: 'type', selector: '#gate #username', value: 'reload-check', description: 'a made-up name, so only the password box is in question' },
       { action: 'click', selector: '#gate #login', description: 'Sign in without retyping the password' },
       ...gateSays(MSG_INCOMPLETE),
       { action: 'wait_for', selector: '#gate #password[aria-invalid="true"]', timeout_ms: 5000, description: 'the password box is marked as missing — nothing was kept from before the reload', text: 'Check the password box is marked as needing a value' },
+      { action: 'assert_attribute', selector: '#gate #password', value: 'aria-invalid', must_contain: 'true', expected: 'The password box is flagged as missing a value', description: 'the password box really carries the "missing" flag after Sign in' },
       { action: 'wait_for', selector: '#gate #username:not([aria-invalid="true"])', timeout_ms: 5000, description: 'only the password is asked for', text: 'Check the username box is not marked' },
     ],
     timeoutSeconds: 45,
@@ -2113,7 +2124,7 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
       data: 'An arbitrary password typed into the field, then a reload.',
       source: 'Literal in the catalog; no real credential involved.',
     },
-    expected: 'The password field is empty after the reload — no residual value.',
+    expected: 'The password field is empty after the reload — no residual value. The reloaded form still hides what is typed, shows no earlier warning, has no box marked as missing and has not let anyone in; after Sign in it asks for a password and marks only the password box as missing.',
   },
 
   /* ---------------------------------------------------------------------- */
@@ -2303,9 +2314,9 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     key: 'SB-E2E-GUI-POLISH-CSS-LOADS',
     name: 'The Sand Bench polish stylesheet loads without an error status',
     objective:
-      'Fetch the Sand Bench polish stylesheet linked from the gate and confirm it comes back with a successful status, is labelled as a stylesheet (not as a web page), and really contains style rules rather than an error page — the gate is styled, not plain HTML.',
+      'Fetch the Sand Bench polish stylesheet linked from the gate and confirm it comes back successfully, is labelled as a stylesheet (not as a web page), and holds complete style rules rather than an error page, so the gate is styled and not plain HTML. Fetch it a second time to confirm the answer is the same and the rules are not cut short.',
     description:
-      'GET {{web}}/css/sand-bench-polish.css must return 200 with a Content-Type that identifies it as CSS and not as HTML, and the text returned must contain style rules (curly braces) and must not end like a web page (no closing html tag). A stylesheet may mention the word html in its own comments, so the check looks for the closing tag of a whole page instead.',
+      'GET {{web}}/css/sand-bench-polish.css must return 200 with a Content-Type that identifies it as CSS and not as HTML, and the text returned must contain style rules (curly braces) and must not end like a web page (no closing html tag). A stylesheet may mention the word html in its own comments, so the check looks for the closing tag of a whole page instead. A second fetch of the same file must again return 200 and CSS, the style rules must be closed (a closing curly brace is present, so the file is not cut short), and the text must not contain the closing body tag of a web page.',
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'http',
@@ -2326,14 +2337,31 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
         expected_body_contains: '{',
         expected_body_not_contains: '</html>',
         description:
-          'fetch the polish stylesheet and check it is labelled as a stylesheet, not a web page, and holds style rules',
+          'fetch the polish stylesheet and check it is labelled as a stylesheet, not a web page, that it opens style rules, and that the text does not end like a web page',
+        expected:
+          'The stylesheet is returned successfully, its content label says stylesheet and not web page, the text opens style rules and does not end with the closing tag of a web page.',
+      },
+      {
+        action: 'request',
+        method: 'GET',
+        url: '{{web}}/css/sand-bench-polish.css',
+        expected_status: 200,
+        expect_headers: [
+          { name: 'content-type', contains: 'css' },
+        ],
+        expected_body_contains: '}',
+        expected_body_not_contains: '</body>',
+        description:
+          'fetch the polish stylesheet a second time and check it is still labelled as a stylesheet, that its style rules are closed so the file is not cut short, and that it holds no web page body',
+        expected:
+          'The second fetch is also successful and still labelled as a stylesheet, the style rules are properly closed, and the text holds no closing body tag of a web page.',
       },
     ],
     timeoutSeconds: 20,
     tags: ['e2e-gui', 'sand-bench', 'http', 'assets', 'css'],
     dataProfile: PUBLIC_READ,
     expected:
-      'The polish stylesheet is served successfully with a CSS content type (not an HTML one), its text contains style rules, and it is not an error or web page in disguise.',
+      'The polish stylesheet is served successfully, twice in a row, with a CSS content type (not an HTML one); its text contains complete, closed style rules and is not an error or web page in disguise.',
   },
   {
     key: 'SB-E2E-GUI-DESIGN-SYSTEM-CSS-LOADS',
