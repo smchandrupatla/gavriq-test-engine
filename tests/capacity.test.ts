@@ -113,7 +113,8 @@ test("the governor is on by default only on the dedicated local stack, and CAPAC
 
 test("the claim decides against the weight already running, one claim at a time, before it leases an identity", () => {
   const src = readFileSync("apps/api/src/routes/executions.ts", "utf8");
-  assert.match(src, /pg_advisory_xact_lock\(hashtext\('capacity'\)\)/);
+  assert.match(src, /pg_try_advisory_xact_lock\(hashtext\('capacity'\)\)/, "a claim that finds another deciding steps aside instead of queueing on the lock");
+  assert.match(src, /capUsed >= cap\.budget\) \{[\s\S]{0,300}created_at < now\(\)/, "when full, only a long-waiting execution justifies building the shortlist");
   assert.match(src, /admits\(\{ enabled: true, budget: cap\.budget, used: capUsed, weight/);
   assert.match(src, /refusals\.record\('capacity'\)/);
   const gate = src.indexOf("admits({ enabled: true"), lease = src.indexOf("const admitted = await admitExecution(");

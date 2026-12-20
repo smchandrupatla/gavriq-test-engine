@@ -13,7 +13,7 @@ import { shouldStandAside } from '../claim-spread.js';
 import { PREEMPT_AFTER_SECONDS, PREEMPT_CHECK_EVERY_MS, PREEMPT_FILLER_SQL } from '../filler-priority.js';
 import { LANES_EXHAUSTED_SQL, PUBLIC_READ_SQL, refusals, sitMayOverlapSql } from '../allocation.js';
 import { dealCases, parallelSlots, shardCountFor } from '../run-planner.js';
-import { AGED_OVERSHOOT, admits, capacityNow, executionWeightSql, weightClassOf } from '../capacity.js';
+import { AGED_AFTER_MS, AGED_OVERSHOOT, admits, capacityNow, executionWeightSql, weightClassOf } from '../capacity.js';
 import { PRIORITY_TIER_SQL } from '../priority.js';
 
 /** "<case name> — <timestamp>" for a single case, "<suite name> — <timestamp>" for many, else "Run — <timestamp>". */
@@ -707,11 +707,19 @@ export async function executionRoutes(app: FastifyInstance) {
         const cap = capacityNow();
         let capUsed = 0;
         if (cap.enabled) {
-          await client.query("SELECT pg_advisory_xact_lock(hashtext('capacity'))");
+          // Claims that waited here queued up (18 at a time, for half a minute) and each held its own worker's row, so that worker could not
+          // even send its heartbeat. A claim that finds another one deciding steps aside; the worker asks again on its next poll.
+          const { rows: got } = await client.query("SELECT pg_try_advisory_xact_lock(hashtext('capacity')) AS ok");
+          if (!got[0]?.ok) return null;
           const { rows: u } = await client.query(`SELECT COALESCE(sum(${executionWeightSql('e')}), 0)::int AS used FROM executions e WHERE e.status IN ('running','preparing')`);
           capUsed = Number(u[0]?.used || 0);
           // Even an execution that has waited long is not let through past the overshoot: nothing can start, so skip the shortlist.
           if (capUsed >= cap.budget * AGED_OVERSHOOT) { refusals.record('capacity'); return null; }
+          // Full: only an execution that has waited long may still start (within the overshoot), so without one the shortlist is not worth building.
+          if (capUsed >= cap.budget) {
+            const { rows: aged } = await client.query(`SELECT 1 FROM executions WHERE status = 'queued' AND created_at < now() - make_interval(secs => $1::double precision) LIMIT 1`, [AGED_AFTER_MS / 1000]);
+            if (!aged.length) { refusals.record('capacity'); return null; }
+          }
         }
         let pickedWeight: number | null = null;
         let capacityBlocked = false; // counted once per claim, not once per candidate passed over
