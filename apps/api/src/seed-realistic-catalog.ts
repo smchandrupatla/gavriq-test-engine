@@ -103,8 +103,6 @@ const HOST_VARS = {
   kafkaPortal: 'http://127.0.0.1:8105',
   mqPortal: 'http://127.0.0.1:18092',
   ftpPortal: 'http://127.0.0.1:18102',
-  // App Assist on the host (the SIT cases that open its pages skip when it cannot be reached; the worker maps 127.0.0.1 to the host).
-  appAssist: 'http://127.0.0.1:8103',
   tenant: 'default',
   username: 'analyst',
   // Never stored: the worker resolves it from SB_DEMO_PASSWORD via SECRET_ENV below
