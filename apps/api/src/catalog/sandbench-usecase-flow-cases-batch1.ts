@@ -1591,13 +1591,21 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/message-designer-schema-register.html', expected_status: 200, expected_body_contains: 'data-sbe-page="msgSchemaRegister"', description: 'load screen' },
+      { action: 'request', method: 'GET', url: '{{web}}/message-designer-schema-register.html', expected_status: 200, expected_body_contains: 'data-sbe-page="msgSchemaRegister"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the Schema register screen',
+        expected: 'The screen loads, it is the Schema register page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.',
+        description: 'load screen and check it is the real Schema register web page: it loads, it carries the Schema register screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it does not ask for a sign-in' },
       API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/catalog/iso/uploads', headers: { authorization: 'Bearer invalid.token.value' }, expected_status: 401, description: 'same read with an invalid session must fail cleanly, not silently return an empty success' }
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/catalog/iso/uploads', headers: { authorization: 'Bearer invalid.token.value' }, expected_status: 401,
+        expect_json: [{ path: 'error.code', equals: 'unauthorized' }, { path: 'error.message', exists: true }, { path: 'data', exists: false }],
+        expected_body_not_contains: '"data":[]',
+        text: 'Ask for the list of uploaded schemas using an invalid session',
+        expected: 'The request is refused as unauthorized with an error message, and no list of any kind is handed back, not even an empty one, so a failed load is never shown as "nothing there".',
+        description: 'same read with an invalid session must fail cleanly: it is refused as unauthorized with an error message, and no data list (not even an empty one) is returned in its place' }
     ],
     tags: ["usecase","sand-bench","exception-flow","msgSchemaRegister"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "The Schema register screen opens as a real web page. With an invalid session the list read is refused as unauthorized with an error message, and no data list, not even an empty one, is returned, so a failed load is never reported as successful emptiness.",
   },
   {
     key: "SB-UC-msgViewSaved-MAIN",
@@ -1819,18 +1827,20 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-repAll-EXC-1",
     name: "UC-repAll exc flow 1: Failed report retrieval is not proof that no reports exist.",
-    objective: 'Check that "All reports" fails safely: failed report retrieval is not proof that no reports exist.',
-    description: "Exception flow 1 of UC-repAll (All reports): \"Failed report retrieval is not proof that no reports exist.\" Closest executable proxy: the same read must fail cleanly (401) on an invalid session, not silently substitute a fabricated empty/successful result.",
+    objective: 'Check that the "All reports" screen refuses a report request made with a bad sign-in, and never answers with an empty list that could be mistaken for "no reports exist". A failed retrieval is not proof that nothing is there.',
+    description: "Exception flow 1 of UC-repAll (All reports): \"Failed report retrieval is not proof that no reports exist.\" Closest executable proxy: the same read must fail cleanly (401) on an invalid session, not silently substitute a fabricated empty/successful result. The refused read is made three times in a row, and each answer is checked to be a refusal that does not look like an empty list of reports.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/reports-all.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repAll"', description: 'load screen' },
+      { action: 'request', method: 'GET', url: '{{web}}/reports-all.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repAll"', description: 'load screen: the All reports page opens and identifies itself as the All reports screen' },
       API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/reports', headers: { authorization: 'Bearer invalid.token.value' }, expected_status: 401, description: 'same read with an invalid session must fail cleanly, not silently return an empty success' }
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/reports', headers: { authorization: 'Bearer invalid.token.value' }, expected_status: 401, expected_body_not_contains: '"items":[]', description: 'same read with an invalid session must fail cleanly: the request is refused and the answer does not pretend the list of reports is simply empty' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/reports', headers: { authorization: 'Bearer invalid.token.value' }, expected_status: 401, expected_body_not_contains: '"reports":[]', description: 'ask again with the same invalid session: it is refused again and still does not return an empty list of reports' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/reports', headers: { authorization: 'Bearer invalid.token.value' }, expected_status: 401, expected_body_not_contains: '"data":[]', description: 'ask a third time with the same invalid session: the refusal is consistent and never turns into an empty success' }
     ],
     tags: ["usecase","sand-bench","exception-flow","repAll"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "The All reports screen opens; a report request with an invalid sign-in is refused every time (three times in a row) and never answers with an empty list that could be mistaken for 'no reports exist'.",
   },
   {
     key: "SB-UC-repAll-EXC-2",

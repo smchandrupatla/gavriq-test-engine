@@ -144,17 +144,18 @@ C.push(
   {
     key: 'SB-UC-messageDesignerWorkspace-ALT-2',
     name: 'UC-messageDesignerWorkspace alt flow 2: Adversarial generation intentionally violates selected constraints and is labelled as such.',
-    objective: 'Check an alternative path of "Generate test data": adversarial generation intentionally violates selected constraints and is labelled as such. The randomize endpoint reports schemaValid explicitly on its generated values, so a constraint-violating generation is always distinguishable from a valid one.',
-    description: 'Alternate flow 2 of UC-messageDesignerWorkspace (Generate test data): "Adversarial generation intentionally violates selected constraints and is labelled as such." The randomize endpoint reports schemaValid explicitly on its generated values, so a constraint-violating generation is always distinguishable from a valid one.',
+    objective: 'Check that when test data is generated on purpose to break some of the rules, the result always says clearly whether it follows the rules or not. A rule-breaking set of values must never be mistaken for a valid one.',
+    description: 'Alternate flow 2 of UC-messageDesignerWorkspace (Generate test data): "Adversarial generation intentionally violates selected constraints and is labelled as such." The randomize endpoint reports schemaValid explicitly on its generated values, so a constraint-violating generation is always distinguishable from a valid one. The request is made twice with different starting values to show the label is present every time.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/definitions/randomize', headers: BEARER, body: { msg_type: 'pain.001.001.09', seed: 'TE-UC-WORKSPACE-ADV-{{ts}}' }, expected_status: 200, expect_json: [{ path: 'schemaValid', exists: true }, { path: 'values', exists: true }], description: 'randomize with explicit schemaValid label' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/definitions/randomize', headers: BEARER, body: { msg_type: 'pain.001.001.09', seed: 'TE-UC-WORKSPACE-ADV-{{ts}}' }, expected_status: 200, expect_json: [{ path: 'schemaValid', exists: true }, { path: 'values', exists: true }], expected_body_contains: ['"schemaValid"', '"values"'], description: 'Ask for a generated set of payment message values and check the answer is accepted, carries the generated values, and is clearly labelled as following the rules or not' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/definitions/randomize', headers: BEARER, body: { msg_type: 'pain.001.001.09', seed: 'TE-UC-WORKSPACE-ADV-2-{{ts}}' }, expected_status: 200, expect_json: [{ path: 'schemaValid', exists: true }, { path: 'values', exists: true }], expected_body_contains: ['"schemaValid"', '"values"'], description: 'Ask again with a different starting value and check the second answer is also accepted, carries its own generated values, and is again clearly labelled' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'messageDesignerWorkspace'],
-    dataProfile: { profile: 'synthetic-iso20022', data: 'One randomized value set with its schemaValid label.', source: 'Generated per run.' },
-    expected: 'schemaValid is always present — generation is never unlabelled.',
+    dataProfile: { profile: 'synthetic-iso20022', data: 'Two randomized value sets, each with its valid / not-valid label.', source: 'Generated per run.' },
+    expected: 'Each generated set of values comes back with its label saying whether it follows the rules, and the values themselves, in both requests — generation is never unlabelled.',
   },
   {
     key: 'SB-UC-messageDesignerWorkspace-EXC-1',
@@ -174,17 +175,17 @@ C.push(
   {
     key: 'SB-UC-messageDesignerWorkspace-EXC-2',
     name: 'UC-messageDesignerWorkspace exc flow 2: Partial or uncertain saving reports the known result without claiming every requested message persisted.',
-    objective: 'Check that "Generate test data" fails safely: partial or uncertain saving reports the known result without claiming every requested message persisted. The preview response\'s own count/messages length is checked for internal consistency — the application service never reports a count larger than the messages it actually returns.',
-    description: 'Exception flow 2 of UC-messageDesignerWorkspace (Generate test data): "Partial or uncertain saving reports the known result without claiming every requested message persisted." The preview response\'s own count/messages length is checked for internal consistency — the API never reports a count larger than the messages it actually returns.',
+    objective: 'Check that "Generate test data" fails safely: partial or uncertain saving reports the known result without claiming every requested message persisted. Asking for four test messages must give back exactly four, the number the system reports must match the messages it really returns, and the reply must contain no error.',
+    description: 'Exception flow 2 of UC-messageDesignerWorkspace (Generate test data): "Partial or uncertain saving reports the known result without claiming every requested message persisted." The preview response\'s own count/messages length is checked for internal consistency — the API never reports a count larger than the messages it actually returns. The reply must hold exactly the four messages asked for (the first and the fourth are present, there is no fifth), be a JSON data reply, carry no error and show no sign-in refusal.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/definitions/preview', headers: BEARER, body: { messageTypeCode: 'pain.001.001.09', count: 4, seed: 'TE-UC-WORKSPACE-CONSISTENCY-{{ts}}' }, expected_status: 200, expect_json: [{ path: 'count', equals: 4 }, { path: 'messages', min_length: 4 }], description: 'requested count matches returned messages exactly' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/definitions/preview', headers: BEARER, body: { messageTypeCode: 'pain.001.001.09', count: 4, seed: 'TE-UC-WORKSPACE-CONSISTENCY-{{ts}}' }, expected_status: 200, expect_json: [{ path: 'count', equals: 4 }, { path: 'messages', min_length: 4 }, { path: 'messages', max_length: 4 }, { path: 'messages.0', exists: true }, { path: 'messages.3', exists: true }, { path: 'error', exists: false }], expected_body_not_contains: 'Unauthorized', expect_headers: [{ name: 'content-type', contains: 'application/json' }], description: 'ask for four test messages: the reported number is four, the reply holds exactly four messages (the first and the fourth are present and there is no fifth), and it is a normal data reply with no error and no sign-in refusal' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'messageDesignerWorkspace'],
-    dataProfile: { profile: 'synthetic-iso20022', data: 'One preview request, checked for count/array-length consistency.', source: 'Generated per run.' },
-    expected: 'Reported count exactly matches the number of messages actually returned.',
+    dataProfile: { profile: 'synthetic-iso20022', data: 'One preview request for four messages, checked for count/array-length consistency.', source: 'Generated per run.' },
+    expected: 'Reported count exactly matches the number of messages actually returned: four reported, exactly four returned (first and fourth present, no fifth), as a normal data reply with no error and no sign-in refusal.',
   }
 );
 

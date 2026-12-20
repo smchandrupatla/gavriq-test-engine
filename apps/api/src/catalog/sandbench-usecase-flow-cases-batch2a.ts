@@ -327,18 +327,19 @@ C.push(
     key: 'SB-UC-ruleBenchStage-EXC-2',
     name: 'UC-ruleBenchStage exc flow 2: A rejected or unknown transition leaves no claimed successful stage.',
     objective: 'Check that "Stage rules" fails safely: a rejected or unknown transition leaves no claimed successful stage. An unknown transition name must be rejected cleanly via validation, never silently treated as a successful stage.',
-    description: 'Exception flow 2 of UC-ruleBenchStage (Stage rules): "A rejected or unknown transition leaves no claimed successful stage." An unknown transition name must be rejected cleanly via validation, never silently treated as a successful stage.',
+    description: 'Exception flow 2 of UC-ruleBenchStage (Stage rules): "A rejected or unknown transition leaves no claimed successful stage." An unknown transition name must be rejected cleanly via validation, never silently treated as a successful stage. The rule is read back afterwards to prove it was not staged.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/rules', headers: BEARER, body: { name: 'TE-UC-RULE-UNKTR-{{ts}}', category: 'fraud', severity: 'medium', condition: { kind: 'amount_gte', field: 'instdAmt', value: 10000 } }, expected_status: 200, save: { rule_id: 'id', rule_etag: 'etag' }, description: 'create a rule' },
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/rules/{{rule_id}}/transitions', headers: { authorization: 'Bearer {{token}}', 'if-match': '{{rule_etag}}' }, body: { transition: 'bogus-transition' }, expected_status: 422, expect_json: [{ path: 'error.code', equals: 'validation_failed' }], description: 'unknown transition rejected' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/rules', headers: BEARER, body: { name: 'TE-UC-RULE-UNKTR-{{ts}}', category: 'fraud', severity: 'medium', condition: { kind: 'amount_gte', field: 'instdAmt', value: 10000 } }, expected_status: 200, expect_json: [{ path: 'id', exists: true }, { path: 'status', equals: 'in_review' }, { path: 'name', equals: 'TE-UC-RULE-UNKTR-{{ts}}' }], save: { rule_id: 'id', rule_etag: 'etag' }, description: 'create a rule and check it comes back with an id, waiting for review, under the exact name sent', text: 'Create a new rule that flags payments of 10,000 or more', expected: 'The rule is created, has an identity, is waiting for review and carries the exact name that was sent.' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/rules/{{rule_id}}/transitions', headers: { authorization: 'Bearer {{token}}', 'if-match': '{{rule_etag}}' }, body: { transition: 'bogus-transition' }, expected_status: 422, expect_json: [{ path: 'error.code', equals: 'validation_failed' }, { path: 'id', exists: false }, { path: 'status', exists: false }, { path: 'name', exists: false }], expected_body_not_contains: '"status":"staged"', description: 'unknown transition rejected: the reply is a validation error and does not describe a rule or claim a stage', text: 'Ask the application to move the rule through a step that does not exist', expected: 'The request is refused with a "validation failed" error, and the reply does not show a rule, a status or a stage.' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/rules/{{rule_id}}', headers: BEARER, expected_status: 200, expect_json: [{ path: 'data.status', equals: 'in_review' }, { path: 'data.staged_environment', equals: null }], expected_body_contains: 'TE-UC-RULE-UNKTR-{{ts}}', description: 'read the rule back: still waiting for review, not staged anywhere, same name', text: 'Open the same rule again after the refused request', expected: 'The rule is still waiting for review, it is not staged in any environment, and it still has its name.' },
     ],
     cleanupSteps: cleanupRule('rule_id'),
     tags: ['usecase', 'sand-bench', 'exception-flow', 'ruleBenchStage'],
     dataProfile: { profile: 'negative', data: 'A real rule, transitioned with a nonexistent transition name.', source: 'Generated per run.' },
-    expected: '422 validation_failed; the rule remains in_review, never claimed staged.',
+    expected: '422 validation_failed with no rule, status or name in the reply; a fresh read shows the rule still in_review with no staged environment, never claimed staged.',
   }
 );
 
