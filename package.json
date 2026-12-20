@@ -7,6 +7,8 @@
     "node": ">=22"
   },
   "scripts": {
+    "ops:docker-reclaim": "node scripts/ops/docker-reclaim.mjs",
+    "ops:docker-reclaim:dry": "node scripts/ops/docker-reclaim.mjs --dry-run",
     "start": "tsx apps/api/src/server.ts",
     "start:api": "tsx apps/api/src/server.ts",
     "start:consolidated": "node scripts/consolidated-entrypoint.mjs",
