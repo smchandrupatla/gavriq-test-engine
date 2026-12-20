@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   BUSY_WINDOW_MS, DAILY_LOCK_STALE_MS, DEFAULT_MIN_AGE, GATE_LOCK_STALE_MS, ReclaimArgError,
-  busyReason, findBusyCommand, formatBytes, gateLockReason, otherReclaimRunning, parseArgs, parseDf, prunePlan, reclaimedBytes, summaryLine, toBytes, trimLog, usedBytes, workerTempCleanupArgs, isRemovableWorkerTempPath, removableWorkerTempPaths,
+  busyReason, findBusyCommand, formatBytes, gateLockReason, otherReclaimRunning, parseArgs, parseDf, prunePlan, reclaimedBytes, summaryLine, toBytes, trimLog, usedBytes, writesLastJson, workerTempCleanupArgs, isRemovableWorkerTempPath, removableWorkerTempPaths,
 } from "../scripts/ops/docker-reclaim.mjs";
 
 const NOW = Date.parse("2026-12-14T08:00:00Z");
@@ -207,4 +207,9 @@ test("a second reclaim running at the same time (this repo's or Sand Bench's) ma
   assert.equal(otherReclaimRunning([procs[0]!, procs[1]!], 11, 10), false, "this run and its own parent console are not another run");
   assert.equal(otherReclaimRunning([procs[2]!], 11, 10), false);
   assert.equal(otherReclaimRunning(null, 1, 2), false);
+});
+
+test("a skipped run leaves last.json alone, so the loops keep the last real figures for how much room Docker has", () => {
+  assert.equal(writesLastJson({ status: "skipped" }), false);
+  for (const status of ["reclaimed", "failed", "dry-run", "nothing"]) assert.equal(writesLastJson({ status }), true, status);
 });

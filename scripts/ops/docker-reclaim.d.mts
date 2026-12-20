@@ -35,3 +35,4 @@ export function parseDf(output: string | null | undefined): DfRow[];
 export function usedBytes(rows: DfRow[] | null | undefined): number;
 export function summaryLine(result: ReclaimResult): string;
 export function trimLog(text: string, maxLines?: number): string;
+export function writesLastJson(result: { status?: string } | undefined | null): boolean;

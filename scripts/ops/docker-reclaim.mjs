@@ -294,13 +294,20 @@ function diskFileBytes(env) {
   try { return file && existsSync(file) ? statSync(file).size : 0; } catch { return 0; }
 }
 
-/** Writes last.json and appends the run's line to reclaim.log (trimmed to MAX_LOG_LINES). A logging failure never fails the run. */
+/** True when a run should replace last.json: a skipped run measured nothing, so it must not wipe the last real figures. */
+export const writesLastJson = (result) => result?.status !== "skipped";
+
+/**
+ * Writes last.json and appends the run's line to reclaim.log (trimmed to MAX_LOG_LINES). A logging failure never fails the run.
+ * A skipped run (Docker down, another reclaim working, a build in flight) only adds its log line: it measured nothing, and the loops read how much
+ * room Docker has left from last.json, so overwriting it with an empty result would blind their space guard.
+ */
 function record(root, result) {
   const dir = path.join(root, "logs", "docker-reclaim");
   const line = `${result.startedAt} ${summaryLine(result)}`;
   try {
     mkdirSync(dir, { recursive: true });
-    writeFileSync(path.join(dir, "last.json"), `${JSON.stringify(result, null, 2)}\n`);
+    if (writesLastJson(result)) writeFileSync(path.join(dir, "last.json"), `${JSON.stringify(result, null, 2)}\n`);
     const log = path.join(dir, "reclaim.log");
     appendFileSync(log, `${line}\n`);
     const text = readFileSync(log, "utf8");
