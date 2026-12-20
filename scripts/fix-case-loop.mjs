@@ -14,6 +14,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { dockerRoomGb as roomGb } from './ops/reclaim-last.mjs';
 
 const args = process.argv.slice(2);
 const flag = (n, d) => { const i = args.indexOf(`--${n}`); return i === -1 ? d : args[i + 1]; };
@@ -186,21 +187,14 @@ async function runCase(key) {
  * file growing, and it only grows when Docker has no free room left inside it. So the loop pauses new cases only when BOTH the drive is
  * nearly full AND Docker's own disk has little room left; running cases finish. It resumes with more margin than it paused with.
  */
-const RECLAIM_SCRIPT = process.env.DOCKER_RECLAIM_SCRIPT || resolve(ROOT, '..', 'sand-bench-enterprise', 'scripts', 'ops', 'docker-reclaim.mjs');
-const RECLAIM_LAST = resolve(RECLAIM_SCRIPT, '..', '..', '..', 'logs', 'docker-reclaim', 'last.json');
+const RECLAIM_SCRIPT = process.env.DOCKER_RECLAIM_SCRIPT || resolve(ROOT, 'scripts', 'ops', 'docker-reclaim.mjs');
 const RECLAIM_EVERY_MS = 5 * 60000;
 const PAUSE_BELOW_MB = Number(process.env.FIX_LOOP_PAUSE_BELOW_MB || 300), RESUME_ABOVE_MB = Number(process.env.FIX_LOOP_RESUME_ABOVE_MB || 600);
 const PAUSE_ROOM_GB = Number(process.env.FIX_LOOP_PAUSE_ROOM_GB || 8), RESUME_ROOM_GB = Number(process.env.FIX_LOOP_RESUME_ROOM_GB || 15);
 let lastReclaim = 0, paused = false;
 const freeMb = () => { try { const s = statfsSync('C:\\'); return Math.round((s.bavail * s.bsize) / 1048576); } catch { return Infinity; } };
-/** Free room inside Docker's disk file, in GB, from the last reclaim run (the file's size minus what Docker uses); Infinity when unknown. */
-function dockerRoomGb() {
-  try {
-    const r = JSON.parse(readFileSync(RECLAIM_LAST, 'utf8'));
-    const used = (r.after?.length ? r.after : r.before || []).reduce((n, x) => n + (x.bytes || 0), 0);
-    return r.diskFileBytes && used ? (r.diskFileBytes - used) / 1e9 : Infinity;
-  } catch { return Infinity; }
-}
+/** Free room inside Docker's disk file, in GB, from the newest reclaim run (this repo's or Sand Bench's); Infinity when unknown. */
+const dockerRoomGb = () => roomGb(ROOT);
 function reclaim(why) {
   lastReclaim = Date.now();
   if (!existsSync(RECLAIM_SCRIPT)) { log(`space guard: ${RECLAIM_SCRIPT} not found, skipped`); return; }

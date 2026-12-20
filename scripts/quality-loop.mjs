@@ -22,6 +22,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { resolve } from 'node:path';
+import { dockerRoomGb as roomGb } from './ops/reclaim-last.mjs';
 
 const args = process.argv.slice(2);
 const flag = (n, d) => { const i = args.indexOf(`--${n}`); return i === -1 ? d : args[i + 1]; };
@@ -65,11 +66,8 @@ async function call(route, init = {}) {
 const post = (route, body = {}) => call(route, { method: 'POST', body: JSON.stringify(body) });
 
 // ---- space guard (the reclaim routine runs on its own schedule; this only waits when the drive and Docker's disk are both nearly full) ----
-const RECLAIM_LAST = resolve(ROOT, '..', 'sand-bench-enterprise', 'logs', 'docker-reclaim', 'last.json');
 const freeMb = () => { try { const s = statfsSync('C:\\'); return Math.round((s.bavail * s.bsize) / 1048576); } catch { return Infinity; } };
-function dockerRoomGb() {
-  try { const r = JSON.parse(readFileSync(RECLAIM_LAST, 'utf8')); const used = (r.after?.length ? r.after : r.before || []).reduce((n, x) => n + (x.bytes || 0), 0); return r.diskFileBytes && used ? (r.diskFileBytes - used) / 1e9 : Infinity; } catch { return Infinity; }
-}
+const dockerRoomGb = () => roomGb(ROOT);
 let paused = false;
 function spaceTight() {
   const mb = freeMb(), room = dockerRoomGb();

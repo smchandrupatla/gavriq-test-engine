@@ -14,6 +14,7 @@ import { readFileSync, writeFileSync, existsSync, appendFileSync, mkdirSync, sta
 import { cpus } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dockerRoomGb } from './ops/reclaim-last.mjs';
 
 const args = process.argv.slice(2);
 const flag = (n, d) => { const i = args.indexOf(`--${n}`); return i === -1 ? d : args[i + 1]; };
@@ -77,12 +78,11 @@ function failingSince(keys, since) {
 }
 
 /** Waits while the drive is nearly full and Docker's own disk has little room (the same rule as the fix loop); the reclaim routine runs on its own schedule. */
-const LAST = resolve(ROOT, '..', 'sand-bench-enterprise', 'logs', 'docker-reclaim', 'last.json');
 async function waitForSpace() {
   for (let waited = false; ; waited = true) {
     let mb = Infinity, room = Infinity;
     try { const t = statfsSync('C:\\'); mb = Math.round((t.bavail * t.bsize) / 1048576); } catch { /* unknown */ }
-    try { const r = JSON.parse(readFileSync(LAST, 'utf8')); const used = (r.after?.length ? r.after : r.before || []).reduce((n, x) => n + (x.bytes || 0), 0); if (r.diskFileBytes && used) room = (r.diskFileBytes - used) / 1e9; } catch { /* unknown */ }
+    room = dockerRoomGb(ROOT);
     if (mb >= 300 || room >= 8) { if (waited) log('space is back, continuing'); return; }
     if (!waited) log(`paused: C: ${mb} MB free and Docker room ${room.toFixed(1)} GB`);
     await sleep(60000);
