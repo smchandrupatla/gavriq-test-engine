@@ -42,14 +42,12 @@ import { evidenceUrl } from '../evidence-store.js';
 import { LABEL_PRIORITY, PRIORITY_LABEL, TRIAGE_STATUSES } from '../catalog/types.js';
 import { clampAttempts, fixLoopDefaultMaxAttempts, startFixLoop } from '../run-fix-loop.js';
 import { leftOutMessage, partitionRunnable } from '../suspension.js';
+import { resolveAutoFix } from '../auto-fix-default.js';
 
 /** Normalize the auto_fix request body into { enabled, max_attempts? } or null. */
 function readAutoFix(raw: unknown): { enabled: boolean; max_attempts?: number } | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const r = raw as Record<string, unknown>;
-  if (r.enabled !== true && r.enabled !== 'true') return null;
-  const m = Number(r.max_attempts);
-  return { enabled: true, ...(Number.isFinite(m) && m > 0 ? { max_attempts: Math.round(m) } : {}) };
+  // The console starts runs for a person: auto-fix is on unless the request says enabled:false.
+  return resolveAutoFix(raw, true);
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

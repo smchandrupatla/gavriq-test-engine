@@ -38,7 +38,7 @@ When a previous review is supplied, changes_since_last states what improved, wha
 
 Write plainly for readers who know their product but have not seen the raw data. No markdown: the console renders each field as text.`;
 
-export async function aiAnalysis(snapshot: Snapshot, previous: PreviousReview | null): Promise<{ analysis: Analysis; model: string; usage: Record<string, unknown> }> {
+export async function aiAnalysis(snapshot: Snapshot, previous: PreviousReview | null, guidance=''): Promise<{ analysis: Analysis; model: string; usage: Record<string, unknown> }> {
   const client = new Anthropic();
   // Claude can decline a request; the server-side fallback re-runs it on Anthropic's recommended substitute.
   const fallback = /^claude-(opus-5|fable-5)/.test(INSIGHTS_MODEL);
@@ -46,7 +46,7 @@ export async function aiAnalysis(snapshot: Snapshot, previous: PreviousReview | 
     model: INSIGHTS_MODEL,
     max_tokens: 16000,
     ...(fallback ? { betas: ['server-side-fallback-2026-07-01'] as Anthropic.Beta.AnthropicBeta[], fallbacks: 'default' as const } : {}),
-    system: SYSTEM,
+    system: guidance ? SYSTEM+'\n'+guidance : SYSTEM,
     output_config: {
       ...(INSIGHTS_MODEL.includes('haiku') ? {} : { effort: EFFORT }),
       format: betaZodOutputFormat(AnalysisSchema),

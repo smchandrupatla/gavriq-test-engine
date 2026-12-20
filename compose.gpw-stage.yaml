@@ -1,0 +1,18 @@
+# Disposable validation stack. Use with -p gpw-stage and compose.yaml.
+services:
+  test-engine:
+    image: gavriq-test-engine:gpw-stage
+    ports: !override
+      - "127.0.0.1:8798:8787"
+    environment:
+      AUTO_SCALE_WORKERS: "0"
+      INSIGHTS_DAILY: "false"
+      GPW_CONFLUENCE_TARGETS: ""
+      GPW_DIAGNOSIS: "off"
+      ANTHROPIC_API_KEY: ""
+      GPW_CONFLUENCE_TOKEN: ""
+      ENGINE_PUBLIC_URL: http://127.0.0.1:8798
+  test-engine-worker:
+    image: gavriq-test-engine-worker:gpw-stage
+    deploy:
+      replicas: 2

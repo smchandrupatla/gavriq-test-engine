@@ -213,3 +213,27 @@ test("a skipped run leaves last.json alone, so the loops keep the last real figu
   assert.equal(writesLastJson({ status: "skipped" }), false);
   for (const status of ["reclaimed", "failed", "dry-run", "nothing"]) assert.equal(writesLastJson({ status }), true, status);
 });
+
+test("the loops read Docker's free room from the newest last.json that carries figures, not from an empty one a skipped run left", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, utimesSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { dockerRoomGb, reclaimLastPath } = await import("../scripts/ops/reclaim-last.mjs");
+  const base = mkdtempSync(path.join(tmpdir(), "reclaim-last-"));
+  const put = (root: string, body: object, ageSeconds: number) => {
+    const dir = path.join(base, root, "logs", "docker-reclaim"); mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "last.json"); writeFileSync(file, JSON.stringify(body));
+    const t = new Date(Date.now() - ageSeconds * 1000); utimesSync(file, t, t); return file;
+  };
+  try {
+    const own = path.join(base, "own"), sib = path.join(base, "sibling");
+    const real = { status: "reclaimed", before: [{ bytes: 30e9 }], after: [{ bytes: 30e9 }], diskFileBytes: 50e9 };
+    const own1 = put("own", real, 300);
+    const sib1 = put("sibling", { status: "skipped", before: [], after: [], diskFileBytes: 50e9 }, 10);
+    assert.equal(reclaimLastPath(own, sib), own1, "the newer file is an empty skip: use the older one that has figures");
+    assert.equal(Math.round(dockerRoomGb(own, sib)), 20);
+    put("sibling", { ...real, after: [{ bytes: 45e9 }] }, 5);
+    assert.equal(reclaimLastPath(own, sib), sib1, "when the newer one has figures it wins");
+    assert.equal(Math.round(dockerRoomGb(own, sib)), 5);
+    assert.equal(dockerRoomGb(path.join(base, "none"), path.join(base, "none2")), Infinity, "nothing written yet: unknown");
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});

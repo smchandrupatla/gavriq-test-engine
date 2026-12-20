@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GPW delivery · App Assistant</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#172940;font:15px/1.5 system-ui,sans-serif;background:#f3f6fa}
+header{background:#132c42;color:white;padding:18px 5vw;display:flex;flex-wrap:wrap;align-items:center;gap:20px}
+header a{color:#cbebff}header strong{margin-right:auto}main{max-width:1240px;margin:auto;padding:32px 22px}
+h1,h2,h3,p{margin:0 0 12px}h1{font-size:30px;letter-spacing:-.8px}h2{font-size:19px}h3{font-size:16px}
+.grid{display:grid;grid-template-columns:minmax(296px,360px) minmax(0,1fr);gap:20px;align-items:start}
+section{background:white;border:1px solid #dae2ed;border-radius:12px;padding:21px;margin-bottom:16px}
+label,summary{font-weight:600}label{display:block;margin:12px 0 5px}input,select,textarea,button{font:inherit;border:1px solid #bdccda;border-radius:7px;background:white;padding:9px;color:inherit}
+input,select,textarea{width:100%}button,summary{cursor:pointer}button:hover{background:#eef7ff}button:disabled{opacity:.6}
+button.primary{background:#086150;color:white;width:100%;margin-top:16px;font-weight:600}
+a{color:#115fa5}small,.muted{color:#516780}small{display:block}details{border-top:1px solid #e3eaf1;padding:12px 0}
+.pill{display:inline-block;background:#e4effe;color:#154977;font-size:13px;padding:3px 10px;border-radius:16px}
+.attention,.blocked,.failed{background:#ffebd5;color:#8e3507}.verified,.ready,.monitoring{background:#daefe6;color:#075540}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.row>*{min-width:0;flex:1}.list button{border:0;border-top:1px solid #e3eaf1;border-radius:0;text-align:left;width:100%;padding:11px 4px}
+.list .current{background:#eaf4ff}#error{color:#992f12}#detail,.list{overflow-wrap:anywhere}
+li{margin-bottom:6px}ul,ol{padding-left:22px}code{font-size:13px}#hint{margin-bottom:20px}
+@media(max-width:750px){.grid{display:flex;flex-direction:column}.grid>*{width:100%}main{padding:18px 12px}header{gap:10px}}
+</style></head>
+<body>
+<header><strong>App Assistant &nbsp; / &nbsp; <span id="app"></span></strong><a href="/#/workers">Workers view</a><a href="/#/runs">Test runs</a></header>
+<main>
+<h1>GPW delivery</h1>
+<p class="muted" id="hint">Checking the application guidance…</p>
+<section id="workers"><b id="pool"></b><div id="running"></div></section>
+<section><details id="issues"><summary>QA issues and recovery evidence</summary>
+<p id="issueNote" class="muted"></p><div id="tickets"></div>
+<button type="button" id="refreshIssues">Refresh issues</button>
+<button type="button" id="moreIssues" hidden>Next 20</button></details></section>
+<p id="error" role="alert"></p>
+<div class="grid">
+<aside><section><h2>Assign work</h2>
+<form id="new">
+<label for="goal">Objective</label><textarea required minlength="3" maxlength="1000" rows="3" id="goal" placeholder="Describe the outcome to verify"></textarea>
+<label for="role">Assignment</label><select id="role"><option value="">Delivery team · six roles</option></select>
+<div id="scope">
+<label for="environment">Environment</label><select id="environment" required></select>
+<label for="keys">Test case keys</label><textarea required id="keys" rows="2" placeholder="Separate keys with commas"></textarea>
+<input type="search" id="search" placeholder="Find a case by name or key" aria-label="Find a case"><div class="list" id="matches"></div>
+<div class="row"><div><label for="count">Run workers</label><input id="count" type="number" min="1" max="60" value="1" required></div>
+<div><label for="interval">Repeat</label><select id="interval"><option value="">Once</option><option value="60">Hourly</option><option value="1440">Daily</option></select></div></div>
+<small>Checks start after all six briefs are ready. Repeats pause on failure. Code changes and releases require separate approval.</small>
+</div><button id="submit" disabled class="primary">Start delivery</button>
+</form></section>
+<section><h2>Recent deliveries</h2><div id="recent" class="list"></div></section></aside>
+<div id="detail"><section><h2>Delivery progress</h2><p>Choose a delivery to see the workers, dependencies and test evidence.</p></section></div>
+</div>
+</main>
+<script src="/catalog/team.js"></script></body></html>

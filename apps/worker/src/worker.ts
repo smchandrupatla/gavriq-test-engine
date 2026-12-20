@@ -4,12 +4,13 @@
  * Dispatches to Selenium, Playwright, HTTP, Performance, or SIT file runners.
  */
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { runSelenium } from './runners/selenium.js';
 import { runPlaywright, browserUnavailableReason } from './runners/playwright.js';
 import { runHttp } from './runners/http.js';
 import { validateCaseShape } from './case-shape.js';
-import { withIdentityLane } from './identity-lane.js';
+import { dedicatedVars, withIdentityLane } from './identity-lane.js';
+import { createIdentityGate } from './identity-gate.js';
 import { runPerformance } from './runners/performance.js';
 import { runSit, runSitGroup, isSitScript, sitSourceRoot, sitTestOf, browsersOff } from './runners/sit.js';
 import { runE2E } from './runners/e2e.js';
@@ -21,12 +22,20 @@ import { closeBrowserPool, sweepStaleBrowserTemp } from './runners/playwright.js
 import { ensureEvidence, evidencePreflight, publishEvidence, secretValues } from './evidence.js';
 import { gateFailure, readWakeUp, wakeAndCheck } from './env-gate.js';
 import { runEndurance, type EndurancePassState } from './endurance.js';
+import { hasGuidance, reviewBatch, type ReviewInput } from './qa-analysis.js';
+import { prepareAssignment } from './gpw-roles.js';
+import { verifyDispatch } from './gpw-dispatch.js';
 
 const API = process.env.TEST_ENGINE_API || 'http://127.0.0.1:8787';
-const WORKER_ID = process.env.WORKER_ID || `worker-${randomUUID().slice(0, 8)}`;
+const pinnedHost = process.env.GPW_DEDICATED_LOCAL === '1' && process.env.HOSTNAME;
+const WORKER_ID = process.env.WORKER_ID || `worker-${pinnedHost || randomUUID().slice(0, 8)}`;
 const POLL_MS = Number(process.env.WORKER_POLL_MS || 4000);
 const DEFAULT_BASE_URL = process.env.TARGET_BASE_URL || 'http://127.0.0.1:8001';
 const WORKER_API_KEY = process.env.WORKER_API_KEY || '';
+function viewerToken(): string | undefined {
+  const file = '/run/secrets/sb-viewer/token';
+  return process.env.SB_DBVIEWER_TOKEN || (existsSync(file) ? readFileSync(file, 'utf8').trim() : undefined);
+}
 /** How often a running job asks whether it has been cancelled. */
 const CANCEL_POLL_MS = Number(process.env.WORKER_CANCEL_POLL_MS || 5000);
 /**
@@ -101,6 +110,7 @@ async function api(path: string, opts: RequestInit = {}) {
  * run, a result the evidence gate refuses — is final and is not repeated.
  */
 async function apiDurable(path: string, opts: RequestInit = {}, attempts = 5) {
+  if (path.endsWith('/results')) opts = { ...opts, headers:{ ...opts.headers, 'x-result-delivery':randomUUID() } };
   let last: unknown;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
@@ -120,8 +130,8 @@ async function register() {
     method: 'POST',
     body: JSON.stringify({
       id: WORKER_ID,
-      name: `Multi-runner Worker ${WORKER_ID}`,
-      capabilities: CAPABILITIES,
+      name: `GPW ${WORKER_ID}`,
+      capabilities: [...new Set([...CAPABILITIES, 'gpw.context', ...reviewCapabilities])],
       labels: { kind: 'multi', runtime: 'node' },
       max_concurrency: MAX_CONCURRENCY,
     }),
@@ -272,11 +282,18 @@ function buildVars(env: any): Record<string, string> {
   return vars;
 }
 
+function executionVars(env: any, lane: unknown) {
+  const vars = buildVars(env);
+  if (!pinnedHost || env?.key !== 'sand-bench-local') return withIdentityLane(vars,lane);
+  const account = JSON.parse(readFileSync('/run/gpw/identity.json','utf8'));
+  return dedicatedVars(vars,WORKER_ID,lane,account);
+}
+
 async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?: boolean, signal?: AbortSignal, lane?: unknown): Promise<RunnerResult> {
   const method = (tc?.execution_method || 'selenium').toLowerCase();
   const script = tc?.script || '';
   const rules = tc?.validation_rules || {};
-  const vars = withIdentityLane(buildVars(env), lane);
+  const vars = executionVars(env,lane);
 
   // Atomic-contract pre-flight: refuse to run a case that references a var
   // it cannot resolve. Keeps the worker from executing a half-defined case
@@ -519,6 +536,10 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
         // can set them literally.
         headers: rules.headers || undefined,
         signIn: rules.sign_in === 'admin' ? 'admin' : rules.sign_in === true,
+        viewerCatalogue: rules.viewer_catalogue === true ? {
+          origin: process.env.SB_DBVIEWER_ORIGIN || (IN_CONTAINER ? 'http://host.docker.internal:8090' : 'http://127.0.0.1:8090'),
+          token: viewerToken(),
+        } : undefined,
         body: rules.body !== undefined ? rules.body : undefined,
         // Status that counts as "the responder answered correctly" — perf
         // engineer's hook for benchmarking the 401/404 responders where
@@ -558,6 +579,13 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
 async function runJob(execution: any) {
   console.log(`[worker] claimed ${execution.key}`);
   const caseIds: string[] = execution.test_case_ids || [];
+  const context=execution.gpw_context;
+  if (!hasGuidance(context) || context.application!==execution.metadata?.application_key) {
+    await apiDurable('/api/v1/executions/'+execution.id+'/complete',{
+      method:'POST',body:JSON.stringify({status:'blocked',metadata:{gpw_blocked:'Missing GPW application context.'}}),
+    });
+    return;
+  }
   const env = await fetchEnvironment(execution.environment_id);
   const baseUrl = reachable(env?.base_url || DEFAULT_BASE_URL);
   const headlessOverride = typeof execution?.metadata?.headless === 'boolean' ? execution.metadata.headless : undefined;
@@ -591,21 +619,42 @@ async function runJob(execution: any) {
     return;
   }
   const lane = execution?.metadata?.identity_lane;
-  const secrets = secretValues(withIdentityLane(buildVars(env), lane));
+  if (pinnedHost && (!env?.key || (execution.metadata?.environment_key==='sand-bench-local' && env.key!=='sand-bench-local'))) {
+    throw new Error('Cannot verify worker environment');
+  }
+  const secrets = secretValues(executionVars(env,lane));
 
   // Cancelling a run in the console must stop the work, not just relabel it:
   // the execution's status is watched while the job runs, and a cancel aborts
   // the case in hand (its browser is closed) and skips the rest.
   const cancel = new AbortController();
-  const watch = setInterval(async () => {
-    try {
-      const res = await api(`/api/v1/executions/${execution.id}/status`);
-      if (res?.data?.status === 'cancelled') cancel.abort();
-    } catch {
-      /* an API that cannot answer is not a cancel */
+  let policyBlock:string|undefined;
+  // Check again before each dispatch, including grouped SIT and endurance
+  // passes. A polling hiccup can wait, but never start a new case on it.
+  async function checkContext(required=true) {
+    if (cancel.signal.aborted) return false;
+    const outcome=await verifyDispatch(async()=>(
+      await api('/api/v1/executions/'+execution.id+'/status',{signal:AbortSignal.timeout(15000)})
+    )?.data,context.revision,cancel.signal,required);
+    if (!cancel.signal.aborted && outcome!=='ready') {
+      if (outcome!=='cancelled') policyBlock=outcome.blocked;
+      cancel.abort();
     }
+    return !cancel.signal.aborted;
+  }
+  let polling=false;
+  const watch = setInterval(()=>{
+    if (polling||cancel.signal.aborted) return;
+    polling=true;
+    void checkContext(false).finally(()=>{polling=false});
   }, CANCEL_POLL_MS);
   const stopped = async () => {
+    if (policyBlock) {
+      await apiDurable('/api/v1/executions/'+execution.id+'/complete',{
+        method:'POST',body:JSON.stringify({status:'blocked',metadata:{gpw_blocked:policyBlock}}),
+      });
+      return;
+    }
     console.log(`[worker] ${execution.key} was cancelled — stopped`);
     // Frees this worker's slot; the API keeps the status "cancelled".
     await api(`/api/v1/executions/${execution.id}/complete`, { method: 'POST', body: JSON.stringify({ status: 'cancelled' }) }).catch(() => undefined);
@@ -675,6 +724,7 @@ async function runJob(execution: any) {
   let gateRemarks: string[] = [];
   const wake = readWakeUp(env);
   if (wake) {
+    if (!await checkContext()) { clearInterval(watch); return stopped(); }
     console.log(`[worker] ${execution.key} wake-up gate: ${wake.targets.map((t) => t.name).join(', ')}`);
     const outcome = await wakeAndCheck(wake, {
       // Sleep in slices so a cancel in the console ends the wait.
@@ -744,7 +794,7 @@ async function runJob(execution: any) {
           const passNo = (lastPassNo += 1);
           const out: { caseKey: string; status: 'passed' | 'failed' | 'skipped'; ms: number; message: string }[] = [];
           for (const tc of runnable) {
-            if (cancel.signal.aborted) break;
+            if (!await checkContext()) break;
             const started = new Date().toISOString();
             const deadline = createCaseDeadline(caseLimitMs(settings, tc), { parent: cancel.signal });
             let result: RunnerResult;
@@ -825,11 +875,12 @@ async function runJob(execution: any) {
         const limitMs = Math.min(4 * 3_600_000, group.reduce((n, g) => n + caseLimitMs(settings, g.tc), 0));
         const groupSignal = AbortSignal.any([cancel.signal, AbortSignal.timeout(limitMs)]);
         const perTest = Math.max(...group.map((g) => Number(g.tc?.timeout_seconds) || 120));
+        if (!await checkContext()) return stopped();
         const outcomes = await runSitGroup({
           file: sit.file,
           tests: group.map((g) => ({ id: g.id, name: g.name })),
           baseUrl,
-          vars: withIdentityLane(buildVars(env), lane),
+          vars: executionVars(env,lane),
           timeoutSeconds: perTest,
           signal: groupSignal,
           sourceRoot: sitSource,
@@ -863,6 +914,7 @@ async function runJob(execution: any) {
     }
 
     done.add(caseId);
+    if (!await checkContext()) return stopped();
     const started = new Date().toISOString();
     const testType = tc?.test_type || 'other';
     const limitMs = caseLimitMs(settings, tc);
@@ -914,19 +966,92 @@ async function runJob(execution: any) {
 
 let inFlight = 0;
 
+// One bounded analysis batch per process, independent of browser slots. Long
+// endurance runs still get reviews. Lost work is reclaimed after the lease.
+const reviewCapabilities = process.env.GPW_REVIEWS === 'off' ? [] : ['qa.review','sdlc.brief'];
+
+/** One role at a time, with no mutable application or role state shared
+ * between assignments or concurrent test executions. */
+async function pollAssignments() {
+  let delay = 4000;
+  try {
+    const job = (await api('/api/v1/gpw/assignments/claim', {
+      method:'POST',body:JSON.stringify({worker_id:WORKER_ID}),signal:AbortSignal.timeout(20000),
+    }))?.data;
+    if (job) {
+      const brief=prepareAssignment(job);
+      await api('/api/v1/gpw/assignments/'+job.id+'/complete',{
+        method:'POST',body:JSON.stringify({worker_id:WORKER_ID,lease:job.lease,revision:job.revision,brief}),
+        signal:AbortSignal.timeout(20000),
+      });
+      delay=100;
+    }
+  } catch (err) {
+    console.warn('[GPW] assignment deferred', (err as Error).message.slice(0,120));
+    delay=15000;
+  } finally { setTimeout(pollAssignments,delay).unref(); }
+}
+async function pollReviews() {
+  let delay = 3000;
+  try {
+    const batch = await api('/api/v1/gpw/claim', {
+      method: 'POST', body: JSON.stringify({ worker_id: WORKER_ID }), signal: AbortSignal.timeout(20_000),
+    });
+    if (batch?.data?.length) {
+      const reviews = reviewBatch(batch.data as ReviewInput[]);
+      await api('/api/v1/gpw/complete', {
+        method: 'POST', body: JSON.stringify({ worker_id: WORKER_ID, reviews }), signal: AbortSignal.timeout(20_000),
+      });
+      delay = 100;
+    }
+  } catch (err) {
+    console.warn('[GPW] review deferred', (err as Error).message.slice(0, 120));
+    delay = 15000;
+  } finally {
+    setTimeout(pollReviews, delay).unref();
+  }
+}
+
+/**
+ * A pinned worker (GPW_DEDICATED_LOCAL=1) claims nothing until its own operator and administrator accounts sign in
+ * (see identity-gate.ts). Sand Bench's address comes from the sand-bench-local environment's own settings.
+ */
+const identityGate = pinnedHost ? createIdentityGate({
+  workerId: WORKER_ID,
+  readIdentity: () => { try { return readFileSync('/run/gpw/identity.json', 'utf8'); } catch { return null; } },
+  signInBase: async () => {
+    const list = await api('/api/v1/environments');
+    const env = (list?.data || list || []).find((e: any) => e?.key === 'sand-bench-local');
+    const base = env?.config?.vars?.api;
+    if (!base) throw new Error('the sand-bench-local environment has no api address');
+    return reachable(String(base)).replace(/\/$/, '');
+  },
+  fetchImpl: (url, init) => fetch(url, init) as any,
+  startJitterMs: 20_000,
+}) : null;
+let lastGateReason = '';
+
 async function pollLoop() {
   await register();
+  let wake: (() => void) | undefined;
   setInterval(heartbeat, 15_000);
+  if (reviewCapabilities.length) { void pollReviews(); void pollAssignments(); }
   for (;;) {
     // When a claim lands, poll again immediately so the worker rapidly fills
     // its concurrency slots instead of waiting POLL_MS between back-to-back
     // claims. Only an empty queue (or an error) backs off for POLL_MS.
     let claimedSomething = false;
     try {
-      if (inFlight < MAX_CONCURRENCY) {
+      const gate = identityGate && inFlight < MAX_CONCURRENCY ? await identityGate.check() : null;
+      if (gate && !gate.ok) {
+        // No valid identity: take no work. Say why once per change, then look again after the gate's retry pause.
+        if (gate.reason !== lastGateReason) console.warn(`[identity] not taking work: ${gate.reason}`);
+        lastGateReason = gate.reason;
+      } else if (inFlight < MAX_CONCURRENCY) {
+        if (lastGateReason) { console.log('[identity] accounts verified; taking work'); lastGateReason = ''; }
         const claimed = await api('/api/v1/executions/claim', {
           method: 'POST',
-          body: JSON.stringify({ worker_id: WORKER_ID, capabilities: CAPABILITIES }),
+          body: JSON.stringify({ worker_id: WORKER_ID, capabilities: [...CAPABILITIES,'gpw.context'] }),
         });
         if (claimed?.data) {
           claimedSomething = true;
@@ -940,13 +1065,17 @@ async function pollLoop() {
                 body: JSON.stringify(failedJobCompletion(err)),
               }).catch(() => undefined);
             })
-            .finally(() => { inFlight--; });
+            .finally(() => { inFlight--; wake?.(); });
         }
       }
     } catch (err) {
       console.warn('[poll]', (err as Error).message);
     }
-    if (!claimedSomething) await new Promise((r) => setTimeout(r, POLL_MS));
+    if (!claimedSomething) await new Promise<void>((resolve) => {
+      // A completed job frees a slot immediately, even during a polling delay.
+      const timer = setTimeout(() => { wake = undefined; resolve(); }, POLL_MS);
+      wake = () => { clearTimeout(timer); wake = undefined; resolve(); };
+    });
   }
 }
 

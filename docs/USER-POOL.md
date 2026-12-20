@@ -1,5 +1,11 @@
 # Signing in from parallel cases: identity lanes
 
+For the shared local worker pool, follow [the dedicated roster procedure](GPW-STABILITY.md).
+Assign one operator and one system Admin account to each worker before admitting
+authenticated jobs. Keep a worker's slot when scaling up. Never fall back to the
+built-in administrator. The older shared-session setup below describes legacy
+deployments only.
+
 Cases run in parallel. On Sand Bench that only works if no two cases that run at
 the same time are signed in as the same user, because of how the application
 treats identities (verified against Sand Bench main `a8d72039`, November 2026):
@@ -10,8 +16,8 @@ treats identities (verified against Sand Bench main `a8d72039`, November 2026):
   minutes. Fifty failed sign-ins from one client address block that address
   (HTTP 429) for fifteen minutes. Self-registration counts every attempt: ten an
   hour per address.
-- **Only the built-in administrator is administrator-equivalent.** A role cannot
-  make another user one; an ordinary user gets 403 on administration routes.
+- The current application also supports the system Admin role. Verify it with
+  an administrator-only read before admitting work.
 - A user created by an administrator starts with "must change password": the
   console shows the forced-password card instead of the application.
 

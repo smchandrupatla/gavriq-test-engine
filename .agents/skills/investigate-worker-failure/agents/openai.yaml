@@ -1,0 +1,4 @@
+interface:
+  display_name: "Investigate a worker failure"
+  short_description: "Trace a failed test, verify the fix and preserve evidence"
+  default_prompt: "Use $investigate-worker-failure to trace the failed case, check its defect history and verify the resolution."

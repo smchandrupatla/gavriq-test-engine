@@ -14,6 +14,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { dockerRoomGb as roomGb } from './ops/reclaim-last.mjs';
 
 const args = process.argv.slice(2);
 const flag = (n, d) => { const i = args.indexOf(`--${n}`); return i === -1 ? d : args[i + 1]; };
@@ -30,7 +31,16 @@ const save = () => writeFileSync(STATE, JSON.stringify(state, null, 1));
 const log = (m) => console.log(`${new Date().toISOString().slice(11, 19)} ${m}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const sql = (q) => execFileSync('docker', ['exec', '-i', DB, 'psql', '-U', 'sitconsole', '-d', 'sitconsole', '-At', '-F', '\t', '-c', `set search_path=test_engine; ${q}`], { encoding: 'utf8', maxBuffer: 64 << 20 }).split('\n').slice(1).filter(Boolean).map((l) => l.split('\t'));
+/** Runs one statement in the engine database; while Docker is restarting it waits and retries (up to 30 minutes) instead of crashing the loop. */
+function sql(q) {
+  for (let i = 0; ; i++) {
+    try { return sqlOnce(q); } catch (e) {
+      if (i >= 90) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20000);
+    }
+  }
+}
+const sqlOnce = (q) => execFileSync('docker', ['exec', '-i', DB, 'psql', '-U', 'sitconsole', '-d', 'sitconsole', '-At', '-F', '\t', '-c', `set search_path=test_engine; ${q}`], { encoding: 'utf8', maxBuffer: 64 << 20 }).split('\n').slice(1).filter(Boolean).map((l) => l.split('\t'));
 
 async function call(route, init = {}) {
   try {
@@ -57,15 +67,29 @@ function workList() {
 }
 
 async function handleCase(key) {
-  const started = await call('/api/v1/runs', { method: 'POST', body: JSON.stringify({ application: APP, environment: ENV, scope: { case_keys: [key] }, trigger_source: 'fix-case-loop', requested_by: 'fix-case-loop', metadata: { auto_fix: { enabled: true, max_attempts: ATTEMPTS } } }) });
+  // A SIT script case is a mirror of Sand Bench's own suite: there is nothing here for the fixer to patch, so it runs once, with no fix loop.
+  const mirror = key.startsWith('SIT-');
+  const started = await call('/api/v1/runs', { method: 'POST', body: JSON.stringify({ application: APP, environment: ENV, scope: { case_keys: [key] }, trigger_source: 'fix-case-loop', requested_by: 'fix-case-loop', metadata: { priority_tier: 1, auto_fix: mirror ? { enabled: false } : { enabled: true, max_attempts: ATTEMPTS } } }) });
   if (started.status !== 202 && started.status !== 200) return { outcome: 'not-queued', note: `HTTP ${started.status} ${JSON.stringify(started.body).slice(0, 160)}`, retry: true };
   const runId = started.body.data?.run_id;
+  // A case that has produced no answer for 45 minutes is let go (and retried later) so one stuck run cannot hold a slot for ever.
+  const deadline = Date.now() + 45 * 60000;
+  let doneAt = null;
   for (;;) {
     await sleep(6000);
-    const l = (await call(`/api/v1/run-fix-loops/${runId}`)).body.data;
+    if (Date.now() > deadline) return { outcome: 'timed-out', run: runId, note: 'no result within 45 minutes', retry: true };
+    const lr = await call(`/api/v1/run-fix-loops/${runId}`);
+    if (lr.status !== 200 && lr.status !== 404) continue; // the engine did not answer (busy or restarting): that is not an absent loop
+    const l = lr.body.data;
     if (!l) { // no loop: nothing was queued for it
       const r = (await call(`/api/v1/runs/${runId}`)).body.data || {};
-      if (r.state === 'completed' || r.state === 'cancelled') return { outcome: r.verdict === 'pass' ? 'passed' : 'failed-no-loop', run: runId, retry: false };
+      if (r.state === 'completed' || r.state === 'cancelled') {
+        if (r.verdict === 'pass') return { outcome: 'passed', run: runId, retry: false };
+        if (mirror) return { outcome: 'sand-bench-side', run: runId, note: latestMessage(key), retry: false };
+        // The engine opens the fix loop a moment after the run completes; only a loop that is still missing a minute later means there is none.
+        doneAt ??= Date.now();
+        if (Date.now() - doneAt > 60000) return { outcome: 'failed-no-loop', run: runId, retry: false };
+      }
       continue;
     }
     if (l.state === 'running') continue;
@@ -117,11 +141,40 @@ function shipBatch() {
 }
 
 let inFlight = 0; const active = new Set();
+let coolUntil = 0;
+/** Waits until the local Sand Bench answers its health check (it is rebuilt now and then); gives up after 20 minutes. */
+async function waitForSandBench() {
+  for (let i = 0; i < 60; i++) {
+    try { if ((await fetch('http://127.0.0.1:8787/health')).ok) return; } catch {}
+    await sleep(20000);
+  }
+}
+/** True when the case's newest result failed because Sand Bench rate-limited the sign-in, within the last 10 minutes. */
+function newestResultSays(key, pattern, minutes) {
+  const q = key.replace(/'/g, "''");
+  return sql(`select 1 from (select r.message, r.created_at from execution_results r join test_cases c on c.id = r.test_case_id where c.key = '${q}' order by r.created_at desc limit 1) x where x.message ~ '${pattern}' and x.created_at > now() - interval '${minutes} minutes'`).length > 0;
+}
+function rateLimited(key) { return newestResultSays(key, 'rate_limited|CONNECTION_REFUSED|ECONNREFUSED|ERR_EMPTY_RESPONSE' + (key.startsWith('SIT-') ? '|aborted due to timeout|fetch failed|Console did not mount|Timed out after' : ''), 10); }
+/** The newest result's message for a case, trimmed to one line. */
+function latestMessage(key) {
+  const q = key.replace(/'/g, "''");
+  const rows = sql(`select left(regexp_replace(coalesce(r.message,''), '[[:space:]]+', ' ', 'g'), 220) from execution_results r join test_cases c on c.id = r.test_case_id where c.key = '${q}' order by r.created_at desc limit 1`);
+  return rows[0]?.[0] || '';
+}
+/** A portal the case needs is not deployed in the local Sand Bench (Sand Bench Aurora has no service here); no fix to the case can change that. */
+function portalNotDeployed(key) { return newestResultSays(key, 'Sand Bench Aurora did not become healthy', 30); }
+
 async function runCase(key) {
   active.add(key); inFlight++;
   try {
     const prev = state.cases[key];
-    const r = await handleCase(key);
+    let r = await handleCase(key);
+    // Sand Bench refuses sign-ins when too many arrive from one address in a minute; that says nothing about the case, so wait and retry it.
+    if (!['passed', 'fixed', 'false-positive'].includes(r.outcome) && rateLimited(key)) { r = { outcome: 'rate-limited', note: 'Sand Bench was not reachable or refused the sign-in (rate limit, or a redeploy under way); the case will be retried after a pause', retry: true }; coolUntil = Date.now() + 75000; await waitForSandBench(); }
+    if (!['passed', 'fixed', 'false-positive', 'environment-blocked'].includes(r.outcome) && portalNotDeployed(key)) r = { outcome: 'environment-blocked', note: 'The Sand Bench Aurora portal is not deployed in the local Sand Bench, so the case cannot reach the screen it checks; set aside, not a defect in the case. Start the portal and reopen the case to run it.', retry: false };
+    // A case that keeps meeting an unreachable or refusing Sand Bench (for example a desk portal that is not running locally) is set aside
+    // after three tries, with the reason, instead of being retried for ever.
+    if (r.outcome === 'rate-limited' && (prev?.tries || 0) >= 2) r = { outcome: 'environment-blocked', note: 'Sand Bench or a service the case needs was unreachable or refused the sign-in on every try; set aside, not a defect in the case', retry: false };
     state.cases[key] = { ...r, tries: (prev?.tries || 0) + 1, at: new Date().toISOString() };
     if (r.proposals?.length) state.batchProposals.push(...r.proposals.filter((p) => !state.batchProposals.includes(p)));
     save(); log(`${key}: ${r.outcome}${r.note ? ` â€” ${String(r.note).slice(0, 100)}` : ''}`);
@@ -134,21 +187,14 @@ async function runCase(key) {
  * file growing, and it only grows when Docker has no free room left inside it. So the loop pauses new cases only when BOTH the drive is
  * nearly full AND Docker's own disk has little room left; running cases finish. It resumes with more margin than it paused with.
  */
-const RECLAIM_SCRIPT = process.env.DOCKER_RECLAIM_SCRIPT || resolve(ROOT, '..', 'sand-bench-enterprise', 'scripts', 'ops', 'docker-reclaim.mjs');
-const RECLAIM_LAST = resolve(RECLAIM_SCRIPT, '..', '..', '..', 'logs', 'docker-reclaim', 'last.json');
+const RECLAIM_SCRIPT = process.env.DOCKER_RECLAIM_SCRIPT || resolve(ROOT, 'scripts', 'ops', 'docker-reclaim.mjs');
 const RECLAIM_EVERY_MS = 5 * 60000;
 const PAUSE_BELOW_MB = Number(process.env.FIX_LOOP_PAUSE_BELOW_MB || 300), RESUME_ABOVE_MB = Number(process.env.FIX_LOOP_RESUME_ABOVE_MB || 600);
 const PAUSE_ROOM_GB = Number(process.env.FIX_LOOP_PAUSE_ROOM_GB || 8), RESUME_ROOM_GB = Number(process.env.FIX_LOOP_RESUME_ROOM_GB || 15);
 let lastReclaim = 0, paused = false;
 const freeMb = () => { try { const s = statfsSync('C:\\'); return Math.round((s.bavail * s.bsize) / 1048576); } catch { return Infinity; } };
-/** Free room inside Docker's disk file, in GB, from the last reclaim run (the file's size minus what Docker uses); Infinity when unknown. */
-function dockerRoomGb() {
-  try {
-    const r = JSON.parse(readFileSync(RECLAIM_LAST, 'utf8'));
-    const used = (r.after?.length ? r.after : r.before || []).reduce((n, x) => n + (x.bytes || 0), 0);
-    return r.diskFileBytes && used ? (r.diskFileBytes - used) / 1e9 : Infinity;
-  } catch { return Infinity; }
-}
+/** Free room inside Docker's disk file, in GB, from the newest reclaim run (this repo's or Sand Bench's); Infinity when unknown. */
+const dockerRoomGb = () => roomGb(ROOT);
 function reclaim(why) {
   lastReclaim = Date.now();
   if (!existsSync(RECLAIM_SCRIPT)) { log(`space guard: ${RECLAIM_SCRIPT} not found, skipped`); return; }
@@ -170,6 +216,7 @@ log(`fix-case-loop on ${APP}/${ENV}: ${PARALLEL} cases at a time, ${ATTEMPTS} at
 reclaim('start');
 for (;;) {
   if (spaceTight()) { await sleep(30000); continue; }
+  if (Date.now() < coolUntil) { await sleep(5000); continue; }
   if (!globalThis.cache || Date.now() - globalThis.cacheAt > 90000 || !globalThis.cache.length) { globalThis.cache = workList(); globalThis.cacheAt = Date.now(); }
   const list = globalThis.cache.filter((c) => !active.has(c.key) && !(state.cases[c.key] && !(state.cases[c.key].retry && state.cases[c.key].tries < 3)));
   if (!list.length && !inFlight) {

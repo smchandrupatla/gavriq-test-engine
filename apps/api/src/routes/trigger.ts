@@ -19,9 +19,11 @@ import { audit } from '../middleware/rbac.js';
 import { gateMode } from '../evidence-gate.js';
 import { evidenceUrl } from '../evidence-store.js';
 import { humanDateTime } from '../lib/naming.js';
-import { deployFirstIfDown, queueWorkerScale } from '../infra.js';
+import { deployFirstIfDown, queueWorkerScale, environmentState, infraConfig } from '../infra.js';
+import { authorize, blocked } from '../gpw-context.js';
 import { dealCases, observeHistoricalSlotRate, parallelSlots, planRun, shardCountFor, type PlannerCase, type RunPlan } from '../run-planner.js';
 import { clampAttempts, fixLoopDefaultMaxAttempts, startFixLoop } from '../run-fix-loop.js';
+import { autoFixDefaultOn, resolveAutoFix } from '../auto-fix-default.js';
 import { suspendedRemark } from '../suspension.js';
 import { estimateRun } from '../run-estimate.js';
 import { isFanOutExecution, isUnclaimed, rollupState } from '../run-rollup.js';
@@ -82,7 +84,7 @@ export async function onlineWorkers(): Promise<number> {
   return rows[0]?.c ?? 0;
 }
 
-export async function loadRun(runId: string) {
+export async function loadRun(runId: string,storedEvidence=false) {
   let { rows: executions } = await query(
     `SELECT * FROM executions WHERE metadata->>'run_group' = $1 ORDER BY created_at`,
     [runId]
@@ -98,7 +100,8 @@ export async function loadRun(runId: string) {
             er.id, er.execution_id, er.test_case_id, er.status, er.verdict, er.classification,
             er.message, er.duration_ms, er.finished_at,
             tc.key AS case_key, tc.name AS case_name, tc.execution_method,
-            (SELECT count(*)::int FROM evidence ev WHERE ev.execution_result_id = er.id) AS evidence_count
+            (SELECT a.key FROM applications a WHERE a.id=tc.application_id) AS application_key,
+            (SELECT count(*)::int FROM ${storedEvidence?'gpw_stored_evidence':'evidence'} ev WHERE ev.execution_result_id = er.id) AS evidence_count
      FROM execution_results er
      JOIN test_cases tc ON tc.id = er.test_case_id
      WHERE er.execution_id = ANY($1::uuid[])
@@ -110,7 +113,13 @@ export async function loadRun(runId: string) {
 
 export function summarize(runId: string, executions: any[], results: any[], workers: number) {
   // An execution no worker took (same-case run, cancelled after 2 minutes) is not owed any results.
-  const expected = executions.filter((e) => !isUnclaimed(e)).reduce((n, e) => n + (e.test_case_ids?.length || 0), 0);
+  const retained = executions.filter((e) => !isUnclaimed(e)).reduce((n, e) => n + (e.test_case_ids?.length || 0), 0);
+  // A retention sweep may remove completed shards before the last one
+  // finishes. Never certify the remaining subset as the original GPW scope.
+  const expected=executions.reduce((n,e)=>{
+    const planned=e.metadata?.gpw_expected_cases;
+    return e.metadata?.gpw_revision && Number.isSafeInteger(planned)?Math.max(n,planned):n;
+  },retained);
   const fanOut = executions.some(isFanOutExecution);
   const rollup = fanOut ? rollupState(executions) : null;
   const count = (pred: (r: any) => boolean) => results.filter(pred).length;
@@ -230,7 +239,9 @@ export interface RunOutcome {
  * policy and grouping. Never throws for a caller mistake: the outcome carries
  * the HTTP status and body to answer with.
  */
-export async function queueRun(r: RunRequest, actorId?: string | null): Promise<RunOutcome> {
+export async function queueRun(r: RunRequest, actorId?: string | null, mission?: {
+  db: import('pg').PoolClient; revision:string; expected:number;
+}): Promise<RunOutcome> {
   const appRef = typeof r.application === 'string' ? r.application : '';
   const envRef = typeof r.environment === 'string' ? r.environment : '';
   if (!appRef || !envRef) {
@@ -251,6 +262,22 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
     return { status: 409, body: { error: `Environment is ${environment.status}`, environment: environment.key } };
   }
 
+  // Resolve keys from the database before checking the policy, including a
+  // schedule firing or a request being replayed after a managed deployment.
+  const governed = r.trigger_source==='app-assist' || r.metadata?.gpw===true;
+  let revision:string|undefined;
+  if (governed) {
+    const decision=await authorize(application.key,r.dry_run?'plan':'run');
+    if (!decision.ok) return {status:403,body:decision};
+    revision=decision.context.revision;
+    if (mission && revision!==mission.revision) return {status:409,body:blocked('Application changed during planning.')};
+    if (r.metadata?.gpw===true && !decision.context.actions.includes('schedule')) {
+      return {status:403,body:blocked('GPW scheduling is disabled for this application.')};
+    }
+    if (!r.dry_run && infraConfig(environment) && ['down','failed','deploying'].includes(environmentState(environment))) {
+      return {status:403,body:blocked('The environment needs a separate approved deployment before GPW checks can start.')};
+    }
+  }
   // A managed stack that is down is deployed first; this same request is replayed when the deploy succeeds.
   if (r.dry_run !== true) {
     const { dry_run: _dryRun, ...replay } = r;
@@ -438,6 +465,7 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
   });
 
   const planView = {
+    ...(revision ? {context_revision:revision} : {}),
     estimate,
     run_mode: mode.kind,
     ...(fanOut ? { mode_workers: modeResult.workers } : {}),
@@ -453,6 +481,9 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
   };
 
   if (r.dry_run === true) return { status: 200, body: { data: planView } };
+  if (mission && totalCases!==mission.expected) return {status:409,body:{error:'The selected case scope has changed.'}};
+  // Commit the mission state and every associated shard atomically.
+  const insert = mission ? mission.db.query.bind(mission.db) : query;
   if (!totalCases) {
     return { status: 422, body: { error: 'No runnable cases match this application, environment and scope', data: planView } };
   }
@@ -477,7 +508,8 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
     }
   }
   const source = typeof r.trigger_source === 'string' && /^[\w-]{1,40}$/.test(r.trigger_source) ? r.trigger_source : 'api';
-  const callerMeta = r.metadata && typeof r.metadata === 'object' ? r.metadata : {};
+  const callerMeta = {...(r.metadata && typeof r.metadata === 'object' ? r.metadata : {}),
+    ...(revision ? {gpw_revision:revision,gpw_expected_cases:fanOut?null:totalCases} : {})};
   const created: any[] = [];
   // Display name, same shape as console-queued runs: "<what> — <timestamp>".
   const stamp = humanDateTime(new Date());
@@ -509,7 +541,7 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
     for (let i = 0; i < modeResult.workers; i++) {
       const key = `exec-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
       const label = mode.kind === 'endurance' ? 'Endurance' : 'Same case on all workers';
-      const { rows } = await query(
+      const { rows } = await insert(
         `INSERT INTO executions (key, name, requested_by, test_case_ids, environment_id, execution_location, status, trigger_source, metadata)
          VALUES ($1,$7,$2,$3,$4,'out_of_container','queued',$5,$6::jsonb) RETURNING id, key, name, status, created_at`,
         [
@@ -542,7 +574,7 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
       const what = scheduleName
         ? (groups.length > 1 ? `${scheduleName} · ${g.suite_name}${shardSuffix}` : `${scheduleName}${shardSuffix}`)
         : `${g.suite_name}${shardSuffix}`;
-      const { rows } = await query(
+      const { rows } = await insert(
         `INSERT INTO executions (
            key, name, requested_by, test_suite_id, test_case_ids, environment_id,
            execution_location, status, trigger_source, metadata
@@ -571,13 +603,13 @@ export async function queueRun(r: RunRequest, actorId?: string | null): Promise<
   // Auto-fix loop opt-in: start a per-run loop that reruns failing cases up to a
   // configured cap. See apps/api/src/run-fix-loop.ts. A nested rerun carries
   // auto_fix_parent but not auto_fix.enabled, so a retry never spawns its own loop.
-  const autoFixRaw = (callerMeta as any).auto_fix;
-  const autoFixOn =
-    autoFixRaw && typeof autoFixRaw === 'object' && (autoFixRaw.enabled === true || autoFixRaw.enabled === 'true');
+  // On by default for a run a person starts (trigger_source 'manual'); an explicit auto_fix setting always wins.
+  const autoFixRaw = resolveAutoFix((callerMeta as any).auto_fix, autoFixDefaultOn(source, callerMeta as any));
+  const autoFixOn = autoFixRaw !== null;
   let autoFixInfo: { enabled: true; max_attempts: number } | null = null;
   if (autoFixOn) {
     const defaultMax = await fixLoopDefaultMaxAttempts();
-    const maxAttempts = clampAttempts(autoFixRaw.max_attempts ?? defaultMax);
+    const maxAttempts = clampAttempts(autoFixRaw?.max_attempts ?? defaultMax);
     const trackedCaseIds = new Set<string>(groups.flatMap((g) => g.case_ids));
     const caseKeys = candidates
       .filter((c: any) => trackedCaseIds.has(c.id))

@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 const CATALOG_DIR = resolve(fileURLToPath(import.meta.url), '../../catalog');
 const REPO_ROOT = resolve(CATALOG_DIR, '../../../..');
 
-interface Entry { file: string; relFile: string; mtimeMs: number; byKey: Map<string, { start: number; end: number }>; }
+interface Entry { file: string; relFile: string; mtimeMs: number; text: string; byKey: Map<string, { start: number; end: number }>; }
 const cache = new Map<string, Entry>();
 
 function listCatalogFiles(): string[] {
@@ -127,6 +127,7 @@ function ensureIndex(file: string): Entry {
     file,
     relFile: file.replace(REPO_ROOT, '').replace(/\\/g, '/').replace(/^\//, ''),
     mtimeMs: stat.mtimeMs,
+    text,
     byKey,
   };
   cache.set(file, entry);
@@ -140,14 +141,93 @@ function byteOffsetToLine(text: string, offset: number): number {
   return n;
 }
 
-export function findCaseSource(caseKey: string): {
+export interface CaseSource {
   case_key: string;
   file: string;
   text: string;
   start_line: number;
   end_line: number;
   file_text: string;
-} | null {
+  /**
+   * Set when the case has no literal definition of its own: the catalogue builds it from a table row
+   * (one row of PAGES drives every responsive, element and snapshot case for that page). `text` is then
+   * that row, and a patch to it changes every case the row produces, which `affects` lists the prefixes of.
+   */
+  generated_from?: { table: string; code: string; affects: string[] };
+}
+
+/**
+ * Cases the catalogue generates from a table instead of writing out one by one. Each family names the
+ * file and table, and how to read the table row's code out of the case key. A code can contain a hyphen
+ * (NOT-PROD), so the row is chosen by testing the real codes of the table, longest first.
+ */
+const GENERATED_FAMILIES: Array<{
+  prefix: string;
+  file: string;
+  table: string;
+  /** True when `rest` (the key without its prefix) belongs to the row with this code. */
+  matches: (rest: string, code: string) => boolean;
+}> = [
+  { prefix: 'SB-E2E-GUI-RESP-', file: 'sandbench-e2e-gui-cases.ts', table: 'PAGES', matches: (rest, code) => new RegExp(`^[A-Z0-9]+-${escapeRe(code)}-[A-Z]{2}$`).test(rest) },
+  { prefix: 'SB-E2E-GUI-SNAP-', file: 'sandbench-e2e-gui-cases.ts', table: 'PAGES', matches: (rest, code) => new RegExp(`^${escapeRe(code)}-[A-Z]{2}$`).test(rest) },
+  { prefix: 'SB-E2E-GUI-ELEM-', file: 'sandbench-e2e-gui-cases.ts', table: 'PAGES', matches: (rest, code) => rest.startsWith(`${code}-`) },
+];
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** The codes of every row of `const <table>: ... = [ ... ];` in a file, with the span of each row's `{ ... }`. */
+function tableRows(text: string, table: string): Array<{ code: string; start: number; end: number }> {
+  const head = new RegExp(`^const ${table}\\b[^\\n]*=\\s*\\[`, 'm').exec(text);
+  if (!head) return [];
+  const mask = codeMask(text);
+  const from = head.index + head[0].length;
+  // The table ends at the first `]` that is code (not inside a string) at nesting depth zero.
+  let depth = 0;
+  let to = -1;
+  for (let i = from; i < text.length; i++) {
+    if (mask[i]) continue;
+    const ch = text[i];
+    if (ch === '[') depth++;
+    else if (ch === ']') { if (depth === 0) { to = i; break; } depth--; }
+  }
+  if (to < 0) return [];
+  const rows: Array<{ code: string; start: number; end: number }> = [];
+  const rowRe = /\{\s*code:\s*(['"])([A-Za-z0-9_.\-]+)\1/g;
+  rowRe.lastIndex = from;
+  let m: RegExpExecArray | null;
+  while ((m = rowRe.exec(text)) && m.index < to) {
+    if (mask[m.index]) continue;
+    const end = matchCloseBrace(text, mask, m.index);
+    if (end < 0 || end > to) continue;
+    rows.push({ code: m[2]!, start: m.index, end });
+  }
+  return rows;
+}
+
+function findGeneratedSource(caseKey: string): CaseSource | null {
+  const family = GENERATED_FAMILIES.find((f) => caseKey.startsWith(f.prefix));
+  if (!family) return null;
+  const file = join(CATALOG_DIR, family.file);
+  let fileText: string;
+  try { fileText = readFileSync(file, 'utf8'); } catch { return null; }
+  const rest = caseKey.slice(family.prefix.length);
+  const rows = tableRows(fileText, family.table).sort((a, b) => b.code.length - a.code.length);
+  const row = rows.find((r) => family.matches(rest, r.code));
+  if (!row) return null;
+  return {
+    case_key: caseKey,
+    file: file.replace(REPO_ROOT, '').replace(/\\/g, '/').replace(/^\//, ''),
+    text: fileText.slice(row.start, row.end + 1),
+    start_line: byteOffsetToLine(fileText, row.start),
+    end_line: byteOffsetToLine(fileText, row.end),
+    file_text: fileText,
+    generated_from: { table: family.table, code: row.code, affects: GENERATED_FAMILIES.filter((f) => f.file === family.file && f.table === family.table).map((f) => f.prefix) },
+  };
+}
+
+export function findCaseSource(caseKey: string): CaseSource | null {
   const files = listCatalogFiles();
   for (const f of files) {
     const entry = ensureIndex(f);
@@ -164,7 +244,21 @@ export function findCaseSource(caseKey: string): {
       file_text: fileText,
     };
   }
-  return null;
+  // No literal definition: the case may be generated from a table row.
+  return findGeneratedSource(caseKey);
+}
+
+/**
+ * The literal text of every case that has its own definition, in one pass over the indexed files (no line numbers, no
+ * whole-file copy per case). findCaseSource costs about 40 ms a call, so scanning every case with it takes most of a minute.
+ */
+export function catalogLiterals(): Map<string, { file: string; text: string }> {
+  const out = new Map<string, { file: string; text: string }>();
+  for (const f of listCatalogFiles()) {
+    const e = ensureIndex(f);
+    for (const [key, r] of e.byKey) if (!out.has(key)) out.set(key, { file: e.relFile, text: e.text.slice(r.start, r.end + 1) });
+  }
+  return out;
 }
 
 /** Case keys that have patchable source definitions, used to keep the periodic reviewer query bounded. */

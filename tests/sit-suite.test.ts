@@ -182,6 +182,19 @@ describe('SIT results per test', () => {
     assert.doesNotMatch(tests[1]!.block, /not here/);
   });
 
+  it('keeps what a skipped test waits for, and the ticket of a known defect', () => {
+    const tests = parseTapTests([
+      'ok 1 - needs a seed # SKIP the ISO user is not seeded on this stack: run npm run iso:seed-user',
+      'not ok 2 - known gap \\# 7 # TODO the Generate button always answers an error',
+      'ok 3 - plain',
+    ].join('\n'));
+    assert.deepEqual(tests.map((t) => [t.name, t.skipped, t.reason]), [
+      ['needs a seed', true, 'the ISO user is not seeded on this stack: run npm run iso:seed-user'],
+      ['known gap # 7', true, 'known defect: the Generate button always answers an error'],
+      ['plain', false, undefined],
+    ]);
+  });
+
   it('keeps a multi-line error whole, so the actual and expected values are not lost', () => {
     const tap = [
       'not ok 1 - feeder starts on the next full hour',
@@ -264,6 +277,8 @@ describe('one SIT file, run once for all of its cases', () => {
     assert.match(results.get('b')!.message, /one is not two/);
     assert.equal(results.get('b')!.classification, 'assertion_failure');
     assert.equal(results.get('c')!.status, 'skipped');
+    assert.equal(results.get('c')!.message, 'gamma is skipped — skipped: nothing to drive a browser with', 'a skipped case says what it was waiting for');
+    assert.deepEqual((results.get('c')!.metrics as any).skip_reasons, ['nothing to drive a browser with']);
     assert.equal(results.get('e')!.status, 'passed', 'the suite runs as the environment\'s administrator');
     assert.equal(results.get('x')!.status, 'failed');
     assert.equal(results.get('x')!.classification, 'script_problem');

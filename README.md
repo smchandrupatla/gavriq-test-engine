@@ -9,6 +9,7 @@ Enterprise Test Engineering & Validation platform — central repository, on-dem
 | Capability | Description |
 |------------|-------------|
 | **Test Repository** | Application → Suite → Case hierarchy with versioning, tags, lifecycle |
+| **[General Purpose Worker](docs/GPW.md)** | QA reviews, evidence comparisons, App Assist delegation, test fix proposals and optional Confluence reports |
 | **Test bench screens** | Test cases, Test case form, Test suites and run Remarks in Sand Bench's representation — objective, plain-language steps (what is done / what should happen / data used), owner, component, environment, duration, triage, notes, watchers (`#/test-cases`, `#/test-suites`; rule: `.github/skills/plain-language-test-cases/SKILL.md`) |
 | **Realistic catalog** | Every registered case is executable — verified endpoints/selectors, steps, data + data profile (`apps/api/src/catalog/`, docs in `docs/TEST-CASE-CATALOG.md`) |
 | **Multi-application** | Application + environment selectors in the console; the engine itself is registered as application #2 with an API self-test suite |
@@ -45,6 +46,19 @@ Optional workers (browser runners):
 ```bash
 TARGET_BASE_URL=http://host.docker.internal:8001 docker compose --profile workers up -d
 ```
+
+### DB Viewer table catalogue benchmark
+
+For `SB-PERF-DBVIEWER-TABLES`, supply the viewer's existing credential through
+`SB_DBVIEWER_TOKEN` on the worker when the viewer requires sign-in. For Compose,
+the worker can instead read the protected, untracked file `secrets/sb-viewer/token`
+through a read-only mount. The environment variable takes precedence. Keep it out
+of case definitions, reports and version control. The worker sends it only to
+`GET /api/tables` at `SB_DBVIEWER_ORIGIN` and refuses redirects. The local defaults
+are `http://host.docker.internal:8090` in Docker and `http://127.0.0.1:8090` on the host.
+Use HTTPS for a remote viewer. Use the matching catalogue and worker versions.
+Check the run evidence for 30 HTTP 200 responses containing table lists, zero
+errors and a 95th percentile time at or below 1,200 ms.
 
 ### Local Node
 

@@ -19,6 +19,10 @@ import { caseEvidenceRoutes } from './routes/case-evidence.js';
 import { environmentRoutes } from './routes/environments.js';
 import { executionRoutes } from './routes/executions.js';
 import { workerRoutes } from './routes/workers.js';
+import { gpwRoutes } from './routes/gpw.js';
+import { issueRoutes } from './gpw-issues.js';
+import { assignmentRoutes } from './gpw-assignments.js';
+import { missionRoutes, startCoordinator } from './gpw-missions.js';
 import { suitePlanRoutes } from './routes/suites-plans.js';
 import { analyticsRoutes } from './routes/analytics.js';
 import { intelligenceRoutes } from './routes/intelligence.js';
@@ -54,10 +58,12 @@ import { deployLoopTick } from './deploy-loop.js';
 import { fixLoopTick } from './run-fix-loop.js';
 import { fixLoopRoutes } from './routes/run-fix-loop.js';
 import { fixProposalRoutes } from './routes/fix-proposals.js';
+import { qualityReviewRoutes } from './routes/quality-reviews.js';
 import { catalogSourceRoutes } from './routes/catalog-source.js';
 import { webhookRoutes } from './routes/webhook.js';
 import { securityScanRoutes } from './routes/security-scans.js';
 import { startTestImprovementTicker } from './test-improvement-agent.js';
+import { startCapacityLoop } from './capacity.js';
 import { resolveActorAsync, requirePermission } from './middleware/rbac.js';
 import { ROUTER_OPTIONS } from './router-options.js';
 
@@ -181,6 +187,7 @@ async function main() {
   // Same shell also at /catalog/
   app.get('/catalog', async (_req, reply) => reply.redirect('/catalog/'));
   app.get('/catalog/', async (req, reply) => sendPublic(req, reply, 'catalog/index.html', 'Catalog UI not found'));
+  app.get('/assist/:application/', async (req,reply)=>sendPublic(req,reply,'catalog/team.html'));
   app.get('/catalog/*', async (req, reply) => {
     const rel = String((req.params as { '*': string })['*'] || '').replace(/\.\./g, '');
     return sendPublic(req, reply, path.join('catalog', rel));
@@ -196,6 +203,14 @@ async function main() {
         return requirePermission('workers:manage')(req, reply);
       }
       if (pathName.startsWith('/api/v1/evidence')) return;
+      if (pathName.startsWith('/api/v1/gpw/')) {
+        if (pathName.endsWith('/release')) return requirePermission('release:decide')(req,reply);
+        if (pathName === '/api/v1/gpw/claim' || pathName === '/api/v1/gpw/complete' ||
+            pathName === '/api/v1/gpw/assignments/claim' || /^\/api\/v1\/gpw\/assignments\/[^/]+\/complete$/.test(pathName)) {
+          return requirePermission('workers:manage')(req, reply);
+        }
+        return requirePermission(method === 'GET' ? 'tests:read' : 'executions:run')(req, reply);
+      }
       if (pathName.startsWith('/api/v1/runs')) {
         return requirePermission(method === 'GET' ? 'tests:read' : 'executions:run')(req, reply);
       }
@@ -273,6 +288,10 @@ async function main() {
   await app.register(executionRoutes);
   await app.register(evidenceRoutes);
   await app.register(workerRoutes);
+  await app.register(gpwRoutes);
+  await app.register(issueRoutes);
+  await app.register(assignmentRoutes);
+  await app.register(missionRoutes);
   await app.register(suitePlanRoutes);
   await app.register(analyticsRoutes);
   await app.register(intelligenceRoutes);
@@ -296,14 +315,18 @@ async function main() {
   await app.register(recordRoutes);
   await app.register(fixLoopRoutes);
   await app.register(fixProposalRoutes);
+  await app.register(qualityReviewRoutes);
   await app.register(catalogSourceRoutes);
   await app.register(webhookRoutes);
   await app.register(securityScanRoutes);
 
   await app.listen({ port, host });
+  startCoordinator();
   startScheduleTicker();
   // Slowly sweep the catalogue and enqueue per-case review work for the host fixer agent.
   startTestImprovementTicker();
+  // Capacity governor: keeps the budget of work the machine can carry current and stamps a weight on queued executions (capacity.ts).
+  startCapacityLoop(query, 30_000, (msg, extra) => app.log.info(extra ?? {}, msg));
   // Daily Quality Insights per application (insights/daily.ts; INSIGHTS_DAILY=false turns it off).
   startDailyInsightsTicker(app.log);
 

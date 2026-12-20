@@ -34,6 +34,7 @@ COPY dev ./dev
 COPY docs ./docs
 COPY data ./data
 COPY config ./config
+COPY CLAUDE.md CONTRIBUTING.md GAVRIQ-FRAMEWORK.md README.md SECURITY.md ./
 COPY targets ./targets
 COPY scripts/continuous-workload.mjs scripts/cve-monitor.mjs ./scripts/
 COPY tsconfig.json* ./

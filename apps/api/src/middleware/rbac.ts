@@ -81,7 +81,7 @@ function resolveApiKey(provided: string | undefined): { id: string; roles: Role[
   return null;
 }
 
-async function verifyBearer(token: string): Promise<{ id: string; roles: Role[] } | null> {
+export async function verifyBearer(token: string): Promise<{ id: string; roles: Role[] } | null> {
   const secret = process.env.JWT_SECRET;
   if (!secret) return null;
   try {

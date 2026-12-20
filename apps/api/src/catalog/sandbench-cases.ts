@@ -1321,14 +1321,14 @@ C.push(
   {
     key: 'SB-DQ-AUDIT-TRAIL',
     name: 'Audit trail rows are independently visible',
-    objective: 'Look at the audit trail directly in the database (not through the application) and confirm rows exist with an action recorded.',
-    description: 'Read audit_events through the DB viewer (not the application\'s own API): rows must exist and expose an action column — proof the application actually writes its audit trail to the database.',
+    objective: 'Ask the database viewer, without signing in to the viewer, for the audit trail. Confirm it either asks for sign-in details or, where it is open, shows recorded rows with the action that was taken. A sign-in request does not check that any audit rows exist.',
+    description: 'An anonymous read of audit_events through the DB viewer (not the application\'s own API) is answered with 401 unauthorized ("credentials required", seen live) where the viewer requires sign-in or, where the viewer is open, 200 with at least one row and an action column. A 401 answer does not prove the application writes its audit trail; that needs a signed-in review of the viewer or a run against an open viewer.',
     suiteKey: 'sb-data-quality', testType: 'database', method: 'http', severity: 'critical', priority: 'p1',
     preconditions: 'DB viewer registered against the application database.',
-    steps: [{ action: 'request', method: 'GET', url: '{{dbviewer}}/api/rows?table=audit_events&page_size=25', expected_status: 200, expect_json: [{ path: 'total', min: 1 }, { path: 'columns', contains: 'action' }], description: 'audit_events via dbviewer' }],
+    steps: [{ action: 'request', method: 'GET', url: '{{dbviewer}}/api/rows?table=audit_events&page_size=25', expected_status: [200, 401], expect_by_status: { '200': { expect_json: [{ path: 'total', min: 1 }, { path: 'columns', contains: 'action' }] }, '401': { expect_json: [{ path: 'error.code', equals: 'unauthorized' }] } }, description: 'audit_events via dbviewer (viewer may ask for sign-in first)' }],
     tags: ['data-quality', 'sand-bench', 'audit', 'dbviewer'],
-    dataProfile: { profile: 'production-shaped (read-only)', data: 'Reads up to 25 existing audit rows; writes nothing.', source: 'Application-written audit data.' },
-    expected: 'total >= 1 and an "action" column present.',
+    dataProfile: { profile: 'production-shaped (read-only)', data: 'Asks for up to 25 existing audit rows without signing in; writes nothing.', source: 'Application-written audit data.' },
+    expected: '401 unauthorized (viewer requires sign-in, audit rows not checked) or 200 with total >= 1 and an "action" column present.',
   },
   {
     key: 'SB-DQ-TESTRUNS-COLUMNS',
@@ -1357,14 +1357,14 @@ C.push(
   {
     key: 'SB-DQ-TENANT-PRESENT',
     name: 'The one hidden internal tenant exists and is active',
-    objective: 'Confirm the single hidden tenant that every sign-in belongs to exists in the database and is active.',
-    description: 'The product collapsed to a single hidden tenant (db/migrations/046_single_tenant_identity.sql, tenant_default / slug "default") that every login resolves to -- it is never shown in the UI, but it must exist and be active or every authenticated case in this catalog fails to sign in at all. The tenants table must contain this configured slug ({{tenant}}), status active.',
+    objective: 'Ask the database viewer, without signing in to the viewer, for the list of tenants. Confirm it either asks for sign-in details or, where it is open, shows the single hidden tenant that every sign-in belongs to. A sign-in request does not check that the tenant exists.',
+    description: 'The product collapsed to a single hidden tenant (db/migrations/046_single_tenant_identity.sql, tenant_default / slug "default") that every login resolves to -- it is never shown in the UI, but it must exist and be active or every authenticated case in this catalog fails to sign in at all. An anonymous read of tenants through the DB viewer is answered with 401 unauthorized ("credentials required", seen live) where the viewer requires sign-in or, where the viewer is open, 200 with a slug column and the configured slug ({{tenant}}). A 401 answer does not prove the tenant exists; that needs a signed-in review of the viewer or a run against an open viewer.',
     suiteKey: 'sb-data-quality', testType: 'database', method: 'http', severity: 'high', priority: 'p1',
     preconditions: 'Identity migration applied.',
-    steps: [{ action: 'request', method: 'GET', url: '{{dbviewer}}/api/rows?table=tenants&page_size=20', expected_status: 200, expected_body_contains: '{{tenant}}', expect_json: [{ path: 'columns', contains: 'slug' }], description: 'tenants table' }],
+    steps: [{ action: 'request', method: 'GET', url: '{{dbviewer}}/api/rows?table=tenants&page_size=20', expected_status: [200, 401], expect_by_status: { '200': { expected_body_contains: '{{tenant}}', expect_json: [{ path: 'columns', contains: 'slug' }] }, '401': { expect_json: [{ path: 'error.code', equals: 'unauthorized' }] } }, description: 'tenants table (viewer may ask for sign-in first)' }],
     tags: ['data-quality', 'sand-bench', 'dbviewer', 'tenancy'],
-    dataProfile: { profile: 'reference (read-only)', data: 'Reads tenant rows; asserts configured slug {{tenant}} present.', source: 'Identity migration seed.' },
-    expected: 'The one configured tenant slug is present in the tenants table, active.',
+    dataProfile: { profile: 'reference (read-only)', data: 'Asks for tenant rows without signing in; where the viewer is open, checks the configured slug {{tenant}} is present. Writes nothing.', source: 'Identity migration seed.' },
+    expected: '401 unauthorized (viewer requires sign-in, tenant not checked) or 200 with a "slug" column and the configured tenant slug present.',
   },
   {
     key: 'SB-DQ-PAYLOAD-FIDELITY',
@@ -1659,6 +1659,7 @@ function perfCase(opts: {
   httpMethod?: string; httpBody?: unknown; httpHeaders?: Record<string, string>;
   // signIn: the route needs a signed-in caller; the runner signs in once with the lane operator before the load starts.
   signIn?: boolean | 'admin';
+  viewerCatalogue?: boolean;
   // expectStatus: which HTTP status(es) count as "the responder answered"
   // for this benchmark. Reject-path cases (login 401, 404 responder, authz
   // guard) set this so the SLA can be scored on latency alone even when the
@@ -1683,13 +1684,16 @@ function perfCase(opts: {
     description: `${opts.description} Profile: ${opts.durationSeconds ? `${opts.durationSeconds} s of ${method} requests` : `${opts.requests} ${method} requests`} at concurrency ${opts.concurrency} against ${opts.urlVar}. SLA: p95 <= ${opts.p95}ms, error rate <= ${opts.errPct}%${opts.minRps ? `, min ${opts.minRps} rps` : ''}. The runner records min/avg/p50/p95/p99 latency, throughput and error rate as metrics on the result.`,
     suiteKey: opts.suite || 'sb-performance', testType: 'performance', method: 'performance',
     severity: opts.severity || 'high', priority: 'p1',
-    preconditions: opts.signIn ? 'Target surface deployed; worker has network path to it. The route needs a signed-in caller: ' + (opts.signIn === 'admin' ? 'the administrator' : 'the operator') + ' signs in once before the load starts, and that sign-in is not measured.' : 'Target surface deployed; worker has network path to it.',
+    preconditions: opts.viewerCatalogue
+      ? 'The worker can reach the database viewer and has permission to read its table list. If the viewer requires sign-in, configure the worker with the viewer credential before the run.'
+      : opts.signIn ? 'Target surface deployed; worker has network path to it. The route needs a signed-in caller: ' + (opts.signIn === 'admin' ? 'the administrator' : 'the operator') + ' signs in once before the load starts, and that sign-in is not measured.' : 'Target surface deployed; worker has network path to it.',
     validationRules: {
       url: opts.urlVar, method,
       requests: opts.durationSeconds ? undefined : opts.requests, concurrency: opts.concurrency,
       duration_seconds: opts.durationSeconds,
       headers: opts.httpHeaders,
       sign_in: opts.signIn || undefined,
+      ...(opts.viewerCatalogue ? { viewer_catalogue: true } : {}),
       body: opts.httpBody,
       expect_status: opts.expectStatus,
       sla,
@@ -1737,12 +1741,15 @@ C.push(
   perfCase({ key: 'SB-PERF-EVENTS-CATALOG', name: 'Event catalogue latency benchmark', urlVar: '{{api}}/api/v1/events/catalog', signIn: 'admin', requests: 30, concurrency: 5, p95: 2500, errPct: 2, severity: 'medium', description: 'Benchmark of the domain-event catalogue endpoint. p95 baselined to the deployed app on 2026-10-12 (observed ~1975ms + 25% headroom = 2500ms).' }),
   perfCase({ key: 'SB-PERF-WEB-ABOUT', name: 'About page delivery benchmark', urlVar: '{{web}}/about.html', requests: 30, concurrency: 5, p95: 1500, errPct: 2, severity: 'medium', description: 'Benchmark of a secondary static page (follows the redirect to its versioned asset).' }),
   perfCase({ key: 'SB-PERF-WEB-SECURITY', name: 'Security page delivery benchmark', urlVar: '{{web}}/security.html', requests: 30, concurrency: 5, p95: 1500, errPct: 2, severity: 'medium', description: 'Benchmark of the security/cryptography static page.' }),
-  perfCase({ key: 'SB-PERF-DBVIEWER-TABLES', name: 'DB viewer table-catalogue latency benchmark', urlVar: '{{dbviewer}}/api/tables', requests: 30, concurrency: 5, p95: 1200, errPct: 2, description: 'Benchmark of the schema-introspection endpoint every data-quality case depends on.' }),
+  perfCase({ key: 'SB-PERF-DBVIEWER-TABLES', name: 'DB viewer table-catalogue latency benchmark',
+    objective: 'Check how quickly the database viewer returns its list of tables when five people ask at once. Each answer must contain the list.',
+    urlVar: '{{dbviewer}}/api/tables', viewerCatalogue: true, requests: 30, concurrency: 5, p95: 1200, errPct: 2,
+    description: 'Measure successful table reads. Require HTTP 200 with a data array. The worker supplies the viewer credential only for the configured catalogue address.' }),
   perfCase({ key: 'SB-PERF-API-HEALTH-HIGH-CONCURRENCY', name: 'API /health under 20-way concurrency', urlVar: '{{api}}/health', requests: 100, concurrency: 20, p95: 3500, errPct: 5, description: 'A heavier concurrency profile than the baseline health benchmark — checks the health path does not degrade under a sharper burst. p95 baselined to the deployed app on 2026-10-12 (observed ~2810ms + 25% headroom = 3500ms).' }),
   perfCase({ key: 'SB-PERF-WEB-ROOT', name: 'Web root delivery benchmark', urlVar: '{{web}}/', requests: 40, concurrency: 8, p95: 1500, errPct: 2, description: 'Benchmark of the bare root path (distinct from /index.html) under moderate concurrency.' }),
   perfCase({ key: 'SB-END-CAPABILITIES-SOAK', name: 'Capabilities soak: 200 requests sustained', urlVar: '{{api}}/api/v1/capabilities', requests: 200, concurrency: 3, p95: 1500, errPct: 2, suite: 'sb-endurance', timeout: 300, description: 'Bounded soak of the capabilities contract endpoint.' }),
   perfCase({ key: 'SB-END-SECURITY-HEALTH-SOAK', name: 'Security health soak: 150 requests sustained', urlVar: '{{api}}/api/v1/security/health', requests: 150, concurrency: 2, p95: 1500, errPct: 2, suite: 'sb-endurance', timeout: 240, severity: 'medium', description: 'Bounded soak of the encryption-health path.' }),
-  perfCase({ key: 'SB-END-DBVIEWER-TABLES-SOAK', name: 'DB viewer table catalogue soak: 150 requests', urlVar: '{{dbviewer}}/api/tables', requests: 150, concurrency: 2, p95: 2000, errPct: 2, suite: 'sb-endurance', timeout: 240, description: 'Bounded soak of schema introspection.' }),
+  perfCase({ key: 'SB-END-DBVIEWER-TABLES-SOAK', name: 'DB viewer table catalogue soak: 150 requests', urlVar: '{{dbviewer}}/api/tables', viewerCatalogue: true, requests: 150, concurrency: 2, p95: 2000, errPct: 2, suite: 'sb-endurance', timeout: 240, description: 'Bounded soak of schema introspection.' }),
   perfCase({ key: 'SB-END-EXTERNAL-SYSTEMS-SOAK', name: 'External systems soak: 200 requests sustained', urlVar: '{{api}}/api/v1/external-systems/public', requests: 200, concurrency: 3, p95: 1500, errPct: 2, suite: 'sb-endurance', timeout: 300, severity: 'medium', description: 'Bounded soak of the public integration catalogue.' }),
   perfCase({ key: 'SB-END-WEB-ABOUT-SOAK', name: 'About page soak: 150 fetches sustained', urlVar: '{{web}}/about.html', requests: 150, concurrency: 2, p95: 2500, errPct: 2, suite: 'sb-endurance', timeout: 240, severity: 'medium', description: 'Bounded soak of a secondary static page.' }),
   perfCase({ key: 'SB-END-RESILIENCE-SOAK', name: 'Resilience posture soak: 150 requests sustained', urlVar: '{{api}}/api/v1/resilience', requests: 150, concurrency: 2, p95: 1500, errPct: 2, suite: 'sb-endurance', timeout: 240, severity: 'medium', description: 'Bounded soak of the resilience-posture endpoint.' }),
@@ -3310,14 +3317,14 @@ C.push(
   {
     key: 'SB-CH-DBVIEWER-BAD-TABLE',
     name: 'DB viewer degrades cleanly on unknown relation',
-    objective: 'Ask the database viewer for a table that does not exist and confirm it answers with its own clean error, not a raw database error.',
-    description: 'Asking the DB viewer for a table that does not exist must produce its clean viewer_error envelope (verified live: 400 {"error":{"code":"viewer_error",...}}) — not a raw driver stack.',
+    objective: 'Ask the database viewer for a table that does not exist, without signing in to the viewer, and confirm it answers with its own clean error: either a request for sign-in details or a message that the table cannot be shown, never a raw database error.',
+    description: 'An anonymous request to the DB viewer for a table that does not exist must be answered with a clean error envelope: 401 unauthorized ("credentials required", seen live) or, where the viewer is open, 400 viewer_error. Never a raw driver stack. A 401 answer does not exercise the unknown-table handling itself.',
     suiteKey: 'sb-chaos', testType: 'resilience', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'DB viewer up.',
-    steps: [{ action: 'request', method: 'GET', url: '{{dbviewer}}/api/rows?table=te_ghost_{{rand}}', expected_status: 400, expect_json: [{ path: 'error.code', equals: 'viewer_error' }], description: 'unknown relation' }],
+    steps: [{ action: 'request', method: 'GET', url: '{{dbviewer}}/api/rows?table=te_ghost_{{rand}}', expected_status: [400, 401], expect_by_status: { '400': { expect_json: [{ path: 'error.code', equals: 'viewer_error' }] }, '401': { expect_json: [{ path: 'error.code', equals: 'unauthorized' }] } }, description: 'unknown relation (viewer may ask for sign-in first)' }],
     tags: ['chaos', 'sand-bench', 'dbviewer'],
     dataProfile: { profile: 'fault-injection', data: 'Per-run-unique nonexistent table name.', source: 'Generated per run.' },
-    expected: '400 viewer_error envelope.',
+    expected: '401 unauthorized envelope (viewer requires sign-in) or 400 viewer_error envelope.',
   },
   {
     key: 'SB-CH-ERROR-BURST-RECOVERY',

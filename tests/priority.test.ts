@@ -1,0 +1,43 @@
+// Copyright (c) 2026 GAVRIQ Labs Global. All rights reserved. Proprietary; see LICENSE.
+// Execution priority (apps/api/src/priority.ts, docs/EXECUTION-PRIORITY.md): skipped and not-run cases first, then failing, then passing cases
+// run again toward 10 runs, then improvement work. The claim route and the three loops that queue work must carry it.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { PRIORITY_TIER_SQL, TIER_LABEL, tierOf } from "../apps/api/src/priority.ts";
+
+const src = (p: string) => readFileSync(p, "utf8");
+
+test("work that names no tier counts as tier 0, like a run somebody asked for by hand", () => {
+  assert.equal(tierOf(undefined), 0);
+  assert.equal(tierOf({}), 0);
+  assert.equal(tierOf({ priority_tier: "x" }), 0);
+  assert.equal(tierOf({ priority_tier: 9 }), 0, "an unknown tier is not allowed to jump or sink the queue");
+  assert.equal(tierOf({ priority_tier: 1 }), 1);
+  assert.equal(tierOf({ priority_tier: "2" }), 2);
+  assert.equal(tierOf({ priority_tier: 3 }), 3);
+  assert.deepEqual(Object.values(TIER_LABEL), ["not run or skipped", "failing", "passing, run again toward 10 runs", "improving passing cases"]);
+});
+
+test("the SQL tier is the same answer as the code, read from the execution's metadata", () => {
+  const sql = PRIORITY_TIER_SQL("q");
+  assert.match(sql, /q\.metadata->>'priority_tier' IN \('1','2','3'\)/);
+  assert.match(sql, /ELSE 0 END/);
+});
+
+test("the claim takes the lowest tier first, before the suite spread and the queue order", () => {
+  const claim = src("apps/api/src/routes/executions.ts");
+  assert.match(claim, /ORDER BY \$\{PRIORITY_TIER_SQL\('q'\)\}, \(/);
+  assert.match(claim, /import \{ PRIORITY_TIER_SQL \} from '\.\.\/priority\.js'/);
+});
+
+test("the fix loop is tier 1, the quality loop and its filler tier 3, and the sweep names a tier per chunk", () => {
+  assert.match(src("scripts/fix-case-loop.mjs"), /metadata: \{ priority_tier: 1, auto_fix:/);
+  const q = src("scripts/quality-loop.mjs");
+  assert.equal((q.match(/priority_tier: 3/g) || []).length, 2, "rewrite validation and filler");
+  const s = src("scripts/regression-sweep.mjs");
+  assert.match(s, /metadata: \{ priority_tier: tier \}/);
+  assert.match(s, /tier: x\[3\] === 't' \? 0 : 2/, "not run or skipped is tier 0, a passing case still short of the target is tier 2");
+  assert.match(s, /todo\.filter\(\(c\) => c\.tier === tier\)/, "a chunk never mixes tiers");
+  assert.match(s, /p\.test_case_id is null or p\.latest_any = 'skipped'/, "a case that has never run is in the first bucket");
+});

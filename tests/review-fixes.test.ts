@@ -10,7 +10,7 @@ const trig = readFileSync("apps/api/src/routes/trigger.ts", "utf8");
 const worker = readFileSync("apps/worker/src/worker.ts", "utf8");
 
 test("C1: a same-case run is not held to the planner's worker cap", () => {
-  assert.match(exec, /runGroup && !execution\.metadata\?\.fan_out && Number\.isFinite\(workerCap\)/);
+  assert.match(exec, /runGroup && !execution\.metadata\?\.fan_out(?: && !softRunCap)? && Number\.isFinite\(workerCap\)/); // the governor makes a run's own limit soft (capacity.ts)
 });
 
 test("C2: the 2-minute unclaimed sweep never cancels an execution the reaper requeued", () => {

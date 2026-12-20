@@ -1,0 +1,8 @@
+# Overlay for the Sand Bench app-assist service. This also works when the two
+# Compose projects use separate networks on Docker Desktop.
+services:
+  app-assist:
+    environment:
+      TEST_ENGINE_APPLICATION: sand-bench
+      TEST_ENGINE_URL: http://host.docker.internal:${GPW_ENGINE_PORT:-8797}/api/v1/gpw/portal/sand-bench
+      TEST_ENGINE_PUBLIC_URL: http://127.0.0.1:${GPW_ENGINE_PORT:-8797}/assist/sand-bench

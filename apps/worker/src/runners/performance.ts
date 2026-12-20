@@ -28,6 +28,8 @@ export interface PerfRunInput {
    * is not part of the measurement.
    */
   signIn?: boolean | 'admin';
+  /** Worker-owned destination and credential, separate from case variables. */
+  viewerCatalogue?: { origin: string; token?: string };
   /**
    * Status code (or list of codes) that count as "the responder answered
    * correctly" for THIS benchmark. Defaults to 2xx. A perf engineer
@@ -70,6 +72,8 @@ export interface PerfRunResult {
   remarks?: string[];
   metrics: {
     total_requests: number;
+    /** Counts by HTTP status. A sample with no HTTP response uses 0. */
+    http_status_counts: Record<number, number>;
     success: number;
     failed: number;
     error_rate_pct: number;
@@ -120,6 +124,15 @@ export function bucketize(samples: Sample[], bucketMs = 1000): TimeBucket[] {
   return out;
 }
 
+function setupError(message: string): PerfRunResult {
+  return {
+    status: 'error', message, duration_ms: 0, classification: 'authentication_problem',
+    remarks: [message],
+    metrics: { total_requests: 0, http_status_counts: {}, success: 0, failed: 0, error_rate_pct: 0, rps: 0, latency_min_ms: 0, latency_max_ms: 0, latency_avg_ms: 0, latency_p50_ms: 0, latency_p95_ms: 0, latency_p99_ms: 0 },
+    timeseries: [], samples: [],
+  };
+}
+
 export async function runPerformance(input: PerfRunInput): Promise<PerfRunResult> {
   const start = Date.now();
   const concurrency = Math.max(1, Math.min(input.concurrency || 5, 50));
@@ -135,6 +148,23 @@ export async function runPerformance(input: PerfRunInput): Promise<PerfRunResult
   const timeout = (input.timeoutSeconds || 10) * 1000;
 
   let headers = input.headers;
+  const viewer = input.viewerCatalogue;
+  if (viewer) {
+    // A catalogue author controls the case URL and variables. Only worker configuration can
+    // designate the credential's recipient. Do not follow redirects, even on the same origin.
+    const token = viewer.token?.trim();
+    if (method !== 'GET' || input.body !== undefined || input.signIn || input.headers || input.expectStatus !== undefined) {
+      return setupError('The database viewer catalogue check requires a read with worker-managed authentication.');
+    }
+    if (token) {
+      const origin = viewer.origin.replace(/\/$/, '');
+      if (!URL.canParse(origin) || new URL(origin).origin !== origin || url !== origin + '/api/tables' ||
+          !(origin.startsWith('https://') || /^http:\/\/(127\.0\.0\.1|localhost|host\.docker\.internal)(:\d+)?$/.test(origin))) {
+        return setupError('The database viewer address does not match the trusted worker configuration. No credential was sent.');
+      }
+      headers = { authorization: 'Bearer ' + token };
+    }
+  }
   if (input.signIn) {
     const api = (vars.api || vars.base || '').replace(/\/$/, '');
     try {
@@ -151,12 +181,7 @@ export async function runPerformance(input: PerfRunInput): Promise<PerfRunResult
       headers = { ...(input.headers || {}), authorization: `Bearer ${body.token}` };
     } catch (err) {
       const message = `Could not sign in before the load started: ${(err as Error).message}`;
-      return {
-        status: 'error', message, duration_ms: Date.now() - start, classification: 'authentication_problem',
-        remarks: [message],
-        metrics: { total_requests: 0, success: 0, failed: 0, error_rate_pct: 0, rps: 0, latency_min_ms: 0, latency_max_ms: 0, latency_avg_ms: 0, latency_p50_ms: 0, latency_p95_ms: 0, latency_p99_ms: 0 },
-        timeseries: [], samples: [],
-      };
+      return { ...setupError(message), duration_ms: Date.now() - start };
     }
   }
 
@@ -164,6 +189,7 @@ export async function runPerformance(input: PerfRunInput): Promise<PerfRunResult
   const samples: Sample[] = [];
   let success = 0;
   let failed = 0;
+  let basicChallenges = 0;
   // First failure seen, so a fully failing run says why (unreachable target,
   // 401, ...) instead of only reporting an error rate.
   let firstError = '';
@@ -190,20 +216,30 @@ export async function runPerformance(input: PerfRunInput): Promise<PerfRunResult
         const signal = input.signal ? AbortSignal.any([AbortSignal.timeout(timeout), input.signal]) : AbortSignal.timeout(timeout);
         const res = await fetch(url, {
           method,
+          redirect: viewer ? 'manual' : 'follow',
           headers: { 'content-type': 'application/json', ...(headers || {}) },
           body: input.body !== undefined ? JSON.stringify(input.body) : undefined,
           signal,
         });
         // Drain the body so the connection returns to the pool.
-        await res.arrayBuffer().catch(() => undefined);
+        const bytes = await res.arrayBuffer().catch(() => undefined);
         const ms = Date.now() - t0;
         latencies.push(ms);
-        const ok = statusOk(res.status);
+        let ok = statusOk(res.status);
+        if (viewer) {
+          ok = false;
+          if (res.status === 200 && bytes) {
+            try { ok = Array.isArray(JSON.parse(Buffer.from(bytes).toString('utf8'))?.data); }
+            catch { /* A sign-in page is not a catalogue. Never record response bodies. */ }
+          }
+        }
         samples.push({ t_ms: t0 - start, latency_ms: ms, ok, status: res.status });
         if (ok) success++;
         else {
           failed++;
-          firstError ||= `HTTP ${res.status}`;
+          // Keep only the scheme, never a server-supplied realm or other challenge data.
+          if (res.status === 401 && /^Basic(?:\s|$)/i.test(res.headers.get('www-authenticate') || '')) basicChallenges++;
+          firstError ||= viewer && res.status === 200 ? 'HTTP 200 without a table list' : `HTTP ${res.status}`;
         }
       } catch (err) {
         const ms = Date.now() - t0;
@@ -211,7 +247,7 @@ export async function runPerformance(input: PerfRunInput): Promise<PerfRunResult
         samples.push({ t_ms: t0 - start, latency_ms: ms, ok: false, status: 0 });
         failed++;
         const e = err as Error & { cause?: { code?: string; message?: string } };
-        firstError ||= [e.message, e.cause?.code || e.cause?.message].filter(Boolean).join(': ');
+        firstError ||= viewer ? 'viewer request failed' : [e.message, e.cause?.code || e.cause?.message].filter(Boolean).join(': ');
       }
     }
   }
@@ -222,8 +258,11 @@ export async function runPerformance(input: PerfRunInput): Promise<PerfRunResult
   const duration = Date.now() - start;
   const timeseries = bucketize(samples, duration > 120_000 ? 5000 : 1000);
   const sorted = [...latencies].sort((a, b) => a - b);
+  const counts: Record<number, number> = {};
+  for (const { status } of samples) counts[status] = (counts[status] ?? 0) + 1;
   const metrics = {
     total_requests: total,
+    http_status_counts: counts,
     success,
     failed,
     error_rate_pct: total ? Math.round((failed / total) * 1000) / 10 : 0,
@@ -238,8 +277,7 @@ export async function runPerformance(input: PerfRunInput): Promise<PerfRunResult
     latency_p99_ms: percentile(sorted, 99),
   };
 
-  // Nothing answered at all: the target is unreachable or rejects the probe.
-  // That is an environment verdict, not a latency/SLA measurement.
+  // Only diagnose a uniform rejection when every request failed the case's status check.
   const told = [
     `Sent ${total} requests, ${concurrency} at a time, to ${method} ${url}${soakMs ? ` over ${Math.round(duration / 1000)} seconds` : ''}.`,
     `${success} succeeded, ${failed} failed (${metrics.error_rate_pct}% failure rate), ${metrics.rps} requests per second.`,
@@ -247,15 +285,27 @@ export async function runPerformance(input: PerfRunInput): Promise<PerfRunResult
   ];
   if (total > 0 && failed === total) {
     const unreachable = !/^HTTP \d+/.test(firstError);
+    const unauthorized = counts[401] === total;
+    const authCheck = viewer
+      ? viewer.token?.trim()
+        ? 'The viewer rejected the supplied credential. Check the worker credential for this viewer.'
+        : 'The viewer requires a credential. Configure SB_DBVIEWER_TOKEN on the worker.'
+      : basicChallenges === total
+      ? new Headers(headers).has('authorization')
+        ? 'Check that the configured credentials and authentication method are accepted by this target.'
+        : 'The service requested Basic authentication. The test supplied no Authorization header.'
+      : 'Check the authentication method and credentials required by the service.';
     return {
       status: 'failed',
       message: `perf ${method} ${url}: 0/${total} requests succeeded (${firstError || 'no response'})`,
       duration_ms: duration,
-      classification: unreachable ? 'network_failure' : 'environment_problem',
+      classification: unauthorized ? 'authentication_problem' : unreachable ? 'network_failure' : 'environment_problem',
       metrics,
       timeseries,
       samples,
-      remarks: [told[0]!, `No request succeeded (${firstError || 'no response'}) — the target is ${unreachable ? 'unreachable' : 'rejecting the probe'}, so no timing could be measured.`],
+      remarks: [told[0]!, unauthorized
+        ? `All ${total} requests returned HTTP 401. ${authCheck} Timings measure only the rejected requests.`
+        : `No request succeeded (${firstError || 'no response'}) — the target is ${unreachable ? 'unreachable' : 'rejecting the probe'}, so no timing could be measured.`],
     };
   }
 

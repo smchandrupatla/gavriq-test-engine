@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
+import { authorize, blocked, workerContext } from '../gpw-context.js';
 import { query, withTransaction } from '../db/client.js';
 import { audit } from '../middleware/rbac.js';
 import { humanDateTime } from '../lib/naming.js';
@@ -10,8 +11,10 @@ import { RUNNABLE_SQL, leftOutMessage, partitionRunnable, skipSuspendedAtClaim, 
 import { normaliseClassification } from '../classification.js';
 import { shouldStandAside } from '../claim-spread.js';
 import { PREEMPT_AFTER_SECONDS, PREEMPT_CHECK_EVERY_MS, PREEMPT_FILLER_SQL } from '../filler-priority.js';
-import { LANES_EXHAUSTED_SQL, refusals } from '../allocation.js';
+import { LANES_EXHAUSTED_SQL, PUBLIC_READ_SQL, refusals, sitMayOverlapSql } from '../allocation.js';
 import { dealCases, parallelSlots, shardCountFor } from '../run-planner.js';
+import { AGED_AFTER_MS, AGED_OVERSHOOT, admits, capacityNow, executionWeightSql, weightClassOf } from '../capacity.js';
+import { PRIORITY_TIER_SQL } from '../priority.js';
 
 /** "<case name> — <timestamp>" for a single case, "<suite name> — <timestamp>" for many, else "Run — <timestamp>". */
 function runName(caseNames: string[], suiteName: string | null, at: Date): string {
@@ -43,8 +46,18 @@ function runName(caseNames: string[], suiteName: string | null, at: Date): strin
 let lastPreemptCheck = 0;
 type ClaimClient = { query: (text: string, params?: unknown[]) => Promise<{ rows: any[] }> };
 
-async function leaseIdentityLane(client: ClaimClient, environmentId: string): Promise<number | null | 'none-free'> {
-  const { rows } = await client.query('SELECT config FROM environments WHERE id = $1', [environmentId]);
+async function leaseIdentityLane(client: ClaimClient, environmentId: string, workerId: string, publicRead: boolean): Promise<number | null | 'none-free'> {
+  const { rows } = await client.query('SELECT key, config FROM environments WHERE id = $1', [environmentId]);
+  if (rows[0]?.key==='sand-bench-local' && process.env.GPW_DEDICATED_LOCAL==='1') {
+    const roster = rows[0].config?.worker_lanes || {};
+    const lane = roster[workerId];
+    if (!Number.isSafeInteger(lane) || lane < 0 || Object.values(roster).filter(n=>n===lane).length!==1) return 'none-free';
+    const busy = await client.query(
+      `SELECT 1 FROM executions WHERE environment_id=$1 AND status IN ('running','preparing')
+       AND (worker_id=$2 OR metadata->>'identity_lane'=$3) LIMIT 1`,[environmentId,workerId,String(lane)]);
+    return busy.rows.length ? 'none-free' : lane;
+  }
+  if (publicRead) return null;
   const vars = (rows[0]?.config?.vars || {}) as Record<string, unknown>;
   const lanes = Object.keys(vars)
     .map((name) => /^pool_user_(\d+)$/.exec(name)?.[1])
@@ -81,6 +94,13 @@ async function serialGroupOf(client: ClaimClient, execution: { test_case_ids?: s
   return rows.length ? 'sit' : null;
 }
 
+/** True when this environment's workers each sign in as their own administrator and the operator allowed overlapping SIT (GPW_SIT_PARALLEL=1). */
+async function ownAdministrators(client: ClaimClient, environmentId: string): Promise<boolean> {
+  if (process.env.GPW_DEDICATED_LOCAL !== '1' || process.env.GPW_SIT_PARALLEL !== '1') return false;
+  const { rows } = await client.query(`SELECT 1 FROM environments WHERE id = $1 AND key = 'sand-bench-local' AND config ? 'worker_lanes'`, [environmentId]);
+  return rows.length > 0;
+}
+
 /**
  * May this queued execution start now? Answers with what it starts with (its
  * identity lane, its serial group), or null when it has to wait: its serial
@@ -89,8 +109,10 @@ async function serialGroupOf(client: ClaimClient, execution: { test_case_ids?: s
  */
 async function admitExecution(
   client: ClaimClient,
-  execution: { environment_id?: string | null; test_case_ids?: string[] | null; metadata?: Record<string, unknown> | null },
+  execution: { public_read?: boolean; environment_id?: string | null; test_case_ids?: string[] | null; metadata?: Record<string, unknown> | null },
   workerId: string,
+  /** The capacity governor is on and bounds the total work, so a run's own worker limit does not hold a free worker back. */
+  softRunCap = false,
 ): Promise<{ lane: number | null; serialGroup: string | null } | null> {
   const environmentId = execution.environment_id;
   const runGroup = String(execution.metadata?.run_group || '');
@@ -104,7 +126,7 @@ async function admitExecution(
   }
   const plan = execution.metadata?.sla_plan as Record<string, unknown> | undefined;
   const workerCap = Math.floor(Number(plan?.target_workers));
-  if (runGroup && !execution.metadata?.fan_out && Number.isFinite(workerCap) && workerCap > 0) {
+  if (runGroup && !execution.metadata?.fan_out && !softRunCap && Number.isFinite(workerCap) && workerCap > 0) {
     // Serialize distinct-worker admission for this run so simultaneous polls
     // cannot both pass the last available worker slot.
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`run:${runGroup}`]);
@@ -121,7 +143,9 @@ async function admitExecution(
   if (!environmentId) return { lane: null, serialGroup: null };
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`claim:${environmentId}`]);
   const serialGroup = await serialGroupOf(client, execution);
-  if (serialGroup) {
+  // SIT runs one at a time because its sign-ins as one shared administrator end each other's sessions. A dedicated local worker signs in
+  // with its OWN administrator account (gpw-admin-N), so with GPW_SIT_PARALLEL=1 the SIT executions of that environment may overlap.
+  if (serialGroup && !(await ownAdministrators(client, environmentId))) {
     const { rows } = await client.query(
       `SELECT 1 FROM executions
        WHERE environment_id = $1 AND status IN ('running','preparing') AND metadata->>'serial_group' = $2 LIMIT 1`,
@@ -129,7 +153,7 @@ async function admitExecution(
     );
     if (rows.length) { refusals.record('serial_group'); return null; }
   }
-  const lane = await leaseIdentityLane(client, environmentId);
+  const lane = await leaseIdentityLane(client, environmentId, workerId, !serialGroup && execution.public_read === true);
   if (lane === 'none-free') { refusals.record('lane'); return null; }
   return { lane, serialGroup };
 }
@@ -544,9 +568,15 @@ export async function executionRoutes(app: FastifyInstance) {
 
   // Status only — what a worker polls while it runs a job, to learn it was cancelled.
   app.get<{ Params: { id: string } }>('/api/v1/executions/:id/status', async (req, reply) => {
-    const { rows } = await query('SELECT id, status FROM executions WHERE id::text = $1 OR key = $1', [req.params.id]);
-    if (!rows[0]) return reply.status(404).send({ error: 'Execution not found' });
-    return reply.send({ data: rows[0] });
+    const { rows } = await query(`SELECT id,status,metadata->>'application_key' AS app,metadata->>'gpw_revision' AS revision
+      FROM executions WHERE id::text=$1 OR key=$1`, [req.params.id]);
+    const row=rows[0];
+    if (!row) return reply.status(404).send({ error: 'Execution not found' });
+    if (row.revision && row.status==='running') {
+      const decision=await authorize(row.app,'run',row.revision);
+      if (!decision.ok) return {data:{id:row.id,status:'blocked',reason:decision.error}};
+    }
+    return {data:{id:row.id,status:row.status,revision:row.revision}};
   });
 
   // An endurance worker reports its counters about every minute: they are kept on the execution so a restart resumes
@@ -653,13 +683,15 @@ export async function executionRoutes(app: FastifyInstance) {
       // so a run split into parts lands on every worker instead of piling onto whichever polled first.
       const { rows: spread } = await query(
         `SELECT
+           EXISTS(SELECT 1 FROM workers WHERE id=$1 AND (capabilities ? 'gpw.context' OR capabilities ? 'qa.review')) AS registered_gpw,
            (SELECT count(*)::int FROM executions WHERE worker_id = $1 AND status IN ('running','preparing')) AS own_running,
            (SELECT count(*)::int FROM workers w
-             WHERE w.id <> $1 AND w.last_heartbeat > now() - interval '45 seconds'
+             WHERE w.id <> $1 AND w.status <> 'draining' AND w.last_heartbeat > now() - interval '45 seconds'
                AND NOT EXISTS (SELECT 1 FROM executions e WHERE e.worker_id = w.id AND e.status IN ('running','preparing'))) AS idle_others,
            COALESCE((SELECT extract(epoch FROM now() - GREATEST(max(started_at), max(finished_at))) * 1000 FROM executions WHERE started_at IS NOT NULL), 1e9) AS since_last_claim_ms`,
         [workerId]
       );
+      if (spread[0]?.registered_gpw && !declared?.includes('gpw.context')) return reply.status(204).send();
       if (shouldStandAside({
         ownRunning: Number(spread[0]?.own_running || 0),
         idleOthers: Number(spread[0]?.idle_others || 0),
@@ -667,6 +699,30 @@ export async function executionRoutes(app: FastifyInstance) {
       })) return reply.status(204).send();
 
       const row = await withTransaction(async (client) => {
+        // Serialize with /drain. A claim already issued may finish, but a
+        // subsequent poll cannot put the worker back into service.
+        const worker = await client.query('SELECT status FROM workers WHERE id=$1 FOR NO KEY UPDATE', [workerId]);
+        if (worker.rows[0]?.status === 'draining') return null;
+        // Capacity governor (capacity.ts): one claim at a time decides against the weight already running, so two workers cannot both take the last room.
+        const cap = capacityNow();
+        let capUsed = 0;
+        if (cap.enabled) {
+          // Claims that waited here queued up (18 at a time, for half a minute) and each held its own worker's row, so that worker could not
+          // even send its heartbeat. A claim that finds another one deciding steps aside; the worker asks again on its next poll.
+          const { rows: got } = await client.query("SELECT pg_try_advisory_xact_lock(hashtext('capacity')) AS ok");
+          if (!got[0]?.ok) return null;
+          const { rows: u } = await client.query(`SELECT COALESCE(sum(${executionWeightSql('e')}), 0)::int AS used FROM executions e WHERE e.status IN ('running','preparing')`);
+          capUsed = Number(u[0]?.used || 0);
+          // Even an execution that has waited long is not let through past the overshoot: nothing can start, so skip the shortlist.
+          if (capUsed >= cap.budget * AGED_OVERSHOOT) { refusals.record('capacity'); return null; }
+          // Full: only an execution that has waited long may still start (within the overshoot), so without one the shortlist is not worth building.
+          if (capUsed >= cap.budget) {
+            const { rows: aged } = await client.query(`SELECT 1 FROM executions WHERE status = 'queued' AND created_at < now() - make_interval(secs => $1::double precision) LIMIT 1`, [AGED_AFTER_MS / 1000]);
+            if (!aged.length) { refusals.record('capacity'); return null; }
+          }
+        }
+        let pickedWeight: number | null = null;
+        let capacityBlocked = false; // counted once per claim, not once per candidate passed over
         // Spread available workers across suites before piling more shards onto
         // one suite. When every suite has active work, fall back to FIFO within
         // the least-loaded suite. An execution that has to wait — no identity lane free on its
@@ -676,7 +732,7 @@ export async function executionRoutes(app: FastifyInstance) {
         // environment) are left out here already, so a long line of them at the
         // head of the queue does not hide the executions behind it that can.
         const { rows: candidates } = await client.query(
-          `SELECT q.* FROM executions q
+          `SELECT q.id FROM executions q
            WHERE q.status = 'queued'
              AND NOT (
                EXISTS (SELECT 1 FROM executions r
@@ -684,27 +740,54 @@ export async function executionRoutes(app: FastifyInstance) {
                          AND r.metadata->>'serial_group' = 'sit')
                AND EXISTS (SELECT 1 FROM test_cases tc
                            WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%'))
+               AND NOT ${sitMayOverlapSql('q')}
              )
-             AND NOT ${LANES_EXHAUSTED_SQL}
+             AND (NOT ${LANES_EXHAUSTED_SQL} OR ${PUBLIC_READ_SQL})
              AND ($1::boolean OR NOT EXISTS (
                SELECT 1 FROM test_cases tc
                 WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%')))
-           ORDER BY (
+             -- Under the capacity governor only executions that fit what is left of the budget (or that have waited long enough to go a little over)
+             -- are worth looking at; the rest used to be fetched and refused one by one, for every poll of every idle worker.
+             AND (NOT $2::boolean
+                  OR COALESCE((q.metadata->>'weight')::int, 1) <= $3::int
+                  OR (q.created_at < now() - make_interval(secs => $5::double precision) AND COALESCE((q.metadata->>'weight')::int, 1) <= $4::int))
+           ORDER BY ${PRIORITY_TIER_SQL('q')}, (
              SELECT count(*) FROM executions active
              WHERE active.environment_id IS NOT DISTINCT FROM q.environment_id
                AND active.test_suite_id IS NOT DISTINCT FROM q.test_suite_id
                AND active.status IN ('preparing','running')
            ), q.created_at
-           FOR UPDATE OF q SKIP LOCKED
            LIMIT 60`,
-          [workerTakesSit]
+          [workerTakesSit, cap.enabled && capUsed > 0, Math.max(0, cap.budget - capUsed), Math.max(0, Math.floor(cap.budget * AGED_OVERSHOOT - capUsed)), AGED_AFTER_MS / 1000]
         );
         let picked: any = null;
         let lane: number | null = null;
         let serialGroup: string | null = null;
         let runnable: string[] = [];
-        for (const candidate of candidates) {
-          const admitted = await admitExecution(client, candidate, workerId);
+        let context:ReturnType<typeof workerContext>|undefined;
+        // Lock only the next available row, so concurrent workers can take
+        // different jobs from the same shortlist while admission is checked.
+        const pending = candidates.map((r: { id: string }) => r.id);
+        while (pending.length) {
+          const { rows: [candidate] } = await client.query(
+            `SELECT q.*, ${PUBLIC_READ_SQL} AS public_read FROM executions q
+             WHERE q.id = ANY($1::uuid[]) AND q.status = 'queued'
+             ORDER BY array_position($1::uuid[], q.id)
+             LIMIT 1 FOR UPDATE OF q SKIP LOCKED`, [pending]
+          );
+          if (!candidate) break;
+          pending.splice(0, pending.indexOf(candidate.id) + 1);
+          // A delegated run needs a worker that also checks for rule changes
+          // between cases. Keep standalone third-party runners independent.
+          const gpw=declared?.includes('gpw.context');
+          if (!gpw && (candidate.metadata?.gpw_revision || candidate.trigger_source==='app-assist')) continue;
+          let weight: number | null = null;
+          if (cap.enabled) {
+            weight = Number(candidate.metadata?.weight) || null;
+            if (weight === null) { const { rows: w } = await client.query(`SELECT ${executionWeightSql('x')} AS w FROM executions x WHERE x.id = $1`, [candidate.id]); weight = Number(w[0]?.w || 1); }
+            if (!admits({ enabled: true, budget: cap.budget, used: capUsed, weight, waitedMs: Date.now() - new Date(candidate.created_at).getTime() })) { capacityBlocked = true; continue; }
+          }
+          const admitted = await admitExecution(client, candidate, workerId, cap.enabled && cap.softRunCap);
           if (!admitted) continue;
           // A case suspended after this execution was queued is not run: it is
           // recorded as "Skipped – suspended" and the worker gets the rest
@@ -719,16 +802,33 @@ export async function executionRoutes(app: FastifyInstance) {
             );
             continue;
           }
+          if (gpw) {
+            const {rows:apps}=await client.query(
+              `SELECT DISTINCT a.key FROM unnest($1::uuid[]) ids(id)
+               LEFT JOIN test_cases tc ON tc.id=ids.id LEFT JOIN applications a ON a.id=tc.application_id`,[remaining]);
+            const appKey=apps[0]?.key;
+            const decision=apps.length===1 && appKey && (!candidate.metadata?.application_key || candidate.metadata.application_key===appKey)
+              ? await authorize(appKey,'run',candidate.metadata?.gpw_revision)
+              : blocked('GPW execution must belong to one known application.');
+            if (!decision.ok) {
+              await client.query(`UPDATE executions SET status='blocked',finished_at=now(),
+                metadata=metadata || jsonb_build_object('gpw_blocked',$2::text) WHERE id=$1`,[candidate.id,decision.error]);
+              continue;
+            }
+            context=workerContext(decision.context);
+          }
           picked = candidate;
+          pickedWeight = weight;
           runnable = remaining;
           lane = admitted.lane;
           serialGroup = admitted.serialGroup;
           break;
         }
         if (!picked) {
+          if (capacityBlocked) refusals.record('capacity');
           // Executions held back by the SIT slot are left out of the candidates above, so say so here: the console shows why workers stay idle.
           const { rows: heldBySit } = await client.query(
-            `SELECT 1 FROM executions q WHERE q.status = 'queued' AND EXISTS (SELECT 1 FROM executions r WHERE r.environment_id = q.environment_id AND r.status IN ('running','preparing') AND r.metadata->>'serial_group' = 'sit') AND EXISTS (SELECT 1 FROM test_cases tc WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%')) LIMIT 1`
+            `SELECT 1 FROM executions q WHERE q.status = 'queued' AND EXISTS (SELECT 1 FROM executions r WHERE r.environment_id = q.environment_id AND r.status IN ('running','preparing') AND r.metadata->>'serial_group' = 'sit') AND EXISTS (SELECT 1 FROM test_cases tc WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%')) AND NOT ${sitMayOverlapSql('q')} LIMIT 1`
           );
           if (heldBySit.length) refusals.record('serial_group');
           return null;
@@ -745,8 +845,10 @@ export async function executionRoutes(app: FastifyInstance) {
                   ), '{}'::jsonb) || e.metadata
                   || CASE WHEN $3::int IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('identity_lane', $3::int) END
                   || CASE WHEN $4::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('serial_group', $4::text) END
+                  || $5::jsonb
+                  || CASE WHEN $6::int IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('weight', $6::int, 'weight_class', $7::text) END
            WHERE e.id = $1 RETURNING *`,
-          [picked.id, workerId, lane, serialGroup]
+          [picked.id, workerId, lane, serialGroup, JSON.stringify(context?{gpw_revision:context.revision,application_key:context.application}:{}), pickedWeight, pickedWeight === null ? null : weightClassOf(pickedWeight)]
         );
         await client.query(
           `UPDATE workers SET last_heartbeat = now(), status = 'busy', current_load = current_load + 1
@@ -756,6 +858,7 @@ export async function executionRoutes(app: FastifyInstance) {
         // The stored test_case_ids keep every case the run was asked for (the run
         // screen shows the skipped ones); the worker is handed only the runnable ones.
         const all: string[] = (updated[0].test_case_ids || []).map(String);
+        if (context) updated[0].gpw_context=context;
         if (runnable.length === all.length) return updated[0];
         return { ...updated[0], test_case_ids: runnable, skipped_suspended_case_ids: all.filter((id) => !runnable.includes(id)) };
       });
@@ -784,31 +887,47 @@ export async function executionRoutes(app: FastifyInstance) {
       const remarks = Array.isArray(b.remarks)
         ? b.remarks.map((r: unknown) => String(r ?? '').trim()).filter(Boolean).slice(0, 200)
         : String(b.message || '').split(/;\s+(?=[A-Za-z0-9])/).map((s) => s.trim()).filter(Boolean);
-      const { rows } = await query(
-        `INSERT INTO execution_results (
-           execution_id, test_case_id, status, verdict, duration_ms,
-           started_at, finished_at, message, classification, metrics, remarks
-         ) VALUES ($1,$2,$3::execution_status,$4,$5,$6,$7,$8,$9::failure_classification,COALESCE($10,'{}'::jsonb),$11::jsonb)
-         RETURNING *`,
-        [
-          exec.rows[0].id, b.test_case_id, b.status, b.verdict ?? null,
-          b.duration_ms ?? null, b.started_at ?? null, b.finished_at ?? new Date().toISOString(),
-          b.message ?? null, normaliseClassification(b.classification), JSON.stringify(b.metrics ?? {}), JSON.stringify(remarks),
-        ]
-      );
-
-      if (Array.isArray(b.evidence)) {
-        for (const ev of b.evidence) {
-          await query(
-            `INSERT INTO evidence (execution_result_id, evidence_type, storage_key, content_type, size_bytes, redacted, metadata)
-             VALUES ($1,$2,$3,$4,$5,COALESCE($6,false),COALESCE($7,'{}'::jsonb))`,
-            [
-              rows[0]!.id, ev.type, ev.storage_key, ev.content_type ?? null,
-              ev.size_bytes ?? null, ev.redacted ?? false, JSON.stringify(ev.metadata ?? {}),
-            ]
-          );
-        }
+      const delivery = req.headers['x-result-delivery'];
+      if (delivery !== undefined && (typeof delivery !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(delivery))) {
+        return reply.code(400).send({error:'Invalid result delivery ID'});
       }
+      const saved = await withTransaction(async (db) => {
+        const { rows } = await db.query(
+          `INSERT INTO execution_results (
+             execution_id, test_case_id, status, verdict, duration_ms,
+             started_at, finished_at, message, classification, metrics, remarks, delivery_id
+           ) VALUES ($1,$2,$3::execution_status,$4,$5,$6,$7,$8,$9::failure_classification,COALESCE($10,'{}'::jsonb),$11::jsonb,$12)
+           ON CONFLICT (execution_id,delivery_id) WHERE delivery_id IS NOT NULL DO NOTHING
+           RETURNING *`,
+          [
+            exec.rows[0]!.id, b.test_case_id, b.status, b.verdict ?? null,
+            b.duration_ms ?? null, b.started_at ?? null, b.finished_at ?? new Date().toISOString(),
+            b.message ?? null, normaliseClassification(b.classification), JSON.stringify(b.metrics ?? {}), JSON.stringify(remarks), delivery ?? null,
+          ]
+        );
+
+        if (!rows.length) {
+          const previous = await db.query('SELECT * FROM execution_results WHERE execution_id=$1 AND delivery_id=$2',
+            [exec.rows[0]!.id,delivery]);
+          return {row:previous.rows[0],duplicate:true};
+        }
+        if (Array.isArray(b.evidence)) {
+          for (const ev of b.evidence) {
+            await db.query(
+              `INSERT INTO evidence (execution_result_id, evidence_type, storage_key, content_type, size_bytes, redacted, metadata)
+               VALUES ($1,$2,$3,$4,$5,COALESCE($6,false),COALESCE($7,'{}'::jsonb))`,
+              [
+                rows[0]!.id, ev.type, ev.storage_key, ev.content_type ?? null,
+                ev.size_bytes ?? null, ev.redacted ?? false, JSON.stringify(ev.metadata ?? {}),
+              ]
+            );
+          }
+        }
+
+        await db.query('INSERT INTO gpw_reviews (result_id) VALUES ($1)', [rows[0]!.id]);
+        return {row:rows[0]!,duplicate:false};
+      });
+      if (saved.duplicate) return reply.send({data:saved.row});
 
       // Rolling fail-rate guard: if the group's recent window is more than
       // half failing, cancel the rest of the run so nobody waits on obvious
@@ -820,7 +939,7 @@ export async function executionRoutes(app: FastifyInstance) {
         try { await cancelOnRollingFailure(runGroup); } catch (err) { req.log.warn({ err }, 'rolling fail-rate cancel failed'); }
       }
 
-      return reply.status(201).send({ data: rows[0] });
+      return reply.status(201).send({ data: saved.row });
     }
   );
 
@@ -846,7 +965,7 @@ export async function executionRoutes(app: FastifyInstance) {
       if (rows[0].worker_id) {
         await query(
           `UPDATE workers SET current_load = GREATEST(current_load - 1, 0),
-             status = CASE WHEN current_load <= 1 THEN 'online' ELSE status END
+             status = CASE WHEN status = 'draining' THEN status WHEN current_load <= 1 THEN 'online' ELSE status END
            WHERE id = $1`,
           [rows[0].worker_id]
         );
