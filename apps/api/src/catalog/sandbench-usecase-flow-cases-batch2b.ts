@@ -205,17 +205,17 @@ C.push(
   {
     key: 'SB-UC-tcNew-EXC-1',
     name: 'UC-tcNew exc flow 1: Blank name is rejected by createCase.',
-    objective: 'Check that "New test case" fails safely: blank name is rejected by createCase. POST with a blank name must fail validation.',
-    description: 'Exception flow 1 of UC-tcNew (New test case): "Blank name is rejected by createCase." POST with a blank name must fail validation.',
+    objective: 'Check that "New test case" fails safely: a test case with a blank name must be refused. The refusal must come back as a clear "validation failed" answer with an error message, and the answer must not contain the details of a newly created case.',
+    description: 'Exception flow 1 of UC-tcNew (New test case): "Blank name is rejected by createCase." POST with a blank name must fail validation, return an error code and message, and not return a created case.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/test-cases', headers: BEARER, body: { name: '' }, expected_status: 422, expect_json: [{ path: 'error.code', equals: 'validation_failed' }], description: 'blank name rejected' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/test-cases', headers: BEARER, body: { name: '' }, expected_status: 422, expect_json: [{ path: 'error.code', equals: 'validation_failed' }, { path: 'error.message', exists: true }, { path: 'id', exists: false }, { path: 'data', exists: false }], expected_body_contains: 'validation_failed', description: 'blank name rejected: the answer is "validation failed" with an error message, and no new case is returned' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'tcNew'],
     dataProfile: { profile: 'negative', data: 'An empty name.', source: 'n/a' },
-    expected: '422 validation_failed; no case row is created.',
+    expected: '422 validation_failed with an error message; the answer contains no created case (no id, no data), so no case row is created.',
   },
   {
     key: 'SB-UC-tcNew-EXC-2',
