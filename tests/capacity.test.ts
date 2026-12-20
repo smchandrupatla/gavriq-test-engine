@@ -121,6 +121,7 @@ test("the claim decides against the weight already running, one claim at a time,
   assert.match(src, /capUsed >= cap\.budget\) \{[\s\S]{0,300}created_at < now\(\)/, "when full, only a long-waiting execution justifies building the shortlist");
   assert.match(src, /admits\(\{ enabled: true, budget: cap\.budget, used: capUsed, weight/);
   assert.match(src, /refusals\.record\('capacity'\)/);
+  assert.match(src, /NOT \$2::boolean\s+OR COALESCE\(\(q\.metadata->>'weight'\)::int, 1\) <= \$3::int/, "the shortlist leaves out executions that cannot fit, so they are not fetched and refused one by one");
   const gate = src.indexOf("admits({ enabled: true"), lease = src.indexOf("const admitted = await admitExecution(");
   assert.ok(gate > 0 && lease > gate, "the capacity check comes before admitExecution takes a lane");
   assert.match(src, /admitExecution\(client, candidate, workerId, cap\.enabled && cap\.softRunCap\)/);
