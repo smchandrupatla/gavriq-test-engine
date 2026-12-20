@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { arrayElements, gateRewrite, measureSource, scoreSource } from '../apps/api/src/catalog/quality-score.js';
+import { arrayElements, gateRewrite, measureSource, objectiveOf, objectiveProblem, scoreSource } from '../apps/api/src/catalog/quality-score.js';
 
 const STRONG = `{
   key: 'SB-DEMO-STRONG', name: 'Health answers',
@@ -96,4 +96,24 @@ test('a higher thin bar makes a case with a few checkpoints a candidate again', 
   assert.equal(scoreSource(four).score, 100);
   assert.equal(scoreSource(four, {}, { thin: 7 }).score, 85);
   assert.equal(scoreSource(four, {}, { thin: 7 }).focus, 'checkpoints');
+});
+
+const WITH_OBJECTIVE = STATUS_ONLY.replace("key: 'SB-DEMO-WEAK',", "key: 'SB-DEMO-WEAK', objective: 'Check that the health answer says the service is fine.',");
+const ADD_CHECK = `expected_status: 200, expect_json: [{ path: 'status', equals: 'ok' }],`;
+
+test('the gate reads the objective and refuses a rewrite that turns it into an essay or fills it with jargon', () => {
+  assert.equal(objectiveOf(WITH_OBJECTIVE), 'Check that the health answer says the service is fine.');
+  assert.equal(objectiveOf(STATUS_ONLY), null);
+  const better = WITH_OBJECTIVE.replace('expected_status: 200,', ADD_CHECK);
+  assert.equal(gateRewrite(WITH_OBJECTIVE, better).ok, true);
+  const essay = better.replace('the service is fine.', 'the service is fine. ' + 'It also checks one more small thing about the answer. '.repeat(12));
+  assert.match(gateRewrite(WITH_OBJECTIVE, essay).reason!, /plain-language rule: it is an essay/);
+  const jargon = better.replace('the service is fine.', 'the service is fine and answers 404 for unknown paths.');
+  assert.match(gateRewrite(WITH_OBJECTIVE, jargon).reason!, /plain-language rule: it contains a bare status code/);
+});
+
+test('an objective the rewrite leaves alone is not judged, so older cases can still be improved', () => {
+  const old = WITH_OBJECTIVE.replace('Check that the health answer says the service is fine.', 'Check the answer for 404 on unknown paths. ' + 'x '.repeat(300));
+  assert.equal(gateRewrite(old, old.replace('expected_status: 200,', ADD_CHECK)).ok, true);
+  assert.equal(objectiveProblem('Short.'), 'it is too short to explain anything');
 });

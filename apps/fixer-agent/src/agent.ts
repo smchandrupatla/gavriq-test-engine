@@ -131,7 +131,7 @@ function buildQualityPrompt(claim: ClaimPayload): string {
     '',
     'RULES THAT MUST HOLD:',
     '- Keep the same key. Do not remove any step, any checkpoint or any cleanup. Keep the case independent, parallel-safe and cleaned up (pickUser/pickAdmin identity, case-owned data).',
-    '- Keep the plain-language fields (objective, step description and expected wording) understandable to a reader with no technical background. Update them when you add a checkpoint so they say what is now checked.',
+    '- Keep the plain-language fields (objective, step description and expected wording) understandable to a reader with no technical background. Update the step wording (description and expected) so it says what is now checked. Keep the objective to one or two plain sentences of at most 500 characters, with no status codes, routes or code names: detail belongs in the steps, not the objective.',
     `- Hard cap: ${claim.guidance.max_diff_lines} changed lines. Keep the change focused on the aim above.`,
     '',
     'OUTPUT: if there is no safe, justified improvement, answer exactly NO_CHANGE on one line. Otherwise reply with ONE line that starts CHANGES: and says in plain words what you improved, then the complete replacement JavaScript object literal ({ ... }). No markdown fences.',
