@@ -93,8 +93,8 @@ test('repeated failures back off and every wait is spread, so forty workers neve
   const gate = createIdentityGate({ workerId: 'worker-abc', readIdentity: () => file, signInBase: async () => 'http://sb', fetchImpl: fetchImpl as any, now: () => t, random: () => 0.5 });
   for (let i = 0; i < 400; i++) { await gate.check(); t += 1_000; }
   assert.ok(calls.length >= 3 && calls.length < 12, 'about 30 s, 60 s, 120 s, 240 s, then every 5 minutes, not every 30 s: ' + calls.length);
-  const waits = calls.slice(1).map((c, i) => c - calls[i]);
-  assert.ok(waits[1] > waits[0] && waits[2] > waits[1], 'each wait is longer than the last: ' + waits.join(','));
+  const waits = calls.slice(1).map((c, i) => c - calls[i]!);
+  assert.ok(waits[1]! > waits[0]! && waits[2]! > waits[1]!, 'each wait is longer than the last: ' + waits.join(','));
   // Two workers that fail at the same moment do not retry at the same moment.
   const callsWith = async (r: number) => {
     let now = 0; const at: number[] = [];
