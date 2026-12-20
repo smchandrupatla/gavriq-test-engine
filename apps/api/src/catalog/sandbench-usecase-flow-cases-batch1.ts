@@ -1266,16 +1266,16 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-messageDesignerFields-MAIN",
     name: "UC-messageDesignerFields main flow: Select fields",
-    objective: 'Walk through the "Select fields" screen the way its main use case describes it: system displays the selected message field hierarchy. Analyst expands branches and inspects paths. Analyst includes or excludes optional fields; required fields stay selected. Analyst reviews the selection and continues to the workspace.',
+    objective: 'Walk through the "Select fields" screen the way its main use case describes it: system displays the selected message field hierarchy. Analyst expands branches and inspects paths. Analyst includes or excludes optional fields; required fields stay selected. Analyst reviews the selection and continues to the workspace. The Message Designer screen that hosts this step must load successfully as a normal web page, be the right screen, not show a "not found" message and not ask for a sign-in.',
     description: "Main flow of UC-messageDesignerFields (Select fields): System displays the selected message field hierarchy. Analyst expands branches and inspects paths. Analyst includes or excludes optional fields; required fields stay selected. Analyst reviews the selection and continues to the workspace. Touches the screen's real route (no backing API is registered for this use case).",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "high", priority: "p1",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/message-designer.html', expected_status: 200, expected_body_contains: 'data-sbe-page="messageDesigner"', description: 'load host screen (wizard step 2: build)' }
+      { action: 'request', method: 'GET', url: '{{web}}/message-designer.html', expected_status: 200, expected_body_contains: 'data-sbe-page="messageDesigner"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'content-type', not_contains: 'json' }, { name: 'www-authenticate', exists: false }], description: 'load host screen (wizard step 2: build): it loads successfully, arrives as a normal web page (not data), is the Message Designer screen, does not show a "not found" message and does not ask for a sign-in' }
     ],
     tags: ["usecase","sand-bench","main-flow","messageDesignerFields"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape.",
+    expected: "The Message Designer screen loads successfully as a normal web page, is the right screen, does not show a \"not found\" message and does not ask for a sign-in.",
   },
   {
     key: "SB-UC-messageDesignerFields-ALT-1",
@@ -2174,16 +2174,19 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-repSuites-ALT-1",
     name: "UC-repSuites alt flow 1: An empty suite needs an explicit no-evidence outcome.",
-    objective: 'Check an alternative path of "Test suite reports": an empty suite needs an explicit no-evidence outcome.',
-    description: "Alternate flow 1 of UC-repSuites (Test suite reports): \"An empty suite needs an explicit no-evidence outcome.\" No backing API is registered for this use case; this claim is evidenced only by the plain navigation above.",
+    objective: 'Check an alternative path of "Test suite reports": an empty suite needs an explicit no-evidence outcome. This case checks only what can be seen without signing in: the Test suite reports screen opens as a real web page that carries its own screen marker, is not an error page saying the page was not found, does not ask the visitor to sign in, and comes back the same way when it is opened a second time.',
+    description: "Alternate flow 1 of UC-repSuites (Test suite reports): \"An empty suite needs an explicit no-evidence outcome.\" No backing API is registered for this use case; this claim is evidenced only by the plain navigation above. The route is loaded twice: the first load must be 200, carry the screen marker, not contain '404 Not Found', be served as text/html and send no www-authenticate header; the second load must again be 200 with the same marker, no '404 Not Found' and text/html, so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the Test suite reports screen', expected: 'The screen loads, it is the Test suite reports page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.', description: 'load screen and check it is the real Test suite reports web page: it loads, it carries the Test suite reports screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the Test suite reports screen a second time', expected: 'The same Test suite reports page comes back as a web page and is still not a "page not found" error, so the first look was not a one-off.', description: 'load screen again and check the same Test suite reports web page with the same screen marker comes back, is still not a "404 Not Found" error page and is still a normal web page, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","repSuites"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the Test suite reports screen is opened it loads and is a web page that carries the Test suite reports screen marker and is not an error page saying the page was not found; the first time it also asks for no sign-in.",
   },
   {
     key: "SB-UC-repSuites-ALT-2",
@@ -2202,30 +2205,36 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-repSuites-EXC-1",
     name: "UC-repSuites exc flow 1: An unavailable endpoint or unknown suite cannot produce a successful e",
-    objective: 'Check that "Test suite reports" fails safely: an unavailable endpoint or unknown suite cannot produce a successful empty pack.',
-    description: "Exception flow 1 of UC-repSuites (Test suite reports): \"An unavailable endpoint or unknown suite cannot produce a successful empty pack.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header.",
+    objective: 'Check that "Test suite reports" fails safely: an unavailable endpoint or unknown suite cannot produce a successful empty pack. This case checks only what can be seen without signing in: the Test suite reports screen opens as a real web page that carries its own screen marker, is not an error page saying the page was not found, does not ask the visitor to sign in, and comes back the same way when it is opened a second time.',
+    description: "Exception flow 1 of UC-repSuites (Test suite reports): \"An unavailable endpoint or unknown suite cannot produce a successful empty pack.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without needing any session/Authorization header. The route is loaded twice: the first load must be 200, carry the screen marker, not contain '404 Not Found', be served as text/html and send no www-authenticate header; the second load must again be 200 with the same marker, no '404 Not Found' and text/html, so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the Test suite reports screen', expected: 'The screen loads, it is the Test suite reports page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.', description: 'load screen and check it is the real Test suite reports web page: it loads, it carries the Test suite reports screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the Test suite reports screen a second time', expected: 'The same Test suite reports page comes back as a web page and is still not a "page not found" error, so the first look was not a one-off.', description: 'load screen again and check the same Test suite reports web page with the same screen marker comes back, is still not a "404 Not Found" error page and is still a normal web page, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","exception-flow","repSuites"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the Test suite reports screen is opened it loads and is a web page that carries the Test suite reports screen marker and is not an error page saying the page was not found; the first time it also asks for no sign-in.",
   },
   {
     key: "SB-UC-repSuites-EXC-2",
     name: "UC-repSuites exc flow 2: A live rerun must not replace historical evidence silently.",
-    objective: 'Check that "Test suite reports" fails safely: a live rerun must not replace historical evidence silently.',
-    description: "Exception flow 2 of UC-repSuites (Test suite reports): \"A live rerun must not replace historical evidence silently.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check that "Test suite reports" fails safely: a live rerun must not replace historical evidence silently. This case checks only what can be seen without signing in: the Test suite reports screen opens as a real web page that carries its own screen marker, is not an error page saying the page was not found, does not ask the visitor to sign in, and comes back the same way when it is opened a second time.',
+    description: "Exception flow 2 of UC-repSuites (Test suite reports): \"A live rerun must not replace historical evidence silently.\" No backing API is registered for this use case, so this claim is evidenced only by the plain navigation above succeeding without the visitor being asked to sign in. The route is loaded twice: the first load must be 200, carry the screen marker, not contain '404 Not Found', be served as text/html and send no www-authenticate header; the second load must again be 200 with the same marker, no '404 Not Found' and text/html, so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "medium", priority: "p2",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the Test suite reports screen', expected: 'The screen loads, it is the Test suite reports page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.', description: 'load screen and check it is the real Test suite reports web page: it loads, it carries the Test suite reports screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/reports-suites.html', expected_status: 200, expected_body_contains: 'data-sbe-page="repSuites"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the Test suite reports screen a second time', expected: 'The same Test suite reports page comes back as a web page and is still not a "page not found" error, so the first look was not a one-off.', description: 'load screen again and check the same Test suite reports web page with the same screen marker comes back, is still not a "404 Not Found" error page and is still a normal web page, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","exception-flow","repSuites"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the Test suite reports screen is opened it loads and is a web page that carries the Test suite reports screen marker and is not an error page saying the page was not found; the first time it also asks for no sign-in.",
   },
   ...ROLE_CREATE_FLOW_CASES,
   ...ROLES_FLOW_CASES,
