@@ -44,17 +44,17 @@ C.push(
   {
     key: 'SB-UC-messageDesigner-ALT-1',
     name: 'UC-messageDesigner alt flow 1: A verified Scheme Definitions handoff opens the workspace with the selected schema.',
-    objective: 'Check an alternative path of "Build a schema-ready message": a verified Scheme Definitions handoff opens the workspace with the selected schema. A definition created against a real, pre-existing registered message type (pain.001.001.09, not a freshly minted one) is accepted exactly as if handed off from Scheme Definitions.',
+    objective: 'Check an alternative path of "Build a schema-ready message": a verified Scheme Definitions handoff opens the workspace with the selected schema. A definition created against a real, pre-existing registered message type (pain.001.001.09, not a freshly minted one) is accepted exactly as if handed off from Scheme Definitions. The check confirms the new definition was really saved (it has its own identifier), keeps the exact name that was sent, points at the chosen message type, and that the answer is a normal data reply rather than a sign-in refusal.',
     description: 'Alternate flow 1 of UC-messageDesigner (Build a schema-ready message): "A verified Scheme Definitions handoff opens the workspace with the selected schema." A definition created against a real, pre-existing registered message type (pain.001.001.09, not a freshly minted one) is accepted exactly as if handed off from Scheme Definitions.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled; pain.001.001.09 seeded.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/definitions', headers: BEARER, body: { name: 'TE-UC-DEF-HANDOFF-{{ts}}', msgTypeCode: 'pain.001.001.09' }, expected_status: 201, expect_json: [{ path: 'msgTypeCode', equals: 'pain.001.001.09' }], description: 'definition built on an existing registered schema' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/definitions', headers: BEARER, body: { name: 'TE-UC-DEF-HANDOFF-{{ts}}', msgTypeCode: 'pain.001.001.09' }, expected_status: 201, expect_json: [{ path: 'msgTypeCode', equals: 'pain.001.001.09' }, { path: 'id', exists: true }, { path: 'name', equals: 'TE-UC-DEF-HANDOFF-{{ts}}' }], expected_body_contains: 'pain.001.001.09', expected_body_not_contains: 'Unauthorized', expect_headers: [{ name: 'content-type', contains: 'application/json' }], description: 'definition built on an existing registered schema: it is saved with its own identifier, the same name that was sent and the chosen message type, and the reply is a normal data reply, not a sign-in refusal' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'messageDesigner'],
     dataProfile: { profile: 'synthetic-named', data: 'One definition built on the pre-existing pain.001.001.09 type.', source: 'Generated per run.' },
-    expected: '201 with msgTypeCode exactly matching the handed-off schema.',
+    expected: '201 with msgTypeCode exactly matching the handed-off schema, a new identifier, the same name that was sent, and no sign-in refusal in the reply.',
   },
   {
     key: 'SB-UC-messageDesigner-ALT-2',
@@ -88,17 +88,17 @@ C.push(
   {
     key: 'SB-UC-messageDesigner-EXC-2',
     name: 'UC-messageDesigner exc flow 2: A stale or missing handoff schema cannot be replaced silently with another message type.',
-    objective: 'Check that "Build a schema-ready message" fails safely: a stale or missing handoff schema cannot be replaced silently with another message type. Saving a definition against a nonexistent msgTypeCode must be rejected or clearly disclosed, never silently rewritten to a different real type.',
+    objective: 'Check that "Build a schema-ready message" fails safely: a stale or missing handoff schema cannot be replaced silently with another message type. Saving a definition against a nonexistent msgTypeCode must be rejected or clearly disclosed, never silently rewritten to a different real type. Here the save is accepted, so the test confirms that a new record was created, that its name is the one sent, and that the message type is stored exactly as supplied, neither swapped for another type nor emptied.',
     description: 'Exception flow 2 of UC-messageDesigner (Build a schema-ready message): "A stale or missing handoff schema cannot be replaced silently with another message type." Saving a definition against a nonexistent msgTypeCode must be rejected or clearly disclosed, never silently rewritten to a different real type.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/definitions', headers: BEARER, body: { name: 'TE-UC-DEF-STALE-{{ts}}', msgTypeCode: 'not.a.real.type.{{ts}}' }, expected_status: 201, expect_json: [{ path: 'msgTypeCode', equals: 'not.a.real.type.{{ts}}' }], description: 'definition against an unresolvable msgTypeCode is stored exactly as given' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/definitions', headers: BEARER, body: { name: 'TE-UC-DEF-STALE-{{ts}}', msgTypeCode: 'not.a.real.type.{{ts}}' }, expected_status: 201, expect_json: [{ path: 'id', exists: true }, { path: 'name', equals: 'TE-UC-DEF-STALE-{{ts}}' }, { path: 'msgTypeCode', equals: 'not.a.real.type.{{ts}}' }], expected_body_contains: 'not.a.real.type.{{ts}}', expected_body_not_contains: '"msgTypeCode":""', description: 'definition against an unresolvable msgTypeCode is stored exactly as given: the new record has an id, keeps the name that was sent, and shows the made-up message type unchanged and not blanked' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'messageDesigner'],
     dataProfile: { profile: 'negative', data: 'A definition naming a msgTypeCode that resolves to nothing real.', source: 'Generated per run.' },
-    expected: 'The stored msgTypeCode is exactly what was supplied — never silently substituted with an unrelated real type.',
+    expected: 'The stored msgTypeCode is exactly what was supplied — never silently substituted with an unrelated real type. The saved record also has an id and keeps the name that was sent, and the message type is not left empty.',
   }
 );
 

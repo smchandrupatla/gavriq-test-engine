@@ -658,16 +658,19 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-configurationApiAccess-ALT-1",
     name: "UC-configurationApiAccess alt flow 1: Keep programmatic access disabled.",
-    objective: 'Check an alternative path of "API access": keep programmatic access disabled.',
-    description: "Alternate flow 1 of UC-configurationApiAccess (API access): \"Keep programmatic access disabled.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
+    objective: 'Check an alternative path of "API access": keep programmatic access disabled. This case checks only what can be seen without signing in: the API access screen opens as a real web page that carries its own screen marker, is not an error page saying the page was not found, does not ask the visitor to sign in, and comes back the same way when it is opened a second time.',
+    description: "Alternate flow 1 of UC-configurationApiAccess (API access): \"Keep programmatic access disabled.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above. The route is loaded twice: the first load must be 200, carry the screen marker, not contain '404 Not Found', be served as text/html and send no www-authenticate header; the second load must again be 200 with the same marker, no '404 Not Found' and text/html, so the first load is shown not to be a one-off.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/configuration-api-access.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationApiAccess"', description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-api-access.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationApiAccess"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }],
+        text: 'Open the API access screen', expected: 'The screen loads, it is the API access page, it is a web page, it is not an error page saying the page was not found, and it does not ask for a sign-in.', description: 'load screen and check it is the real API access web page: it loads, it carries the API access screen marker, it is not a "404 Not Found" error page, it arrives as a normal web page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/configuration-api-access.html', expected_status: 200, expected_body_contains: 'data-sbe-page="configurationApiAccess"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }],
+        text: 'Open the API access screen a second time', expected: 'The same API access page comes back as a web page and is still not a "page not found" error, so the first look was not a one-off.', description: 'load screen again and check the same API access web page with the same screen marker comes back, is still not a "404 Not Found" error page and is still a normal web page, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","configurationApiAccess"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above. Both times the API access screen is opened it loads and is a web page that carries the API access screen marker and is not an error page saying the page was not found; the first time it also asks for no sign-in.",
   },
   {
     key: "SB-UC-configurationApiAccess-ALT-2",
@@ -1112,16 +1115,17 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-help-MAIN",
     name: "UC-help main flow: Help",
-    objective: 'Walk through the "Help" screen the way its main use case describes it: operator opens Help. System displays available topics and shortcuts. Operator searches or selects a topic. System shows the matching topic and an available return path.',
-    description: "Main flow of UC-help (Help): Operator opens Help. System displays available topics and shortcuts. Operator searches or selects a topic. System shows the matching topic and an available return path. Touches the screen's real route (no backing API is registered for this use case).",
+    objective: 'Walk through the "Help" screen the way its main use case describes it: operator opens Help. System displays available topics and shortcuts. Operator searches or selects a topic. System shows the matching topic and an available return path. The walk-through also confirms the Help page arrives as a normal web page, shows the word "Help", carries no "page cannot be found" message, and opens the same way when the operator comes back to it a second time.',
+    description: "Main flow of UC-help (Help): Operator opens Help. System displays available topics and shortcuts. Operator searches or selects a topic. System shows the matching topic and an available return path. Touches the screen's real route (no backing API is registered for this use case). Checks on the first visit: the page opens (status 200), it is delivered as a web page, it shows the word Help and it contains no \"Cannot GET\" error text. Checks on the second visit: the page opens again with the word Help still shown.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "high", priority: "p1",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/help.html', expected_status: 200, expected_body_contains: "Help", description: 'load screen' }
+      { action: 'request', method: 'GET', url: '{{web}}/help.html', expected_status: 200, expected_body_contains: "Help", expected_body_not_contains: "Cannot GET /help.html", expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'load screen: the operator opens the Help page; it must open, arrive as a normal web page, show the word Help and show no "page cannot be found" message' },
+      { action: 'request', method: 'GET', url: '{{web}}/help.html', expected_status: 200, expected_body_contains: "Help", description: 'open the Help page a second time, as an operator does when returning to it after reading a topic; it must open again and still show the word Help' }
     ],
     tags: ["usecase","sand-bench","main-flow","help"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape.",
+    expected: "Screen route resolves; registered read APIs respond 200 with their documented shape. The Help page opens, arrives as a normal web page, shows the word Help, shows no \"Cannot GET\" error text, and opens the same way on a second visit.",
   },
   {
     key: "SB-UC-help-ALT-1",
@@ -1276,30 +1280,31 @@ export const SANDBENCH_USECASE_FLOW_CASES_BATCH1: CaseDef[] = [
   {
     key: "SB-UC-messageDesignerFields-ALT-1",
     name: "UC-messageDesignerFields alt flow 1: Back returns to message selection.",
-    objective: 'Check an alternative path of "Select fields": back returns to message selection.',
+    objective: 'Check an alternative path of "Select fields": back returns to message selection. The Message Designer screen must load successfully as a normal web page, be the right screen, and not show a "not found" message.',
     description: "Alternate flow 1 of UC-messageDesignerFields (Select fields): \"Back returns to message selection.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/message-designer.html', expected_status: 200, expected_body_contains: 'data-sbe-page="messageDesigner"', description: 'load host screen (wizard step 2: build)' }
+      { action: 'request', method: 'GET', url: '{{web}}/message-designer.html', expected_status: 200, expected_body_contains: 'data-sbe-page="messageDesigner"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'load host screen (wizard step 2: build): it loads successfully, arrives as a normal web page, is the Message Designer screen and does not show a "not found" message' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","messageDesignerFields"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "The Message Designer screen loads successfully as a normal web page and does not show a \"not found\" message; the flow's specific contract holds under the executable proxy described above.",
   },
   {
     key: "SB-UC-messageDesignerFields-ALT-2",
     name: "UC-messageDesignerFields alt flow 2: Draft-save controls, where offered, must describe what is actually per",
-    objective: 'Check an alternative path of "Select fields": draft-save controls, where offered, must describe what is actually persisted.',
+    objective: 'Check an alternative path of "Select fields": draft-save controls, where offered, must describe what is actually persisted. The only thing this case can see is the screen that hosts those controls, so it checks that the Message Designer screen opens, is a real web page rather than a "Not Found" page, asks for no sign-in challenge, and opens the same way a second time.',
     description: "Alternate flow 2 of UC-messageDesignerFields (Select fields): \"Draft-save controls, where offered, must describe what is actually persisted.\" No backing API is registered for this use case; this flow is evidenced only by the plain navigation above.",
     suiteKey: 'sb-usecase', testType: 'acceptance', method: "http", severity: "low", priority: "p3",
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/message-designer.html', expected_status: 200, expected_body_contains: 'data-sbe-page="messageDesigner"', description: 'load host screen (wizard step 2: build)' }
+      { action: 'request', method: 'GET', url: '{{web}}/message-designer.html', expected_status: 200, expected_body_contains: 'data-sbe-page="messageDesigner"', expected_body_not_contains: '404 Not Found', expect_headers: [{ name: 'content-type', contains: 'text/html' }, { name: 'www-authenticate', exists: false }], description: 'open the Message Designer screen (wizard step 2: build) and check it is the real Message Designer page: it loads, it is a web page, it is not a "Not Found" error page and it does not ask for a sign-in' },
+      { action: 'request', method: 'GET', url: '{{web}}/message-designer.html', expected_status: 200, expected_body_contains: 'data-sbe-page="messageDesigner"', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'open the Message Designer screen a second time and check the same Message Designer web page comes back, so the first load was not a one-off' }
     ],
     tags: ["usecase","sand-bench","alternate-flow","messageDesignerFields"],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload; verifies navigation and read contracts only.', source: 'n/a' },
-    expected: "Screen route resolves; the flow's specific contract holds under the executable proxy described above.",
+    expected: "The Message Designer screen opens both times, comes back as a normal web page that is not a \"Not Found\" error and asks for no sign-in; the flow's specific contract holds under the executable proxy described above.",
   },
   {
     key: "SB-UC-messageDesignerFields-EXC-1",
