@@ -85,17 +85,17 @@ C.push(
   {
     key: 'SB-UC-useCaseEditor-ALT-2',
     name: 'UC-useCaseEditor alt flow 2: An unlinked catalogue case can be opened by its page key.',
-    objective: 'Check an alternative path of "Use case": an unlinked catalogue case can be opened by its page key. A second, different real page key (schAll) opens its own distinct specification by key, independent of the first.',
-    description: 'Alternate flow 2 of UC-useCaseEditor (Use case): "An unlinked catalogue case can be opened by its page key." A second, different real page key (schAll) opens its own distinct specification by key, independent of the first.',
+    objective: 'Check an alternative path of "Use case": an unlinked catalogue case can be opened by its page key. A second, different real page key (schAll) opens its own distinct specification by key, independent of the first. The answer must name that same page, must not be a "not found" reply, and must come back as ordinary data without asking to sign in again.',
+    description: 'Alternate flow 2 of UC-useCaseEditor (Use case): "An unlinked catalogue case can be opened by its page key." A second, different real page key (schAll) opens its own distinct specification by key, independent of the first. The answer is checked to name that same page, to be ordinary data and not a "not found" reply, and not to ask for a new sign-in.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/use-cases/schAll', headers: BEARER, expected_status: 200, expect_json: [{ path: 'page', equals: 'schAll' }], description: 'open a different page by key' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/use-cases/schAll', headers: BEARER, expected_status: 200, expect_json: [{ path: 'page', equals: 'schAll' }, { path: 'error', exists: false }], expected_body_contains: 'schAll', expected_body_not_contains: 'use_case_not_found', expect_headers: [{ name: 'content-type', contains: 'json' }, { name: 'www-authenticate', exists: false }], description: 'open a different page by key and check it is that exact page: the answer names the page that was asked for, it carries no error, it does not say the page is unknown, it comes back as ordinary data, and the signed-in operator is not asked to sign in again' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'useCaseEditor'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload.', source: 'n/a' },
-    expected: 'The requested page key is opened exactly, independent of any other open case.',
+    expected: 'The requested page key is opened exactly and the answer names that same page, independent of any other open case. It is not a "not found" reply, it comes back as ordinary data, and the operator is not asked to sign in again.',
   },
   {
     key: 'SB-UC-useCaseEditor-EXC-1',
