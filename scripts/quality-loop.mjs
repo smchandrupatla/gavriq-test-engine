@@ -132,7 +132,12 @@ async function revert(id, key, why, wait = true) {
   const r = await post(`/api/v1/quality-reviews/${id}/revert`, { reason: why });
   if (r.status === 409) log(`${key}: nothing to put back (the proposal is no longer applied)`);
   else if (r.status !== 200) log(`${key}: REVERT FAILED (${r.status} ${JSON.stringify(r.body).slice(0, 160)}): the original text is in the proposal ${id}`);
-  else if (wait) await waitForReseed(key, t);
+  else if (wait) {
+    await waitForReseed(key, t);
+    // The case's newest result is still the one the discarded rewrite earned (a failure, usually). Run the restored text once so the case's
+    // status, the fix loop and the stability candidates see the truth. Not waited for; tier 2 like any other re-run of a passing case.
+    post('/api/v1/runs', { application: APP, environment: ENV, scope: { case_keys: [key] }, trigger_source: 'quality-loop-revert-check', requested_by: STABILITY ? 'stability-loop' : 'quality-loop', metadata: { priority_tier: 2, auto_fix: { enabled: false } } }).catch(() => {});
+  }
   return r.status === 200;
 }
 async function improve(c, thin) {
