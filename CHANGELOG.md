@@ -2,6 +2,45 @@
 
 ## [Unreleased]
 
+**Fixed — A long SIT file run is no longer taken for lost and run twice**
+- A SIT file reports its results only when it ends, and the engine hands an execution with no result for 10 minutes to another worker. The feeder now sends only as many cases of a file as usually take 4 minutes (by each case’s median time), so a file is no longer run by two workers at once.
+
+**Changed — The stabilisation feeder feeds SIT cases a whole file at a time**
+- SIT cases run one execution at a time on an environment, and the feeder sent at most eight of a file when nothing else of its own was running: about 150 results an hour for 2,100 cases. It now sends every due case of one file and keeps one more run waiting behind it. Test: `tests/stability-tiles.test.ts`.
+
+**Changed — The stabilisation feeder finishes the cases closest to stable first**
+- It ran cases by class, so hardly any reached 10 passes in a row. It now runs the longest run of passes first, gives cases whose newest result failed one slot in four, and no longer lets a catalogue reload reorder the queue.
+- Timing cases and cases that fail sign-ins on purpose disturb, or are disturbed by, everything else. They now run one at a time, with none of the feeder’s other cases beside them, in a window at the start of every 40 minutes (`--solo-every`, `--solo-for`). Before, they waited for an idle engine that rarely came. Test: `tests/stability-tiles.test.ts`.
+
+**Fixed — Browser and App Assist cases no longer fail because the machine is busy or an address is missing**
+- Browser steps gave up after 15 to 30 seconds, less than a page load on a loaded host. Waits now have floors (sign-in 90 s, other steps 45 s); what each step checks is unchanged.
+- The local environment had no `appAssist` address, so every case that signs in to the App Assist portal failed with `fetch failed`. The seed now sets it.
+
+**Fixed — Round-trip and inbound cases describe what Sand Bench does today**
+- The MQ and Kafka round trips expected a second copy sent over the test hub; the application now sends over the real transport only. They assert that one acknowledged delivery, and Kafka is read back from the topic.
+- The FTP round trip expected a simulated delivery. With a file-transfer server it now asserts the real file on the FTP portal, and is tagged `needs-broker` for hosts that have no server.
+- The four inbound cases looked for an anonymous test hub message in the signed-in operator’s list. The application files it under the public simulator tenant by design, so they now check the returned record and that the operator cannot see it.
+
+**Fixed — MQ portal cases test the desk that exists**
+- Three cases sent over a test hub route and read a `testhub` block that the standalone MQ desk does not have, so they could never pass. They now check that the desk reaches its queue manager, that a send is accepted by IBM MQ and that the send is recorded once.
+
+**Added — The stabilisation feeder can cap how many cases run at once**
+- Twenty browser workers held an 8-processor machine at full CPU, and sign-in steps then timed out at random (about 4% of runs in Chromium, 15–17% in Firefox and WebKit). `scripts/stabilize-suite.mjs --max-busy N` never lets more than N cases be queued or running, counting every submitter. Test: `tests/stability-tiles.test.ts`.
+
+**Fixed — Run retention no longer deletes the history that stability is judged on**
+- The hourly sweep kept only a case's two most recent runs once it had more than three, so no case could collect ten results and be shown as stable. It now keeps the runs holding each case's last 10 pass or fail results in each environment (`apps/api/src/run-retention.ts`); the day-based retention window is unchanged. More runs, and their evidence, are kept than before. Test: `tests/run-retention.test.ts` (needs `TEST_DATABASE_URL`). Takes effect when the engine API is rebuilt.
+- `scripts/stabilize-suite.mjs` also keeps its own copy of every result (`logs/stabilize/results.jsonl`), so its counts no longer depend on what the engine has deleted.
+
+**Fixed — Cases that never ran are no longer crowded out by a few that keep skipping**
+- A skipped, blocked or dropped case leaves no pass or fail, so the stabilisation feeder kept treating it as due and re-sent it on every cycle: four cases took 2,123 of 2,459 SIT submissions. `scripts/stabilize-suite.mjs` now times every rest from when a case was last sent, retries a case with nothing to show after 3 hours, and puts never-run cases first. Test: `tests/stability-tiles.test.ts`.
+
+**Fixed — Browser cases no longer lock every worker out of Sand Bench**
+- A screen loaded without a session calls the API on load; those calls answer 401 and Sand Bench counts each against the client address (60 a minute). All workers share one address, so a burst of refusal cases made unrelated cases fail with 429 "Too many failed sign-in attempts". The sign-in screen does this too, so every browser case now sends its own `x-forwarded-for`, as cases that fail a sign-in on purpose already did. Test: `tests/sandbench-catalog-sign-in.test.ts`.
+
+**Added — Stable and Flaky test case tiles, and a feeder that keeps idle workers building each case's record**
+- The application Dashboard has two new tiles: **Stable test cases** (each of the case's last 10 results passed) and **Flaky test cases** (passed and failed within its last 10 results). `GET /api/v1/dashboard/applications/:key` returns the counts and the ten flakiest cases in a new `stability` block (`apps/api/src/dashboard/stability.ts`).
+- `scripts/stabilize-suite.mjs` submits runs only into free worker capacity: edited cases first, then never-run ones, then passing cases with fewer than 10 results, flaky cases, and stable cases not seen for 12 hours. It pauses when most recent results are sign-in or connection failures, runs cases that fail sign-ins on purpose only when the engine is otherwise idle, and keeps a ledger and snapshots in `logs/stabilize/`.
+
 **Changed — Render is only a target; the engine and workers run in the local Docker**
 
 - The Render Blueprint (`render.yaml`) is removed: the engine is no longer deployed to Render. Choosing `sand-bench-render` in the console runs the cases from the local workers against the hosted Sand Bench.

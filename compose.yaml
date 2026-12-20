@@ -46,6 +46,9 @@ services:
       # Sand Bench: one identity lane each, so cases running at the same time never share a signed-in user. 0 = none
       # were created; every lane then falls back to the single demo operator and overlapping cases collide.
       SB_LOCAL_POOL_OPERATORS: ${SB_LOCAL_POOL_OPERATORS:-0}
+      # How many dedicated administrators (te-worker-admin-0 … N-1) exist on the local Sand Bench. With them the workers
+      # never sign in as the built-in admin; 0 = none, and every administrator step signs in as the built-in admin.
+      SB_LOCAL_POOL_ADMINS: ${SB_LOCAL_POOL_ADMINS:-0}
       TARGET_BASE_URL: ${TARGET_BASE_URL:-http://host.docker.internal:8001}
       # Evidence bytes live in the database. This volume is only read once, to import
       # files an older engine left behind; it is never written.

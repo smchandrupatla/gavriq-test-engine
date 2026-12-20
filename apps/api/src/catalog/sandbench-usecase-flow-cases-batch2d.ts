@@ -87,17 +87,17 @@ C.push(
   {
     key: 'SB-UC-naming-EXC-1',
     name: 'UC-naming exc flow 1: An unsupported token must not execute code.',
-    objective: 'Check that "Naming conventions" fails safely: an unsupported token must not execute code. A pattern containing a code-injection-shaped token is treated as plain text/an unknown token, never evaluated — the application service answers a successful answer with the literal token reported, not a server error or evaluated expression.',
-    description: 'Exception flow 1 of UC-naming (Naming conventions): "An unsupported token must not execute code." A pattern containing a code-injection-shaped token is treated as plain text/an unknown token, never evaluated — the API answers 200 with the literal token reported, not a server error or evaluated expression.',
+    objective: 'Check that "Naming conventions" fails safely: an unsupported token must not execute code. A pattern containing a code-injection-shaped token is treated as plain text/an unknown token, never evaluated — the application service answers a successful answer with the literal token reported, not a server error or evaluated expression. The case also confirms that the administrator sign-in hands back a session token, that the answer arrives as structured data, that a suggested name is still given and is not empty, that the typed "1+1" is still shown as plain text instead of being worked out as 2, and that no crash trace leaks out.',
+    description: 'Exception flow 1 of UC-naming (Naming conventions): "An unsupported token must not execute code." A pattern containing a code-injection-shaped token is treated as plain text/an unknown token, never evaluated — the API answers 200 with the literal token reported, not a server error or evaluated expression. The sign-in must return a session token; the preview must answer 200 as JSON, return a non-empty name, still show "1+1" as written text (not as a calculated result), and show no crash trace.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'high', priority: 'p1',
     preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
-      ADMIN_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/naming/preview', headers: ADMIN_BEARER, body: { pattern: 'tc-{__proto__}-{1+1}' }, expected_status: 200, expect_json: [{ path: 'name', exists: true }], description: 'adversarial token pattern is not executed' },
+      { ...ADMIN_LOGIN, expect_json: [{ path: 'token', exists: true }], description: 'tenant admin login: the sign-in succeeds and a session token is handed back for the next step' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/naming/preview', headers: ADMIN_BEARER, body: { pattern: 'tc-{__proto__}-{1+1}' }, expected_status: 200, expect_json: [{ path: 'name', exists: true }, { path: 'name', min_length: 1 }], expected_body_contains: '1+1', expected_body_not_contains: 'at Object.', expect_headers: [{ name: 'content-type', contains: 'application/json' }], description: 'adversarial token pattern is not executed: the answer is OK and comes back as structured data, a suggested name is given and is not empty, the typed "1+1" is still shown as written text instead of being calculated, and no crash trace appears' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'naming'],
     dataProfile: { profile: 'negative', data: 'A pattern with code-injection-shaped token names ("__proto__", "1+1").', source: 'n/a' },
-    expected: '200 with the tokens treated as literal/unknown text; never a crash or an evaluated expression.',
+    expected: '200 with the tokens treated as literal/unknown text; never a crash or an evaluated expression. The sign-in returns a session token, the answer is structured data with a non-empty name, the text "1+1" is still present as written (not turned into 2), and the answer contains no crash trace.',
   },
   {
     key: 'SB-UC-naming-EXC-2',

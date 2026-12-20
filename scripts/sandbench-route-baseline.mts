@@ -84,7 +84,9 @@ async function main() {
   if (!existsSync(path.join(source, 'apps/api/src'))) throw new Error(`Sand Bench source not found at ${source} (pass --source)`);
   if (!api) throw new Error('No API base (pass --api)');
 
-  const send = async (method: string, url: string, token?: string, body?: unknown) => {
+  // A refused probe counts against the sign-in throttle, so after some dozens the application answers 429. That is not
+  // an answer about the route: wait as long as it asks and probe again, or the route would be recorded as public.
+  const send = async (method: string, url: string, token?: string, body?: unknown, waits = 0): Promise<{ status: number; text: string }> => {
     try {
       const res = await fetch(url, {
         method,
@@ -93,6 +95,11 @@ async function main() {
         signal: AbortSignal.timeout(60_000),
       });
       const text = await res.text().catch(() => '');
+      if (res.status === 429 && waits < 10) {
+        const seconds = Math.min(Math.max(Number(res.headers.get('retry-after')) || 30, 5), 120);
+        await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+        return send(method, url, token, body, waits + 1);
+      }
       return { status: res.status, text: text.slice(0, 200) };
     } catch (err) {
       return { status: 0, text: (err as Error).name === 'TimeoutError' ? 'no answer within 60s' : (err as Error).message };
@@ -108,8 +115,8 @@ async function main() {
   const laneCount = Object.keys(vars).filter((k) => /^pool_user_\d+$/.test(k)).length;
   const operatorName = laneCount ? vars[`pool_user_${laneCount - 1}`]! : vars.username || 'operator';
   const operatorPass = laneCount ? vars[`pool_pass_${laneCount - 1}`] || vars.password || '' : vars.password || '';
-  const operator = await signIn(operatorName, operatorPass);
-  const admin = await signIn(vars.admin_username || 'admin', vars.admin_password || 'password');
+  let operator = await signIn(operatorName, operatorPass);
+  let admin = await signIn(vars.admin_username || 'admin', vars.admin_password || 'password');
 
   const routes = routeTable(source);
   const rows: RouteRow[] = [];
@@ -127,14 +134,19 @@ async function main() {
     } else if (!refused(anonymous.status)) {
       access = 'public';
     } else {
-      const asOperator = await send('GET', url, operator);
+      // A 401 for a signed-in probe means its session ended (a running suite signs the same people in): sign in again.
+      let asOperator = await send('GET', url, operator);
+      if (asOperator.status === 401) { operator = await signIn(operatorName, operatorPass); asOperator = await send('GET', url, operator); }
       if (!refused(asOperator.status)) { access = 'operator'; seen = asOperator; }
       else {
-        const asAdmin = await send('GET', url, admin);
+        let asAdmin = await send('GET', url, admin);
+        if (asAdmin.status === 401) { admin = await signIn(vars.admin_username || 'admin', vars.admin_password || 'password'); asAdmin = await send('GET', url, admin); }
         seen = asAdmin;
         access = refused(asAdmin.status) ? 'nobody' : 'admin';
       }
     }
+    // Never write a route down as public on the strength of a throttle or of no answer.
+    if (anonymous.status === 429 || anonymous.status === 0) throw new Error(`no usable answer for ${r.method} ${r.path}: ${anonymous.status || anonymous.text}`);
     const row: RouteRow = { method: r.method, path: r.path, access };
     rows.push(row);
     const allowed = apiCoverageExpectation(row).statuses;

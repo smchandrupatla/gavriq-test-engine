@@ -34,7 +34,7 @@ import { ENGINE_CASES, ENGINE_SUITES, ENGINE_TYPES } from './catalog/engine-case
 import { RECORD_AND_PLAY_TYPE, recordAndPlaySuite } from './catalog/record-and-play-cases.js';
 import type { CaseDef, SuiteDef, TypeMeta } from './catalog/types.js';
 import { screenFields, type AppContext } from './catalog/plain-language.js';
-import { annotateAppendOnlyCases, autoAttachCleanups, dedicatedOperatorPool, operatorLanesFrom, poolDefaults, poolSecretEnvDefaults } from './catalog/user-pool.js';
+import { annotateAppendOnlyCases, autoAttachCleanups, dedicatedAdminPool, dedicatedOperatorPool, operatorLanesFrom, poolDefaults, poolSecretEnvDefaults } from './catalog/user-pool.js';
 import { applySandbenchIdentityRules } from './catalog/sandbench-identity.js';
 import { keepEdited, type EditableColumn } from './catalog/user-edits.js';
 
@@ -80,6 +80,10 @@ const APP_CONTEXT: Record<string, AppContext> = {
 // from SB_POOL_PASSWORD. See docs/USER-POOL.md ("The pool on the local stack").
 const LOCAL_POOL = dedicatedOperatorPool(operatorLanesFrom(process.env.SB_LOCAL_POOL_OPERATORS), 'te-worker-user-', 'SB_POOL_PASSWORD');
 const HAS_LOCAL_POOL = Object.keys(LOCAL_POOL.vars).length > 0;
+// The local stack's own administrators: te-worker-admin-0 … N-1 (SB_LOCAL_POOL_ADMINS says how many exist). With them the
+// workers never sign in as the built-in `admin`, whose account a stale or wrong password would lock against its owner
+// (login_throttle acctbo:admin, 2026-12-15). Unset or 0 keeps the built-in admin on every lane.
+const LOCAL_ADMIN_POOL = dedicatedAdminPool(operatorLanesFrom(process.env.SB_LOCAL_POOL_ADMINS), 'te-worker-admin-', 'SB_POOL_PASSWORD');
 // With a dedicated pool the demo operator is on no lane at all: a lane left on the fallback would share it again.
 const LOCAL_POOL_VARS = HAS_LOCAL_POOL
   ? { ...Object.fromEntries(Object.entries(poolDefaults('analyst', 'admin')).filter(([name]) => !name.startsWith('pool_user_'))), ...LOCAL_POOL.vars }
@@ -90,6 +94,7 @@ const HOST_VARS = {
   api: 'http://127.0.0.1:8787',
   testhub: 'http://127.0.0.1:8091',
   dbviewer: 'http://127.0.0.1:8090',
+  appAssist: 'http://127.0.0.1:8103',
   engine: 'http://127.0.0.1:8797',
   // The standalone portals (deploy/portals/deploy.mjs), not Sand Bench's built-in
   // mocks on 8092/8093/8095/8102: the portal suites assert the real desks'
@@ -107,6 +112,7 @@ const HOST_VARS = {
   // One distinct operator per lane when the local pool was created (LOCAL_POOL above); otherwise every lane falls
   // back to the single demo user and cases that overlap still collide.
   ...LOCAL_POOL_VARS,
+  ...LOCAL_ADMIN_POOL.vars,
 };
 
 // The hosted Sand Bench on Render. The engine and its workers stay in the local Docker; selecting this environment
@@ -152,9 +158,12 @@ const SECRET_ENV = {
 };
 
 // The local environments read each lane's password from the pool's own variable when the pool exists.
-const HOST_SECRET_ENV = HAS_LOCAL_POOL
-  ? { ...Object.fromEntries(Object.entries(SECRET_ENV).filter(([name]) => !name.startsWith('pool_pass_'))), ...LOCAL_POOL.secretEnv }
-  : SECRET_ENV;
+const HOST_SECRET_ENV = {
+  ...(HAS_LOCAL_POOL
+    ? { ...Object.fromEntries(Object.entries(SECRET_ENV).filter(([name]) => !name.startsWith('pool_pass_'))), ...LOCAL_POOL.secretEnv }
+    : SECRET_ENV),
+  ...LOCAL_ADMIN_POOL.secretEnv,
+};
 
 const SAFETY = {
   functional_smoke: 'allowed',

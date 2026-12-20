@@ -27,3 +27,5 @@ record-agent.pid
 .tmp/harness-evidence/
 .tmp/lane*/
 .tmp/*.json
+# Run logs and loop state written by the scripts (fix loop, sweep, quality loop, PR merger, reclaim)
+/logs/

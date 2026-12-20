@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,17 +12,24 @@ import { fileURLToPath } from "node:url";
 // together with the generated nginx maps). Anything it cannot map is returned untouched.
 const ROUTE_SHIELD_SALT = "sbe-route-shield:v1";
 let shieldedScreens;
+/**
+ * The screen file names to map back. Read from the web folder when the SIT tree sits in the application repository;
+ * a test engine worker has no web folder, so the generated penetration-test inventory (same tree) is used there.
+ * Without either, no address is mapped and URL checks on descriptive names wait until they time out.
+ */
+function screenFileNames() {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  try { return readdirSync(path.resolve(here, "../../../apps/web/public")); } catch { /* not the application repository */ }
+  try { return JSON.parse(readFileSync(path.resolve(here, "../pentest/inventory.json"), "utf8")).screens.map((s) => s.file); } catch { return []; }
+}
 function screenForOpaqueId(id) {
   if (!shieldedScreens) {
     shieldedScreens = new Map();
-    const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../apps/web/public");
-    try {
-      for (const file of readdirSync(dir)) {
-        if (/^[a-z0-9][a-z0-9-]*\.html$/.test(file) && file !== "index.html") {
-          shieldedScreens.set(createHash("sha256").update(`${ROUTE_SHIELD_SALT}:${file}`).digest("hex").slice(0, 12), file);
-        }
+    for (const file of screenFileNames()) {
+      if (/^[a-z0-9][a-z0-9-]*\.html$/.test(file) && file !== "index.html") {
+        shieldedScreens.set(createHash("sha256").update(`${ROUTE_SHIELD_SALT}:${file}`).digest("hex").slice(0, 12), file);
       }
-    } catch { /* no web assets next to the SIT tree: leave opaque addresses as they are */ }
+    }
   }
   return shieldedScreens.get(id);
 }
@@ -54,12 +61,15 @@ export async function seleniumReady(timeoutMs = 1500) {
   }
 }
 
+/** How long one browser command (a navigation waits for the page load) may take before it is given up. */
+const COMMAND_TIMEOUT_MS = Number(process.env.SIT_WD_TIMEOUT_MS ?? 90000);
+
 async function wd(method, pathname, body) {
   const res = await fetch(`${seleniumUrl()}${pathname}`, {
     method,
     headers: { "content-type": "application/json", "cache-control": "no-cache" },
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS),
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json.value?.error) {

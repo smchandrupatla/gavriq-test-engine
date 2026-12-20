@@ -290,7 +290,7 @@ test("UMG09 Active connections: the screen is titled, shows the administrator's 
     assert.ok(rows.every((r: ConnectionRow) => r.who === ENV.username), `searching for the username shows only that user: ${JSON.stringify(rows)}`);
     assert.ok(rows.every((r: ConnectionRow) => r.actions.includes("Sign out")), "every connection row offers Sign out");
     await typeInto(sess, "#tas-search", `no-such-user-${tag}`);
-    await waitFor(async () => (await text(sess, "#tas-rows")) === "No active connections match these filters.", { message: "the empty search message" });
+    await waitFor(async () => (await text(sess, "#tas-list [data-role=empty]")) === "No active connections match these filters.", { message: "the empty search message" });
     await typeInto(sess, "#tas-search", "");
     await waitFor(async () => (await count(sess, mine)) >= 1, { message: "the rows to come back" });
     assert.ok((await sidebarState(sess)).active.includes("Active connections"), "the menu highlights Active connections");

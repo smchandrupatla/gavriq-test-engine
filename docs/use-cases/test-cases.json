@@ -1,6 +1,6 @@
 {
   "executionStatus": "No product step definitions are supplied. These are specification examples, not passing test results.",
-  "total": 976,
+  "total": 1021,
   "cases": [
     {
       "id": "UC-overview-EX-001",
@@ -18,7 +18,7 @@
       "steps": [
         "the tenant has no runs",
         "Overview loads successfully",
-        "the run count is zero and the New test run link remains available"
+        "the run count is zero and the New drill run link remains available"
       ],
       "source": "docs/use-cases/features/UC-overview.feature"
     },
@@ -985,7 +985,7 @@
     {
       "id": "UC-trAll-EX-001",
       "useCaseId": "UC-trAll",
-      "useCaseName": "All test runs",
+      "useCaseName": "All drill runs",
       "page": "trAll",
       "name": "All states",
       "language": "en",
@@ -1005,7 +1005,7 @@
     {
       "id": "UC-trAll-EX-002",
       "useCaseId": "UC-trAll",
-      "useCaseName": "All test runs",
+      "useCaseName": "All drill runs",
       "page": "trAll",
       "name": "Pagination",
       "language": "en",
@@ -1025,7 +1025,7 @@
     {
       "id": "UC-trAll-EX-003",
       "useCaseId": "UC-trAll",
-      "useCaseName": "All test runs",
+      "useCaseName": "All drill runs",
       "page": "trAll",
       "name": "Empty",
       "language": "en",
@@ -1045,7 +1045,7 @@
     {
       "id": "UC-trAll-EX-004",
       "useCaseId": "UC-trAll",
-      "useCaseName": "All test runs",
+      "useCaseName": "All drill runs",
       "page": "trAll",
       "name": "Unknown duration",
       "language": "en",
@@ -1065,7 +1065,7 @@
     {
       "id": "UC-trAll-EX-005",
       "useCaseId": "UC-trAll",
-      "useCaseName": "All test runs",
+      "useCaseName": "All drill runs",
       "page": "trAll",
       "name": "Row detail reachable",
       "language": "en",
@@ -1465,7 +1465,7 @@
     {
       "id": "UC-tcPool-EX-001",
       "useCaseId": "UC-tcPool",
-      "useCaseName": "Browse test cases",
+      "useCaseName": "Browse drills",
       "page": "tcPool",
       "name": "No dataset",
       "language": "en",
@@ -1476,16 +1476,16 @@
         "@specification"
       ],
       "steps": [
-        "a case has no datasetId",
+        "a drill has no datasetId",
         "the pool loads",
-        "the case remains visible with the missing reference disclosed"
+        "the drill remains visible with the missing reference disclosed"
       ],
       "source": "docs/use-cases/features/UC-tcPool.feature"
     },
     {
       "id": "UC-tcPool-EX-002",
       "useCaseId": "UC-tcPool",
-      "useCaseName": "Browse test cases",
+      "useCaseName": "Browse drills",
       "page": "tcPool",
       "name": "No execution",
       "language": "en",
@@ -1496,7 +1496,7 @@
         "@specification"
       ],
       "steps": [
-        "a case has never run",
+        "a drill has never run",
         "its definition is inspected",
         "it is not labelled as passed solely because it exists"
       ],
@@ -1505,7 +1505,7 @@
     {
       "id": "UC-tcPool-EX-003",
       "useCaseId": "UC-tcPool",
-      "useCaseName": "Browse test cases",
+      "useCaseName": "Browse drills",
       "page": "tcPool",
       "name": "Stable identity",
       "language": "en",
@@ -1516,7 +1516,7 @@
         "@specification"
       ],
       "steps": [
-        "two cases have similar names",
+        "two drills have similar names",
         "one is opened",
         "the request uses its ID"
       ],
@@ -1525,7 +1525,7 @@
     {
       "id": "UC-tcPool-EX-004",
       "useCaseId": "UC-tcPool",
-      "useCaseName": "Browse test cases",
+      "useCaseName": "Browse drills",
       "page": "tcPool",
       "name": "Stale edit",
       "language": "en",
@@ -1537,7 +1537,7 @@
       ],
       "steps": [
         "the current ETag changed",
-        "an old If-Match updates the case",
+        "an old If-Match updates the drill",
         "the stale write is rejected"
       ],
       "source": "docs/use-cases/features/UC-tcPool.feature"
@@ -1545,7 +1545,7 @@
     {
       "id": "UC-tcPool-EX-005",
       "useCaseId": "UC-tcPool",
-      "useCaseName": "Browse test cases",
+      "useCaseName": "Browse drills",
       "page": "tcPool",
       "name": "Never-run sort",
       "language": "en",
@@ -1556,7 +1556,7 @@
         "@specification"
       ],
       "steps": [
-        "case N has never run and case R ran yesterday",
+        "drill N has never run and drill R ran yesterday",
         "GET /api/v1/test-cases/search is sorted by lastRunAt ascending or descending",
         "R comes before N in both directions"
       ],
@@ -1565,7 +1565,7 @@
     {
       "id": "UC-tcPool-EX-006",
       "useCaseId": "UC-tcPool",
-      "useCaseName": "Browse test cases",
+      "useCaseName": "Browse drills",
       "page": "tcPool",
       "name": "Triage",
       "language": "en",
@@ -1576,7 +1576,7 @@
         "@specification"
       ],
       "steps": [
-        "case C is open",
+        "drill C is open",
         "the analyst sets Assigned with an assignee and saves",
         "the triage fields change and C keeps its last run result"
       ],
@@ -1585,9 +1585,9 @@
     {
       "id": "UC-tcPool-EX-007",
       "useCaseId": "UC-tcPool",
-      "useCaseName": "Browse test cases",
+      "useCaseName": "Browse drills",
       "page": "tcPool",
-      "name": "Hidden case",
+      "name": "Hidden drill",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
@@ -1596,7 +1596,7 @@
         "@specification"
       ],
       "steps": [
-        "user A owns case C and has not shared it",
+        "user A owns drill C and has not shared it",
         "user B requests GET /api/v1/test-cases/C",
         "the request answers 404"
       ],
@@ -1605,7 +1605,7 @@
     {
       "id": "UC-tsAll-EX-001",
       "useCaseId": "UC-tsAll",
-      "useCaseName": "All test suites",
+      "useCaseName": "All drill sets",
       "page": "tsAll",
       "name": "Membership",
       "language": "en",
@@ -1616,7 +1616,7 @@
         "@specification"
       ],
       "steps": [
-        "a suite contains three distinct case IDs",
+        "a drill set contains three distinct drill IDs",
         "it is inspected",
         "the membership count is three"
       ],
@@ -1625,7 +1625,7 @@
     {
       "id": "UC-tsAll-EX-002",
       "useCaseId": "UC-tsAll",
-      "useCaseName": "All test suites",
+      "useCaseName": "All drill sets",
       "page": "tsAll",
       "name": "Real execution",
       "language": "en",
@@ -1645,7 +1645,7 @@
     {
       "id": "UC-tsAll-EX-003",
       "useCaseId": "UC-tsAll",
-      "useCaseName": "All test suites",
+      "useCaseName": "All drill sets",
       "page": "tsAll",
       "name": "Delete grouping",
       "language": "en",
@@ -1656,16 +1656,16 @@
         "@specification"
       ],
       "steps": [
-        "a suite groups existing cases",
-        "the suite is deleted",
-        "the case definitions are not deleted by that grouping action"
+        "a drill set groups existing drills",
+        "the drill set is deleted",
+        "the drill definitions are not deleted by that grouping action"
       ],
       "source": "docs/use-cases/features/UC-tsAll.feature"
     },
     {
       "id": "UC-tsAll-EX-004",
       "useCaseId": "UC-tsAll",
-      "useCaseName": "All test suites",
+      "useCaseName": "All drill sets",
       "page": "tsAll",
       "name": "Empty suite",
       "language": "en",
@@ -1676,7 +1676,7 @@
         "@specification"
       ],
       "steps": [
-        "a suite has zero members",
+        "a drill set has zero members",
         "it is listed",
         "it shows zero without a fabricated pass result"
       ],
@@ -1685,7 +1685,7 @@
     {
       "id": "UC-tsAll-EX-005",
       "useCaseId": "UC-tsAll",
-      "useCaseName": "All test suites",
+      "useCaseName": "All drill sets",
       "page": "tsAll",
       "name": "Compose",
       "language": "en",
@@ -1696,16 +1696,16 @@
         "@specification"
       ],
       "steps": [
-        "suites A (cases 1, 2) and B (cases 2, 3) are ticked",
+        "suites A (drills 1, 2) and B (drills 2, 3) are ticked",
         "Compose from selected is chosen",
-        "a new suite holds cases 1, 2 and 3 once each and A and B are unchanged"
+        "a new drill set holds drills 1, 2 and 3 once each and A and B are unchanged"
       ],
       "source": "docs/use-cases/features/UC-tsAll.feature"
     },
     {
       "id": "UC-tsAll-EX-006",
       "useCaseId": "UC-tsAll",
-      "useCaseName": "All test suites",
+      "useCaseName": "All drill sets",
       "page": "tsAll",
       "name": "Shared view-only",
       "language": "en",
@@ -1725,7 +1725,7 @@
     {
       "id": "UC-tsNew-EX-001",
       "useCaseId": "UC-tsNew",
-      "useCaseName": "New test suite",
+      "useCaseName": "New drill set",
       "page": "tsNew",
       "name": "Three members",
       "language": "en",
@@ -1736,16 +1736,16 @@
         "@specification"
       ],
       "steps": [
-        "three existing cases are selected",
-        "the suite is saved",
-        "reopening shows those case identities"
+        "three existing drills are selected",
+        "the drill set is saved",
+        "reopening shows those drill identities"
       ],
       "source": "docs/use-cases/features/UC-tsNew.feature"
     },
     {
       "id": "UC-tsNew-EX-002",
       "useCaseId": "UC-tsNew",
-      "useCaseName": "New test suite",
+      "useCaseName": "New drill set",
       "page": "tsNew",
       "name": "Empty grouping",
       "language": "en",
@@ -1756,8 +1756,8 @@
         "@specification"
       ],
       "steps": [
-        "no cases are selected",
-        "a named suite is saved",
+        "no drills are selected",
+        "a named drill set is saved",
         "it is represented as zero members"
       ],
       "source": "docs/use-cases/features/UC-tsNew.feature"
@@ -1765,7 +1765,7 @@
     {
       "id": "UC-tsNew-EX-003",
       "useCaseId": "UC-tsNew",
-      "useCaseName": "New test suite",
+      "useCaseName": "New drill set",
       "page": "tsNew",
       "name": "Blank name",
       "language": "en",
@@ -1785,7 +1785,7 @@
     {
       "id": "UC-tsNew-EX-004",
       "useCaseId": "UC-tsNew",
-      "useCaseName": "New test suite",
+      "useCaseName": "New drill set",
       "page": "tsNew",
       "name": "Reorder",
       "language": "en",
@@ -1796,7 +1796,7 @@
         "@specification"
       ],
       "steps": [
-        "a suite contains A and B",
+        "a drill set contains A and B",
         "the supported reorder operation stores B then A",
         "the returned membership reflects that order"
       ],
@@ -2376,7 +2376,7 @@
         "@specification"
       ],
       "steps": [
-        "a test run passed",
+        "a drill run passed",
         "the report is labelled compliance",
         "the result is scoped to the tested controls"
       ],
@@ -3496,7 +3496,7 @@
         "@specification"
       ],
       "steps": [
-        "Show technical details is off",
+        "Show advanced details is off",
         "a card opens",
         "no path, scheme type or pattern is shown"
       ],
@@ -4116,9 +4116,49 @@
         "@specification"
       ],
       "steps": [
-        "the operator chooses Import from URL and enters a https URL pointing at exactly one well-formed schema",
-        "Validate then Confirm upload are selected",
+        "the operator chooses the Import from URL tab, enters a https URL pointing at one well-formed schema, and selects Find schemas",
+        "the one listed XSD is ticked and Validate then Confirm upload are selected",
         "the scheme is persisted the same way a local file would be, and the audit trail records source: url"
+      ],
+      "source": "docs/use-cases/features/UC-msgImportSchema.feature"
+    },
+    {
+      "id": "UC-msgImportSchema-EX-010",
+      "useCaseId": "UC-msgImportSchema",
+      "useCaseName": "Import schema",
+      "page": "msgImportSchema",
+      "name": "Import from URL, choose from a list",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-msgImportSchema",
+        "@AC-10",
+        "@specification"
+      ],
+      "steps": [
+        "the operator enters a link to a zip (or a page linking to zips and XSD files) holding several XSD files and selects Find schemas",
+        "the operator unticks some files and selects Validate then Confirm upload",
+        "the files found are listed with their sizes before anything is imported, only the ticked files are downloaded, and each becomes its own scheme"
+      ],
+      "source": "docs/use-cases/features/UC-msgImportSchema.feature"
+    },
+    {
+      "id": "UC-msgImportSchema-EX-011",
+      "useCaseId": "UC-msgImportSchema",
+      "useCaseName": "Import schema",
+      "page": "msgImportSchema",
+      "name": "Import from URL, tabs",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-msgImportSchema",
+        "@AC-11",
+        "@specification"
+      ],
+      "steps": [
+        "the operator opens Import schema",
+        "the operator selects the Import from URL tab, then the Upload file tab",
+        "the two sources are tabs (Upload file selected by default, arrow keys move between them), and switching resets Confirm upload so a schema validated under one source cannot be confirmed under the other"
       ],
       "source": "docs/use-cases/features/UC-msgImportSchema.feature"
     },
@@ -4345,7 +4385,7 @@
     {
       "id": "UC-trNew-EX-001",
       "useCaseId": "UC-trNew",
-      "useCaseName": "Start a test run",
+      "useCaseName": "Start a drill run",
       "page": "trNew",
       "name": "Required type",
       "language": "en",
@@ -4365,7 +4405,7 @@
     {
       "id": "UC-trNew-EX-002",
       "useCaseId": "UC-trNew",
-      "useCaseName": "Start a test run",
+      "useCaseName": "Start a drill run",
       "page": "trNew",
       "name": "Default file",
       "language": "en",
@@ -4385,7 +4425,7 @@
     {
       "id": "UC-trNew-EX-003",
       "useCaseId": "UC-trNew",
-      "useCaseName": "Start a test run",
+      "useCaseName": "Start a drill run",
       "page": "trNew",
       "name": "No target in development",
       "language": "en",
@@ -4398,14 +4438,14 @@
       "steps": [
         "kafka has no broker configured on a development stack",
         "a 3-message run is submitted",
-        "all 3 are simulated, sent is 0, and All test runs shows Simulated — not delivered"
+        "all 3 are simulated, sent is 0, and All drill runs shows Simulated — not delivered"
       ],
       "source": "docs/use-cases/features/UC-trNew.feature"
     },
     {
       "id": "UC-trNew-EX-004",
       "useCaseId": "UC-trNew",
-      "useCaseName": "Start a test run",
+      "useCaseName": "Start a drill run",
       "page": "trNew",
       "name": "No target in production",
       "language": "en",
@@ -4425,7 +4465,7 @@
     {
       "id": "UC-trNew-EX-005",
       "useCaseId": "UC-trNew",
-      "useCaseName": "Start a test run",
+      "useCaseName": "Start a drill run",
       "page": "trNew",
       "name": "Finished response",
       "language": "en",
@@ -4445,7 +4485,7 @@
     {
       "id": "UC-trNew-EX-006",
       "useCaseId": "UC-trNew",
-      "useCaseName": "Start a test run",
+      "useCaseName": "Start a drill run",
       "page": "trNew",
       "name": "Persistence uncertainty",
       "language": "en",
@@ -4465,7 +4505,7 @@
     {
       "id": "UC-trNew-EX-007",
       "useCaseId": "UC-trNew",
-      "useCaseName": "Start a test run",
+      "useCaseName": "Start a drill run",
       "page": "trNew",
       "name": "Sampled injection",
       "language": "en",
@@ -4485,7 +4525,7 @@
     {
       "id": "UC-trNew-EX-008",
       "useCaseId": "UC-trNew",
-      "useCaseName": "Start a test run",
+      "useCaseName": "Start a drill run",
       "page": "trNew",
       "name": "Burst",
       "language": "en",
@@ -4505,9 +4545,9 @@
     {
       "id": "UC-tcNew-EX-001",
       "useCaseId": "UC-tcNew",
-      "useCaseName": "New test case",
+      "useCaseName": "New drill",
       "page": "tcNew",
-      "name": "Valid case",
+      "name": "Valid drill",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
@@ -4518,14 +4558,14 @@
       "steps": [
         "name and objective identify a boundary test",
         "the analyst saves",
-        "the stored case has its identity and supplied objective"
+        "the stored drill has its identity and supplied objective"
       ],
       "source": "docs/use-cases/features/UC-tcNew.feature"
     },
     {
       "id": "UC-tcNew-EX-002",
       "useCaseId": "UC-tcNew",
-      "useCaseName": "New test case",
+      "useCaseName": "New drill",
       "page": "tcNew",
       "name": "Blank name",
       "language": "en",
@@ -4545,7 +4585,7 @@
     {
       "id": "UC-tcNew-EX-003",
       "useCaseId": "UC-tcNew",
-      "useCaseName": "New test case",
+      "useCaseName": "New drill",
       "page": "tcNew",
       "name": "Optional dataset",
       "language": "en",
@@ -4557,7 +4597,7 @@
       ],
       "steps": [
         "no dataset is selected",
-        "a named case is saved",
+        "a named drill is saved",
         "creation can succeed without inventing a dataset"
       ],
       "source": "docs/use-cases/features/UC-tcNew.feature"
@@ -4565,7 +4605,7 @@
     {
       "id": "UC-tcNew-EX-004",
       "useCaseId": "UC-tcNew",
-      "useCaseName": "New test case",
+      "useCaseName": "New drill",
       "page": "tcNew",
       "name": "No execution claim",
       "language": "en",
@@ -4576,7 +4616,7 @@
         "@specification"
       ],
       "steps": [
-        "a case is created",
+        "a drill is created",
         "the result is shown",
         "the result describes a definition rather than a passed execution"
       ],
@@ -4656,7 +4696,7 @@
         "@specification"
       ],
       "steps": [
-        "the chosen test suite was deleted",
+        "the chosen drill set was deleted",
         "creation is submitted",
         "a validation error names targetId and no schedule is stored"
       ],
@@ -6175,7 +6215,7 @@
         "@specification"
       ],
       "steps": [
-        "the suite ID is unknown",
+        "the drill set ID is unknown",
         "evidence is requested",
         "an error replaces the download"
       ],
@@ -6218,6 +6258,26 @@
         "a supported pack was downloaded",
         "it is opened offline",
         "its stored results remain readable without rerunning tests"
+      ],
+      "source": "docs/use-cases/features/UC-repSuites.feature"
+    },
+    {
+      "id": "UC-repSuites-EX-005",
+      "useCaseId": "UC-repSuites",
+      "useCaseName": "Suite evidence",
+      "page": "repSuites",
+      "name": "Never run drill",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-repSuites",
+        "@AC-05",
+        "@specification"
+      ],
+      "steps": [
+        "a drill in the drill set has no stored run",
+        "the pack is built",
+        "that drill shows unknown and the pack is marked incomplete"
       ],
       "source": "docs/use-cases/features/UC-repSuites.feature"
     },
@@ -7942,6 +8002,26 @@
       "source": "docs/use-cases/features/UC-configurationUsers.feature"
     },
     {
+      "id": "UC-configurationUsers-EX-014",
+      "useCaseId": "UC-configurationUsers",
+      "useCaseName": "Users",
+      "page": "configurationUsers",
+      "name": "User history",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationUsers",
+        "@AC-14",
+        "@specification"
+      ],
+      "steps": [
+        "an administrator suspended a user yesterday",
+        "the administrator clicks History on that user's row",
+        "a dialog shows 'Suspended' with who and when and 'status: active -> suspended', and Versions shows the state after each change with no Make current, Export or Delete"
+      ],
+      "source": "docs/use-cases/features/UC-configurationUsers.feature"
+    },
+    {
       "id": "UC-dataAccess-EX-001",
       "useCaseId": "UC-dataAccess",
       "useCaseName": "Data access",
@@ -7975,8 +8055,8 @@
         "@specification"
       ],
       "steps": [
-        "analyst shares test suite S with reviewer at View",
-        "reviewer lists suites and tries to rename S",
+        "analyst shares drill set S with reviewer at View",
+        "reviewer lists drill sets and tries to rename S",
         "S is listed and can be run; the rename answers 403"
       ],
       "source": "docs/use-cases/features/UC-dataAccess.feature"
@@ -9106,12 +9186,52 @@
       "useCaseId": "UC-configurationAppConfigs",
       "useCaseName": "App configs",
       "page": "configurationAppConfigs",
-      "name": "Logging forwarder",
+      "name": "Support email set",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-configurationAppConfigs",
         "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "the administrator saves help@example.com in Support email",
+        "a screen fails and shows its crash message",
+        "the message tells the person to email help@example.com and quote the error id"
+      ],
+      "source": "docs/use-cases/features/UC-configurationAppConfigs.feature"
+    },
+    {
+      "id": "UC-configurationAppConfigs-EX-002",
+      "useCaseId": "UC-configurationAppConfigs",
+      "useCaseName": "App configs",
+      "page": "configurationAppConfigs",
+      "name": "Support email refused",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationAppConfigs",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "the administrator types two addresses separated by a comma",
+        "Save is pressed",
+        "the field shows the 422 message and the saved address does not change"
+      ],
+      "source": "docs/use-cases/features/UC-configurationAppConfigs.feature"
+    },
+    {
+      "id": "UC-configurationAppConfigs-EX-003",
+      "useCaseId": "UC-configurationAppConfigs",
+      "useCaseName": "App configs",
+      "page": "configurationAppConfigs",
+      "name": "Logging forwarder",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationAppConfigs",
+        "@AC-03",
         "@specification"
       ],
       "steps": [
@@ -9122,7 +9242,7 @@
       "source": "docs/use-cases/features/UC-configurationAppConfigs.feature"
     },
     {
-      "id": "UC-configurationAppConfigs-EX-002",
+      "id": "UC-configurationAppConfigs-EX-004",
       "useCaseId": "UC-configurationAppConfigs",
       "useCaseName": "App configs",
       "page": "configurationAppConfigs",
@@ -9131,7 +9251,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-configurationAppConfigs",
-        "@AC-02",
+        "@AC-04",
         "@specification"
       ],
       "steps": [
@@ -9142,7 +9262,7 @@
       "source": "docs/use-cases/features/UC-configurationAppConfigs.feature"
     },
     {
-      "id": "UC-configurationAppConfigs-EX-003",
+      "id": "UC-configurationAppConfigs-EX-005",
       "useCaseId": "UC-configurationAppConfigs",
       "useCaseName": "App configs",
       "page": "configurationAppConfigs",
@@ -9151,7 +9271,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-configurationAppConfigs",
-        "@AC-03",
+        "@AC-05",
         "@specification"
       ],
       "steps": [
@@ -9162,7 +9282,7 @@
       "source": "docs/use-cases/features/UC-configurationAppConfigs.feature"
     },
     {
-      "id": "UC-configurationAppConfigs-EX-004",
+      "id": "UC-configurationAppConfigs-EX-006",
       "useCaseId": "UC-configurationAppConfigs",
       "useCaseName": "App configs",
       "page": "configurationAppConfigs",
@@ -9171,7 +9291,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-configurationAppConfigs",
-        "@AC-04",
+        "@AC-06",
         "@specification"
       ],
       "steps": [
@@ -10895,9 +11015,9 @@
         "@specification"
       ],
       "steps": [
-        "a suite exists",
+        "a drill set exists",
         "evidence download is requested",
-        "the file is suite evidence, not a fabricated pass count"
+        "the file is drill set evidence, not a fabricated pass count"
       ],
       "source": "docs/use-cases/features/UC-n2ControlWalk.feature"
     },
@@ -11077,7 +11197,7 @@
       "steps": [
         "the operator only reads the page",
         "they leave for /",
-        "no test case, rule, or run record is created by this page"
+        "no drill, rule, or run record is created by this page"
       ],
       "source": "docs/use-cases/features/UC-helpStandalone.feature"
     },
@@ -11086,12 +11206,32 @@
       "useCaseId": "UC-helpStandalone",
       "useCaseName": "Help & Shortcuts",
       "page": "helpStandalone",
-      "name": "Distinct from Help Center",
+      "name": "Report a problem",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-helpStandalone",
         "@AC-05",
+        "@specification"
+      ],
+      "steps": [
+        "an administrator has set the support email",
+        "the Report a problem section is read",
+        "it names that address, and with no address set it says contact your administrator"
+      ],
+      "source": "docs/use-cases/features/UC-helpStandalone.feature"
+    },
+    {
+      "id": "UC-helpStandalone-EX-006",
+      "useCaseId": "UC-helpStandalone",
+      "useCaseName": "Help & Shortcuts",
+      "page": "helpStandalone",
+      "name": "Distinct from Help Center",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-helpStandalone",
+        "@AC-06",
         "@specification"
       ],
       "steps": [
@@ -11102,7 +11242,7 @@
       "source": "docs/use-cases/features/UC-helpStandalone.feature"
     },
     {
-      "id": "UC-helpStandalone-EX-006",
+      "id": "UC-helpStandalone-EX-007",
       "useCaseId": "UC-helpStandalone",
       "useCaseName": "Help & Shortcuts",
       "page": "helpStandalone",
@@ -11111,7 +11251,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-helpStandalone",
-        "@AC-06",
+        "@AC-07",
         "@specification"
       ],
       "steps": [
@@ -11197,7 +11337,7 @@
       "steps": [
         "suite ts_seed_regression exists",
         "evidence is downloaded",
-        "the file is suite evidence, not a fabricated pass count"
+        "the file is drill set evidence, not a fabricated pass count"
       ],
       "source": "docs/use-cases/features/UC-demoWalkthrough.feature"
     },
@@ -11240,6 +11380,206 @@
         "202 with replayed true, messageTypeCode sben.001.001.01 and channel mq, and no run record exists"
       ],
       "source": "docs/use-cases/features/UC-demoWalkthrough.feature"
+    },
+    {
+      "id": "UC-legal-EX-001",
+      "useCaseId": "UC-legal",
+      "useCaseName": "Legal and privacy",
+      "page": "legal",
+      "name": "Draft banner",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-legal",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "/privacy.html loads",
+        "the top of the page is read",
+        "it says it is a draft waiting for legal review"
+      ],
+      "source": "docs/use-cases/features/UC-legal.feature"
+    },
+    {
+      "id": "UC-legal-EX-002",
+      "useCaseId": "UC-legal",
+      "useCaseName": "Legal and privacy",
+      "page": "legal",
+      "name": "Cookie policy",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-legal",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "/cookies.html loads",
+        "the table is read",
+        "it lists the sign-in cookie, the display cookies and the browser settings, and says nothing tracks the user"
+      ],
+      "source": "docs/use-cases/features/UC-legal.feature"
+    },
+    {
+      "id": "UC-legal-EX-003",
+      "useCaseId": "UC-legal",
+      "useCaseName": "Legal and privacy",
+      "page": "legal",
+      "name": "Footer link",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-legal",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "any screen is open",
+        "Privacy, Cookies, Terms or Legal in the footer is activated",
+        "the matching legal page opens"
+      ],
+      "source": "docs/use-cases/features/UC-legal.feature"
+    },
+    {
+      "id": "UC-configurationAiAssistance-EX-001",
+      "useCaseId": "UC-configurationAiAssistance",
+      "useCaseName": "AI assistance",
+      "page": "configurationAiAssistance",
+      "name": "Installation off",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationAiAssistance",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "SBE_AI_ASSIST_ENABLED is not set",
+        "an administrator opens AI assistance",
+        "the page says Disabled by the installation and My profile shows no AI card"
+      ],
+      "source": "docs/use-cases/features/UC-configurationAiAssistance.feature"
+    },
+    {
+      "id": "UC-configurationAiAssistance-EX-002",
+      "useCaseId": "UC-configurationAiAssistance",
+      "useCaseName": "AI assistance",
+      "page": "configurationAiAssistance",
+      "name": "Workspace off",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationAiAssistance",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "the administrator has not turned it on",
+        "a user opens My profile",
+        "the card says Your administrator has not turned on AI assistance."
+      ],
+      "source": "docs/use-cases/features/UC-configurationAiAssistance.feature"
+    },
+    {
+      "id": "UC-configurationAiAssistance-EX-003",
+      "useCaseId": "UC-configurationAiAssistance",
+      "useCaseName": "AI assistance",
+      "page": "configurationAiAssistance",
+      "name": "Consent changed",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationAiAssistance",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "a user agreed to version 2026-12-12.1 and the text is later revised",
+        "the user opens My profile",
+        "the card shows the new text and the user must turn it on again"
+      ],
+      "source": "docs/use-cases/features/UC-configurationAiAssistance.feature"
+    },
+    {
+      "id": "UC-configurationAiAssistance-EX-004",
+      "useCaseId": "UC-configurationAiAssistance",
+      "useCaseName": "AI assistance",
+      "page": "configurationAiAssistance",
+      "name": "Add a key",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationAiAssistance",
+        "@AC-04",
+        "@specification"
+      ],
+      "steps": [
+        "a user enters a key and their password",
+        "they choose Add connection",
+        "the list shows the name with Ends in and the last four characters, and the key is never shown again"
+      ],
+      "source": "docs/use-cases/features/UC-configurationAiAssistance.feature"
+    },
+    {
+      "id": "UC-configurationAiAssistance-EX-005",
+      "useCaseId": "UC-configurationAiAssistance",
+      "useCaseName": "AI assistance",
+      "page": "configurationAiAssistance",
+      "name": "Revoke",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationAiAssistance",
+        "@AC-05",
+        "@specification"
+      ],
+      "steps": [
+        "a person has left the company",
+        "the administrator revokes them",
+        "their sealed keys are deleted and biz.ai.admin.user_revoked is recorded"
+      ],
+      "source": "docs/use-cases/features/UC-configurationAiAssistance.feature"
+    },
+    {
+      "id": "UC-configurationAiAssistance-EX-006",
+      "useCaseId": "UC-configurationAiAssistance",
+      "useCaseName": "AI assistance",
+      "page": "configurationAiAssistance",
+      "name": "Test an OpenAI key",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationAiAssistance",
+        "@AC-06",
+        "@specification"
+      ],
+      "steps": [
+        "a user has saved an OpenAI key and AI assistance is on",
+        "they choose Test",
+        "the page lists the chat models, or says in plain words that the provider did not accept the key"
+      ],
+      "source": "docs/use-cases/features/UC-configurationAiAssistance.feature"
+    },
+    {
+      "id": "UC-configurationAiAssistance-EX-007",
+      "useCaseId": "UC-configurationAiAssistance",
+      "useCaseName": "AI assistance",
+      "page": "configurationAiAssistance",
+      "name": "Service caller",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-configurationAiAssistance",
+        "@AC-07",
+        "@specification"
+      ],
+      "steps": [
+        "an API key calls PUT /api/v1/me/ai-assist",
+        "the call returns",
+        "403 ai_assist_disabled and nothing is saved"
+      ],
+      "source": "docs/use-cases/features/UC-configurationAiAssistance.feature"
     },
     {
       "id": "UC-notProduction-EX-001",
@@ -11644,7 +11984,7 @@
     {
       "id": "UC-testCasesDesk-EX-001",
       "useCaseId": "UC-testCasesDesk",
-      "useCaseName": "Test cases",
+      "useCaseName": "Drills",
       "page": "testCasesDesk",
       "name": "Empty list",
       "language": "en",
@@ -11657,16 +11997,16 @@
       "steps": [
         "the API returns no rows",
         "the desk renders",
-        "the list text is No test cases yet."
+        "the list text is No drills yet."
       ],
       "source": "docs/use-cases/features/UC-testCasesDesk.feature"
     },
     {
       "id": "UC-testCasesDesk-EX-002",
       "useCaseId": "UC-testCasesDesk",
-      "useCaseName": "Test cases",
+      "useCaseName": "Drills",
       "page": "testCasesDesk",
-      "name": "Open case",
+      "name": "Open drill",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
@@ -11675,16 +12015,16 @@
         "@specification"
       ],
       "steps": [
-        "at least one case exists",
+        "at least one drill exists",
         "the operator clicks its name",
-        "suites load from GET /api/v1/test-cases/:id/suites and runs from GET /api/v1/test-cases/:id/runs"
+        "drill sets load from GET /api/v1/test-cases/:id/suites and runs from GET /api/v1/test-cases/:id/runs"
       ],
       "source": "docs/use-cases/features/UC-testCasesDesk.feature"
     },
     {
       "id": "UC-testCasesDesk-EX-003",
       "useCaseId": "UC-testCasesDesk",
-      "useCaseName": "Test cases",
+      "useCaseName": "Drills",
       "page": "testCasesDesk",
       "name": "Create",
       "language": "en",
@@ -11696,7 +12036,7 @@
       ],
       "steps": [
         "name and objective are entered",
-        "Save test case is activated",
+        "Save drill is activated",
         "the desk POSTs those fields and reloads the list"
       ],
       "source": "docs/use-cases/features/UC-testCasesDesk.feature"
@@ -11704,7 +12044,7 @@
     {
       "id": "UC-testCasesDesk-EX-004",
       "useCaseId": "UC-testCasesDesk",
-      "useCaseName": "Test cases",
+      "useCaseName": "Drills",
       "page": "testCasesDesk",
       "name": "Queue is not evidence",
       "language": "en",
@@ -11724,7 +12064,7 @@
     {
       "id": "UC-testCasesDesk-EX-005",
       "useCaseId": "UC-testCasesDesk",
-      "useCaseName": "Test cases",
+      "useCaseName": "Drills",
       "page": "testCasesDesk",
       "name": "Assertion authored",
       "language": "en",
@@ -11736,15 +12076,15 @@
       ],
       "steps": [
         "a step has an assertion with assertion type, expression and expected value",
-        "the case is saved",
-        "the assertion is persisted and reloads with the case (IMP-ASRT001)"
+        "the drill is saved",
+        "the assertion is persisted and reloads with the drill (IMP-ASRT001)"
       ],
       "source": "docs/use-cases/features/UC-testCasesDesk.feature"
     },
     {
       "id": "UC-testSuitesDesk-EX-001",
       "useCaseId": "UC-testSuitesDesk",
-      "useCaseName": "Test suites",
+      "useCaseName": "Drill sets",
       "page": "testSuitesDesk",
       "name": "Empty list",
       "language": "en",
@@ -11755,16 +12095,16 @@
         "@specification"
       ],
       "steps": [
-        "no suites exist",
+        "no drill sets exist",
         "the desk renders",
-        "the list text is No suites yet."
+        "the list text is No drill sets yet."
       ],
       "source": "docs/use-cases/features/UC-testSuitesDesk.feature"
     },
     {
       "id": "UC-testSuitesDesk-EX-002",
       "useCaseId": "UC-testSuitesDesk",
-      "useCaseName": "Test suites",
+      "useCaseName": "Drill sets",
       "page": "testSuitesDesk",
       "name": "Hash open",
       "language": "en",
@@ -11777,14 +12117,14 @@
       "steps": [
         "/test-suites.html#<id> is opened and that id exists",
         "load finishes",
-        "that suite is selected"
+        "that drill set is selected"
       ],
       "source": "docs/use-cases/features/UC-testSuitesDesk.feature"
     },
     {
       "id": "UC-testSuitesDesk-EX-003",
       "useCaseId": "UC-testSuitesDesk",
-      "useCaseName": "Test suites",
+      "useCaseName": "Drill sets",
       "page": "testSuitesDesk",
       "name": "Membership",
       "language": "en",
@@ -11795,7 +12135,7 @@
         "@specification"
       ],
       "steps": [
-        "a suite is open and case checkboxes change",
+        "a drill set is open and drill checkboxes change",
         "Save membership is activated",
         "PUT sends the ticked case_ids"
       ],
@@ -11804,9 +12144,9 @@
     {
       "id": "UC-testSuitesDesk-EX-004",
       "useCaseId": "UC-testSuitesDesk",
-      "useCaseName": "Test suites",
+      "useCaseName": "Drill sets",
       "page": "testSuitesDesk",
-      "name": "Delete keeps cases",
+      "name": "Delete keeps drills",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
@@ -11816,8 +12156,8 @@
       ],
       "steps": [
         "delete is confirmed",
-        "suites are removed",
-        "the confirm text is Delete selected suites? Cases stay."
+        "drill sets are removed",
+        "the confirm text is Delete selected drill sets? Drills stay."
       ],
       "source": "docs/use-cases/features/UC-testSuitesDesk.feature"
     },
@@ -12298,6 +12638,86 @@
         "an account was created before this feature, or signed up with the field left blank",
         "any new password is submitted",
         "the date-of-birth check is skipped (never a free pass for the username/history checks) and a password clean of those still succeeds"
+      ],
+      "source": "docs/use-cases/features/UC-sessionLogin.feature"
+    },
+    {
+      "id": "UC-sessionLogin-EX-025",
+      "useCaseId": "UC-sessionLogin",
+      "useCaseName": "Ops Console shell + login gate",
+      "page": "sessionLogin",
+      "name": "Switch account",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-sessionLogin",
+        "@AC-25",
+        "@specification"
+      ],
+      "steps": [
+        "two accounts signed in on this browser, the other with credentials 2 hours ago",
+        "the operator clicks Switch on it",
+        "the browser holds that account's session, the page reloads on the Overview and the other tabs follow"
+      ],
+      "source": "docs/use-cases/features/UC-sessionLogin.feature"
+    },
+    {
+      "id": "UC-sessionLogin-EX-026",
+      "useCaseId": "UC-sessionLogin",
+      "useCaseName": "Ops Console shell + login gate",
+      "page": "sessionLogin",
+      "name": "Switch refused",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-sessionLogin",
+        "@AC-26",
+        "@specification"
+      ],
+      "steps": [
+        "the other account signed in 30 hours ago, or is an administrator",
+        "a switch is posted",
+        "403 with the reason, no cookie change, the row shows Sign in again"
+      ],
+      "source": "docs/use-cases/features/UC-sessionLogin.feature"
+    },
+    {
+      "id": "UC-sessionLogin-EX-027",
+      "useCaseId": "UC-sessionLogin",
+      "useCaseName": "Ops Console shell + login gate",
+      "page": "sessionLogin",
+      "name": "No screen without a session",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-sessionLogin",
+        "@AC-27",
+        "@specification"
+      ],
+      "steps": [
+        "a visitor has no live session, or one that was signed out, revoked or idled out",
+        "they open any screen other than the sign-in, legal or not-found pages",
+        "the web server answers 302 to /?next=<the address>, sends nothing of the screen, and after signing in the operator returns to it (KAN-2769)"
+      ],
+      "source": "docs/use-cases/features/UC-sessionLogin.feature"
+    },
+    {
+      "id": "UC-sessionLogin-EX-028",
+      "useCaseId": "UC-sessionLogin",
+      "useCaseName": "Ops Console shell + login gate",
+      "page": "sessionLogin",
+      "name": "Page pass is not a credential",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-sessionLogin",
+        "@AC-28",
+        "@specification"
+      ],
+      "steps": [
+        "a browser holds the signed sbe_page cookie issued at sign-in",
+        "that cookie alone is sent to any API",
+        "the API answers 401; the cookie only lets app pages be sent, and only while its session row is live (KAN-2769)"
       ],
       "source": "docs/use-cases/features/UC-sessionLogin.feature"
     },
@@ -15376,7 +15796,7 @@
       ],
       "steps": [
         "a story is entered",
-        "Generate draft then Approve then Attach to suite succeed",
+        "Generate draft then Approve then Attach to drill set succeed",
         "the draft is suite-attached only after approve"
       ],
       "source": "docs/use-cases/features/UC-aiAuthoringGenerateEditApproveAttach.feature"
@@ -15396,7 +15816,7 @@
       ],
       "steps": [
         "a generated draft is not approved",
-        "Attach to suite is clicked",
+        "Attach to drill set is clicked",
         "the attach is refused and the draft stays unattached"
       ],
       "source": "docs/use-cases/features/UC-aiAuthoringGenerateEditApproveAttach.feature"
@@ -15576,8 +15996,8 @@
       ],
       "steps": [
         "the draft is approved",
-        "Attach to suite succeeds",
-        "the draft shows the suite id"
+        "Attach to drill set succeeds",
+        "the draft shows the drill set id"
       ],
       "source": "docs/use-cases/features/UC-aiAuthoringSuiteAttach.feature"
     },
@@ -15596,7 +16016,7 @@
       ],
       "steps": [
         "the draft is still in review",
-        "Attach to suite is selected",
+        "Attach to drill set is selected",
         "membership is not claimed"
       ],
       "source": "docs/use-cases/features/UC-aiAuthoringSuiteAttach.feature"
@@ -16566,12 +16986,32 @@
       "useCaseId": "UC-api-keys",
       "useCaseName": "API key management (admin / automation)",
       "page": "api-keys",
-      "name": "Cross-membership",
+      "name": "Key history",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-api-keys",
         "@AC-05",
+        "@specification"
+      ],
+      "steps": [
+        "a key was created, rotated and revoked",
+        "the operator clicks History on its row",
+        "the three entries show oldest first with who and when, no secret or prefix is shown, and there is no Versions or Notes tab"
+      ],
+      "source": "docs/use-cases/features/UC-api-keys.feature"
+    },
+    {
+      "id": "UC-api-keys-EX-006",
+      "useCaseId": "UC-api-keys",
+      "useCaseName": "API key management (admin / automation)",
+      "page": "api-keys",
+      "name": "Cross-membership",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-api-keys",
+        "@AC-06",
         "@specification"
       ],
       "steps": [
@@ -16582,7 +17022,7 @@
       "source": "docs/use-cases/features/UC-api-keys.feature"
     },
     {
-      "id": "UC-api-keys-EX-006",
+      "id": "UC-api-keys-EX-007",
       "useCaseId": "UC-api-keys",
       "useCaseName": "API key management (admin / automation)",
       "page": "api-keys",
@@ -16591,7 +17031,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-api-keys",
-        "@AC-06",
+        "@AC-07",
         "@specification"
       ],
       "steps": [
@@ -16602,7 +17042,7 @@
       "source": "docs/use-cases/features/UC-api-keys.feature"
     },
     {
-      "id": "UC-api-keys-EX-007",
+      "id": "UC-api-keys-EX-008",
       "useCaseId": "UC-api-keys",
       "useCaseName": "API key management (admin / automation)",
       "page": "api-keys",
@@ -16611,7 +17051,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-api-keys",
-        "@AC-07",
+        "@AC-08",
         "@specification"
       ],
       "steps": [
@@ -16622,7 +17062,7 @@
       "source": "docs/use-cases/features/UC-api-keys.feature"
     },
     {
-      "id": "UC-api-keys-EX-008",
+      "id": "UC-api-keys-EX-009",
       "useCaseId": "UC-api-keys",
       "useCaseName": "API key management (admin / automation)",
       "page": "api-keys",
@@ -16631,7 +17071,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-api-keys",
-        "@AC-08",
+        "@AC-09",
         "@specification"
       ],
       "steps": [
@@ -17146,12 +17586,52 @@
       "useCaseId": "UC-entityActivity",
       "useCaseName": "History, versions and notes (shared entity panel)",
       "page": "entityActivity",
-      "name": "Empty history",
+      "name": "Open a History tile",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-entityActivity",
         "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "a dataset was renamed and its topic changed",
+        "the person clicks the newest History tile",
+        "the tile first shows only the time, the action and 'Changed: name, topic'; clicking opens the before and after lines and who made the change, and clicking again closes it"
+      ],
+      "source": "docs/use-cases/features/UC-entityActivity.feature"
+    },
+    {
+      "id": "UC-entityActivity-EX-004",
+      "useCaseId": "UC-entityActivity",
+      "useCaseName": "History, versions and notes (shared entity panel)",
+      "page": "entityActivity",
+      "name": "Version numbers survive a delete",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-entityActivity",
+        "@AC-04",
+        "@specification"
+      ],
+      "steps": [
+        "a rule has versions v1, v2 and v3",
+        "the person deletes v2 and reopens Versions",
+        "the list shows v3 marked Current and v1, never renumbered to v2"
+      ],
+      "source": "docs/use-cases/features/UC-entityActivity.feature"
+    },
+    {
+      "id": "UC-entityActivity-EX-005",
+      "useCaseId": "UC-entityActivity",
+      "useCaseName": "History, versions and notes (shared entity panel)",
+      "page": "entityActivity",
+      "name": "Empty history",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-entityActivity",
+        "@AC-05",
         "@specification"
       ],
       "steps": [
@@ -17162,7 +17642,7 @@
       "source": "docs/use-cases/features/UC-entityActivity.feature"
     },
     {
-      "id": "UC-entityActivity-EX-004",
+      "id": "UC-entityActivity-EX-006",
       "useCaseId": "UC-entityActivity",
       "useCaseName": "History, versions and notes (shared entity panel)",
       "page": "entityActivity",
@@ -17171,7 +17651,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-entityActivity",
-        "@AC-04",
+        "@AC-06",
         "@specification"
       ],
       "steps": [
@@ -17182,7 +17662,7 @@
       "source": "docs/use-cases/features/UC-entityActivity.feature"
     },
     {
-      "id": "UC-entityActivity-EX-005",
+      "id": "UC-entityActivity-EX-007",
       "useCaseId": "UC-entityActivity",
       "useCaseName": "History, versions and notes (shared entity panel)",
       "page": "entityActivity",
@@ -17191,7 +17671,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-entityActivity",
-        "@AC-05",
+        "@AC-07",
         "@specification"
       ],
       "steps": [
@@ -17202,7 +17682,7 @@
       "source": "docs/use-cases/features/UC-entityActivity.feature"
     },
     {
-      "id": "UC-entityActivity-EX-006",
+      "id": "UC-entityActivity-EX-008",
       "useCaseId": "UC-entityActivity",
       "useCaseName": "History, versions and notes (shared entity panel)",
       "page": "entityActivity",
@@ -17211,7 +17691,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-entityActivity",
-        "@AC-06",
+        "@AC-08",
         "@specification"
       ],
       "steps": [
@@ -17222,47 +17702,87 @@
       "source": "docs/use-cases/features/UC-entityActivity.feature"
     },
     {
-      "id": "UC-entityActivity-EX-007",
+      "id": "UC-entityActivity-EX-009",
       "useCaseId": "UC-entityActivity",
       "useCaseName": "History, versions and notes (shared entity panel)",
       "page": "entityActivity",
-      "name": "View and restore a stub version",
+      "name": "Make an older stub version current",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-entityActivity",
-        "@AC-07",
+        "@AC-09",
         "@specification"
       ],
       "steps": [
-        "a stub was edited twice",
-        "the person opens Versions, clicks Restore on the older one and confirms",
-        "the stub's name, description, external system and topic return to that version, biz.data_responder.stub_restored is emitted, the page reloads and the restore appears as a new change"
+        "a stub was edited twice, so it has v1 and v2",
+        "the person opens Versions, clicks Make current on v1 and confirms",
+        "the stub's name, description, external system and topic return to v1's, biz.data_responder.stub_restored is emitted, the page reloads and a v3 now exists as a copy of v1, with v2 still in the list"
       ],
       "source": "docs/use-cases/features/UC-entityActivity.feature"
     },
     {
-      "id": "UC-entityActivity-EX-008",
+      "id": "UC-entityActivity-EX-010",
       "useCaseId": "UC-entityActivity",
       "useCaseName": "History, versions and notes (shared entity panel)",
       "page": "entityActivity",
-      "name": "No Restore on a dataset",
+      "name": "Make current is greyed out",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
         "@UC-entityActivity",
-        "@AC-08",
+        "@AC-10",
         "@specification"
       ],
       "steps": [
         "a dataset has versions",
-        "the person opens Versions",
-        "each version shows View and Delete but no Restore, and POST .../restore for it would answer 501 restore_not_supported"
+        "the person opens Versions and expands a tile",
+        "Make current is shown greyed out with the hover text 'Make current is not available for this type yet', Export and Delete are enabled, and POST .../restore for it would answer 501 restore_not_supported"
       ],
       "source": "docs/use-cases/features/UC-entityActivity.feature"
     },
     {
-      "id": "UC-entityActivity-EX-009",
+      "id": "UC-entityActivity-EX-011",
+      "useCaseId": "UC-entityActivity",
+      "useCaseName": "History, versions and notes (shared entity panel)",
+      "page": "entityActivity",
+      "name": "Export a version",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-entityActivity",
+        "@AC-11",
+        "@specification"
+      ],
+      "steps": [
+        "a rule has three versions",
+        "the person expands v2 and clicks Export",
+        "the browser saves rules-<id>-v2.json holding that version's saved state, and asset.version.exported is audited"
+      ],
+      "source": "docs/use-cases/features/UC-entityActivity.feature"
+    },
+    {
+      "id": "UC-entityActivity-EX-012",
+      "useCaseId": "UC-entityActivity",
+      "useCaseName": "History, versions and notes (shared entity panel)",
+      "page": "entityActivity",
+      "name": "Copy a version into a new rule",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-entityActivity",
+        "@AC-12",
+        "@specification"
+      ],
+      "steps": [
+        "a rule has versions v1 and v2",
+        "the person expands v1, clicks Save as new asset, keeps the name 'Rule A (from v1)' and clicks Create copy",
+        "a new rule in review is created from v1's state, the status line says it was created, and asset.version.saved_as_new records the new rule's id"
+      ],
+      "source": "docs/use-cases/features/UC-entityActivity.feature"
+    },
+    {
+      "id": "UC-entityActivity-EX-013",
       "useCaseId": "UC-entityActivity",
       "useCaseName": "History, versions and notes (shared entity panel)",
       "page": "entityActivity",
@@ -17271,7 +17791,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-entityActivity",
-        "@AC-09",
+        "@AC-13",
         "@specification"
       ],
       "steps": [
@@ -17282,7 +17802,7 @@
       "source": "docs/use-cases/features/UC-entityActivity.feature"
     },
     {
-      "id": "UC-entityActivity-EX-010",
+      "id": "UC-entityActivity-EX-014",
       "useCaseId": "UC-entityActivity",
       "useCaseName": "History, versions and notes (shared entity panel)",
       "page": "entityActivity",
@@ -17291,7 +17811,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-entityActivity",
-        "@AC-10",
+        "@AC-14",
         "@specification"
       ],
       "steps": [
@@ -17302,7 +17822,7 @@
       "source": "docs/use-cases/features/UC-entityActivity.feature"
     },
     {
-      "id": "UC-entityActivity-EX-011",
+      "id": "UC-entityActivity-EX-015",
       "useCaseId": "UC-entityActivity",
       "useCaseName": "History, versions and notes (shared entity panel)",
       "page": "entityActivity",
@@ -17311,7 +17831,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-entityActivity",
-        "@AC-11",
+        "@AC-15",
         "@specification"
       ],
       "steps": [
@@ -17322,7 +17842,7 @@
       "source": "docs/use-cases/features/UC-entityActivity.feature"
     },
     {
-      "id": "UC-entityActivity-EX-012",
+      "id": "UC-entityActivity-EX-016",
       "useCaseId": "UC-entityActivity",
       "useCaseName": "History, versions and notes (shared entity panel)",
       "page": "entityActivity",
@@ -17331,7 +17851,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-entityActivity",
-        "@AC-12",
+        "@AC-16",
         "@specification"
       ],
       "steps": [
@@ -17342,7 +17862,7 @@
       "source": "docs/use-cases/features/UC-entityActivity.feature"
     },
     {
-      "id": "UC-entityActivity-EX-013",
+      "id": "UC-entityActivity-EX-017",
       "useCaseId": "UC-entityActivity",
       "useCaseName": "History, versions and notes (shared entity panel)",
       "page": "entityActivity",
@@ -17351,7 +17871,7 @@
       "status": "specified-not-executed",
       "tags": [
         "@UC-entityActivity",
-        "@AC-13",
+        "@AC-17",
         "@specification"
       ],
       "steps": [
@@ -17902,6 +18422,386 @@
       "source": "docs/use-cases/features/UC-deploymentControl.feature"
     },
     {
+      "id": "UC-appAssistOverview-EX-001",
+      "useCaseId": "UC-appAssistOverview",
+      "useCaseName": "App Assist home overview",
+      "page": "appAssistOverview",
+      "name": "No engine",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appAssistOverview",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "TEST_ENGINE_URL is empty",
+        "the engineer opens the overview",
+        "the Test Engine item is 'not configured' and says how to set it"
+      ],
+      "source": "docs/use-cases/features/UC-appAssistOverview.feature"
+    },
+    {
+      "id": "UC-appAssistOverview-EX-002",
+      "useCaseId": "UC-appAssistOverview",
+      "useCaseName": "App Assist home overview",
+      "page": "appAssistOverview",
+      "name": "Stale record",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appAssistOverview",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "the last gate record is days old",
+        "the overview is built",
+        "the item is 'stale', not healthy, with the record's age"
+      ],
+      "source": "docs/use-cases/features/UC-appAssistOverview.feature"
+    },
+    {
+      "id": "UC-appAssistOverview-EX-003",
+      "useCaseId": "UC-appAssistOverview",
+      "useCaseName": "App Assist home overview",
+      "page": "appAssistOverview",
+      "name": "Approve without sign-in",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appAssistOverview",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "the caller has not signed in",
+        "POST /appassist/engine/fix-proposals/:id/apply",
+        "401 and nothing reaches the engine"
+      ],
+      "source": "docs/use-cases/features/UC-appAssistOverview.feature"
+    },
+    {
+      "id": "UC-appAssistOverview-EX-004",
+      "useCaseId": "UC-appAssistOverview",
+      "useCaseName": "App Assist home overview",
+      "page": "appAssistOverview",
+      "name": "Not an administrator",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appAssistOverview",
+        "@AC-04",
+        "@specification"
+      ],
+      "steps": [
+        "an ordinary Sand Bench user",
+        "they sign in to App Assist",
+        "403, no session, 'App Assist is for Sand Bench administrators'"
+      ],
+      "source": "docs/use-cases/features/UC-appAssistOverview.feature"
+    },
+    {
+      "id": "UC-appAssistJiraBoard-EX-001",
+      "useCaseId": "UC-appAssistJiraBoard",
+      "useCaseName": "App Assist Jira board",
+      "page": "appAssistJiraBoard",
+      "name": "No Jira settings",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appAssistJiraBoard",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "JIRA_* is empty",
+        "the engineer opens the board",
+        "the setup page lists what to set"
+      ],
+      "source": "docs/use-cases/features/UC-appAssistJiraBoard.feature"
+    },
+    {
+      "id": "UC-appAssistJiraBoard-EX-002",
+      "useCaseId": "UC-appAssistJiraBoard",
+      "useCaseName": "App Assist Jira board",
+      "page": "appAssistJiraBoard",
+      "name": "Bad key",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appAssistJiraBoard",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "a key that is not PROJ-123 shaped",
+        "POST .../edit",
+        "400 and no call to Jira"
+      ],
+      "source": "docs/use-cases/features/UC-appAssistJiraBoard.feature"
+    },
+    {
+      "id": "UC-appAssistJiraBoard-EX-003",
+      "useCaseId": "UC-appAssistJiraBoard",
+      "useCaseName": "App Assist Jira board",
+      "page": "appAssistJiraBoard",
+      "name": "Confirmed label",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appAssistJiraBoard",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "signed in and confirm true",
+        "the engineer adds a label",
+        "one Jira call and the issue shows the label"
+      ],
+      "source": "docs/use-cases/features/UC-appAssistJiraBoard.feature"
+    },
+    {
+      "id": "UC-appAssistUseCaseMap-EX-001",
+      "useCaseId": "UC-appAssistUseCaseMap",
+      "useCaseName": "App Assist use case map",
+      "page": "appAssistUseCaseMap",
+      "name": "Gap filter",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appAssistUseCaseMap",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "17 use cases list no API",
+        "the engineer picks 'No API listed'",
+        "those 17 are shown"
+      ],
+      "source": "docs/use-cases/features/UC-appAssistUseCaseMap.feature"
+    },
+    {
+      "id": "UC-appAssistUseCaseMap-EX-002",
+      "useCaseId": "UC-appAssistUseCaseMap",
+      "useCaseName": "App Assist use case map",
+      "page": "appAssistUseCaseMap",
+      "name": "Missing snapshot",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appAssistUseCaseMap",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "the JSON file is absent",
+        "the page loads",
+        "an explanation with the build command, not an empty map"
+      ],
+      "source": "docs/use-cases/features/UC-appAssistUseCaseMap.feature"
+    },
+    {
+      "id": "UC-appAssistUseCaseMap-EX-003",
+      "useCaseId": "UC-appAssistUseCaseMap",
+      "useCaseName": "App Assist use case map",
+      "page": "appAssistUseCaseMap",
+      "name": "Search",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appAssistUseCaseMap",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "the catalogue lists a use case about the Doc Portal",
+        "the engineer searches 'doc portal'",
+        "only matching use cases are shown with a count"
+      ],
+      "source": "docs/use-cases/features/UC-appAssistUseCaseMap.feature"
+    },
+    {
+      "id": "UC-appAssistTools-EX-001",
+      "useCaseId": "UC-appAssistTools",
+      "useCaseName": "App Assist tool menu",
+      "page": "appAssistTools",
+      "name": "Open DB viewer",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appAssistTools",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "the stack is up",
+        "the engineer clicks DB viewer",
+        "a new tab opens dbviewer.localhost:8103"
+      ],
+      "source": "docs/use-cases/features/UC-appAssistTools.feature"
+    },
+    {
+      "id": "UC-appAssistTools-EX-002",
+      "useCaseId": "UC-appAssistTools",
+      "useCaseName": "App Assist tool menu",
+      "page": "appAssistTools",
+      "name": "No Dynatrace address",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appAssistTools",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "DYNATRACE_URL is empty",
+        "the engineer clicks Dynatrace",
+        "a page explains what to set"
+      ],
+      "source": "docs/use-cases/features/UC-appAssistTools.feature"
+    },
+    {
+      "id": "UC-appAssistTools-EX-003",
+      "useCaseId": "UC-appAssistTools",
+      "useCaseName": "App Assist tool menu",
+      "page": "appAssistTools",
+      "name": "Tool down",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-appAssistTools",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "the Doc Portal process crashed",
+        "docs.localhost:8103 is opened",
+        "502 with a clear line, then it recovers"
+      ],
+      "source": "docs/use-cases/features/UC-appAssistTools.feature"
+    },
+    {
+      "id": "UC-docPortal-EX-001",
+      "useCaseId": "UC-docPortal",
+      "useCaseName": "Doc Portal",
+      "page": "docPortal",
+      "name": "Branded download",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-docPortal",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "a Markdown document is available",
+        "the engineer downloads the branded version",
+        "one self-contained HTML file named <doc>.branded.html"
+      ],
+      "source": "docs/use-cases/features/UC-docPortal.feature"
+    },
+    {
+      "id": "UC-docPortal-EX-002",
+      "useCaseId": "UC-docPortal",
+      "useCaseName": "Doc Portal",
+      "page": "docPortal",
+      "name": "Branded Word file",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-docPortal",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "the document is .docx",
+        "the branded route is called",
+        "415 and a message to save the original"
+      ],
+      "source": "docs/use-cases/features/UC-docPortal.feature"
+    },
+    {
+      "id": "UC-docPortal-EX-003",
+      "useCaseId": "UC-docPortal",
+      "useCaseName": "Doc Portal",
+      "page": "docPortal",
+      "name": "Missing file",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-docPortal",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "a manifest document is not in the repository",
+        "the engineer saves it",
+        "404 naming the expected path"
+      ],
+      "source": "docs/use-cases/features/UC-docPortal.feature"
+    },
+    {
+      "id": "UC-logPortal-EX-001",
+      "useCaseId": "UC-logPortal",
+      "useCaseName": "Log portal (Splunk-style search)",
+      "page": "logPortal",
+      "name": "Errors in the API",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-logPortal",
+        "@AC-01",
+        "@specification"
+      ],
+      "steps": [
+        "the API logged errors in the last hour",
+        "service api, level error, 1 hour",
+        "the newest errors first with a total"
+      ],
+      "source": "docs/use-cases/features/UC-logPortal.feature"
+    },
+    {
+      "id": "UC-logPortal-EX-002",
+      "useCaseId": "UC-logPortal",
+      "useCaseName": "Log portal (Splunk-style search)",
+      "page": "logPortal",
+      "name": "Service with no logs",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-logPortal",
+        "@AC-02",
+        "@specification"
+      ],
+      "steps": [
+        "a service has not started",
+        "it is listed",
+        "hasLogs is false and the search is empty, not an error"
+      ],
+      "source": "docs/use-cases/features/UC-logPortal.feature"
+    },
+    {
+      "id": "UC-logPortal-EX-003",
+      "useCaseId": "UC-logPortal",
+      "useCaseName": "Log portal (Splunk-style search)",
+      "page": "logPortal",
+      "name": "Live view",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-logPortal",
+        "@AC-03",
+        "@specification"
+      ],
+      "steps": [
+        "a service is writing lines",
+        "the engineer opens the live view",
+        "new lines appear as they are written"
+      ],
+      "source": "docs/use-cases/features/UC-logPortal.feature"
+    },
+    {
       "id": "UC-ANL-dashboard-kpi-cards-EX-001",
       "useCaseId": "UC-ANL-dashboard-kpi-cards",
       "useCaseName": "Analytics dashboard",
@@ -17997,7 +18897,7 @@
       "steps": [
         "a From and To window is applied on the dashboard",
         "the operator selects the Volume card",
-        "All test runs opens with from and to in its URL and lists only runs created in that window"
+        "All drill runs opens with from and to in its URL and lists only runs created in that window"
       ],
       "source": "docs/use-cases/features/UC-ANL-dashboard-kpi-cards.feature"
     },
@@ -18015,9 +18915,9 @@
         "@specification"
       ],
       "steps": [
-        "Suite is set to a suite id and Apply filters is selected",
+        "The Drill set filter is set to a drill set id and Apply filters is selected",
         "the dashboard reloads",
-        "the KPI GET carries suiteId and meta.matched counts only that suite's samples"
+        "the KPI GET carries suiteId and meta.matched counts only that drill set's samples"
       ],
       "source": "docs/use-cases/features/UC-ANL-dashboard-kpi-cards.feature"
     },
@@ -18075,7 +18975,7 @@
         "@specification"
       ],
       "steps": [
-        "Suite is set to a suite id",
+        "The Drill set filter is set to a drill set id",
         "the operator selects Export CSV",
         "the export request carries suiteId and the file lists only that suite"
       ],
@@ -18095,9 +18995,9 @@
         "@specification"
       ],
       "steps": [
-        "the caller may read test suites",
+        "the caller may read drill sets",
         "the dashboard loads",
-        "a Test suites tile with a total, breakdown and Run suite is shown; a tile the caller may not read is absent"
+        "a Drill sets tile with a total, breakdown and Run drill set is shown; a tile the caller may not read is absent"
       ],
       "source": "docs/use-cases/features/UC-ANL-dashboard-kpi-cards.feature"
     },
@@ -18106,7 +19006,7 @@
       "useCaseId": "UC-ANL-dashboard-kpi-cards",
       "useCaseName": "Analytics dashboard",
       "page": "ANL-dashboard-kpi-cards",
-      "name": "Run suite",
+      "name": "Run drill set",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
@@ -18115,8 +19015,8 @@
         "@specification"
       ],
       "steps": [
-        "a suite is chosen on the Test suites tile",
-        "the operator selects Run suite and confirms",
+        "a drill set is chosen on the Drill sets tile",
+        "the operator selects Run drill set and confirms",
         "POST /api/v1/test-suites/:id/run is sent and the ran/passed/failed/blocked result is shown; declining sends nothing"
       ],
       "source": "docs/use-cases/features/UC-ANL-dashboard-kpi-cards.feature"
@@ -18315,7 +19215,7 @@
         "@specification"
       ],
       "steps": [
-        "a suite has completed runs in two environments",
+        "a drill set has completed runs in two environments",
         "Compare is selected",
         "each environment has a pass-rate from compareEnvPassRates"
       ],
@@ -18386,7 +19286,7 @@
       "useCaseId": "UC-ANL-filter-suite-env-date",
       "useCaseName": "Analytics filters",
       "page": "ANL-filter-suite-env-date",
-      "name": "Suite only",
+      "name": "Drill set only",
       "language": "en",
       "status": "specified-not-executed",
       "tags": [
@@ -18397,7 +19297,7 @@
       "steps": [
         "suiteId is set",
         "samples are requested",
-        "other suites are excluded"
+        "other drill sets are excluded"
       ],
       "source": "docs/use-cases/features/UC-ANL-filter-suite-env-date.feature"
     },
@@ -18617,14 +19517,14 @@
       "steps": [
         "suiteId is supplied",
         "GET percentiles runs",
-        "only that suite samples are bucketed"
+        "only that drill set samples are bucketed"
       ],
       "source": "docs/use-cases/features/UC-ANL-duration-percentile-trends.feature"
     },
     {
       "id": "UC-ANL-case-duration-outliers-EX-001",
       "useCaseId": "UC-ANL-case-duration-outliers",
-      "useCaseName": "Case duration outliers",
+      "useCaseName": "Drill duration outliers",
       "page": "ANL-case-duration-outliers",
       "name": "Flagged",
       "language": "en",
@@ -18644,7 +19544,7 @@
     {
       "id": "UC-ANL-case-duration-outliers-EX-002",
       "useCaseId": "UC-ANL-case-duration-outliers",
-      "useCaseName": "Case duration outliers",
+      "useCaseName": "Drill duration outliers",
       "page": "ANL-case-duration-outliers",
       "name": "Insufficient samples",
       "language": "en",
@@ -18664,7 +19564,7 @@
     {
       "id": "UC-ANL-case-duration-outliers-EX-003",
       "useCaseId": "UC-ANL-case-duration-outliers",
-      "useCaseName": "Case duration outliers",
+      "useCaseName": "Drill duration outliers",
       "page": "ANL-case-duration-outliers",
       "name": "Custom threshold",
       "language": "en",
@@ -18684,7 +19584,7 @@
     {
       "id": "UC-ANL-slowest-cases-p95-EX-001",
       "useCaseId": "UC-ANL-slowest-cases-p95",
-      "useCaseName": "Slowest cases by p95",
+      "useCaseName": "Slowest drills by p95",
       "page": "ANL-slowest-cases-p95",
       "name": "Ranked",
       "language": "en",
@@ -18704,7 +19604,7 @@
     {
       "id": "UC-ANL-slowest-cases-p95-EX-002",
       "useCaseId": "UC-ANL-slowest-cases-p95",
-      "useCaseName": "Slowest cases by p95",
+      "useCaseName": "Slowest drills by p95",
       "page": "ANL-slowest-cases-p95",
       "name": "Empty",
       "language": "en",
@@ -18724,7 +19624,7 @@
     {
       "id": "UC-ANL-slowest-cases-p95-EX-003",
       "useCaseId": "UC-ANL-slowest-cases-p95",
-      "useCaseName": "Slowest cases by p95",
+      "useCaseName": "Slowest drills by p95",
       "page": "ANL-slowest-cases-p95",
       "name": "Cross tenant",
       "language": "en",
@@ -18895,9 +19795,9 @@
         "@specification"
       ],
       "steps": [
-        "Suite is set to a suite id on the dashboard",
+        "The Drill set filter is set to a drill set id on the dashboard",
         "CSV is requested",
-        "only that suite's rows are counted in the file"
+        "only that drill set's rows are counted in the file"
       ],
       "source": "docs/use-cases/features/UC-ANL-export-analytics-csv.feature"
     },
@@ -19004,7 +19904,7 @@
     {
       "id": "UC-ANL-suite-comparison-pass-rate-EX-001",
       "useCaseId": "UC-ANL-suite-comparison-pass-rate",
-      "useCaseName": "Suite comparison pass-rate",
+      "useCaseName": "Drill set pass-rate comparison",
       "page": "ANL-suite-comparison-pass-rate",
       "name": "Side by side",
       "language": "en",
@@ -19015,16 +19915,16 @@
         "@specification"
       ],
       "steps": [
-        "two suites have completed runs",
+        "two drill sets have completed runs",
         "Compare is selected",
-        "each suite has a pass-rate from compareSuitePassRates"
+        "each drill set has a pass-rate from compareSuitePassRates"
       ],
       "source": "docs/use-cases/features/UC-ANL-suite-comparison-pass-rate.feature"
     },
     {
       "id": "UC-ANL-suite-comparison-pass-rate-EX-002",
       "useCaseId": "UC-ANL-suite-comparison-pass-rate",
-      "useCaseName": "Suite comparison pass-rate",
+      "useCaseName": "Drill set pass-rate comparison",
       "page": "ANL-suite-comparison-pass-rate",
       "name": "Session token",
       "language": "en",
@@ -19044,7 +19944,7 @@
     {
       "id": "UC-ANL-suite-comparison-pass-rate-EX-003",
       "useCaseId": "UC-ANL-suite-comparison-pass-rate",
-      "useCaseName": "Suite comparison pass-rate",
+      "useCaseName": "Drill set pass-rate comparison",
       "page": "ANL-suite-comparison-pass-rate",
       "name": "Failed compare",
       "language": "en",
@@ -19064,7 +19964,7 @@
     {
       "id": "UC-ANL-suite-comparison-pass-rate-EX-004",
       "useCaseId": "UC-ANL-suite-comparison-pass-rate",
-      "useCaseName": "Suite comparison pass-rate",
+      "useCaseName": "Drill set pass-rate comparison",
       "page": "ANL-suite-comparison-pass-rate",
       "name": "Escaped name",
       "language": "en",
@@ -19075,7 +19975,7 @@
         "@specification"
       ],
       "steps": [
-        "a suite name contains markup",
+        "a drill set name contains markup",
         "the result renders",
         "the name is escaped"
       ],
@@ -19084,7 +19984,7 @@
     {
       "id": "UC-ANL-suite-health-score-EX-001",
       "useCaseId": "UC-ANL-suite-health-score",
-      "useCaseName": "Suite health score",
+      "useCaseName": "Drill set health score",
       "page": "ANL-suite-health-score",
       "name": "Table",
       "language": "en",
@@ -19104,7 +20004,7 @@
     {
       "id": "UC-ANL-suite-health-score-EX-002",
       "useCaseId": "UC-ANL-suite-health-score",
-      "useCaseName": "Suite health score",
+      "useCaseName": "Drill set health score",
       "page": "ANL-suite-health-score",
       "name": "Session token",
       "language": "en",
@@ -19124,7 +20024,7 @@
     {
       "id": "UC-ANL-suite-health-score-EX-003",
       "useCaseId": "UC-ANL-suite-health-score",
-      "useCaseName": "Suite health score",
+      "useCaseName": "Drill set health score",
       "page": "ANL-suite-health-score",
       "name": "Empty list",
       "language": "en",
@@ -19144,7 +20044,7 @@
     {
       "id": "UC-ANL-suite-health-score-EX-004",
       "useCaseId": "UC-ANL-suite-health-score",
-      "useCaseName": "Suite health score",
+      "useCaseName": "Drill set health score",
       "page": "ANL-suite-health-score",
       "name": "Failed load",
       "language": "en",

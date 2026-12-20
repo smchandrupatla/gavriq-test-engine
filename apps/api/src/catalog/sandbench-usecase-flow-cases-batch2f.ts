@@ -221,17 +221,18 @@ C.push(
   {
     key: 'SB-UC-configurationAppConfigs-EXC-2',
     name: 'UC-configurationAppConfigs exc flow 2: A displayed origin JSON block is not an edit control.',
-    objective: 'Check that "App configs" fails safely: a displayed origin data block is not an edit control. the matching read is documented and callable only as a read; this case confirms it has no corresponding write fired through this flow (the real update /events/headers has an entirely different request shape and is governed by its own UC-eventFramework contract, not this one).',
-    description: 'Exception flow 2 of UC-configurationAppConfigs (App configs): "A displayed origin JSON block is not an edit control." GET /api/v1/events/headers is documented and callable only as a read; this case confirms it has no corresponding write fired through this flow (the real PATCH /events/headers has an entirely different request shape and is governed by its own UC-eventFramework contract, not this one).',
+    objective: 'Check that "App configs" fails safely: a displayed origin data block is not an edit control. the matching read is documented and callable only as a read; this case confirms it has no corresponding write fired through this flow (the real update /events/headers has an entirely different request shape and is governed by its own UC-eventFramework contract, not this one). It also checks that the block lists at least two origin header names, including x-sandbench-origin, and that looking at it a second time shows exactly the same list, so reading it changes nothing.',
+    description: 'Exception flow 2 of UC-configurationAppConfigs (App configs): "A displayed origin JSON block is not an edit control." GET /api/v1/events/headers is documented and callable only as a read; this case confirms it has no corresponding write fired through this flow (the real PATCH /events/headers has an entirely different request shape and is governed by its own UC-eventFramework contract, not this one). The block is read twice: both reads must list the same header names, which shows the read leaves it unchanged.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
       ADMIN_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/events/headers', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'fields', exists: true }], description: 'the origin headers block is read-only here' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/events/headers', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'fields', exists: true }, { path: 'fields', min_length: 2 }], expected_body_contains: 'x-sandbench-origin', description: 'the origin headers block is read-only here: it is shown with at least two header names, including x-sandbench-origin' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/events/headers', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'fields', exists: true }, { path: 'fields', min_length: 2 }], expected_body_contains: 'x-sandbench-origin', description: 'reading the origin headers block a second time shows the same header names, so the first read changed nothing' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'configurationAppConfigs'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload.', source: 'n/a' },
-    expected: '200; the displayed JSON block is confirmed read-only in this flow.',
+    expected: '200 on both reads; the displayed block lists at least two origin header names including x-sandbench-origin, and the second read shows the same list, confirming the block is read-only in this flow.',
   }
 );
 
@@ -261,18 +262,18 @@ C.push(
   {
     key: 'SB-UC-configurationEventing-ALT-1',
     name: 'UC-configurationEventing alt flow 1: Configuration can be saved without sending a message.',
-    objective: 'Check an alternative path of "Eventing": configuration can be saved without sending a message. The save call above never fires a dummy send; this case confirms the save endpoint alone succeeds with no POST ./dummy involved.',
-    description: 'Alternate flow 1 of UC-configurationEventing (Eventing): "Configuration can be saved without sending a message." The save call above never fires a dummy send; this case confirms the save endpoint alone succeeds with no POST .../dummy involved.',
+    objective: 'Check an alternative path of "Eventing": configuration can be saved without sending a message. The save call above never fires a dummy send; this case confirms the save endpoint alone succeeds with no POST ./dummy involved. It also checks that the current delivery settings (channel, queue and topic) are really there to read, and that the save hands back the same channel that was sent.',
+    description: 'Alternate flow 1 of UC-configurationEventing (Eventing): "Configuration can be saved without sending a message." The save call above never fires a dummy send; this case confirms the save endpoint alone succeeds with no POST .../dummy involved. The current settings must show a channel, a queue and a topic, and the saved settings must come back with the same channel.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
       ADMIN_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/settings/eventing', headers: ADMIN_BEARER, expected_status: 200, save: { channel: 'channel', queue: 'queue', topic: 'topic' }, description: 'load current' },
-      { action: 'request', method: 'PUT', url: '{{api}}/api/v1/settings/eventing', headers: ADMIN_BEARER, body: { value: { channel: '{{channel}}', queue: '{{queue}}', topic: '{{topic}}' } }, expected_status: 200, description: 'save only, no message sent' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/settings/eventing', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'channel', exists: true }, { path: 'queue', exists: true }, { path: 'topic', exists: true }], save: { channel: 'channel', queue: 'queue', topic: 'topic' }, description: 'load current: the delivery settings are shown with a channel, a queue and a topic', text: 'Read the current settings for outgoing events', expected: 'The application shows the settings in effect, including a channel, a queue and a topic.' },
+      { action: 'request', method: 'PUT', url: '{{api}}/api/v1/settings/eventing', headers: ADMIN_BEARER, body: { value: { channel: '{{channel}}', queue: '{{queue}}', topic: '{{topic}}' } }, expected_status: 200, expect_json: [{ path: 'channel', equals: '{{channel}}' }], description: 'save only, no message sent: the saved settings come back with the same channel', text: 'Save those same settings again, unchanged, without sending any message', expected: 'The application confirms the save and shows the same channel as before; no message is sent.' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'configurationEventing'],
     dataProfile: { profile: 'idempotent-echo', data: 'A save-only call.', source: 'Read live, then echoed.' },
-    expected: 'Save succeeds alone; no message is implied or sent.',
+    expected: 'Save succeeds alone and shows the same channel that was read; no message is implied or sent.',
   },
   {
     key: 'SB-UC-configurationEventing-ALT-2',
@@ -350,17 +351,17 @@ C.push(
   {
     key: 'SB-UC-eventFramework-ALT-1',
     name: 'UC-eventFramework alt flow 1: A verified Scheme Definitions handoff opens the workspace with the selected schema.',
-    objective: 'Check an alternative path of "Event framework": event catalogue and origin headers can be inspected without edits. the matching read is read-only and distinct from the framework\'s own enabled/events settings.',
-    description: 'Alternate flow 1 of UC-eventFramework (Event framework): "Event catalogue and origin headers can be inspected without edits." GET /api/v1/events/catalog is read-only and distinct from the framework\'s own enabled/events settings.',
+    objective: 'Check an alternative path of "Event framework": the list of event types and the origin headers can be viewed without changing anything. The matching read is read-only and distinct from the framework\'s own enabled/events settings. The list must hold at least one event type, and the first entry must be fully described with its code, class, action, entity and title.',
+    description: 'Alternate flow 1 of UC-eventFramework (Event framework): "Event catalogue and origin headers can be inspected without edits." GET /api/v1/events/catalog is read-only and distinct from the framework\'s own enabled/events settings. Besides a non-empty list, the first catalogued event type must carry its code, class, action, entity and title, so a reader can tell what each event is.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
       ADMIN_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/events/catalog', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'data', min_length: 1 }], description: 'event catalogue, inspected without edits' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/events/catalog', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'data', min_length: 1 }, { path: 'data.0.code', exists: true }, { path: 'data.0.class', exists: true }, { path: 'data.0.action', exists: true }, { path: 'data.0.entity', exists: true }, { path: 'data.0.title', exists: true }], description: 'View the event catalogue without changing anything; it must list at least one event type, and the first one must be fully described (code, class, action, entity and title)' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'eventFramework'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload.', source: 'n/a' },
-    expected: '>= 1 catalogued event type, read without any edit.',
+    expected: 'At least one event type is listed, read without any edit, and the first entry shows its code, class, action, entity and title.',
   },
   {
     key: 'SB-UC-eventFramework-ALT-2',
@@ -455,32 +456,33 @@ C.push(
   {
     key: 'SB-UC-externalSystems-ALT-2',
     name: 'UC-externalSystems alt flow 2: Session authentication remains a separate flow.',
-    objective: 'Check an alternative path of "External systems": . the Kafka connectivity check is a distinct, explicitly-named probe, separate from any single external system\'s own dummy send.',
+    objective: 'Check an alternative path of "External systems": . the Kafka connectivity check is a distinct, explicitly-named probe, separate from any single external system\'s own dummy send. The check must be accepted, answer in the standard data format, and hand back a tracking number (correlationId) of its own.',
     description: 'Alternate flow 2 of UC-externalSystems (External systems): the Kafka connectivity check is a distinct, explicitly-named probe, separate from any single external system\'s own dummy send.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
       ADMIN_LOGIN,
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/external-systems/kafka/connectivity-check', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'correlationId', exists: true }], description: 'a distinct, named connectivity probe' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/external-systems/kafka/connectivity-check', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'correlationId', exists: true }], expected_body_contains: 'correlationId', expect_headers: [{ name: 'content-type', contains: 'application/json' }], description: 'a distinct, named connectivity probe: the check is accepted, the answer comes back in the standard data format and carries a tracking number (correlationId)' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'externalSystems'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload.', source: 'n/a' },
-    expected: 'A correlationId is returned, distinct from any single system\'s dummy send.',
+    expected: 'The check is accepted, the answer is in the standard data format, and a correlationId (the tracking number of this check) is returned, distinct from any single system\'s dummy send.',
   },
   {
     key: 'SB-UC-externalSystems-EXC-1',
     name: 'UC-externalSystems exc flow 1: An unwired toggle must not claim to create or revoke credentials.',
-    objective: 'Check that "External systems" fails safely: . deleting a nonexistent external system id must never claim something was actually removed.',
-    description: 'Exception flow 1 of UC-externalSystems (External systems): deleting a nonexistent external system id must never claim something was actually removed. Verified live: the endpoint answers 200 with an explicit deleted=false (not a 404, and not a false deleted=true) — an honest "nothing happened" result rather than a fabricated success.',
+    objective: 'Check that "External systems" fails safely: deleting an external system that does not exist must never claim something was actually removed. The answer must say plainly that nothing was deleted, must not look like an error, and must say the same thing when asked a second time.',
+    description: 'Exception flow 1 of UC-externalSystems (External systems): deleting a nonexistent external system id must never claim something was actually removed. Verified live: the endpoint answers 200 with an explicit deleted=false (not a 404, and not a false deleted=true) — an honest "nothing happened" result rather than a fabricated success. The case checks that the answer is a normal data reply (not an error message), that it never contains "deleted":true, and that asking again about the same made-up id gives the same honest answer, so the first request created or removed nothing.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
       ADMIN_LOGIN,
-      { action: 'request', method: 'DELETE', url: '{{api}}/api/v1/external-systems/ext_does_not_exist_00000000', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'deleted', equals: false }], description: 'nonexistent system id: honestly reports deleted=false, never a false success' },
+      { action: 'request', method: 'DELETE', url: '{{api}}/api/v1/external-systems/ext_does_not_exist_00000000', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'deleted', equals: false }, { path: 'error', exists: false }], expected_body_contains: 'deleted', expected_body_not_contains: '"deleted":true', expect_headers: [{ name: 'content-type', contains: 'application/json' }], description: 'nonexistent system id: honestly reports deleted=false, never a false success; the reply is a normal data answer (not an error) and never says deleted=true' },
+      { action: 'request', method: 'DELETE', url: '{{api}}/api/v1/external-systems/ext_does_not_exist_00000000', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'deleted', equals: false }, { path: 'error', exists: false }], expected_body_not_contains: '"deleted":true', description: 'asking again about the same made-up id: still reports deleted=false, so the first request neither created nor removed anything' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'externalSystems'],
     dataProfile: { profile: 'negative', data: 'A fabricated external system id.', source: 'n/a' },
-    expected: 'deleted=false; never a false claim that something real was removed.',
+    expected: 'deleted=false on the first and on the repeated request; the answer is a normal reply (not an error), never contains "deleted":true, and never claims that something real was removed.',
   },
   {
     key: 'SB-UC-externalSystems-EXC-2',
@@ -540,46 +542,46 @@ C.push(
   {
     key: 'SB-UC-features-ALT-2',
     name: 'UC-features alt flow 2: No catalogue availability produces an explicit unavailable state.',
-    objective: 'Check an alternative path of "Features": . the feature catalogue always answers with a well-formed a successful answer/array (the structural precondition for honestly distinguishing a genuinely empty/unavailable catalogue from a failed read).',
-    description: 'Alternate flow 2 of UC-features (Features): the feature catalogue always answers with a well-formed 200/array (the structural precondition for honestly distinguishing a genuinely empty/unavailable catalogue from a failed read).',
+    objective: 'Check an alternative path of "Features": the list of features always comes back as a proper, successful answer with a real list of pages in it. The list may be empty, but it must never be missing, null or some other kind of value. That is what lets the product tell a genuinely empty or unavailable catalogue apart from a failed read.',
+    description: 'Alternate flow 2 of UC-features (Features): the feature catalogue always answers with a successful 200 reply that contains a real list of pages (the structural precondition for honestly distinguishing a genuinely empty/unavailable catalogue from a failed read). The check confirms the reply is a success, is JSON, has a page list that is an actual list (not null, not missing), and that the list may be of any length.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/features', headers: BEARER, expected_status: 200, expect_json: [{ path: 'pages', exists: true }], description: 'catalogue read' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/features', headers: BEARER, expected_status: 200, expect_json: [{ path: 'pages', exists: true }, { path: 'pages', min_length: 0 }], expected_body_contains: '"pages":[', expected_body_not_contains: '"pages":null', expect_headers: [{ name: 'content-type', contains: 'json' }], description: 'catalogue read: the feature list must open successfully, come back as JSON, and contain a page list that is a real list (empty or not) and not missing or null' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'features'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload.', source: 'n/a' },
-    expected: '200 with a well-formed pages array, whatever its length.',
+    expected: 'A successful 200 reply, in JSON, with a well-formed pages list (never missing or null), whatever its length.',
   },
   {
     key: 'SB-UC-features-EXC-1',
     name: 'UC-features exc flow 1: An unwired toggle must not claim to create or revoke credentials.',
-    objective: 'Check that "Features" fails safely: . update the application application service (tenant-wide maxLevel) is NOT fired here by policy — it would change every operator\'s effective access tenant-wide, including the personas other cases in this catalogue depend on to authenticate.',
+    objective: 'Check that the Features screen refuses an impossible tenant-wide access ceiling (a highest access level of 99) safely: the refusal is a clear "validation failed" error, it comes back as a proper error report rather than a crash, and nothing is quietly adjusted. The real change is never made here, because it would alter every operator\'s access, including the demo users other cases need to sign in.',
     description: 'Exception flow 1 of UC-features (Features): PATCH /api/v1/settings/feature-access (tenant-wide maxLevel) is NOT fired here by policy — it would change every operator\'s effective access tenant-wide, including the personas other cases in this catalogue depend on to authenticate. This case documents the real, verified rejection shape instead: an invalid maxLevel is cleanly rejected before anything is applied.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
       ADMIN_LOGIN,
-      { action: 'request', method: 'PATCH', url: '{{api}}/api/v1/settings/feature-access', headers: ADMIN_BEARER, body: { maxLevel: 99 }, expected_status: 422, expect_json: [{ path: 'error.code', equals: 'validation_failed' }], description: 'an invalid maxLevel is cleanly rejected (verified live), not silently clamped' },
+      { action: 'request', method: 'PATCH', url: '{{api}}/api/v1/settings/feature-access', headers: ADMIN_BEARER, body: { maxLevel: 99 }, expected_status: 422, expect_json: [{ path: 'error', exists: true }, { path: 'error.code', equals: 'validation_failed' }], expect_headers: [{ name: 'content-type', contains: 'json' }], expected_body_contains: 'validation_failed', expected_body_not_contains: 'internal_error', description: 'An impossible highest access level (99) is refused with a clear "validation failed" error, not silently adjusted. The reply is checked for the refusal itself, an error report that names the "validation_failed" reason, a structured (JSON) reply, and no sign of a server crash.' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'features'],
     dataProfile: { profile: 'negative', data: 'An out-of-range maxLevel.', source: 'n/a' },
-    expected: '422 validation_failed; no tenant-wide grant is ever actually touched by this suite.',
+    expected: 'The impossible access level is refused with a clear "validation failed" error report in the normal structured format, with no crash; no tenant-wide grant is ever actually touched by this suite.',
   },
   {
     key: 'SB-UC-features-EXC-2',
     name: 'UC-features exc flow 2: A failure cannot expose a fabricated API key.',
-    objective: 'Check that "Features" fails safely: . the session features endpoint requires authentication — an invalid session must be rejected cleanly, never answering with a fabricated or default-admin grant.',
-    description: 'Exception flow 2 of UC-features (Features): the session features endpoint requires authentication — an invalid session must be rejected cleanly, never answering with a fabricated or default-admin grant.',
+    objective: 'Check that "Features" fails safely: the session features endpoint requires authentication — an invalid session must be refused cleanly with an "unauthorized" error and an error message, and the reply must never contain a fabricated or default-admin grant (no access level and no list of allowed pages).',
+    description: 'Exception flow 2 of UC-features (Features): the session features endpoint requires authentication — an invalid session must be rejected cleanly, never answering with a fabricated or default-admin grant. The refusal is checked for its "unauthorized" label and its error message, and the reply is checked to hold no access level and no page list.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Sand Bench web/api reachable.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/session/features', headers: { authorization: 'Bearer invalid.token.value' }, expected_status: 401, description: 'invalid session fails cleanly' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/session/features', headers: { authorization: 'Bearer invalid.token.value' }, expected_status: 401, expect_json: [{ path: 'error.code', equals: 'unauthorized' }, { path: 'error.message', exists: true }, { path: 'maxLevel', exists: false }, { path: 'pages', exists: false }], description: 'invalid session fails cleanly: refused as unauthorized, with an error message and no access level or page list handed out' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'features'],
     dataProfile: { profile: 'negative', data: 'An invalid bearer token.', source: 'n/a' },
-    expected: '401; never a fabricated effective-access grant.',
+    expected: 'The request is refused (401), the refusal is labelled "unauthorized" and comes with an error message, and the reply contains no access level and no list of allowed pages — so a fabricated effective-access grant is never given.',
   }
 );
 
@@ -591,8 +593,8 @@ C.push(
   {
     key: 'SB-UC-security-MAIN',
     name: 'UC-security main flow: Security & cryptography',
-    objective: 'Walk through the "Security & cryptography" screen the way its main use case describes it: operator reviews health/policy, creates a supported synthetic protected record, and the system reports its encryption state honestly.',
-    description: 'Main flow of UC-security (Security & cryptography): operator reviews health/policy, creates a supported synthetic protected record, and the system reports its encryption state honestly. Touches GET /api/v1/security/health, POST /api/v1/security/records and GET /api/v1/security/records/:id. PATCH /security/encryption, POST /security/rotate and /security/remediate are NOT fired (see file header): they change the tenant\'s live encryption posture and key material for every historical and future record, well beyond this one case\'s blast radius.',
+    objective: 'Walk through the "Security & cryptography" screen the way its main use case describes it: operator reviews health/policy, creates a supported synthetic protected record, the system reports its encryption state honestly, and the test then removes the record it created so nothing is left behind.',
+    description: 'Main flow of UC-security (Security & cryptography): operator reviews health/policy, creates a supported synthetic protected record, and the system reports its encryption state honestly. Touches GET /api/v1/security/health, POST /api/v1/security/records and GET /api/v1/security/records/:id; the record is removed afterwards with DELETE /api/v1/security/records/:id and checked to be gone. PATCH /security/encryption, POST /security/rotate and /security/remediate are NOT fired (see file header): they change the tenant\'s live encryption posture and key material for every historical and future record, well beyond this one case\'s blast radius.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'high', priority: 'p1',
     preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled (security:manage).',
     steps: [
@@ -602,16 +604,21 @@ C.push(
       ADMIN_LOGIN,
       { action: 'request', method: 'POST', url: '{{api}}/api/v1/security/records', headers: ADMIN_BEARER, body: { resource: 'te-uc-security-{{ts}}', data: 'TE synthetic protected payload {{ts}}' }, expected_status: 200, expect_json: [{ path: 'id', exists: true }, { path: 'encryptionStatus', exists: true } ], save: { record_id: 'id' }, description: 'create a synthetic protected record' },
       { action: 'request', method: 'GET', url: '{{api}}/api/v1/security/records/{{record_id}}', headers: ADMIN_BEARER, expected_status: 200, expect_json: [{ path: 'id', equals: '{{record_id}}' }], description: 'reveal the record through the supported access path' },
-      /* ATOMICITY: this case persists one synthetic security record per run.
-       * The API has no /security/records/{id} delete route (noted in the file
-       * header: PATCH /security/encryption, POST /security/rotate and
-       * /security/remediate are NOT fired because they change tenant-wide key
-       * material). Marked `pending-cleanup` below until a cleanup route lands. */
     ],
+    cleanupSteps: [
+      { action: 'request', method: 'DELETE', url: '{{api}}/api/v1/security/records/{{record_id}}', headers: ADMIN_BEARER, skip_if_missing: ['record_id', 'adminToken'], expected_status: [200, 204, 404],
+        text: 'Remove the protected test record this test created',
+        expected: 'The record is removed, or was already gone.',
+        description: 'delete the case-owned protected record' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/security/records/{{record_id}}', headers: ADMIN_BEARER, skip_if_missing: ['record_id', 'adminToken'], expected_status: 404,
+        text: 'Check that the protected test record can no longer be opened',
+        expected: 'The system reports there is nothing there (not found).',
+        description: 'verify the case-owned protected record is gone' },
+    ],
+    cleanupTimeoutSeconds: 15,
     tags: ['usecase', 'sand-bench', 'main-flow', 'security'],
     dataProfile: { profile: 'synthetic-named', data: 'One synthetic protected record with a unique resource name/payload.', source: 'Generated per run.' },
-    expected: 'A real record id is created and independently readable back, with an honest encryptionStatus.',
-    atomicityNote: { reason: 'pending-cleanup', detail: 'Creates one /security/records row per run; the Sand Bench API has no corresponding delete route today, so the row persists. Follow-up: either add a cleanup endpoint on Sand Bench side or redesign the case around /security/health only.' },
+    expected: 'A real record id is created and independently readable back, with an honest encryptionStatus; the record is then removed and can no longer be opened.',
   },
   {
     key: 'SB-UC-security-ALT-1',

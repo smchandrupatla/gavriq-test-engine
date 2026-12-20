@@ -97,8 +97,14 @@ nodeTest("Rule Bench detail: History collapses by default, Versions offers View/
     // edits is 5 versions, not 4, matching the History-count check just above.
     await waitFor(async () => (await count(sess, "[data-role='versions-list'] .sbe-aa-version")) === 5, { message: "5 versions (create + one per edit)" });
 
-    // View opens the version's own read-only state (its name), never a before/after diff.
-    await click(sess, "[data-role='version-view']");
+    // KAN-2525: tiles carry the asset's own version number; the newest is v5 and marked Current.
+    await waitFor(async () => {
+      const first = await sess.exec("const t=document.querySelector(\"[data-role='versions-list'] .sbe-aa-version\");return t?{badge:(t.querySelector('.sbe-aa-badge')||{}).textContent||'',current:Boolean(t.querySelector('.sbe-aa-current'))}:null;");
+      return Boolean(first) && /^~?v5$/.test(String((first as { badge: string }).badge).trim()) && (first as { current: boolean }).current === true;
+    }, { message: "the newest version tile shows a v5 badge and the Current marker" });
+    // KAN-2525: each version is a collapsed tile; expanding it is the view of the version's own
+    // read-only state (its name), never a before/after diff.
+    await click(sess, "[data-role='versions-list'] [data-role='tile-toggle']");
     await waitFor(async () => (await pageText(sess)).includes(ruleName), { message: "the version's own View detail" });
 
     // Restore replays a version's fields onto the live rule -- the OLDEST one (the rule's
@@ -114,6 +120,11 @@ nodeTest("Rule Bench detail: History collapses by default, Versions offers View/
     // confirm() dialog synchronously, and a retried predicate re-querying the page while that
     // dialog is open fails every webdriver command with "unexpected alert open" -- confirmed
     // live 2026-11-22. must() above/the versions-count check already proved the buttons exist.
+    // KAN-2525: the actions live inside the expanded tile, so expand the OLDEST (last) tile first.
+    await sess.exec(
+      "const els=document.querySelectorAll(arguments[0]);els[els.length-1].click();",
+      ["[data-role='versions-list'] [data-role='tile-toggle']"]
+    );
     await must(sess, "[data-role='version-restore']", { timeout: 10000 });
     await sess.exec(
       "const els=document.querySelectorAll(arguments[0]);els[els.length-1].click();",
@@ -144,6 +155,11 @@ nodeTest("Rule Bench detail: History collapses by default, Versions offers View/
     // predicate re-querying the page while that dialog is open fails every webdriver command
     // with "unexpected alert open". The versions-count wait just above already proved the
     // buttons exist.
+    // The list was rebuilt after the restore, so every tile is collapsed again: expand the oldest.
+    await sess.exec(
+      "const els=document.querySelectorAll(arguments[0]);els[els.length-1].click();",
+      ["[data-role='versions-list'] [data-role='tile-toggle']"]
+    );
     await must(sess, "[data-role='version-delete']", { timeout: 10000 });
     await sess.exec(
       "const els=document.querySelectorAll(arguments[0]);els[els.length-1].click();",
@@ -207,7 +223,7 @@ nodeTest("Scheme definitions: the same shared widget offers Versions' View/Resto
     await waitFor(async () => (await count(sess, "[data-role='versions-list'] .sbe-aa-version")) >= 1, { message: "at least one version from the PUT edit" });
     await waitFor(async () => (await pageText(sess)).includes("Changed:"), { message: "the Changed: field-diff summary" });
 
-    await click(sess, "[data-role='version-view']");
+    await click(sess, "[data-role='versions-list'] [data-role='tile-toggle']");
     await waitFor(async () => (await pageText(sess)).includes("after1"), { message: "the version's own after-snapshot content" });
 
     // Restore reloads the whole page here (part-04.js's onRestored, unlike rule-bench-detail.html's
@@ -227,6 +243,7 @@ nodeTest("Scheme definitions: the same shared widget offers Versions' View/Resto
     await must(sess, "[data-role='versions-status']", { timeout: 15000 });
 
     const beforeDeleteCount = (await apiJson<{ data: unknown[] }>(`/api/v1/catalog/designer-types/${encodeURIComponent(id)}/versions`)).body.data.length;
+    await click(sess, "[data-role='versions-list'] [data-role='tile-toggle']");
     await click(sess, "[data-role='version-delete']");
     await acceptConfirm(sess);
     await waitFor(async () => (await apiJson<{ data: unknown[] }>(`/api/v1/catalog/designer-types/${encodeURIComponent(id)}/versions`)).body.data.length === beforeDeleteCount - 1, { message: "one version to be hidden" });

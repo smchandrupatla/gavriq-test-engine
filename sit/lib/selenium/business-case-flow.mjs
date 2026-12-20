@@ -1,7 +1,7 @@
 // Shared page-object flow for the "Business Use Cases" acceptance suite (sit/cases/101-104,
 // 120): one function per screen the 20 docs/business-cases/*.md write-ups all walk through in
 // the same order -- Import Scheme -> Message Designer (publish a dataset) -> Rule Bench
-// (author + stage a rule) -> Test Cases & Suites -> Test Runs -> Suite evidence pack ->
+// (author + stage a rule) -> Drills & Suites -> Drill runs -> Suite evidence pack ->
 // Schedules -> Events & Audit. Each business-case .sit.ts file supplies its own persona-
 // specific names/fields/condition and calls these in its own journey()/step() sequence
 // (the same pattern sit/cases/72-selenium-business-e2e.sit.ts already uses), so a failure
@@ -22,7 +22,7 @@ import {
 } from "./work-items.mjs";
 
 /**
- * Import Scheme, driven against the CURRENT screen (import-schema-form.js + the
+ * Import Scheme, driven against the CURRENT screen (the Import schema screen script +
  * import-schema-fix.js patch layered over it), not the older behaviour
  * sit/lib/selenium/flows.mjs's shared importSchema()/confirmImport()/importOutcome() helpers
  * still assume. Three confirmed drifts between that shared helper and the live screen, found
@@ -143,7 +143,7 @@ export async function stageCaseRule(step, rule) {
 }
 
 // ------------------------------------------------------------------------------------------
-// 5. Test Cases -- one named scenario case through test-case-form.html. The form has no field
+// 5. Drills -- one named scenario case through test-case-form.html. The form has no field
 //    to bind a dataset to a case (grep confirmed: no "dataset" reference anywhere in
 //    test-case-form.html), even though POST/PUT /api/v1/test-cases accepts `datasetId`
 //    (collections.ts) -- a real, minor GUI gap, noted here rather than silently worked
@@ -151,7 +151,7 @@ export async function stageCaseRule(step, rule) {
 //    case can actually run (not blocked) in step 7.
 // ------------------------------------------------------------------------------------------
 export async function createCaseTestCase(step, sess, browser, { name, testData, datasetId }) {
-  return step(`create a test case for this scenario (${name})`, async () => {
+  return step(`create a drill for this scenario (${name})`, async () => {
     await browser.open("/test-case-form.html");
     await waitVisible(sess, "#f-title");
     await typeInto(sess, "#f-title", name);
@@ -172,11 +172,11 @@ export async function createCaseTestCase(step, sess, browser, { name, testData, 
 }
 
 // ------------------------------------------------------------------------------------------
-// 6. Test Suites -- composes a suite from the case(s) above (test-suite-form.html, the same
+// 6. Drill sets -- composes a suite from the case(s) above (test-suite-form.html, the same
 //    screen tests/sit/cases/73-selenium-work-items.sit.ts's SCH18 already drives).
 // ------------------------------------------------------------------------------------------
 export async function composeCaseSuite(step, sess, browser, { name, caseIds }) {
-  return step(`compose a test suite from the scenario case(s) (${name})`, async () => {
+  return step(`compose a drill set from the scenario case(s) (${name})`, async () => {
     await browser.open("/test-suite-form.html");
     await ready(sess, "#f-name");
     await typeInto(sess, "#f-name", name);
@@ -194,13 +194,13 @@ export async function composeCaseSuite(step, sess, browser, { name, caseIds }) {
 }
 
 // ------------------------------------------------------------------------------------------
-// 7. Test Runs -- "Run suite" from the All test suites detail pane, delivered through a named
+// 7. Drill runs -- "Run suite" from the All drill sets detail pane, delivered through a named
 //    connection (the API Desk / MQ Desk simulator the business case names, represented here
 //    by one of the pre-seeded external systems on that channel). Confirmed through
 //    GET /api/v1/runs: a persisted run row per case, not blocked (step 5 linked a dataset).
 // ------------------------------------------------------------------------------------------
 export async function runCaseSuite(step, sess, browser, { suite, connectionFragment, expectedCaseCount, sinceMs }) {
-  return step(`run the suite (All test suites -> Run suite, over ${connectionFragment})`, async () => {
+  return step(`run the suite (All drill sets -> Run suite, over ${connectionFragment})`, async () => {
     const startedAt = sinceMs ?? Date.now();
     await browser.open("/test-suites.html");
     await waitFor(async () => visible(sess, `tr.suite-row[data-id="${suite.id}"]`), { message: "the suite's row" });

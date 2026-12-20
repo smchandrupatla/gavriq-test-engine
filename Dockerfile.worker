@@ -51,6 +51,8 @@ COPY data/iso20022-upload ./data/iso20022-upload
 # "SIT file not found" for every imported SIT case.
 COPY tests/helpers ./tests/helpers
 COPY tests/fixtures ./tests/fixtures
+# Scripts the synced SIT cases import (scripts/sync-sandbench-sit.mjs follows their imports).
+COPY scripts/iso ./scripts/iso
 COPY tsconfig.json* ./
 
 ENV NODE_ENV=production

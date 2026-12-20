@@ -48,7 +48,7 @@ export const SANDBENCH_EVENT_RT_SUITES: SuiteDef[] = [
     key: 'sb-portal-roundtrip',
     name: 'Sand Bench → portal round-trips',
     description:
-      'Sand Bench reaches each standalone portal end to end: a run really delivered to the API portal, a message sent to the MQ and Kafka portals over the test hub, and a file-transfer run honestly reported as simulated where no file-transfer server exists.',
+      'Sand Bench reaches each standalone portal end to end over the real transport: a run delivered to the API portal, a message sent to an IBM MQ queue and to a Kafka topic, and a file really transferred to the FTP portal.',
     typeKey: 'apiPortalIntegration',
     category: 'qa',
   },
@@ -125,34 +125,30 @@ function cleanupTaggedRecord(collection: 'rules' | 'test-cases' | 'test-suites',
 }
 
 /* ------------------------------------------------------------------------- */
-/* Portal round-trips: Sand Bench → test hub + portal, one case per channel   */
+/* Portal round-trips: Sand Bench → the real transport, one case per channel  */
 /* ------------------------------------------------------------------------- */
 //
-// What Sand Bench can really do towards each portal in this environment, and
-// therefore what each case holds it to:
+// What Sand Bench does towards each portal, and therefore what each case holds it to:
 //
 //   api    A test run through a saved connection whose address is the API portal
 //          is a real HTTP delivery (delivery.ts postToApi, 5 s budget): the run
 //          reports it acknowledged and the portal holds exactly that message.
-//   mq     No queue manager or broker is configured, so a run on these channels
-//   kafka  is simulated. The application's real path to these portals is "send a
-//          message to an external system" (POST /external-systems/:id/send →
-//          externalSystems.ts sendDummyToSystem): it puts the message on the test
-//          hub and hands it to the portal, and reports both results.
-//   ftp    No file-transfer server is configured (SBE_FTP_URL unset) and the FTP
-//          portal only shows files that really arrived: a run is reported as
-//          simulated and nothing may appear on the portal.
+//   mq     "Send a message to an external system" (POST /external-systems/:id/send
+//   kafka  → externalSystems.ts sendDummyToSystem) sends over the real transport
+//          only (IBM MQ REST, Kafka REST proxy) and reports one result. Kafka is
+//          read back from the topic by the Kafka portal. The MQ queue is shared
+//          and reading it consumes, so for MQ the queue manager's acknowledgement
+//          is the proof.
+//   ftp    A run really transfers a file to the file-transfer server, and the FTP
+//          portal lists it.
 //
-// A run also copies each message to the test hub and to the portal's /hook, but
-// only on a best-effort basis (300 ms budget, then a 30 s pause after one slow
-// answer — delivery.ts captureAtTesthub / captureAtChannelPortal). Under load
-// those copies are skipped, so no case depends on them.
+// All three need the brokers and servers, so they are tagged needs-broker.
 
 type Channel = 'api' | 'mq' | 'kafka' | 'ftp';
 
 const HISTORY_STAYS: NonNullable<CaseDef['atomicityNote']> = {
   reason: 'no-cleanup-endpoint',
-  detail: 'Everything the case creates in Sand Bench (its connection, its run) is deleted afterwards and checked to be gone. The copy of the message in the portal\'s record and on the test hub stays: both are append-only histories with no delete operation, and the message is found by a tag unique to this run.',
+  detail: 'Everything the case creates in Sand Bench (its connection, its run) is deleted afterwards and checked to be gone. What was delivered stays where it landed (the portal\'s record, the topic, the queue, the file): none of these has a delete operation, and the message is found by a tag unique to this run.',
 };
 
 function connectionCleanup(idVar: string) {
@@ -271,22 +267,24 @@ const API_ROUND_TRIP: CaseDef = {
   commonFailureCauses: 'The API portal is not running, or the application cannot reach it at the address it reports.',
 };
 
-/** mq / kafka: the application sends a message to the external system; the test hub and the portal both take it. */
+/** mq / kafka: the application sends one message over the real transport; Kafka is also read back from the topic. */
 function sendRoundTripCase(ch: 'mq' | 'kafka'): CaseDef {
   const upper = ch.toUpperCase();
   const words = ch === 'mq' ? 'message-queue' : 'Kafka';
-  const portal = ch === 'mq' ? '{{mqPortal}}' : '{{kafkaPortal}}';
-  const stub = ch === 'mq' ? 'mq-delivery' : 'kafka';
   const where = ch === 'mq' ? { queue: 'DEV.QUEUE.1' } : { topic: 'sandbench.out' };
+  const destination = ch === 'mq' ? 'DEV.QUEUE.1' : 'sandbench.out';
   const id = `ext_te_rt_${ch}_{{rand}}{{ts}}`;
   const tag = `SBE-RT-${upper}-{{rand}}-{{ts}}`;
+  const readBack = ch === 'kafka';
   return {
     key: `SBE-RT-${upper}-END-TO-END`,
-    name: `Sand Bench sends a message to the ${upper} portal over the wire and the portal records it`,
-    objective: `Confirm Sand Bench can reach the ${words} portal end to end: a message sent to a ${words} connection is accepted by the test hub and by the portal, the portal puts it on the wire itself, and both show that very message.`,
-    description: `The case saves its own ${ch} connection (PUT /api/v1/external-systems/{id}), then POST /api/v1/external-systems/{id}/send {payload:{tag}} answers 200 with ok:true and two results: testhub (stub ${stub}, 200) and ${ch}-desk (200). {{testhub}}/hub/inbox?channel=${ch} then holds the tagged message twice — the copy Sand Bench put there and the one the portal sent on (sentFrom testhub-ui) — and ${portal}/app/ledger?q=<tag> holds exactly one send row whose own result is testhub ok${ch === 'kafka' ? '; {{kafkaPortal}}/app/inbox?q=<tag> reads the message back from the wire' : ''}. Cleanup deletes the connection. (No queue manager or broker is configured in this environment, so a test run on this channel is simulated; this explicit send is the application's real path to the portal.)`,
+    name: readBack
+      ? 'Sand Bench sends a message to a Kafka topic and the Kafka portal reads it back'
+      : 'Sand Bench sends a message to an IBM MQ queue and the queue manager accepts it',
+    objective: `Confirm Sand Bench really sends over the ${words} transport: a message sent to a ${words} connection is acknowledged by the broker${readBack ? ', and the Kafka portal finds that very message on the topic' : ''}.`,
+    description: `The case saves its own ${ch} connection (PUT /api/v1/external-systems/{id}), then POST /api/v1/external-systems/{id}/send {payload:{tag}} answers 200 with ok:true and one result, ${ch}-desk, status acknowledged, naming ${destination}. ${readBack ? '{{kafkaPortal}}/app/inbox?q=<tag> then reads the message back from the topic. ' : 'The queue is shared and reading it consumes, so the queue manager\'s acknowledgement is the proof. '}Cleanup deletes the connection.`,
     suiteKey: 'sb-portal-roundtrip', testType: 'integration', method: 'http', severity: 'critical', priority: 'p0',
-    preconditions: `The application, the test hub and the ${words} portal are running; the operator can sign in and may save connections.`,
+    preconditions: `The application and the ${words} broker are running${readBack ? ', with the topic sandbench.out, and the Kafka portal' : ''}; the operator can sign in and may save connections.`,
     steps: [
       API_LOGIN,
       ADMIN_LOGIN,
@@ -305,42 +303,26 @@ function sendRoundTripCase(ch: 'mq' | 'kafka'): CaseDef {
         expect_json: [
           { path: 'ok', equals: true },
           { path: 'family', equals: ch },
-          { path: 'results', min_length: 2, max_length: 2 },
-          { path: 'results', some: { target: 'testhub', stub, ok: true, status: 200 } },
-          { path: 'results', some: { target: `${ch}-desk`, ok: true, status: 200 } },
+          { path: 'results', min_length: 1, max_length: 1 },
+          { path: 'results.0.target', equals: `${ch}-desk` },
+          { path: 'results.0.ok', equals: true },
+          { path: 'results.0.status', equals: 'acknowledged' },
+          { path: 'results.0.message', contains: destination },
         ],
-        // The application waits 2 s for the test hub and 2.5 s for the portal (externalSystems.ts
-        // sendDummyToSystem) and reports a slower answer as a failed send. A person whose send
-        // was reported as failed presses Send again; so does this step, for up to half a minute.
-        poll: { timeout_ms: 30000, interval_ms: 3000 },
-        description: `send one tagged message to the connection: test hub and ${ch} portal both accept it`,
-        text: 'Ask the application to send one message, carrying a tag unique to this run, to that connection — and again if it reports that the portal did not answer in time',
-        expected: `The application reports that both the test hub and the ${words} portal accepted the message.`,
+        // A broker that did not answer is remembered as unavailable for 30 seconds (delivery.ts). A person
+        // whose send was reported as failed presses Send again; so does this step.
+        poll: { timeout_ms: 45000, interval_ms: 5000 },
+        description: `send one tagged message over the ${ch} transport: the broker acknowledges it`,
+        text: 'Ask the application to send one message, carrying a tag unique to this run, to that connection — and again if it reports that the broker did not answer',
+        expected: `The application reports that the ${words} broker acknowledged the message.`,
         testData: 'One small message with a per-run unique tag.' },
-      { action: 'request', method: 'GET', url: `{{testhub}}/hub/inbox?channel=${ch}`, expected_status: 200,
-        expect_json: [
-          { path: 'data', some: { channel: ch, stub, status: 200, 'payload.tag': tag } },
-          { path: 'data', some: { channel: ch, sentFrom: 'testhub-ui', status: 200, 'payload.tag': tag, ...where } },
-        ],
-        poll: { timeout_ms: 5000, interval_ms: 500 },
-        description: 'testhub inbox holds the message from Sand Bench and the copy the portal sent on',
-        text: 'Look for the tagged message in the test hub\'s inbox for this channel',
-        expected: 'The test hub lists the message as received from Sand Bench and as sent on by the portal.' },
-      { action: 'request', method: 'GET', url: `${portal}/app/ledger?q=${tag}`, expected_status: 200,
-        expect_json: [
-          { path: 'data', min_length: 1 },
-          { path: 'data', some: { direction: 'send', ...where, 'payload.tag': tag, 'results.0.via': 'testhub', 'results.0.ok': true, 'results.0.status': 200 } },
-        ],
-        poll: { timeout_ms: 5000, interval_ms: 500 },
-        description: `${ch} portal record holds the tagged message as sent on over the test hub (one row per send the portal received)`,
-        text: `Search the ${words} portal's record for this run's tag`,
-        expected: 'The message is found, recorded as sent on over the wire successfully.' },
-      ...(ch === 'kafka' ? [{
+      ...(readBack ? [{
         action: 'request', method: 'GET', url: `{{kafkaPortal}}/app/inbox?q=${tag}`, expected_status: 200,
-        expect_json: [{ path: 'filtered', min: 1 }, { path: 'data', some: { 'payload.tag': tag } }],
-        poll: { timeout_ms: 5000, interval_ms: 500 },
-        description: 'Kafka portal reads the message back from the wire (inbox filtered by the tag)',
-        text: 'Ask the Kafka portal to read its inbox from the wire, filtered to this run\'s tag',
+        expect_json: [{ path: 'filtered', min: 1 }],
+        expected_body_contains: tag,
+        poll: { timeout_ms: 10000, interval_ms: 1000 },
+        description: 'Kafka portal reads the message back from the topic (inbox filtered by the tag)',
+        text: 'Ask the Kafka portal to read its inbox from the topic, filtered to this run\'s tag',
         expected: 'The portal\'s inbox lists the message.',
       }] : []),
     ],
@@ -349,21 +331,21 @@ function sendRoundTripCase(ch: 'mq' | 'kafka'): CaseDef {
     // KAN-2554 (operator decision 2026-12-05): the send needs a real MQ / Kafka broker the free environment does not have.
     tags: ['integration', 'round-trip', 'portal', ch, 'needs-broker'],
     dataProfile: { profile: 'synthetic', data: 'One small message carrying a tag unique to this run.', source: 'generated at run time' },
-    expected: `Send accepted by testhub and the ${ch} portal; the tagged message is on testhub (from Sand Bench and from the portal) and recorded once in the portal; the connection is removed.`,
-    commonFailureCauses: `The ${words} portal or the test hub is not running, or the application cannot reach the portal at its configured address.`,
-    flakinessNotes: 'The application waits at most 2 seconds for the test hub and 2.5 seconds for the portal. On an overloaded machine the portal can answer later than that: the message still arrives, but the application reports the send to the portal as failed. The send step therefore tries again for up to half a minute; if the machine stays that slow the case goes red at the send step.',
-    knownWorkarounds: 'Run the case again when the machine is less busy. If it keeps failing, check how long the portal and the test hub take to answer.',
+    expected: `Send acknowledged by the broker${readBack ? ' and the tagged message read back from the topic' : ''}; the connection is removed.`,
+    commonFailureCauses: `The ${words} broker is not running or not reachable from the application${readBack ? ', the topic sandbench.out does not exist, or the Kafka portal is not running' : ''}.`,
+    flakinessNotes: 'On an overloaded machine the broker can answer later than the application\'s time budget; the send step then tries again for up to 45 seconds.',
+    knownWorkarounds: 'Run the case again when the machine is less busy.',
   };
 }
 
-/** ftp: no file-transfer server in this environment — the run must say so, and nothing may reach the portal. */
+/** ftp: a run transfers a real file, and the file-transfer portal holds it. */
 const FTP_ROUND_TRIP: CaseDef = {
   key: 'SBE-RT-FTP-END-TO-END',
-  name: 'Sand Bench FTP run is honestly reported as simulated and leaves nothing on the FTP portal',
-  objective: 'Confirm a test run on the file-transfer channel, in an environment without a file-transfer server, is accepted but clearly reported as simulated — not delivered — that no file appears on the file-transfer portal for it, and that the application\'s event log records the run with one simulated delivery.',
-  description: `POST /api/v1/runs {messageTypeCode:${MESSAGE_TYPE}, count:1, channel:ftp} answers 202 with status completed, delivery.simulated 1, delivery.sent 0 and results[0].status simulated. GET /api/v1/runs/{runId}/deliveries shows status simulated with detail "simulated, not delivered: …". {{ftpPortal}}/app/ledger?q=<uetr> (file names and contents) is empty: the portal only lists files that really landed on the shared volume. GET /api/v1/events?class=business&screenId=trNew holds biz.run.completed for the run with telemetry.simulated 1. A real file round trip needs a file-transfer server (SBE_FTP_URL) in the environment; when one is added this case must be upgraded to expect the file on the portal.`,
+  name: 'Sand Bench FTP run transfers a file that the FTP portal holds',
+  objective: 'Confirm a test run on the file-transfer channel really delivers: the run reports the message as acknowledged, the file-transfer portal holds a file with that very message, and the application\'s event log records the run with one delivery.',
+  description: `POST /api/v1/runs {messageTypeCode:${MESSAGE_TYPE}, count:1, channel:ftp} answers 202 with status completed, delivery.sent 1, delivery.simulated 0 and results[0].status acknowledged. GET /api/v1/runs/{runId}/deliveries shows status acknowledged with the file's path under /outbound/. {{ftpPortal}}/app/ledger?q=<uetr> (file names and contents) lists exactly that one file. GET /api/v1/events?class=business&screenId=trNew holds biz.run.completed for the run with telemetry.sent 1. The delivered file stays on the server, which has no delete route.`,
   suiteKey: 'sb-portal-roundtrip', testType: 'integration', method: 'http', severity: 'critical', priority: 'p0',
-  preconditions: `The application and the FTP portal are running and the operator can sign in. The environment has no file-transfer server configured for the application. The baseline message type ${MESSAGE_TYPE} is installed.`,
+  preconditions: `The application, its file-transfer server and the FTP portal (reading the same folder) are running and the operator can sign in. The baseline message type ${MESSAGE_TYPE} is installed.`,
   steps: [
     API_LOGIN,
     ADMIN_LOGIN,
@@ -375,44 +357,46 @@ const FTP_ROUND_TRIP: CaseDef = {
         { path: 'accepted', equals: true },
         { path: 'status', equals: 'completed' },
         { path: 'generated', equals: 1 },
-        { path: 'delivery.simulated', equals: 1 },
-        { path: 'delivery.sent', equals: 0 },
+        { path: 'delivery.sent', equals: 1 },
+        { path: 'delivery.simulated', equals: 0 },
         { path: 'delivery.failed', equals: 0 },
         { path: 'delivery.blocked', equals: 0 },
         { path: 'delivery.results.0.channel', equals: 'ftp' },
-        { path: 'delivery.results.0.status', equals: 'simulated' },
+        { path: 'delivery.results.0.status', equals: 'acknowledged' },
         { path: 'report.result', equals: 'pass' },
       ],
       save: { rt_run_id: 'runId' },
-      description: 'start a one-message run on the ftp channel',
+      description: 'start a one-message run on the ftp channel: a real file transfer',
       text: 'Start a test run that sends one message on the file-transfer channel',
-      expected: 'The run is accepted and finishes, reporting the one delivery as simulated.',
+      expected: 'The run finishes and reports the message as delivered and acknowledged.',
       testData: `One ${MESSAGE_TYPE} message, generated by the application.` },
     { action: 'request', method: 'GET', url: '{{api}}/api/v1/runs/{{rt_run_id}}/deliveries', headers: BEARER,
       expected_status: 200,
       expect_json: [
         { path: 'data', min_length: 1, max_length: 1 },
         { path: 'data.0.channel', equals: 'ftp' },
-        { path: 'data.0.status', equals: 'simulated' },
-        { path: 'data.0.detail', contains: 'simulated, not delivered' },
+        { path: 'data.0.status', equals: 'acknowledged' },
+        { path: 'data.0.detail', contains: '/outbound/' },
         { path: 'data.0.request_payload.uetr', exists: true },
       ],
       save: { rt_reference: 'data.0.request_payload.uetr' },
-      description: 'the delivery record says "simulated, not delivered"; keep the message\'s unique reference (uetr)',
+      description: 'the delivery record names the file it wrote; keep the message\'s unique reference (uetr)',
       text: 'Open the run\'s delivery record and note the unique reference of the message',
-      expected: 'One delivery is listed, marked as simulated — not really delivered.' },
+      expected: 'One acknowledged delivery is listed, with the path of the file.' },
     { action: 'request', method: 'GET', url: '{{ftpPortal}}/app/ledger?q={{rt_reference}}', expected_status: 200,
-      expect_json: [{ path: 'query', equals: '{{rt_reference}}' }, { path: 'data', exists: true }, { path: 'data', max_length: 0 }],
-      description: 'FTP portal answers the search and holds no file for this message',
+      expect_json: [{ path: 'query', equals: '{{rt_reference}}' }, { path: 'data', min_length: 1, max_length: 1 }, { path: 'data.0.name', exists: true }],
+      poll: { timeout_ms: 10000, interval_ms: 1000 },
+      description: 'FTP portal holds exactly one file with this message',
       text: 'Search the files the file-transfer portal has received for this message\'s reference',
-      expected: 'The portal answers and lists no file — matching the application\'s statement that nothing was really delivered.' },
-    runCompletedEvent('ftp', { 'telemetry.simulated': 1, 'telemetry.sent': 0 }),
+      expected: 'The portal lists exactly one file.' },
+    runCompletedEvent('ftp', { 'telemetry.sent': 1 }),
   ],
   cleanupSteps: cleanupRunFixture('rt_run_id'),
-  tags: ['integration', 'round-trip', 'portal', 'ftp'],
+  // The free host has no file-transfer server (KAN-2554 convention for transports it lacks).
+  tags: ['integration', 'round-trip', 'portal', 'ftp', 'needs-broker'],
   dataProfile: { profile: 'synthetic', data: `One disposable ${MESSAGE_TYPE} message generated by Sand Bench.`, source: 'generated at run time' },
-  expected: 'Run accepted; delivery marked simulated; nothing on the FTP portal; biz.run.completed recorded with one simulated delivery; run removed.',
-  commonFailureCauses: 'A file-transfer server has been added to the environment (the run then really delivers and this case must be upgraded), or the FTP portal is not running.',
+  expected: 'Run acknowledged; the FTP portal holds exactly one file with the message; biz.run.completed recorded with one delivery; run removed.',
+  commonFailureCauses: 'The file-transfer server or the FTP portal is not running, or the portal reads a different folder from the one the server writes.',
 };
 
 const portalCases: CaseDef[] = [API_ROUND_TRIP, sendRoundTripCase('mq'), sendRoundTripCase('kafka'), FTP_ROUND_TRIP];

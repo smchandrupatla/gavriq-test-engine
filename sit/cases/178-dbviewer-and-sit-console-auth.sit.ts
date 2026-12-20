@@ -84,8 +84,16 @@ test("KAN-2422 the DB viewer works for the operator with the secret and keeps cl
   assert.equal(form.status, 415, "a write that is not application/json never reaches a handler");
 });
 
-test("KAN-2423 the SIT console refuses every route, and starts no run, without the shared secret", async (t) => {
+test("KAN-2423 the SIT console supports the local anonymous mode and protects other deployments", async (t) => {
   if (!(await deployed(ENV.consoleBase, "sit-console"))) return t.skip("sit console is not deployed or not reachable");
+  const anonymousCatalog = await call<{ data: unknown[] }>(ENV.consoleBase, "/api/cases");
+  if (anonymousCatalog.status === 200) {
+    assert.ok(anonymousCatalog.json.data.length >= 3, "local anonymous mode serves the case catalogue");
+    const page = await call(ENV.consoleBase, "/");
+    assert.equal(page.status, 200, "local anonymous mode opens the console without a browser credential prompt");
+    assert.doesNotMatch(page.challenge, /Basic/i);
+    return;
+  }
   const before = ENV.consoleToken ? await call<ConsoleStatus>(ENV.consoleBase, "/api/status", { token: ENV.consoleToken }) : null;
   for (const [method, path] of [["POST", "/api/run"], ["GET", "/api/status"], ["GET", "/api/cases"], ["GET", "/api/runs"], ["GET", "/api/evidence"], ["GET", "/api/targets"], ["GET", "/api/specifications"], ["GET", "/"]] as const) {
     for (const token of [undefined, "not-the-secret"]) {

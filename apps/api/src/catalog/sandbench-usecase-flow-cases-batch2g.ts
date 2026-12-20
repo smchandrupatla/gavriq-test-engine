@@ -178,16 +178,16 @@ C.push(
   {
     key: 'SB-UC-msgSchemaCanvas-ALT-1',
     name: 'UC-msgSchemaCanvas alt flow 1: Pan, zoom and layout change the view rather than the schema meaning.',
-    objective: 'Check an alternative path of "Schema canvas": pan, zoom and layout change the view rather than the schema meaning.',
+    objective: 'Check an alternative path of "Schema canvas": pan, zoom and layout change the view rather than the schema meaning. The check confirms the Schema canvas screen opens as a normal web page that identifies itself as the Schema canvas screen.',
     description: 'Alternate flow 1 of UC-msgSchemaCanvas (Schema canvas): "Pan, zoom and layout change the view rather than the schema meaning." No backing API call is made for this flow by design — view navigation is pure client-side canvas state with no server round trip.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/schema-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="msgSchemaCanvas"', description: 'load screen' },
+      { action: 'request', method: 'GET', url: '{{web}}/schema-canvas.html', expected_status: 200, expected_body_contains: 'data-sbe-page="msgSchemaCanvas"', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'load the Schema canvas screen; it must open successfully, be delivered as a web page and identify itself as the Schema canvas screen' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'msgSchemaCanvas'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload — view-only navigation.', source: 'n/a' },
-    expected: 'Screen loads; pan/zoom/layout never calls the API.',
+    expected: 'Screen loads successfully as a web page and identifies itself as the Schema canvas screen; pan/zoom/layout never calls the API.',
   },
   {
     key: 'SB-UC-msgSchemaCanvas-ALT-2',
@@ -367,17 +367,18 @@ C.push(
   {
     key: 'SB-UC-msgExportTemplate-ALT-2',
     name: 'UC-msgExportTemplate alt flow 2: A zero-field type receives an explicit empty-template result.',
-    objective: 'Check an alternative path of "Export template": . the template download for a real but minimally-fielded type still returns a successful answer with a well-formed CSV (header row present), never an error for having few fields.',
-    description: 'Alternate flow 2 of UC-msgExportTemplate (Export template): the template download for a real but minimally-fielded type still returns 200 with a well-formed CSV (header row present), never an error for having few fields.',
+    objective: 'Check an alternative path of "Export template": the template download for a real but minimally-fielded type still returns a successful answer with a well-formed CSV (header row present), never an error for having few fields. The check also confirms the answer is labelled as a CSV file, that it contains no error message, and that downloading it a second time gives the same result.',
+    description: 'Alternate flow 2 of UC-msgExportTemplate (Export template): the template download for a real but minimally-fielded type still returns 200 with a well-formed CSV (header row present), never an error for having few fields. The download is labelled as a CSV file, carries no error message, and a second download gives the same header row.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'low', priority: 'p3',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
       API_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/message-types/pain.001.001.09/template.csv', headers: BEARER, expected_status: 200, expected_body_contains: 'test_case_number', description: 'a well-formed CSV header is always present' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/message-types/pain.001.001.09/template.csv', headers: BEARER, expected_status: 200, expected_body_contains: 'test_case_number', expect_headers: [{ name: 'content-type', contains: 'text/csv' }], expected_body_not_contains: '"error"', description: 'a well-formed CSV header is always present: the download succeeds, is labelled as a CSV file, starts with the test-case number column and contains no error message' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/message-types/pain.001.001.09/template.csv', headers: BEARER, expected_status: 200, expected_body_contains: 'test_case_number', expect_headers: [{ name: 'content-type', contains: 'text/csv' }], description: 'download the same template a second time: it still succeeds, is still a CSV file and still has the same header row' },
     ],
     tags: ['usecase', 'sand-bench', 'alternate-flow', 'msgExportTemplate'],
     dataProfile: { profile: 'none (read-only)', data: 'No request payload.', source: 'n/a' },
-    expected: '200 with a well-formed CSV header row.',
+    expected: '200 with a well-formed CSV header row, labelled as a CSV file and with no error message; a second download gives the same result.',
   },
   {
     key: 'SB-UC-msgExportTemplate-EXC-1',

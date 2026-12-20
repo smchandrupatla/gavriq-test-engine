@@ -24,6 +24,7 @@
  * Every run leaves an `http_transcript` evidence file: each request as sent and
  * the response as received (secrets masked, bodies capped), pass or fail.
  */
+import { setTimeout as sleep } from 'node:timers/promises';
 import { createRateLimiter, isEdgeHost } from './rate-limit.js';
 import { redact, redactBody, redactText, secretValues, writeJsonEvidence, type EvidenceItem } from '../evidence.js';
 
@@ -88,6 +89,8 @@ export interface HttpStep {
   reuse_session?: { check_url: string; token_path?: string };
   allow_failure?: boolean;
   precondition?: boolean;
+  /** False keeps a redirect as the answer, so its status and Location can be asserted. Default: follow it. */
+  follow_redirects?: boolean;
   description?: string;
   /** Plain-language wording of the step (what is done), as the Test cases screen shows it. */
   text?: string;
@@ -270,6 +273,18 @@ async function sessionStillValid(text: string, checkUrl: string, tokenPath: stri
 }
 
 /**
+ * Seconds a sign-in step has to wait because the application is throttling this address, or 0 when the answer is not
+ * that. Every worker reaches Sand Bench from one address, so a case that floods the sign-in on purpose would otherwise
+ * fail its neighbours. A step that expects 429, and any request other than a sign-in, is left as it answered.
+ */
+function signInThrottleSeconds(step: HttpStep, request: { method: string; url: string }, res: Response, text: string): number {
+  if (res.status !== 429 || request.method !== 'POST' || !/\/api\/v1\/session\/login(\?|$)/.test(request.url)) return 0;
+  if ([step.expected_status ?? 200].flat().includes(429) || !/"rate_limited"/.test(text)) return 0;
+  // The application's window is one minute; a longer or missing figure is not worth holding a worker for.
+  return Math.min(Math.max(Number(res.headers.get('retry-after')) || 0, 0), 60);
+}
+
+/**
  * Send one step's request. A `reuse_session` sign-in is answered from the shared
  * session when that is still valid; everything else goes on the wire as written.
  */
@@ -280,7 +295,15 @@ async function sendStep(
   signal: AbortSignal
 ): Promise<{ res: Response; text: string; reused: boolean }> {
   const direct = async () => {
-    const { res, text } = await pacedFetch(request.url, { method: request.method, headers: request.headers, body: request.body, signal });
+    const init: RequestInit = { method: request.method, headers: request.headers, body: request.body, signal,
+      ...(step.follow_redirects === false ? { redirect: 'manual' as const } : {}) };
+    let { res, text } = await pacedFetch(request.url, init);
+    for (let waited = 0; waited < 2; waited++) {
+      const seconds = signInThrottleSeconds(step, request, res, text);
+      if (!seconds) break;
+      await sleep(seconds * 1000, undefined, { signal }); // ends at once if the case is cancelled or times out
+      ({ res, text } = await pacedFetch(request.url, init));
+    }
     return { res, text, reused: false };
   };
   const reuse = step.reuse_session;

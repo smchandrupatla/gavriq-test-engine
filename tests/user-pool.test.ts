@@ -10,7 +10,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { POOL_SIZE, ADMIN_POOL_SIZE, pickUser, pickAdmin, pickUserForWorker, pickAdminForWorker, dedicatedOperatorPool, operatorLanesFrom } from '../apps/api/src/catalog/user-pool.ts';
+import { POOL_SIZE, ADMIN_POOL_SIZE, pickUser, pickAdmin, pickUserForWorker, pickAdminForWorker, dedicatedOperatorPool, dedicatedAdminPool, operatorLanesFrom } from '../apps/api/src/catalog/user-pool.ts';
 
 describe('user pool slot picker', () => {
   it('pickUser returns stable usernameVar / passwordVar / tokenVar / slot for the same case key', () => {
@@ -111,5 +111,29 @@ describe('dedicated operator pool of an environment', () => {
     assert.strictEqual(operatorLanesFrom(' 8 '), 8);
     for (const bad of [undefined, '', '0', '-3', '2.5', 'many']) assert.strictEqual(operatorLanesFrom(bad), 0);
     assert.strictEqual(operatorLanesFrom('5000'), 64, 'capped: a typo must not register thousands of lanes');
+  });
+});
+
+describe("dedicatedAdminPool — the workers never sign in as the built-in admin", () => {
+  it("points the admin sign-in identity and every admin lane at its own worker administrators", () => {
+    const pool = dedicatedAdminPool(4, "te-worker-admin-", "SB_POOL_PASSWORD");
+    assert.strictEqual(pool.vars.admin_username, "te-worker-admin-0");
+    assert.strictEqual(pool.secretEnv.admin_password, "SB_POOL_PASSWORD");
+    for (let i = 0; i < 4; i++) {
+      assert.strictEqual(pool.vars[`pool_admin_${i}`], `te-worker-admin-${i}`);
+      assert.strictEqual(pool.secretEnv[`pool_adminpass_${i}`], "SB_POOL_PASSWORD");
+    }
+    assert.ok(!Object.values(pool.vars).includes("admin"), "the built-in admin is on no lane");
+  });
+
+  it("holds only the name of the password variable, never a password", () => {
+    const pool = dedicatedAdminPool(2, "te-worker-admin-", "SB_POOL_PASSWORD");
+    assert.deepStrictEqual([...new Set(Object.values(pool.secretEnv))], ["SB_POOL_PASSWORD"]);
+  });
+
+  it("with no administrators asked for adds nothing, so the built-in admin stays", () => {
+    for (const none of [0, -1, NaN, undefined as unknown as number]) {
+      assert.deepStrictEqual(dedicatedAdminPool(none, "te-worker-admin-", "SB_POOL_PASSWORD"), { vars: {}, secretEnv: {} });
+    }
   });
 });
