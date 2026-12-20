@@ -102,15 +102,20 @@ async function machineBusy() {
 }
 function belowTarget() {
   // A case whose newest result is "skipped" has no verdict at all (often left over from a worker that lacked a browser): it goes first, then the cases with the fewest passes.
-  return sql(`select c.key, p.passes, coalesce(c.execution_method, '') from test_engine.test_cases c join (
-      select r.test_case_id, count(*) filter (where r.status = 'passed') passes,
-             (array_agg(r.status::text order by r.created_at desc) filter (where r.status in ('passed','failed','error','timed_out')))[1] latest,
-             (array_agg(r.status::text order by r.created_at desc))[1] latest_any
-      from test_engine.execution_results r join test_engine.executions e on e.id = r.execution_id join test_engine.environments v on v.id = e.environment_id
-      where v.key = '${ENV}' and r.status in ('passed','failed','error','timed_out','skipped') group by r.test_case_id) p on p.test_case_id = c.id
-    where c.lifecycle = 'active' and c.suspended_at is null and c.false_positive_at is null
-      and ((p.latest = 'passed' and p.passes < ${TARGET}) or p.latest_any = 'skipped')
-    order by (p.latest_any = 'skipped') desc, p.passes, c.key`).map((x) => ({ key: x[0], passes: Number(x[1]), method: x[2] }));
+  // Within a level the cases are interleaved across their SIT file / group (the key up to its second hyphen): a SIT file runs as ONE execution on ONE worker,
+  // so a chunk taken in key order lands in one or two files and leaves most workers idle, while a chunk spread over many files keeps many workers busy.
+  return sql(`select key, passes, method from (
+      select c.key, p.passes, coalesce(c.execution_method, '') method, (p.latest_any = 'skipped') sk,
+             row_number() over (partition by substring(c.key from '^[^-]+-[^-]+'), (p.latest_any = 'skipped'), p.passes order by c.key) rn
+      from test_engine.test_cases c join (
+        select r.test_case_id, count(*) filter (where r.status = 'passed') passes,
+               (array_agg(r.status::text order by r.created_at desc) filter (where r.status in ('passed','failed','error','timed_out')))[1] latest,
+               (array_agg(r.status::text order by r.created_at desc))[1] latest_any
+        from test_engine.execution_results r join test_engine.executions e on e.id = r.execution_id join test_engine.environments v on v.id = e.environment_id
+        where v.key = '${ENV}' and r.status in ('passed','failed','error','timed_out','skipped') group by r.test_case_id) p on p.test_case_id = c.id
+      where c.lifecycle = 'active' and c.suspended_at is null and c.false_positive_at is null
+        and ((p.latest = 'passed' and p.passes < ${TARGET}) or p.latest_any = 'skipped')) q
+    order by sk desc, passes, rn, key`).map((x) => ({ key: x[0], passes: Number(x[1]), method: x[2] }));
 }
 /** Failures of this chunk with their message, so a timeout (the machine was too busy) can be told from a real failure. */
 function failuresWithReason(keys, since) {
@@ -139,6 +144,8 @@ async function laneLoop(lane, t) {
     const chunk = todo.slice(0, lane.chunk).map((c) => c.key), since = new Date().toISOString();
     const runId = await runChunk(chunk, w);
     if (!runId) { await sleep(60000); continue; }
+    const got = Number(sql(`select count(distinct c.key) from test_engine.execution_results r join test_engine.test_cases c on c.id = r.test_case_id where c.key in (${chunk.map((k) => `'${k.replace(/'/g, "''")}'`).join(',')}) and r.created_at >= '${since}' and r.status <> 'cancelled'`)[0]?.[0] || 0);
+    if (got < chunk.length * 0.2) { log(`${lane.name}: the run produced results for only ${got} of ${chunk.length} cases (held back by the engine?); waiting 3 minutes before trying again`); await sleep(180000); continue; }
     const fails = failuresWithReason(chunk, since), busyFails = fails.filter((f) => LOAD_FAILURE.test(f.msg));
     for (const f of fails) if (!LOAD_FAILURE.test(f.msg)) t.failed[f.key] = (t.failed[f.key] || 0) + 1; // a timeout under load is not the case's fault: it is tried again
     const was = w, share = busyFails.length / chunk.length;

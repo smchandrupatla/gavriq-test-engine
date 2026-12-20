@@ -108,7 +108,7 @@ async function runOnce(key, autoFix) {
 /** A run that failed because Sand Bench was busy or unreachable says nothing about the rewrite: wait and run it again (twice at most). */
 async function runPatiently(key, autoFix) {
   let r;
-  for (let i = 0; i < 3; i++) { r = await runOnce(key, autoFix); if (r.pass || !r.infra) return r; log(`${key}: run hit an environment problem (${String(r.note).slice(0, 80)}); retrying after a pause`); await sleep(90000); }
+  for (let i = 0; i < 3; i++) { r = await runOnce(key, autoFix); if (r.pass || (!r.infra && String(r.note || '').trim())) return r; /* no message at all = the run produced no result (for example the engine held it back): not the rewrite's fault */ log(`${key}: run hit an environment problem (${String(r.note).slice(0, 80)}); retrying after a pause`); await sleep(90000); }
   return r;
 }
 async function waitForReseed(key, sinceDate) {
