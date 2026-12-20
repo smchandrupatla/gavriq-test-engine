@@ -260,17 +260,17 @@ C.push(
   {
     key: 'SB-UC-users-EXC-1',
     name: 'UC-users exc flow 1: Unavailable historical /users endpoints are not treated as working CRUD.',
-    objective: 'Check that "Users" fails safely: unavailable historical /users endpoints are not treated as working create/edit/delete. A plain, unversioned/legacy the matching read path (as opposed to the real the application application service) must not be mistaken for a working endpoint — it answers not-found, not a silent empty success.',
-    description: 'Exception flow 1 of UC-users (Users): "Unavailable historical /users endpoints are not treated as working CRUD." A plain, unversioned/legacy GET /api/v1/users path (as opposed to the real /api/v1/admin/users) must not be mistaken for a working endpoint — it answers not-found, not a silent empty success.',
+    objective: 'Check that an old, retired address for the users list is not mistaken for a working feature. Asking for it must be answered with a clear "not found" reply, never with an empty list that looks like a successful answer.',
+    description: 'Exception flow 1 of UC-users (Users): "Unavailable historical /users endpoints are not treated as working CRUD." A plain, unversioned/legacy GET /api/v1/users path (as opposed to the real /api/v1/admin/users) must not be mistaken for a working endpoint — it answers not-found, not a silent empty success. The refusal must be a structured JSON reply that names the address that was tried, hands back no list of users (no data, users or items) and shows no internal error text. The sign-in before it must hand back a session token.',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'Sand Bench web/api reachable; admin.acme demo identity enabled.',
     steps: [
-      ADMIN_LOGIN,
-      { action: 'request', method: 'GET', url: '{{api}}/api/v1/users', headers: ADMIN_BEARER, expected_status: 404, expect_json: [{ path: 'message', equals: 'Route GET:/api/v1/users not found' }, { path: 'data', exists: false }], description: 'the historical, unregistered path is genuinely absent' },
+      { ...ADMIN_LOGIN, expect_json: [{ path: 'token', exists: true }], description: 'tenant admin login: the sign-in succeeds and a session token is handed back for the next step' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/users', headers: ADMIN_BEARER, expected_status: 404, expect_headers: [{ name: 'content-type', contains: 'application/json' }], expect_json: [{ path: 'message', equals: 'Route GET:/api/v1/users not found' }, { path: 'data', exists: false }, { path: 'users', exists: false }, { path: 'items', exists: false }], expected_body_contains: '/api/v1/users', expected_body_not_contains: 'Internal Server Error', description: 'Ask for the old, retired users address while signed in as the admin: it is refused with "not found", the reply is a structured one that names the exact address that was tried, it hands back no list of users (no data, users or items) and it shows no internal error text, so the missing address is genuinely absent' },
     ],
     tags: ['usecase', 'sand-bench', 'exception-flow', 'users'],
     dataProfile: { profile: 'negative', data: 'A plausible-looking but unregistered path.', source: 'n/a' },
-    expected: '404; the real surface is only /api/v1/admin/users.',
+    expected: '404; the real surface is only /api/v1/admin/users. The reply is structured, says "Route GET:/api/v1/users not found", names the address that was tried, carries no data, users or items list and contains no "Internal Server Error" text. The sign-in before it hands back a session token.',
   },
   {
     key: 'SB-UC-users-EXC-2',
