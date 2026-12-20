@@ -2,7 +2,9 @@
  * Continuous quality review API (see apps/api/src/quality-review.ts and scripts/quality-loop.mjs).
  *
  *   GET  /api/v1/quality-reviews/candidates?environment=&thin=&target=&limit=   weakest passing cases first
- *   POST /api/v1/quality-reviews/enqueue     {environment, thin?, target?, limit?, case_keys?}   → {queued:[{case_key,id}]}
+ *        add mode=stability[&since_hours=24&min_runs=4] for the flaky cases instead (mixed results in the window, most unsteady first)
+ *   GET  /api/v1/quality-reviews/stability-report?environment=&since_hours=&min_runs=   where the flakiness is, across every case
+ *   POST /api/v1/quality-reviews/enqueue     {environment, thin?, target?, limit?, case_keys?, mode?: 'stability'}   → {queued:[{case_key,id}]}
  *   POST /api/v1/quality-reviews/:id/check   {stage:'proposal'|'final'}   mechanical gate on a rewrite
  *   POST /api/v1/quality-reviews/:id/revert  {reason}                      puts the case's ORIGINAL text back (only this case's text, so
  *                                                                          edits other proposals made to the same file stay)
@@ -16,8 +18,9 @@ import { resolve } from 'node:path';
 import { query } from '../db/client.js';
 import { audit } from '../middleware/rbac.js';
 import { findCaseSource } from './catalog-source.js';
-import { enqueueQualityReview, qualityCandidates } from '../quality-review.js';
+import { enqueueQualityReview, enqueueStabilityReview, flakyCandidates, qualityCandidates, stabilityReport } from '../quality-review.js';
 import { GOOD_ENOUGH, THIN, gateRewrite } from '../catalog/quality-score.js';
+import { gateStability } from '../catalog/stability.js';
 import { REPO_ROOT, spawnReseed, withinCatalog } from './fix-proposals.js';
 
 const num = (v: unknown, d: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Number.isFinite(Number(v)) && v !== undefined && v !== '' ? Number(v) : d));
@@ -25,6 +28,10 @@ const num = (v: unknown, d: number, lo: number, hi: number) => Math.max(lo, Math
 export async function qualityReviewRoutes(app: FastifyInstance) {
   app.get('/api/v1/quality-reviews/candidates', async (req, reply) => {
     const q = (req.query as any) || {};
+    if (q.mode === 'stability') {
+      const list = await flakyCandidates({ environment: String(q.environment || 'sand-bench-local'), sinceHours: num(q.since_hours, 24, 1, 336), minRuns: num(q.min_runs, 4, 2, 10), limit: num(q.limit, 50, 1, 500) });
+      return reply.send({ data: list });
+    }
     const list = await qualityCandidates({
       environment: String(q.environment || 'sand-bench-local'), thin: num(q.thin, THIN, 1, 20), target: num(q.target, GOOD_ENOUGH, 1, 101),
       limit: num(q.limit, 50, 1, 500),
@@ -32,8 +39,24 @@ export async function qualityReviewRoutes(app: FastifyInstance) {
     return reply.send({ data: list });
   });
 
+  app.get('/api/v1/quality-reviews/stability-report', async (req, reply) => {
+    const q = (req.query as any) || {};
+    return reply.send({ data: await stabilityReport({ environment: String(q.environment || 'sand-bench-local'), sinceHours: num(q.since_hours, 24, 1, 336), minRuns: num(q.min_runs, 4, 2, 10) }) });
+  });
+
   app.post<{ Body: Record<string, any> }>('/api/v1/quality-reviews/enqueue', async (req, reply) => {
     const b = req.body || {};
+    if (b.mode === 'stability') {
+      const list = await flakyCandidates({ environment: String(b.environment || 'sand-bench-local'), sinceHours: num(b.since_hours, 24, 1, 336), minRuns: num(b.min_runs, 4, 2, 10), limit: 500 });
+      const wanted = Array.isArray(b.case_keys) ? new Set(b.case_keys.map(String)) : null;
+      const picked = (wanted ? list.candidates.filter((c) => wanted.has(c.case_key)) : list.candidates).slice(0, num(b.limit, 10, 1, 100));
+      const queued: Array<{ case_key: string; id: string; score: number; focus: string }> = [];
+      for (const c of picked) {
+        const id = await enqueueStabilityReview(c);
+        if (id) queued.push({ case_key: c.case_key, id, score: c.scorecard.score, focus: 'stability' });
+      }
+      return reply.send({ data: { queued, below_target: list.below_target, eligible: list.eligible } });
+    }
     const thin = num(b.thin, THIN, 1, 20);
     const list = await qualityCandidates({
       environment: String(b.environment || 'sand-bench-local'), thin, target: num(b.target, GOOD_ENOUGH, 1, 101), limit: 500,
@@ -57,7 +80,9 @@ export async function qualityReviewRoutes(app: FastifyInstance) {
     const after = stage === 'final' ? findCaseSource(p.case_key)?.text : String(p.after_source || '');
     if (!before || !after) return reply.status(409).send({ error: stage === 'final' ? 'The case source is no longer available' : 'The proposal has no rewrite yet' });
     const stats = { p50Ms: p.rationale_inputs?.p50_ms ?? null };
-    const gate = gateRewrite(before, after, stats, { thin: Number(p.rationale_inputs?.thin) || THIN });
+    const gate = p.rationale_inputs?.focus === 'stability'
+      ? gateStability(before, after)
+      : gateRewrite(before, after, stats, { thin: Number(p.rationale_inputs?.thin) || THIN });
     return reply.send({ data: { ok: gate.ok, reason: gate.reason ?? null, before_score: gate.before.score, after_score: gate.after.score, stage,
       before: gate.before.metrics, after: gate.after.metrics } });
   });

@@ -5,6 +5,11 @@
  *
  *   node scripts/quality-loop.mjs --app sand-bench --env sand-bench-local [--parallel 4] [--repeats 3] [--pr-every 10]
  *        [--thin 3] [--max-thin 9] [--target 90] [--max-cases N] [--no-pr] [--no-filler] [--filler-scope catalog|all]
+ *   node scripts/quality-loop.mjs --mode stability [--since-hours 6] [--min-runs 4] [--parallel 2] [--repeats 6] [--pr-every 5]
+ *        the same machinery pointed at FLAKY cases instead of weak ones (docs/superpowers/specs/2026-12-20-flaky-case-stability-design.md):
+ *        the candidates are cases whose recent results are mixed; the agent is told to make the case steady without checking less
+ *        (or to answer NO_CHANGE when the failures are only the machine being busy); every proving run is plain (no auto-fix, tier 2),
+ *        all of them must pass; state in logs/stability-loop.state.json, drain with logs/stability-loop.stop.
  *
  * For each of the weakest passing cases (scorecard from the engine, weakest first):
  *   1. the engine queues a quality_review proposal; a host fixer agent rewrites the case (more checkpoints / atomic / faster);
@@ -28,19 +33,21 @@ const args = process.argv.slice(2);
 const flag = (n, d) => { const i = args.indexOf(`--${n}`); return i === -1 ? d : args[i + 1]; };
 const API = String(flag('api', process.env.TEST_ENGINE_API || 'http://127.0.0.1:8797')).replace(/\/$/, '');
 const APP = flag('app', 'sand-bench'), ENV = flag('env', 'sand-bench-local');
-const PARALLEL = Number(flag('parallel', 4)), REPEATS = Math.max(1, Number(flag('repeats', 3))), PR_EVERY = Number(flag('pr-every', 10));
+const STABILITY = flag('mode', 'quality') === 'stability';
+const SINCE_HOURS = Number(flag('since-hours', 6)), MIN_RUNS = Number(flag('min-runs', 4)), STABILITY_GAP_MS = 2 * 86400000;
+const PARALLEL = Number(flag('parallel', STABILITY ? 2 : 4)), REPEATS = Math.max(1, Number(flag('repeats', STABILITY ? 6 : 3))), PR_EVERY = Number(flag('pr-every', STABILITY ? 5 : 10));
 const MAX_THIN = Number(flag('max-thin', 9)), TARGET = Number(flag('target', 90)), MAX_CASES = Number(flag('max-cases', 0));
-const NO_PR = args.includes('--no-pr'), NO_FILLER = args.includes('--no-filler'), FILLER_SCOPE = flag('filler-scope', 'catalog');
+const NO_PR = args.includes('--no-pr'), NO_FILLER = args.includes('--no-filler') || STABILITY /* the quality loop's filler already keeps the workers busy */, FILLER_SCOPE = flag('filler-scope', 'catalog');
 const FILLER_MAX = Number(flag('filler-max', 24)), FILLER_MIN_IDLE = Number(flag('filler-min-idle', 4)), CPU_CEILING = Number(flag('cpu-ceiling', 0.75));
 const AGENT_WAIT_MS = Number(flag('agent-wait-min', 30)) * 60000;
 const DB = flag('db-container', 'gavriq-test-engine-sit-console-db-1');
 const ROOT = resolve(import.meta.dirname, '..');
-const STATE = resolve(ROOT, 'logs/quality-loop.state.json');
+const STATE = resolve(ROOT, STABILITY ? 'logs/stability-loop.state.json' : 'logs/quality-loop.state.json');
 mkdirSync(resolve(ROOT, 'logs'), { recursive: true });
-const state = existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : { thin: Number(flag('thin', 3)), cases: {}, batch: [], prs: [], filler: { runs: 0, cases: 0 } };
-if (args.includes('--thin')) state.thin = Number(flag('thin', 3));
+const state = existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : { thin: STABILITY ? 0 : Number(flag('thin', 3)), cases: {}, batch: [], prs: [], filler: { runs: 0, cases: 0 } };
+if (args.includes('--thin') && !STABILITY) state.thin = Number(flag('thin', 3));
 state.open ??= {}; // case key -> { id, applied }: proposals this loop has open, so a stop in the middle can be cleaned up
-const STOP_FILE = resolve(ROOT, 'logs/quality-loop.stop');
+const STOP_FILE = resolve(ROOT, STABILITY ? 'logs/stability-loop.stop' : 'logs/quality-loop.stop');
 const save = () => writeFileSync(STATE, JSON.stringify(state, null, 1));
 const log = (m) => console.log(`${new Date().toISOString().slice(11, 19)} ${m}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -85,7 +92,7 @@ function newestResult(key, sinceIso) {
 /** One run of one case. With autoFix the engine's fix loop may correct a wrong assertion; without it the case must pass as it stands. */
 async function runOnce(key, autoFix) {
   const since = new Date(Date.now() - 2000).toISOString();
-  const started = await post('/api/v1/runs', { application: APP, environment: ENV, scope: { case_keys: [key] }, trigger_source: 'quality-loop', requested_by: 'quality-loop', metadata: { priority_tier: 3, auto_fix: autoFix ? { enabled: true, max_attempts: 3 } : { enabled: false } } });
+  const started = await post('/api/v1/runs', { application: APP, environment: ENV, scope: { case_keys: [key] }, trigger_source: STABILITY ? 'stability-loop' : 'quality-loop', requested_by: STABILITY ? 'stability-loop' : 'quality-loop', metadata: { priority_tier: STABILITY ? 2 : 3, auto_fix: autoFix ? { enabled: true, max_attempts: 3 } : { enabled: false } } });
   if (started.status !== 202 && started.status !== 200) return { pass: false, infra: true, note: `not queued: HTTP ${started.status}` };
   const runId = started.body.data?.run_id, deadline = Date.now() + 40 * 60000; let doneAt = null;
   for (;;) {
@@ -130,7 +137,9 @@ async function revert(id, key, why, wait = true) {
 }
 async function improve(c, thin) {
   const key = c.case_key;
-  const enq = await post('/api/v1/quality-reviews/enqueue', { environment: ENV, thin, target: TARGET, case_keys: [key], limit: 1 });
+  // When every failure was the machine being busy, no change to the case can help, and asking the agent would only spend model usage on a NO_CHANGE.
+  if (STABILITY && c.flaky?.loadOnly) return { outcome: 'load-only', note: `all ${c.flaky.failed} failure(s) in ${c.flaky.runs} runs were the machine being busy; nothing in the case to fix` };
+  const enq = await post('/api/v1/quality-reviews/enqueue', STABILITY ? { mode: 'stability', environment: ENV, since_hours: SINCE_HOURS, min_runs: MIN_RUNS, case_keys: [key], limit: 1 } : { environment: ENV, thin, target: TARGET, case_keys: [key], limit: 1 });
   const queued = enq.body.data?.queued?.[0];
   if (!queued) return { outcome: 'not-queued', note: `HTTP ${enq.status}`, retry: true };
   const id = queued.id; state.open[key] = { id, applied: false, at: new Date().toISOString() }; save();
@@ -154,7 +163,7 @@ async function improve(c, thin) {
   // the proof: the first run may be corrected by the auto-fix loop, the rest must pass as they stand
   const times = [];
   for (let i = 1; i <= REPEATS; i++) {
-    const r = await runPatiently(key, i === 1);
+    const r = await runPatiently(key, !STABILITY && i === 1); // a steady case must pass as it stands: no auto-fix in the stability proof
     if (!r.pass) { await revert(id, key, `run ${i} of ${REPEATS} did not pass: ${String(r.note).slice(0, 200)}`); return { outcome: 'reverted', proposal: id, note: `run ${i}/${REPEATS}: ${String(r.note).slice(0, 140)}` }; }
     if (i > 1 && r.ms) times.push(r.ms);
   }
@@ -172,9 +181,9 @@ async function runCase(c, thin) {
     const r = await improve(c, thin);
     const tries = (prev?.tries || 0) + 1;
     const settled = !r.retry || tries >= 3;
-    state.cases[`${c.case_key}@${thin}`] = { ...r, retry: r.retry && !settled, tries, at: new Date().toISOString(), focus: c.scorecard?.focus };
+    state.cases[`${c.case_key}@${thin}`] = { ...r, retry: r.retry && !settled, tries, at: new Date().toISOString(), focus: STABILITY ? 'stability' : c.scorecard?.focus, ...(STABILITY && c.flaky ? { flaky: { passed: c.flaky.passed, failed: c.flaky.failed, load_only: c.flaky.loadOnly } } : {}) };
     if (r.outcome === 'kept' && r.after && r.before && r.after !== r.before) state.batch.push({ key: c.case_key, file: r.file, before: r.before, after: r.after, why: r.why });
-    save(); log(`${c.case_key} [${c.scorecard?.focus} ${c.scorecard?.score}]: ${r.outcome}${r.note ? ` — ${String(r.note).slice(0, 110)}` : ''}${r.outcome === 'kept' ? ` (score ${r.score?.join('→')})` : ''}`);
+    save(); log(`${c.case_key} [${STABILITY ? `flaky ${c.flaky?.failed}/${c.flaky?.runs} failed${c.flaky?.loadOnly ? ', load only' : ''}` : `${c.scorecard?.focus} ${c.scorecard?.score}`}]: ${r.outcome}${r.note ? ` — ${String(r.note).slice(0, 110)}` : ''}${r.outcome === 'kept' ? ` (score ${r.score?.join('→')})` : ''}`);
   } catch (e) { log(`${c.case_key}: error ${String(e.stack || e).slice(0, 300)}`); } finally { active.delete(c.case_key); inFlight--; delete state.open[c.case_key]; save(); }
 }
 
@@ -182,7 +191,7 @@ async function runCase(c, thin) {
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 function shipBatch() {
   const items = [...state.batch]; if (!items.length) return;
-  const n = state.prs.length + 1, branch = `claude/quality-cases-${new Date().toISOString().slice(0, 10)}-${n}-${Date.now().toString(36)}`;
+  const n = state.prs.length + 1, branch = `claude/${STABILITY ? 'stability' : 'quality'}-cases-${new Date().toISOString().slice(0, 10)}-${n}-${Date.now().toString(36)}`;
   const wt = resolve(ROOT, '..', `gte-qpr-${n}-${Date.now().toString(36)}`);
   try {
     git(ROOT, 'fetch', 'origin', 'main', '--quiet');
@@ -198,10 +207,12 @@ function shipBatch() {
     if (!done.length) { state.batch = []; save(); return; }
     git(wt, 'add', 'apps/api/src/catalog');
     const list = done.map((d) => `- ${d.key}: ${d.why.replace(/\s+/g, ' ')}`).join('\n');
-    git(wt, 'commit', '-m', `Raise the quality of ${done.length} passing test case(s)\n\n${list}\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`);
+    git(wt, 'commit', '-m', `${STABILITY ? `Make ${done.length} flaky test case(s) steadier` : `Raise the quality of ${done.length} passing test case(s)`}\n\n${list}\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`);
     git(wt, 'push', '-u', 'origin', branch);
-    const body = `Cases improved by the continuous quality loop (scripts/quality-loop.mjs). Each was rewritten by the fixer agent, passed the quality gate (same key, nothing lost, measurably better), and then passed ${REPEATS} runs on the local Sand Bench workers with the rewrite in place.\n\n${list.replace(/^- (\S+):/gm, '- **$1** —')}\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)`;
-    const url = execFileSync('gh', ['pr', 'create', '--base', 'main', '--head', branch, '--title', `Raise the quality of ${done.length} passing test cases (batch ${n})`, '--body', body], { cwd: wt, encoding: 'utf8' }).trim();
+    const body = STABILITY
+      ? `Flaky cases steadied by the stability step of the quality loop (scripts/quality-loop.mjs --mode stability). Each passed on some recent runs and failed on others; the fixer agent rewrote it to remove what made it unsteady, the stability gate confirmed nothing it checks was dropped or loosened, and it then passed ${REPEATS} runs in a row on the local Sand Bench workers with the rewrite in place.\n\n${list.replace(/^- (\S+):/gm, '- **$1** —')}\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)`
+      : `Cases improved by the continuous quality loop (scripts/quality-loop.mjs). Each was rewritten by the fixer agent, passed the quality gate (same key, nothing lost, measurably better), and then passed ${REPEATS} runs on the local Sand Bench workers with the rewrite in place.\n\n${list.replace(/^- (\S+):/gm, '- **$1** —')}\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)`;
+    const url = execFileSync('gh', ['pr', 'create', '--base', 'main', '--head', branch, '--title', STABILITY ? `Make ${done.length} flaky test cases steadier (batch ${n})` : `Raise the quality of ${done.length} passing test cases (batch ${n})`, '--body', body], { cwd: wt, encoding: 'utf8' }).trim();
     let merged = 'open';
     try { execFileSync('gh', ['pr', 'merge', url, '--merge'], { cwd: wt, stdio: 'pipe' }); merged = 'merged'; }
     catch (e) { try { execFileSync('gh', ['pr', 'merge', url, '--merge', '--auto'], { cwd: wt, stdio: 'pipe' }); merged = 'auto-merge'; } catch { merged = `not merged: ${String(e.stderr || e.message).slice(0, 160)}`; } }
@@ -247,7 +258,8 @@ async function fillerTick() {
 
 // ---- main ----
 function counts() { const c = {}; for (const v of Object.values(state.cases)) c[v.outcome] = (c[v.outcome] || 0) + 1; return c; }
-log(`quality-loop on ${APP}/${ENV}: ${PARALLEL} cases at a time, ${REPEATS} proving runs each, depth ${state.thin} (target score ${TARGET}), PR every ${PR_EVERY}, filler ${NO_FILLER ? 'off' : FILLER_SCOPE}`);
+log(STABILITY ? `stability-loop on ${APP}/${ENV}: ${PARALLEL} flaky cases at a time, ${REPEATS} plain proving runs each, evidence window ${SINCE_HOURS} h with at least ${MIN_RUNS} results, PR every ${PR_EVERY}`
+  : `quality-loop on ${APP}/${ENV}: ${PARALLEL} cases at a time, ${REPEATS} proving runs each, depth ${state.thin} (target score ${TARGET}), PR every ${PR_EVERY}, filler ${NO_FILLER ? 'off' : FILLER_SCOPE}`);
 /** A previous run that was stopped in the middle left proposals open: put back any rewrite that was applied but not proven, and close the rest. */
 async function recover() {
   for (const [key, o] of Object.entries(state.open)) {
@@ -270,18 +282,20 @@ for (;;) {
   try { await fillerTick(); } catch (e) { log(`filler error: ${String(e.message).slice(0, 120)}`); }
   if (MAX_CASES && started >= MAX_CASES && !inFlight) { if (state.batch.length && !NO_PR) shipBatch(); log(`stopped after ${started} cases: ${JSON.stringify(counts())}`); break; }
   if (Date.now() - lastList > 90000 || !cache.candidates.length) {
-    const r = await call(`/api/v1/quality-reviews/candidates?environment=${encodeURIComponent(ENV)}&thin=${state.thin}&target=${TARGET}&limit=300`);
+    const r = await call(STABILITY ? `/api/v1/quality-reviews/candidates?mode=stability&environment=${encodeURIComponent(ENV)}&since_hours=${SINCE_HOURS}&min_runs=${MIN_RUNS}&limit=300`
+      : `/api/v1/quality-reviews/candidates?environment=${encodeURIComponent(ENV)}&thin=${state.thin}&target=${TARGET}&limit=300`);
     if (r.status === 200 && Array.isArray(r.body?.data?.candidates)) { cache = { ...r.body.data, thin: state.thin }; lastList = Date.now(); }
     else log(`candidate list not available (HTTP ${r.status}); trying again`);
   }
   const fresh = cache.thin === state.thin; // the list was fetched for the depth now in force
-  const todo = !fresh ? [] : cache.candidates.filter((c) => { const s = state.cases[`${c.case_key}@${state.thin}`]; return !active.has(c.case_key) && !(s && !s.retry); });
+  const todo = !fresh ? [] : cache.candidates.filter((c) => { const s = state.cases[`${c.case_key}@${state.thin}`]; return !active.has(c.case_key) && !(s && !s.retry && (!STABILITY || Date.now() - Date.parse(s.at) < STABILITY_GAP_MS)); });
   const room = Math.max(0, PARALLEL - inFlight) - 0, take = MAX_CASES ? Math.min(room, MAX_CASES - started) : room;
   for (const c of todo.slice(0, Math.max(0, take))) runCase(c, state.thin);
   if (!NO_PR && state.batch.length >= PR_EVERY && !globalThis.shipping) { globalThis.shipping = true; try { shipBatch(); } finally { globalThis.shipping = false; } }
   if (!fresh) { await sleep(5000); continue; } // never decide "nothing left" from a list that could not be fetched
   if (!todo.length && !inFlight) {
     if (state.batch.length && !NO_PR) shipBatch();
+    if (STABILITY) { if (!quietSince) { quietSince = Date.now(); log('no flaky case left to look at; the list is checked every 10 minutes as new results come in'); } await sleep(60000); if (Date.now() - quietSince > 600000) { quietSince = 0; lastList = 0; } continue; }
     if (state.thin < MAX_THIN) { state.thin += 2; save(); log(`nothing left at this depth (${JSON.stringify(counts())}); raising the bar to ${state.thin} checkpoints`); lastList = 0; continue; }
     if (!quietSince) { quietSince = Date.now(); log('nothing left to improve at the deepest bar; the filler keeps the workers busy and the list is checked every 10 minutes'); }
     await sleep(60000); if (Date.now() - quietSince > 600000) { quietSince = 0; lastList = 0; }
