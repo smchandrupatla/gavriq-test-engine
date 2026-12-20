@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  AGED_AFTER_MS, AGED_OVERSHOOT, MIN_RESULTS, WEIGHT, admits, caseWeightSql, classifyCase, defaultConfig, executionWeight, executionWeightSql, nextBudget, weightClassOf,
+  AGED_AFTER_MS, AGED_OVERSHOOT, MIN_RESULTS, SHRINK_COOLDOWN_MS, WEIGHT, admits, caseWeightSql, classifyCase, defaultConfig, executionWeight, executionWeightSql, nextBudget, weightClassOf,
   type CapacityConfig, type Signals,
 } from "../apps/api/src/capacity.ts";
 
@@ -72,6 +72,10 @@ test("the budget shrinks at once on an overloaded machine or on timeouts while i
   assert.equal(nextBudget(36, { ...calm }, cfg).budget, 38, "full, processors 70% busy: +2");
   assert.equal(nextBudget(36, { ...calm, cpu: 0.4 }, cfg).budget, 40, "processors mostly idle: grow by a tenth");
   assert.equal(nextBudget(36, { ...calm, used: 10 }, cfg).budget, 36, "a budget nobody fills tells nothing about whether it is high enough");
+  assert.equal(nextBudget(12, { ...calm, used: 9, blocked: true }, cfg).budget, 14, "queued work that does not fit means the budget is what holds it back, even below 80% used");
+  assert.equal(nextBudget(12, { ...calm, used: 9, blocked: false }, cfg).budget, 12, "nothing waiting that does not fit: hold");
+  assert.equal(nextBudget(36, { ...calm, cpu: 0.95, timeoutShare: 0.4, sinceShrinkMs: 60_000 }, cfg).budget, 36, "one bad spell is not answered again while the old timeouts still count");
+  assert.equal(nextBudget(36, { ...calm, cpu: 0.95, timeoutShare: 0.4, sinceShrinkMs: SHRINK_COOLDOWN_MS }, cfg).budget, 29, "after the pause it shrinks again if it is still bad");
   assert.equal(nextBudget(36, { ...calm, cpu: 0.9 }, cfg).budget, 36, "processors nearly full: hold");
   assert.equal(nextBudget(36, { ...calm, loadPerCore: 9 }, cfg).budget, 36, "load above the growth limit: hold");
 });

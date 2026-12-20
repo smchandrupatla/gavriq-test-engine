@@ -127,7 +127,14 @@ export interface Signals {
   timeoutShare: number; results: number;
   /** Weight in use now. */
   used: number;
+  /** Work is queued that does not fit in what is left of the budget, so the budget (not a lack of work) is what holds it back. */
+  blocked?: boolean;
+  /** Milliseconds since the budget last shrank because of timeouts; the timeouts counted are minutes old, so one bad spell must not be answered over and over. */
+  sinceShrinkMs?: number;
 }
+
+/** After a shrink for timeouts the next one waits this long, while the evidence is replaced by results from the smaller budget. */
+export const SHRINK_COOLDOWN_MS = 150_000;
 
 /** Fewest results over the window before the timeout share is believed. */
 export const MIN_RESULTS = 20;
@@ -145,9 +152,9 @@ export function nextBudget(budget: number, s: Signals, cfg: CapacityConfig): { b
   // Without a reading of the processors (the first look after a start), a load above the growth limit counts as busy and anything below as moderate.
   const cpu = s.cpu ?? (s.loadPerCore > cfg.growLoadPerCore ? 1 : 0.7);
   if (s.loadPerCore > cfg.shrinkLoadPerCore) return { budget: clamp(budget * 0.7), reason: `machine overloaded (load ${s.loadPerCore.toFixed(1)} per core)` };
-  if (believed && s.timeoutShare > cfg.shrinkTimeoutShare && cpu > cfg.busyCpu) return { budget: clamp(budget * 0.8), reason: `${Math.round(s.timeoutShare * 100)}% of recent results timed out while the processors were ${Math.round(cpu * 100)}% busy` };
+  if (believed && s.timeoutShare > cfg.shrinkTimeoutShare && cpu > cfg.busyCpu && (s.sinceShrinkMs ?? Infinity) >= SHRINK_COOLDOWN_MS) return { budget: clamp(budget * 0.8), reason: `${Math.round(s.timeoutShare * 100)}% of recent results timed out while the processors were ${Math.round(cpu * 100)}% busy` };
   const room = cpu < cfg.growCpu && s.loadPerCore < cfg.growLoadPerCore;
-  if (room && s.used >= budget * 0.8) return { budget: clamp(budget + (cpu < 0.6 ? Math.max(2, Math.round(budget * 0.1)) : 2)), reason: `full, and the processors are ${Math.round(cpu * 100)}% busy: room to take more` };
+  if (room && (s.used >= budget * 0.8 || s.blocked === true)) return { budget: clamp(budget + (cpu < 0.6 ? Math.max(2, Math.round(budget * 0.1)) : 2)), reason: `full, and the processors are ${Math.round(cpu * 100)}% busy: room to take more` };
   return { budget: clamp(budget), reason: !room ? `holding: processors ${Math.round(cpu * 100)}% busy, load ${s.loadPerCore.toFixed(1)} per core` : 'holding: the budget is not fully used' };
 }
 
@@ -164,6 +171,7 @@ const state = {
   byClass: { light: 0, medium: 0, heavy: 0 } as Record<WeightClass, number>,
   signals: null as Signals | null,
   history: [] as CapacityChange[],
+  lastShrinkAt: 0,
 };
 state.budget = state.cfg.start;
 
@@ -197,6 +205,7 @@ export function setCapacity(patch: Partial<Pick<CapacityConfig, 'enabled' | 'min
 function setBudget(to: number, reason: string): void {
   const clamped = Math.min(state.cfg.max, Math.max(state.cfg.min, to));
   if (clamped !== state.budget) {
+    if (clamped < state.budget && reason.includes('timed out')) state.lastShrinkAt = Date.now();
     state.history.push({ at: new Date().toISOString(), from: state.budget, to: clamped, reason });
     if (state.history.length > 50) state.history.shift();
     state.changedAt = Date.now();
@@ -217,7 +226,7 @@ function cpuBusy(): number | null {
 }
 
 /** Readings from the machine and the database. */
-async function readSignals(q: Query): Promise<Signals & { byClass: Record<WeightClass, number> }> {
+async function readSignals(q: Query, budget: number): Promise<Signals & { byClass: Record<WeightClass, number> }> {
   const loadPerCore = loadavg()[0]! / Math.max(1, cpus().length);
   const cpu = cpuBusy();
   const { rows: used } = await q(
@@ -232,13 +241,15 @@ async function readSignals(q: Query): Promise<Signals & { byClass: Record<Weight
        FROM execution_results WHERE created_at > now() - interval '5 minutes' AND status NOT IN ('skipped','blocked','cancelled')`
   );
   const total5 = Number(res[0]?.total || 0);
-  return { loadPerCore, cpu, results: total5, timeoutShare: total5 ? Number(res[0]?.timed_out || 0) / total5 : 0, used: total, byClass };
+  const { rows: wait } = await q(`SELECT EXISTS (SELECT 1 FROM executions WHERE status = 'queued' AND COALESCE((metadata->>'weight')::int, 1) > $1) AS blocked`, [Math.max(0, budget - total)]);
+  return { loadPerCore, cpu, results: total5, timeoutShare: total5 ? Number(res[0]?.timed_out || 0) / total5 : 0, used: total, byClass, blocked: wait[0]?.blocked === true };
 }
 
 /** One look at the machine and one adjustment of the budget. Exported so a test or an operator can drive it. */
 export async function capacityTick(q: Query): Promise<void> {
-  const s = await readSignals(q);
-  state.used = s.used; state.byClass = s.byClass; state.signals = { loadPerCore: s.loadPerCore, cpu: s.cpu, timeoutShare: s.timeoutShare, results: s.results, used: s.used };
+  const s = await readSignals(q, state.budget);
+  state.used = s.used; state.byClass = s.byClass;
+  state.signals = { loadPerCore: s.loadPerCore, cpu: s.cpu, timeoutShare: s.timeoutShare, results: s.results, used: s.used, blocked: s.blocked, sinceShrinkMs: state.lastShrinkAt ? Date.now() - state.lastShrinkAt : undefined };
   if (!state.cfg.enabled) return;
   const next = nextBudget(state.budget, state.signals, state.cfg);
   setBudget(next.budget, next.reason);
