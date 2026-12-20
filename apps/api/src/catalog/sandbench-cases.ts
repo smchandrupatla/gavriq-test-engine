@@ -1077,14 +1077,17 @@ C.push(
   {
     key: 'SB-UC-SESSION-FEATURES-PROFILE',
     name: 'Operator session carries a resolved feature-access profile',
-    objective: 'Confirm a signed-in operator is given a resolved feature-access profile listing the pages they may open.',
-    description: 'GET {{api}}/api/v1/session/features must resolve the signed-in operator\'s access profile (maxLevel + a pages list of >= 5 entries) — the contract the console\'s navigation and page-guards read to decide what to show. Verified live: profile "full-use".',
+    objective: 'Confirm a signed-in operator is given a resolved feature-access profile listing the pages they may open, and that the sign-in itself names the operator who signed in.',
+    description: 'GET {{api}}/api/v1/session/features must resolve the signed-in operator\'s access profile (maxLevel + a pages list of >= 5 entries) — the contract the console\'s navigation and page-guards read to decide what to show. The sign-in that comes first must hand back a personal pass and name the same operator who signed in, and the profile reply must be structured data with no error report in it. Verified live: profile "full-use".',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'high', priority: 'p1',
     preconditions: 'Demo operator identity enabled.',
-    steps: [API_LOGIN, { action: 'request', method: 'GET', url: '{{api}}/api/v1/session/features', headers: BEARER, expected_status: 200, expect_json: [{ path: 'maxLevel', exists: true }, { path: 'pages', min_length: 5 }], description: 'session features' }],
+    steps: [
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/session/login', body: { username: '{{username}}', password: '{{password}}' }, expected_status: 200, save: { token: 'token' }, expect_json: [{ path: 'token', exists: true }, { path: 'user.username', equals: '{{username}}' }, { path: 'user.id', exists: true }], expect_headers: [{ name: 'content-type', contains: 'json' }], description: 'Operator signs in. The reply must hand back a personal pass, name the same operator who signed in, give that operator an identifier, and come back as structured (JSON) data.' },
+      { action: 'request', method: 'GET', url: '{{api}}/api/v1/session/features', headers: BEARER, expected_status: 200, expect_json: [{ path: 'maxLevel', exists: true }, { path: 'pages', min_length: 5 }, { path: 'error', exists: false }], expect_headers: [{ name: 'content-type', contains: 'json' }], expected_body_not_contains: 'internal_error', description: 'The signed-in operator reads their own access profile. The reply must be structured (JSON) data, carry no error report and no sign of a server crash, state the highest access level, and list at least 5 pages the operator may open.' },
+    ],
     tags: ['usecase', 'sand-bench', 'feature-access'],
     dataProfile: SIGNIN_DATA,
-    expected: 'maxLevel present; >= 5 accessible pages listed.',
+    expected: 'The sign-in hands back a personal pass and names the operator who signed in; the access profile comes back as structured data with no error report, shows a highest access level, and lists at least 5 accessible pages.',
   },
   {
     key: 'SB-UC-FEATURES-PAGES-CATALOGUE',
