@@ -165,6 +165,34 @@ export async function provision(count, raiseLimit=false) {
   console.log(verified.length+' unique operator and admin pairs active');
 }
 
+/** The identity a worker's two saved account records add up to, or null when either is missing, unfinished or has no password. */
+export function identityFromRecords(worker, lane, operatorRecord, adminRecord) {
+  for (const r of [operatorRecord, adminRecord]) if (!r || typeof r.password!=='string' || !r.password || r.initial) return null;
+  return {worker,lane,operator:'te-worker-user-'+lane,admin:'gpw-admin-'+lane,password:operatorRecord.password,adminPassword:adminRecord.password};
+}
+const WRITE_IDENTITY="const fs=require('fs'),p='/run/gpw/identity.json';const b=fs.readFileSync(0);if(JSON.parse(b).worker!=='worker-'+process.env.HOSTNAME)process.exit(1);fs.writeFileSync(p+'.new',b,{mode:0o600});fs.renameSync(p+'.new',p)";
+/**
+ * Puts each worker's saved identity back in its memory-only file. Restarting a worker empties /run/gpw, and a worker
+ * without its identity takes no work. Unlike the full provisioning this changes no account, role or roster, signs in to
+ * nothing and does not need a quiet queue; it only copies what an earlier provisioning saved. No password is logged.
+ */
+export async function restoreIdentities(count) {
+  const workers=inventory(count);
+  const [snapshot]=sql(`select json_build_object('roster',coalesce(config->'worker_lanes','{}')) from environments where key='sand-bench-local'`);
+  const read=name=>existsSync(dir+'/'+name+'.json')?JSON.parse(readFileSync(dir+'/'+name+'.json','utf8')):null;
+  const restored=[], skipped=[], failed=[];
+  for (const worker of workers) {
+    const lane=snapshot.roster?.[worker];
+    const identity=Number.isInteger(lane)?identityFromRecords(worker,lane,read('te-worker-user-'+lane),read('gpw-admin-'+lane)):null;
+    if (!identity) { skipped.push(worker); continue; }
+    try { docker(['exec','-i',worker.slice(7),'node','-e',WRITE_IDENTITY],JSON.stringify(identity)); restored.push(worker); }
+    catch { failed.push(worker); }
+  }
+  console.log('Restored '+restored.length+' worker identities'+(skipped.length?'; no saved identity for '+skipped.join(', ')+' (run the full provisioning in a quiet queue)':'')+(failed.length?'; could not reach '+failed.join(', ')+' (run this again)':''));
+  return {restored,skipped,failed};
+}
+
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  await provision(Number(process.env.WORKER_REPLICAS||40),process.argv.includes('--raise-limit-to-240'));
+  if (process.argv.includes('--restore-identities')) await restoreIdentities(Number(process.env.WORKER_REPLICAS||40));
+  else await provision(Number(process.env.WORKER_REPLICAS||40),process.argv.includes('--raise-limit-to-240'));
 }
