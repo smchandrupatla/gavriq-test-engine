@@ -8,6 +8,8 @@
  * docs/superpowers/specs/2026-12-20-continuous-case-quality-design.md.
  */
 
+import { findJargon } from './plain-language.js';
+
 export type QualityFocus = 'checkpoints' | 'atomicity' | 'speed';
 
 export interface SourceMetrics {
@@ -142,6 +144,26 @@ export function scoreSource(text: string, stats: QualityStats = {}, opts: ScoreO
   return { score: Math.max(0, 100 - total), focus: total > 0 ? focus ?? null : null, deductions: d, reasons, metrics };
 }
 
+/** The case's objective as written in its source (a plain string literal), or null when there is none. */
+export function objectiveOf(text: string): string | null {
+  const m = /\bobjective\s*:\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/.exec(text);
+  return m ? m[2]!.replace(/\\n/g, ' ').replace(/\\(['"`\\])/g, '$1') : null;
+}
+
+/** Longest objective the plain-language rule allows (tests/plain-language-catalog.test.ts enforces the same limit on the whole catalogue). */
+export const OBJECTIVE_MAX = 520;
+
+/** The first plain-language rule an objective breaks, or null. Same rules as tests/plain-language-catalog.test.ts. */
+export function objectiveProblem(objective: string): string | null {
+  const o = objective.trim();
+  if (o.length < 25) return 'it is too short to explain anything';
+  if (o.length > OBJECTIVE_MAX) return `it is an essay (${o.length} characters; keep it to ${OBJECTIVE_MAX - 20} or fewer and put the detail in the steps)`;
+  if (!/^[A-Z"“]/.test(o)) return 'it should start with a capital letter';
+  if (!/[.!?…)]$/.test(o)) return 'it should end as a sentence';
+  const jargon = findJargon(o);
+  return jargon ? `it contains ${jargon}` : null;
+}
+
 export interface GateResult { ok: boolean; reason?: string; before: Scorecard; after: Scorecard }
 
 /** Mechanical check on a proposed rewrite: it must keep the key, lose nothing, and measurably improve. */
@@ -149,6 +171,12 @@ export function gateRewrite(beforeText: string, afterText: string, stats: Qualit
   const before = scoreSource(beforeText, stats, opts), after = scoreSource(afterText, stats, opts);
   const fail = (reason: string): GateResult => ({ ok: false, reason, before, after });
   if (!after.metrics.key || after.metrics.key !== before.metrics.key) return fail('the rewrite changed or lost the case key');
+  // A rewrite may not make the objective harder to read. One it leaves alone is not judged here (older cases are cleaned up separately).
+  const objective = objectiveOf(afterText);
+  if (objective !== null && objective !== objectiveOf(beforeText)) {
+    const problem = objectiveProblem(objective);
+    if (problem) return fail(`the rewrite's objective breaks the plain-language rule: ${problem}`);
+  }
   if (after.metrics.steps < before.metrics.steps) return fail('the rewrite removed steps');
   if (after.metrics.checkpoints < before.metrics.checkpoints) return fail('the rewrite removed checkpoints');
   if (after.metrics.hardCodedIds > before.metrics.hardCodedIds) return fail('the rewrite added hard-coded record ids');
