@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { apiJson } from "../lib/client.ts";
 import { ENV } from "../lib/env.ts";
-import { screenFetch } from "../lib/screens.ts";
 
 // KAN-2396 (UC-configurationUserConfiguration, UC-configurationUsers, UC-configurationUserRoles,
 // UC-configurationActiveConnections): User Management is split into separate screens, and User
@@ -15,7 +14,7 @@ import { screenFetch } from "../lib/screens.ts";
 const suffix = Math.random().toString(16).slice(2, 8);
 
 async function web(path: string) {
-  const res = await screenFetch(`${ENV.webBase}${path}`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
+  const res = await fetch(`${ENV.webBase}${path}`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   return { status: res.status, text: await res.text() };
 }
 

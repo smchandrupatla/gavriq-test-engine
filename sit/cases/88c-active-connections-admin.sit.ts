@@ -16,7 +16,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ENV } from "../lib/env.ts";
-import { screenFetch } from "../lib/screens.ts";
 
 const LOGIN = `${ENV.apiBase}/api/v1/session/login`;
 const admin = (tenantId: string) => `${ENV.apiBase}/api/v1/admin/tenants/${tenantId}`;
@@ -45,7 +44,7 @@ test("penetration: DELETE .../sessions/:id without a token is rejected and leaks
 });
 
 test("gui: user-management page and its Active Connections controller script are served", async () => {
-  const page = await screenFetch(`${ENV.webBase}/user-management.html`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
+  const page = await fetch(`${ENV.webBase}/user-management.html`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /Active Connections/);

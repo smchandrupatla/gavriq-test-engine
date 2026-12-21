@@ -12,7 +12,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ENV } from "../lib/env.ts";
-import { screenFetch } from "../lib/screens.ts";
 
 const USERS = `${ENV.apiBase}/api/v1/users`;
 const LIMIT = `${ENV.apiBase}/api/v1/users/limit`;
@@ -60,12 +59,12 @@ test("gui: user-management page is served", async () => {
   // itself for the shell and the user-limit figure, and the controller script for the real
   // action verbs (the old static mockup's "Force password reset"/"Disable account" wording is
   // gone -- this is the real, tested admin screen, not a mockup).
-  const res = await screenFetch(`${ENV.webBase}/user-management.html`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
+  const res = await fetch(`${ENV.webBase}/user-management.html`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(res.status, 200);
   const html = await res.text();
   assert.match(html, /User Management/i);
   // KAN-2396: the user-limit figure (default 200) moved to the administrators-only User configuration screen.
-  const cfg = await screenFetch(`${ENV.webBase}/user-configuration.html`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
+  const cfg = await fetch(`${ENV.webBase}/user-configuration.html`, { signal: AbortSignal.timeout(ENV.requestTimeoutMs) });
   assert.equal(cfg.status, 200);
   assert.match(await cfg.text(), /200/);
 

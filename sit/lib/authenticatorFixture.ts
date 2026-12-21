@@ -12,7 +12,7 @@
 // second factor answers with enrolment_required. Switch it on inside the callback with withRequire.
 import { randomBytes } from "node:crypto";
 import { raw } from "./pentest/http.ts";
-import { adminToken, freshAdminToken, withThrowawayUsers } from "./pentest/provision.ts";
+import { adminToken, withThrowawayUsers } from "./pentest/provision.ts";
 import { must } from "./must.ts";
 import { totpNow } from "./totp.ts";
 
@@ -115,11 +115,7 @@ export async function withAuthenticatorUsers<K extends string, T>(
 
 /** Switches the administrator's "Require authenticator" setting (Configuration). Use withRequire in a case so Off comes back. */
 export async function setRequire(value: "on" | "off"): Promise<void> {
-  const change = async (token: string) => raw({ method: "PATCH", path: "/api/v1/settings/authenticator", token, body: JSON.stringify({ require: value }) });
-  let res = await change(await adminToken());
-  // Other workers sign in as the administrator too, so the session limit can push the cached session out. Leaving the
-  // requirement On would stop every password-only sign-in on the stack (KAN-2773), so try once with a new session.
-  if (res.status === 401 || res.status === 403) res = await change(await freshAdminToken());
+  const res = await raw({ method: "PATCH", path: "/api/v1/settings/authenticator", token: await adminToken(), body: JSON.stringify({ require: value }) });
   if (res.status !== 200) throw new Error(`setting require=${value} failed: ${res.status} ${res.text}`);
 }
 

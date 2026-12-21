@@ -19,7 +19,6 @@ import { after, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { ENV } from "../lib/env.ts";
 import { sharedBrowser, waitFor, waitVisible, click, count, attribute } from "../lib/selenium/flow.mjs";
-import { screenFetch } from "../lib/screens.ts";
 
 const browser = sharedBrowser({ prompts: true });
 after(() => browser.close());
@@ -39,21 +38,21 @@ async function apiJson(path: string, opts: { method?: string; token?: string; bo
 }
 
 test("user configuration tabs: the page is a guarded tabbed host, the menu has no Users, User roles or Functional access item, and a non-admin is refused on the roles APIs behind the Roles tab", async () => {
-  const response = await screenFetch(`${ENV.webBase}/user-configuration.html`, { redirect: "follow", signal: AbortSignal.timeout(15000) });
+  const response = await fetch(`${ENV.webBase}/user-configuration.html`, { redirect: "follow", signal: AbortSignal.timeout(15000) });
   assert.equal(response.status, 200);
   const html = await response.text();
   assert.match(html, /data-require-admin="viewUsers"/, "User configuration is guarded for people who can view users");
   assert.match(html, /role="tablist"/);
   for (const id of ["users", "roles", "functional-access"]) assert.match(html, new RegExp(`data-tab="${id}"`), `the ${id} tab`);
   assert.match(html, /\/js\/app-config-tabs\.js/);
-  const roles = await (await screenFetch(`${ENV.webBase}/user-roles.html`, { redirect: "follow", signal: AbortSignal.timeout(15000) })).text();
+  const roles = await (await fetch(`${ENV.webBase}/user-roles.html`, { redirect: "follow", signal: AbortSignal.timeout(15000) })).text();
   assert.doesNotMatch(roles, /role="tablist"|panel-functional-access/, "User roles is the Roles screen only");
   assert.match(roles, /user-configuration\.html#functional-access/, "and redirects its previous #functional-access address");
   const nav = await (await fetch(`${ENV.webBase}/js/sbe-nav.js`, { signal: AbortSignal.timeout(15000) })).text();
   assert.doesNotMatch(nav, /"page": "functionalAccess"/, "the menu lists no Functional access item");
   assert.doesNotMatch(nav, /"label": "User roles"/, "the menu lists no User roles item");
   assert.match(nav, /"page": "configurationUserConfiguration"/, "User configuration stays in the menu");
-  const embedded = await screenFetch(`${ENV.webBase}/?page=functionalAccess&embed=1`, { signal: AbortSignal.timeout(15000) });
+  const embedded = await fetch(`${ENV.webBase}/?page=functionalAccess&embed=1`, { signal: AbortSignal.timeout(15000) });
   assert.equal(embedded.status, 200, "the console serves the screen the Functional access tab embeds");
 
   const tag = `sit${Date.now().toString(36)}`;

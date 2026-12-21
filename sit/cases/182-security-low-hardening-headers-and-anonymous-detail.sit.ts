@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ENV } from "../lib/env.ts";
 import { apiFetch } from "../lib/client.ts";
-import { screenFetch } from "../lib/screens.ts";
 
 // Security review follow-up (KAN-2441 headers, KAN-2450 anonymous detail), checked against the deployed stack.
 //   - the API and the web console send a Content-Security-Policy and, over HTTPS, Strict-Transport-Security;
@@ -53,10 +52,7 @@ test("the web console's documents carry the CSP, with no eval and no foreign scr
 test("the console's own scripts and assets are still served without the CSP getting in the way", async () => {
   const js = await anonymous("/js/build-version.js", ENV.webBase);
   assert.equal(js.status, 200);
-  // KAN-2769: only a signed-in browser is told a page does not exist; a visitor is sent to sign-in whatever they ask for.
-  const branded404 = await screenFetch(`${ENV.webBase}/no-such-page.html`);
-  const visitor = await anonymous("/no-such-page.html", ENV.webBase);
-  assert.notEqual(visitor.status, 404, "a visitor cannot probe which pages exist");
+  const branded404 = await anonymous("/no-such-page.html", ENV.webBase);
   assert.equal(branded404.status, 404);
   assert.match(branded404.headers.get("content-security-policy") || "", /default-src 'self'/, "the branded 404 page is a document too");
 });

@@ -133,7 +133,7 @@ test("BUC-101 global EOR payroll compliance: multi-country scheme, approved-disb
       });
       assert.equal(res.status, 422, JSON.stringify(res.body));
       const message = String(res.body?.error?.message ?? res.body?.message ?? JSON.stringify(res.body));
-      assert.match(message, /category must be sanctions, fraud, or aml/i, message);
+      assert.match(message, /category must be sanctions, fraud, aml, or consumer_protection/i, message);
     });
 
     console.log(`BUC101 assets created this run: rule=${rule.id}, suite=${suite.id}, dataset=${dataset.id}`);

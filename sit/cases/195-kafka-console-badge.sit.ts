@@ -16,7 +16,6 @@ import { ENV } from "../lib/env.ts";
 import { raw } from "../lib/pentest/http.ts";
 import { adminToken, withThrowawayUsers } from "../lib/pentest/provision.ts";
 import { attribute, exists, saveShot, sharedBrowser, text, visible, waitFor, waitVisible } from "../lib/selenium/flow.mjs";
-import { screenFetch } from "../lib/screens.ts";
 
 const PATH = "/api/v1/external-systems/kafka/console-status";
 const LABELS: Record<string, string> = {
@@ -35,7 +34,7 @@ async function apiStatus(): Promise<Status> {
 }
 
 test("the web tier serves the status strip, hidden until the script shows it, and the script that drives it", async () => {
-  const page = await screenFetch(`${ENV.webBase}/connections.html?tech=kafka`);
+  const page = await fetch(`${ENV.webBase}/connections.html?tech=kafka`);
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /<section[^>]*id="conn-kafka-console-card"[^>]*\bhidden\b/);

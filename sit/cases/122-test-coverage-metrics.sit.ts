@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { apiJson } from "../lib/client.ts";
 import { ENV } from "../lib/env.ts";
-import { screenFetch } from "../lib/screens.ts";
 
 // Test Coverage Guardian trend metrics (IMP-TCG022), live: the append-only metric rows are ingested idempotently with a
 // scoped key, read back as the time series the trend chart draws, never carry a number for a metric that was not measured,
@@ -90,7 +89,7 @@ test("TCG-MET2 every metric route refuses anonymous calls and keys without the r
 });
 
 test("TCG-MET3 the Trends tab and the cycle report are served, and their read API answers an administrator", async () => {
-  const html = await (await screenFetch(`${ENV.webBase}/test-coverage.html`, { signal: AbortSignal.timeout(15000) })).text();
+  const html = await (await fetch(`${ENV.webBase}/test-coverage.html`, { signal: AbortSignal.timeout(15000) })).text();
   for (const id of ["tc-tab-trends", "tc-panel-trends", "tc-trend-chart", "tc-trend-toggle", "tc-trend-table", "tc-tab-report", "tc-panel-report", "tc-rep-cycle", "tc-rep-tech"]) assert.ok(html.includes(`id="${id}"`), id);
   const list = await apiJson<{ data: unknown[]; total: number }>("/api/v1/test-coverage/metrics?limit=5");
   assert.equal(list.status, 200);
