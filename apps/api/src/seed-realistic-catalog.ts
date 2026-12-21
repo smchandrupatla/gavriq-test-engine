@@ -89,9 +89,14 @@ const LOCAL_POOL_VARS = HAS_LOCAL_POOL
   ? { ...Object.fromEntries(Object.entries(poolDefaults('analyst', 'admin')).filter(([name]) => !name.startsWith('pool_user_'))), ...LOCAL_POOL.vars }
   : poolDefaults('analyst', 'admin');
 
+// Where the local Sand Bench answers on this machine. The defaults are Sand Bench's own ports; SB_LOCAL_WEB_URL and
+// SB_LOCAL_API_URL move them when another stack on the same machine already holds 8080 or 8787 (see
+// deploy/sandbench-local/README.md). Every reseed writes these into the sand-bench-local environment, so a change made
+// only in the database would be undone by the next reseed.
+const localUrl = (name: string, fallback: string) => (process.env[name] || fallback).replace(/\/+$/, '');
 const HOST_VARS = {
-  web: 'http://127.0.0.1:8080',
-  api: 'http://127.0.0.1:8787',
+  web: localUrl('SB_LOCAL_WEB_URL', 'http://127.0.0.1:8080'),
+  api: localUrl('SB_LOCAL_API_URL', 'http://127.0.0.1:8787'),
   testhub: 'http://127.0.0.1:8091',
   dbviewer: 'http://127.0.0.1:8090',
   appAssist: 'http://127.0.0.1:8103',

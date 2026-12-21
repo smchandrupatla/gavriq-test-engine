@@ -1,0 +1,21 @@
+# Host ports for the local Sand Bench stack, owned by the Test Engine checkout.
+#
+# Sand Bench's own docker-compose.yml publishes its database, API and web console on 5432, 8787 and 8080. When another
+# stack on this machine already holds those ports, apply this file on top of it and set the three variables: the stack
+# then answers on the ports you chose, and nothing inside it changes (the services still talk to each other on their
+# internal ports). "!override" replaces the list of ports instead of adding to it.
+#
+#   docker compose -p sand-bench-enterprise --project-directory <sand bench checkout> \
+#     -f <sand bench checkout>/docker-compose.yml -f deploy/sandbench-local/compose.ports.yaml up -d db api web
+#
+# See README.md in this folder for the whole procedure and the matching Test Engine settings.
+services:
+  db:
+    ports: !override
+      - "127.0.0.1:${SB_LOCAL_DB_PORT:-5432}:5432"
+  api:
+    ports: !override
+      - "127.0.0.1:${SB_LOCAL_API_PORT:-8787}:8787"
+  web:
+    ports: !override
+      - "127.0.0.1:${SB_LOCAL_WEB_PORT:-8080}:80"

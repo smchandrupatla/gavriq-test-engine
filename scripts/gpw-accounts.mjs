@@ -12,7 +12,7 @@ const dir = 'secrets/gpw';
 const secret = () => randomBytes(24).toString('base64url') + 'aZ9!';
 const docker = (args,input) => execFileSync('docker',args,{encoding:'utf8',input,windowsHide:true,timeout:60000,maxBuffer:16<<20});
 async function call(route, token, body, method=body?'POST':'GET', extra={}) {
-  const response = await fetch('http://127.0.0.1:8787/api/v1/'+route, {
+  const response = await fetch((process.env.SB_LOCAL_API_URL||'http://127.0.0.1:8787').replace(/\/+$/,'')+'/api/v1/'+route, {
     method,redirect:'error',signal:AbortSignal.timeout(30000),
     headers:{'content-type':'application/json',...(token ? {authorization:'Bearer '+token} : {}),...extra},
     body:body ? JSON.stringify(body) : undefined,

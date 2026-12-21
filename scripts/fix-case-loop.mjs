@@ -148,7 +148,7 @@ let coolUntil = 0;
 /** Waits until the local Sand Bench answers its health check (it is rebuilt now and then); gives up after 20 minutes. */
 async function waitForSandBench() {
   for (let i = 0; i < 60; i++) {
-    try { if ((await fetch('http://127.0.0.1:8787/health')).ok) return; } catch {}
+    try { if ((await fetch(`${(process.env.SB_LOCAL_API_URL || 'http://127.0.0.1:8787').replace(/\/+$/, '')}/health`)).ok) return; } catch {}
     await sleep(20000);
   }
 }
