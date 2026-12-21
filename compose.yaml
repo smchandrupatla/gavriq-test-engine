@@ -79,6 +79,10 @@ services:
       SIT_CONSOLE_STORE: /data/history.json
       SIT_API_BASE: ${SIT_CONSOLE_SIT_API_BASE:-http://host.docker.internal:8787}
       SIT_DBVIEWER_BASE: ${SIT_CONSOLE_SIT_DBVIEWER_BASE:-http://host.docker.internal:8090}
+      # Where the local Sand Bench answers on this machine, as the sand-bench-local environment stores it (the workers
+      # turn 127.0.0.1 into host.docker.internal). Change these when another stack already holds 8080 or 8787.
+      SB_LOCAL_WEB_URL: ${SB_LOCAL_WEB_URL:-http://127.0.0.1:8080}
+      SB_LOCAL_API_URL: ${SB_LOCAL_API_URL:-http://127.0.0.1:8787}
       SIT_DEFAULT_SUITES: health,gui,security
       SIT_ON_START: "false"
       SIT_TESTHUB_BASE: ${SIT_CONSOLE_SIT_TESTHUB_BASE:-http://host.docker.internal:8091}
