@@ -3118,7 +3118,7 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
     steps: [
       { action: 'navigate', value: '{{web}}/about.html', description: 'open About at small-mobile width' },
       { action: 'assert_title', expected: 'About', description: 'the browser tab names the About page, so this is the right page' },
-      { action: 'wait_for', selector: 'h1', timeout_ms: 10000, description: 'a top heading is on the page' },
+      { action: 'wait_for', selector: 'h1:visible', timeout_ms: 10000, description: 'a top heading can be seen on the page' },
       { action: 'assert_selector_count_min', selector: 'h1', value: '1', description: 'the page has at least one top heading (an h1) on the small screen' },
       { action: 'assert_selector_count_min', selector: 'h1:visible', value: '1', description: 'at least one top heading can be seen by a reader on the small screen, not hidden' },
       { action: 'assert_selector_text', selector: 'h1', expected: 'Good rules survive bad data.', description: 'the top heading is the hero line' },
