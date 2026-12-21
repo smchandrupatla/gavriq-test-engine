@@ -15,6 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { dockerRoomGb as roomGb } from './ops/reclaim-last.mjs';
+import { catalogSyntaxError } from './check-catalog-syntax.mjs';
 
 const args = process.argv.slice(2);
 const flag = (n, d) => { const i = args.indexOf(`--${n}`); return i === -1 ? d : args[i + 1]; };
@@ -122,7 +123,9 @@ function shipBatch() {
       const norm = (s) => s.replace(/\r\n/g, '\n').replace(/\n/g, eol);
       const before = norm(Buffer.from(b64b, 'base64').toString()), after = norm(Buffer.from(b64a, 'base64').toString());
       if (!t.includes(before)) { log(`PR: ${key} no longer applies to main; skipped`); continue; }
-      writeFileSync(p, t.replace(before, () => after)); done.push({ key, why });
+      const next = t.replace(before, () => after), broken = catalogSyntaxError(next, p);
+      if (broken) { log(`PR: ${key} left out, its text would break ${file} (${broken})`); continue; }
+      writeFileSync(p, next); done.push({ key, why });
     }
     if (!done.length) { state.batchProposals = []; save(); return; }
     git(wt, 'add', 'apps/api/src/catalog');

@@ -34,7 +34,7 @@ import { query } from '../db/client.js';
 import { audit } from '../middleware/rbac.js';
 import { fixerMode, recordFixAction, resumeAfterPatch, setCaseAside } from '../run-fix-loop.js';
 import { findCaseSource } from './catalog-source.js';
-import { checkCaseLiteral } from '../catalog/literal-check.js';
+import { checkCaseLiteral, spliceCaseText } from '../catalog/literal-check.js';
 import { authorize, blocked, modelGuidance } from '../gpw-context.js';
 
 /** Resolve the original case and review from the database. Neither a caller's
@@ -347,7 +347,14 @@ export async function fixProposalRoutes(app: FastifyInstance) {
         await resumeAfterPatch(proposal.run_id, 'rejected');
         return reply.status(409).send({ error: 'before_source does not match the current file contents' });
       }
-      const fileTextAfter = fileTextBefore.replace(before, after);
+      // Cut and join, never a replace with a replacement string: see spliceCaseText for what "$'" in a replacement did to this file.
+      const spliced = spliceCaseText(fileTextBefore, before, after);
+      if ('error' in spliced) {
+        await markRejected(proposal.id, `Refused the replacement: ${spliced.error}`, b);
+        if (!REVIEW_SOURCES.includes(proposal.rationale_inputs?.source)) await resumeAfterPatch(proposal.run_id, 'rejected');
+        return reply.status(422).send({ error: `The replacement cannot be written: ${spliced.error}` });
+      }
+      const fileTextAfter = spliced.text;
       // Snapshot the full file so a sibling-regression later can revert this
       // one proposal without replaying every proposal applied in between.
       await query(
@@ -434,7 +441,12 @@ export async function fixProposalRoutes(app: FastifyInstance) {
       await query(`UPDATE fix_proposals SET status = 'pending', reason = $2 WHERE id = $1`, [proposal.id, 'Source changed after the proposal was generated']);
       return reply.status(409).send({ error: 'Proposal is stale because the case source changed' });
     }
-    const fileTextAfter = fileTextBefore.replace(before, after);
+    const spliced = spliceCaseText(fileTextBefore, before, after);
+    if ('error' in spliced) {
+      await query(`UPDATE fix_proposals SET status = 'rejected', reason = $2, completed_at = now(), updated_at = now() WHERE id = $1`, [proposal.id, `Refused the replacement: ${spliced.error}`.slice(0, 500)]);
+      return reply.status(422).send({ error: `The replacement cannot be written: ${spliced.error}` });
+    }
+    const fileTextAfter = spliced.text;
     try {
       writeFileSync(absFile, fileTextAfter, 'utf8');
     } catch (err) {
