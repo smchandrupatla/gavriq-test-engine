@@ -37,25 +37,6 @@ export async function waitFor(fn, { timeout = 10000, interval = 200, message = "
   }
 }
 
-/**
- * Opens a page in a signed-in browser, signing in again when the session behind it has ended
- * (KAN-2784). A case file keeps one browser for all its cases, and the product ends a user's
- * oldest session when a sixth one starts, so on a shared stack another run can end this one
- * part-way through. Only pages of the web tier are checked: the session check answers for them.
- */
-export async function openStillSignedIn(sess, url, signIn = enterConsole) {
-  await sess.go(url);
-  if (!url.startsWith(ENV.webBase)) return sess;
-  const status = await sess.exec("return fetch('/api/v1/session/page',{credentials:'same-origin'}).then((r)=>r.status,()=>0);");
-  if (status !== 401) return sess;
-  // The tab still holds the ended token, and the console would mount on it instead of showing the sign-in gate.
-  await sess.exec("sessionStorage.clear();");
-  console.log("# the browser session had been ended; signing in again");
-  await signIn(sess);
-  await sess.go(url);
-  return sess;
-}
-
 // ---------------------------------------------------------------------------------------
 // One browser per case file. Signing in and booting the console takes seconds; a matrix of
 // forty combinations should pay that once. Each case still starts from a freshly loaded
@@ -87,11 +68,12 @@ export function sharedBrowser({ prompts = false } = {}) {
       }
       return sess;
     },
-    /** Opens a page in the signed-in session, signing in again if that session has ended. */
+    /** Opens a page in the signed-in session (the token survives in this tab's sessionStorage). */
     async open(path) {
       const s = await this.signedIn();
       try { await s.dismissAlert(); } catch { /* no dialog open */ }
-      return openStillSignedIn(s, path.startsWith("http") ? path : `${ENV.webBase}${path}`);
+      await s.go(path.startsWith("http") ? path : `${ENV.webBase}${path}`);
+      return s;
     },
     /** A second, signed-out browser tab context is not needed: use fresh() for a new session. */
     async fresh() {

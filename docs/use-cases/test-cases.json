@@ -1,6 +1,6 @@
 {
   "executionStatus": "No product step definitions are supplied. These are specification examples, not passing test results.",
-  "total": 1021,
+  "total": 1018,
   "cases": [
     {
       "id": "UC-overview-EX-001",
@@ -12682,46 +12682,6 @@
       "source": "docs/use-cases/features/UC-sessionLogin.feature"
     },
     {
-      "id": "UC-sessionLogin-EX-027",
-      "useCaseId": "UC-sessionLogin",
-      "useCaseName": "Ops Console shell + login gate",
-      "page": "sessionLogin",
-      "name": "No screen without a session",
-      "language": "en",
-      "status": "specified-not-executed",
-      "tags": [
-        "@UC-sessionLogin",
-        "@AC-27",
-        "@specification"
-      ],
-      "steps": [
-        "a visitor has no live session, or one that was signed out, revoked or idled out",
-        "they open any screen other than the sign-in, legal or not-found pages",
-        "the web server answers 302 to /?next=<the address>, sends nothing of the screen, and after signing in the operator returns to it (KAN-2769)"
-      ],
-      "source": "docs/use-cases/features/UC-sessionLogin.feature"
-    },
-    {
-      "id": "UC-sessionLogin-EX-028",
-      "useCaseId": "UC-sessionLogin",
-      "useCaseName": "Ops Console shell + login gate",
-      "page": "sessionLogin",
-      "name": "Page pass is not a credential",
-      "language": "en",
-      "status": "specified-not-executed",
-      "tags": [
-        "@UC-sessionLogin",
-        "@AC-28",
-        "@specification"
-      ],
-      "steps": [
-        "a browser holds the signed sbe_page cookie issued at sign-in",
-        "that cookie alone is sent to any API",
-        "the API answers 401; the cookie only lets app pages be sent, and only while its session row is live (KAN-2769)"
-      ],
-      "source": "docs/use-cases/features/UC-sessionLogin.feature"
-    },
-    {
       "id": "UC-viewUseCase-EX-001",
       "useCaseId": "UC-viewUseCase",
       "useCaseName": "View use case",
@@ -18475,29 +18435,9 @@
         "@specification"
       ],
       "steps": [
-        "the caller has not signed in",
+        "no access token configured",
         "POST /appassist/engine/fix-proposals/:id/apply",
-        "401 and nothing reaches the engine"
-      ],
-      "source": "docs/use-cases/features/UC-appAssistOverview.feature"
-    },
-    {
-      "id": "UC-appAssistOverview-EX-004",
-      "useCaseId": "UC-appAssistOverview",
-      "useCaseName": "App Assist home overview",
-      "page": "appAssistOverview",
-      "name": "Not an administrator",
-      "language": "en",
-      "status": "specified-not-executed",
-      "tags": [
-        "@UC-appAssistOverview",
-        "@AC-04",
-        "@specification"
-      ],
-      "steps": [
-        "an ordinary Sand Bench user",
-        "they sign in to App Assist",
-        "403, no session, 'App Assist is for Sand Bench administrators'"
+        "403 and nothing reaches the engine"
       ],
       "source": "docs/use-cases/features/UC-appAssistOverview.feature"
     },

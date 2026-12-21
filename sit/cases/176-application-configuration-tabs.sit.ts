@@ -19,7 +19,6 @@ import assert from "node:assert/strict";
 import { ENV } from "../lib/env.ts";
 import { acceptTemporaryPassword } from "../lib/forcedPasswordChange.ts";
 import { sharedBrowser, waitFor, waitVisible, click, count, attribute } from "../lib/selenium/flow.mjs";
-import { screenFetch } from "../lib/screens.ts";
 
 const browser = sharedBrowser({ prompts: true });
 after(() => browser.close());
@@ -34,7 +33,7 @@ const OLD_ADDRESSES = [
 const GUARD = /data-require-admin="any"/;
 
 async function page(path: string) {
-  const response = await screenFetch(`${ENV.webBase}${path}`, { redirect: "follow", signal: AbortSignal.timeout(15000) });
+  const response = await fetch(`${ENV.webBase}${path}`, { redirect: "follow", signal: AbortSignal.timeout(15000) });
   return { status: response.status, html: await response.text() };
 }
 function request(method: string, url: string, token: string | undefined, body?: unknown) {

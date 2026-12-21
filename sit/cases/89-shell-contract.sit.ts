@@ -4,13 +4,12 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { screenFetch } from "../lib/screens.ts";
 
 const webBase = process.env.SBE_GUI_BASE || process.env.WEB_BASE || "http://127.0.0.1:8080";
 
 async function get(path: string): Promise<{ status: number; text: string } | null> {
   try {
-    const res = await screenFetch(`${webBase}${path}`, { signal: AbortSignal.timeout(4000) });
+    const res = await fetch(`${webBase}${path}`, { signal: AbortSignal.timeout(4000) });
     return { status: res.status, text: await res.text() };
   } catch {
     return null;

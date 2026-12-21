@@ -23,6 +23,27 @@ test("PG-01 the sign-in page and the four legal pages are open to a visitor", as
   }
 });
 
+// PG-06 runs before the cases below on purpose: PG-03 and PG-05 send more refused requests in a minute than the API
+// allows one address (60), and until KAN-2788 / IMP-QW805 is fixed the web server then answers 500 to every page
+// request for the rest of that minute, the sign-in page of a redirected visitor included.
+test("PG-06 the sign-in page is served to a visitor and never redirects to itself (KAN-2820)", async () => {
+  const direct = await get(`${ENV.webBase}/`);
+  assert.equal(direct.status, 200, `the sign-in page answered ${direct.status} ${direct.headers.get("location") ?? ""}`);
+  const page = await direct.text();
+  for (const id of ["gate", "username", "password", "login"]) assert.ok(page.includes(`id="${id}"`), `the sign-in form is missing id="${id}"`);
+  // A visitor sent to sign-in from a screen must arrive there. fetch gives up after 20 redirects and throws, so a
+  // loop fails this line instead of passing as "some redirect".
+  const sent = await fetch(`${ENV.webBase}/configuration-users.html`, { signal: AbortSignal.timeout(15000) });
+  assert.equal(sent.status, 200, `a visitor sent to sign-in ended on ${sent.status}`);
+  assert.equal(new URL(sent.url).pathname, "/", `a visitor sent to sign-in ended on ${sent.url}`);
+  assert.ok((await sent.text()).includes('id="gate"'), "the page a visitor ends on is not the sign-in page");
+  for (const p of ["/legal.html", "/terms.html", "/privacy.html", "/cookies.html"]) {
+    const legal = await fetch(`${ENV.webBase}${p}`, { signal: AbortSignal.timeout(15000) });
+    assert.equal(legal.status, 200, `${p} ended on ${legal.status} at ${legal.url}`);
+    assert.notEqual(new URL(legal.url).pathname, "/", `${p} sent the visitor to the sign-in page`);
+  }
+});
+
 test("PG-02 an operator screen sends a visitor to sign-in", async () => {
   const res = await get(`${ENV.webBase}/configuration-users.html`);
   assert.equal(res.status, 302);

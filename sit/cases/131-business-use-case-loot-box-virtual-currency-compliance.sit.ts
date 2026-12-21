@@ -68,23 +68,19 @@ test("BUC-083 edge case: an empty-string field_equals value (a malformed/blank d
   if (created.status === 200) createdRuleIds.push((created.body as { id: string }).id);
 });
 
-test("BUC-083 adversarial case: the underage-spend-limit rule's real category (consumer protection) is rejected — only sanctions/fraud/aml are accepted (IMP-BUC032)", async () => {
-  const name = tag("buc083-category-rejected");
-  const attempt = await apiJson<{ error?: { message?: string } }>("/api/v1/rules", {
+test("BUC-083: the underage-spend-limit rule's real category (consumer_protection) is now accepted (IMP-BUC032 Gap 1 resolved)", async () => {
+  const name = tag("buc083-category-accepted");
+  const attempt = await apiJson<{ id?: string; error?: { message?: string } }>("/api/v1/rules", {
     method: "POST",
     body: JSON.stringify({
-      name, category: "consumer-protection", severity: "high",
-      description: "Minor exceeding jurisdiction loot-box spend cap (should be rejected)",
+      name, category: "consumer_protection", severity: "high",
+      description: "Minor exceeding jurisdiction loot-box spend cap",
       messageTypeCode: MESSAGE_TYPE,
       condition: { kind: "field_equals", field: TEXT_FIELD, value: "CHAR" },
     }),
   });
-  assert.notEqual(attempt.status, 200, "a 'consumer-protection' category rule must NOT be creatable today -- if this starts succeeding, IMP-BUC032 Gap 1 is resolved and docs/business-cases/083-loot-box-virtual-currency-compliance.md's capability table must be corrected");
-  assert.match(
-    attempt.body.error?.message || "",
-    /category must be sanctions, fraud, or aml/,
-    `expected the documented category-enum rejection, got: ${JSON.stringify(attempt.body)}`
-  );
+  assert.equal(attempt.status, 200, `consumer_protection category should be accepted after IMP-BUC032; got: ${JSON.stringify(attempt.body)}`);
+  assert.ok(attempt.body.id, "created rule should have an id");
 });
 
 test("BUC-083 adversarial case: an unauthenticated caller cannot read this tenant's consumer-protection rules", async () => {

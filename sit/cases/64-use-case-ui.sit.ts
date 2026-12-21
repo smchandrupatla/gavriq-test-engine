@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { withConsolePage } from '../lib/ui.ts';
 import { ENV } from '../lib/env.ts';
-import { signInToAppAssist } from '../lib/appAssist.ts';
 import { regressionCases, useCases } from '../lib/use-cases.mjs';
 
 for (const uc of useCases()) {
@@ -18,7 +17,6 @@ for (const uc of useCases()) {
       // proxied call, so this file no longer signs a browser in per use case. That also takes
       // its sign-ins (one per use case) out of the administrator's session cap, which used to end
       // other files' sessions while this one ran.
-      await signInToAppAssist(page);
       const apiRes = await page.request.get(`${ENV.appAssistBase}/api/v1/use-cases/${encodeURIComponent(uc.page)}`);
       assert.equal(apiRes.status(), 200, `GET /api/v1/use-cases/${uc.page} through App Assist must succeed for the comparison fetch`);
       const actual = await apiRes.json();
