@@ -10,6 +10,29 @@ The engine runs catalog cases through four runner methods: `http`, `playwright`,
 
 The worker image installs five browser channels: Playwright's bundled Chromium / Firefox / WebKit, plus Google Chrome stable and Microsoft Edge stable via `playwright install chrome msedge`. On Linux workers "Safari" uses the same Playwright WebKit engine; on a macOS worker it drives real Safari.
 
+## Generated page matrix (checked 2026-12-23 against Sand Bench main at 6427323c)
+
+The `PAGES` table in `sandbench-e2e-gui-cases.ts` has 136 rows. 24 of them point at screens this build no longer serves (the use case and AI authoring screens that moved to App Assist, and Administration, Attacks, Feature IDs, Improvements, Business use cases); every case that opens one of those addresses is dropped by `RETIRED_PAGES` before the catalogue is built. The other 112 pages each generate:
+
+| Family | Key pattern | Per page | Cases |
+|---|---|---|---|
+| Responsive | `SB-E2E-GUI-RESP-<viewport>-<page>-<browser>` | 13 window sizes x 3 browser engines = 39 | 4,368 |
+| Element checks | `SB-E2E-GUI-ELEM-<page>-<check>` | 5 | 560 |
+| Snapshot evidence | `SB-E2E-GUI-SNAP-<page>-<browser>` | 3 | 336 |
+| **Generated total** | | 47 | **5,264** |
+
+The file holds 5,539 cases in all once the hand-written ones are counted (`SB-E2E-GUI-UC-*` 107, `-GATE-*` 30, `-PAGE-*` 16, `-SIGNED-*` 14, the two `-VISUAL-*` snapshots and the smaller families). Every key is unique.
+
+Pages in the matrix (page codes): public — GATE, INDEX, ABOUT, HELP, PITCH, DEMO, NOT-PROD, SECURITY, NAMING, REFERENCE, AUTHENTICATOR, LOGGING, PG-INV, BYO-XSD, MASK-DEMO, HELP-CENTER, NOT-FOUND, LEGAL, PRIVACY, COOKIES, TERMS; signed in — ADMIN, AN-COV-DRIFT, AN-DASH, AN-SUITE-CMP, AN-SUITE-HEALTH, AN-ENV-CMP, AN-HEATMAP, API-KEYS, APP-EVENTS, CFG-API, CFG-APPS, CFG-RETENTION, CFG-ENV, CFG-EVENTING, CFG-LIST, CFG-IMPORT-LIMITS, CFG-ONBOARDING, CFG-NOTIFY, CFG-ROLES, CFG-USERS, CFG, CONNECTIONS, CREATE-SCHEMA, DATA-ACCESS, DATA-FEEDER-FORM, DATA-FEEDERS, DF-CURRENT-RUNS, DF-PAST-RUNS, DR-ALL, DR-AUDIT, DR-DETAIL, DR-FORM, DS-NEW, DS, EVENT-FW, EXT-SYS, FIELD-RULES, IMP-SCHEMES, IMPORT-SCHEME, KAFKA-EP, MSG-FILES, MSG-EXPORT, MSG-IMPORT, MSG-SAVED, MSG-REGISTER, MSG, MY-SESS, OVERVIEW, PATTERNS, REP-ALL, REP-COMPLIANCE, REP-COVERAGE, REP-RUNS, REP-SCHEDULED, REP-SUITES, RB-CREATE, RB-DETAIL, RB-EXISTING, RB-EXPORT, RB-STAGE, RB-VALIDATE, RC, RC-DIR, SCH-ALL, SCH-NEW, SCH-UPCOMING, SCHEMA-CANVAS, SCHEMA-CONVERTER, SCHEMA-TREE, SCHEME-DEFS, SHELL-DEMO, SUITE-EVIDENCE, TC-FORM, TC, TEST-COVERAGE, TR-ACTIVE, TR-ALL, TR-NEW, TS-FORM, TS-NEW, TS, USER-MGMT, MY-PROFILE, TR-HISTORY; administrator only — USER-CONFIG, USER-ROLES, ACTIVE-CONN, APP-CFG-DEFAULTS, APP-CFG-LISTS, APP-CFG-EVENTS, APP-CFG-SECURITY (ADMIN, CFG-ROLES, CFG-USERS, TEST-COVERAGE and USER-MGMT are opened as the administrator too).
+
+Every document in `apps/web/public` of this build has a row except one:
+
+- **`/ai-assistance.html` (AI assistance, administrator only) has no row.** Opened at its own address it forwards at once to the AI assistance tab of Security & access (`/app-config-security.html#ai-assistance`, `js/app-config-tabs.js`), so the tab title and the visible heading a person sees are "Security & access". A row must be named with the words the page shows (the page is not in `sandbench-page-baseline.ts`), and that name is already taken by the APP-CFG-SECURITY row, so every generated case would repeat an existing case's title. It needs an entry in the page baseline (title and heading "Security & access", with a check that the AI assistance tab is the one selected) before it can join the matrix.
+
+Known stale identities (rows unchanged, recorded here so a failure is not mistaken for a product defect): the old addresses that now forward into an Application Configuration tab — CFG-ENV, CFG-RETENTION, CFG-IMPORT-LIMITS, CFG, CFG-APPS, CFG-LIST, NAMING, CFG-EVENTING, EVENT-FW, CFG-API, SECURITY and AUTHENTICATOR — still carry the old screen's own title in the page baseline (for example "API access"), while this build shows the host screen's title and heading (for example "Security & access") once the forward has happened. (APP-EVENTS is not affected: its baseline title "Events" is also the title of the Events screen it forwards to.)
+
+Snapshots of the four legal pages (LEGAL, PRIVACY, COOKIES, TERMS) check the page's own words before the picture is taken, using the same words their responsive cases check, so a "not found" page or the sign-in page is never kept as evidence. The other snapshots of pages open to visitors still only take the picture. GATE and INDEX are still marked "no checkpoint" by the case validator, and several of those pages now forward elsewhere, so the words each one checks must be confirmed against the build before they get the same check.
+
 ## Covered end to end
 
 Every category below has real, executable cases attached to the `sb-e2e-gui` suite under Quality assurance → E2E GUI tests. Filter the suite by the `cat:*` tag listed next to each name.
