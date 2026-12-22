@@ -22,6 +22,13 @@ import { SB_NEW_INT_APIDESK_CASES, SB_NEW_INT_APIDESK_SUITE } from './sandbench-
 import { SB_NEW_INT_EVENTS_CASES, SB_NEW_INT_EVENTS_SUITE } from './sandbench-new-int-events-cases.js';
 import { SB_NEW_INT_TOOLS_CASES, SB_NEW_INT_TOOLS_SUITE } from './sandbench-new-int-tools-cases.js';
 import { SB_NEW_FN_FLOWS_CASES, SB_NEW_FN_FLOWS_SUITE } from './sandbench-new-functional-flows-cases.js';
+import { SB_NEW_SEL_ADMIN_CASES, SB_NEW_SEL_ADMIN_SUITE } from './sandbench-new-selenium-admin-cases.js';
+import { SB_NEW_SEL_DATA_CASES, SB_NEW_SEL_DATA_SUITE } from './sandbench-new-selenium-data-cases.js';
+import { SB_NEW_SEL_MSG_CASES, SB_NEW_SEL_MSG_SUITE } from './sandbench-new-selenium-message-cases.js';
+import { SB_NEW_SEL_RPT_CASES, SB_NEW_SEL_RPT_SUITE } from './sandbench-new-selenium-reports-cases.js';
+import { SB_NEW_API_A_CASES, SB_NEW_API_A_SUITE } from './sandbench-new-api-a-cases.js';
+import { SB_NEW_API_B_CASES, SB_NEW_API_B_SUITE } from './sandbench-new-api-b-cases.js';
+import { SB_NEW_API_PERM_CASES, SB_NEW_API_PERM_SUITE } from './sandbench-new-api-permission-cases.js';
 import { withSignInGate } from './sandbench-require-sign-in.js';
 import { withPatientTimeouts } from './patient-timeouts.js';
 import type { CaseDef, SuiteDef } from './types.js';
@@ -50,6 +57,13 @@ export const SANDBENCH_ALL_CASES: CaseDef[] = withPatientTimeouts(withSignInGate
   ...SB_NEW_INT_EVENTS_CASES,
   ...SB_NEW_INT_TOOLS_CASES,
   ...SB_NEW_FN_FLOWS_CASES,
+  ...SB_NEW_SEL_ADMIN_CASES,
+  ...SB_NEW_SEL_DATA_CASES,
+  ...SB_NEW_SEL_MSG_CASES,
+  ...SB_NEW_SEL_RPT_CASES,
+  ...SB_NEW_API_A_CASES,
+  ...SB_NEW_API_B_CASES,
+  ...SB_NEW_API_PERM_CASES,
 ]));
 
 export const SANDBENCH_ALL_SUITES: SuiteDef[] = [
@@ -75,4 +89,11 @@ export const SANDBENCH_ALL_SUITES: SuiteDef[] = [
   SB_NEW_INT_EVENTS_SUITE,
   SB_NEW_INT_TOOLS_SUITE,
   SB_NEW_FN_FLOWS_SUITE,
+  SB_NEW_SEL_ADMIN_SUITE,
+  SB_NEW_SEL_DATA_SUITE,
+  SB_NEW_SEL_MSG_SUITE,
+  SB_NEW_SEL_RPT_SUITE,
+  SB_NEW_API_A_SUITE,
+  SB_NEW_API_B_SUITE,
+  SB_NEW_API_PERM_SUITE,
 ];
