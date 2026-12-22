@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
-  BUSY_WINDOW_MS, DAILY_LOCK_STALE_MS, DEFAULT_MIN_AGE, GATE_LOCK_STALE_MS, ReclaimArgError,
+  BUSY_WINDOW_MS, COMPOSE_PROJECT_LABEL, DAILY_LOCK_STALE_MS, DEFAULT_KEEP_PROJECTS, DEFAULT_MIN_AGE, GATE_LOCK_STALE_MS, ReclaimArgError, STOPPED_INSPECT_FORMAT, STOPPED_LIST_ARGS,
+  keptStackNotes, parseKeepProjects, parseStopped,
   busyReason, findBusyCommand, formatBytes, gateLockReason, otherReclaimRunning, parseArgs, parseDf, prunePlan, reclaimedBytes, summaryLine, toBytes, trimLog, usedBytes, writesLastJson, workerTempCleanupArgs, isRemovableWorkerTempPath, removableWorkerTempPaths,
 } from "../scripts/ops/docker-reclaim.mjs";
 
@@ -32,15 +33,128 @@ test("the plan never touches a volume, with or without a grace period", () => {
   }
 });
 
+/** The values of a command's --filter options, in order. */
+const filtersOf = (args: string[]) => args.filter((_, i) => args[i - 1] === "--filter");
+/** The container commands of a plan: there is one, or several when other compose projects have stopped containers. */
+const containerSteps = (plan: { what: string; args: string[] }[]) => plan.filter((s) => s.args[0] === "container");
+
 test("the grace period is passed to every command as an until filter, and 0 removes it", () => {
-  for (const step of prunePlan("10m").slice(0, 4)) assert.deepEqual(step.args.slice(-2), ["--filter", "until=10m"]);
-  for (const step of prunePlan("0")) assert.ok(!step.args.includes("--filter"));
+  for (const step of prunePlan("10m", DEFAULT_KEEP_PROJECTS, ["scratch"]).filter((s) => s.args[0] !== "buildx")) {
+    assert.deepEqual(filtersOf(step.args).filter((f) => f.startsWith("until=")), ["until=10m"], `docker ${step.args.join(" ")}`);
+  }
+  for (const step of prunePlan("10m", []).slice(0, 4)) assert.deepEqual(step.args.slice(-2), ["--filter", "until=10m"]);
+  for (const step of prunePlan("0", DEFAULT_KEEP_PROJECTS, ["scratch"])) assert.ok(!step.args.some((a) => a.startsWith("until=")), `docker ${step.args.join(" ")}`);
+  for (const step of prunePlan("0", [])) assert.ok(!step.args.includes("--filter"));
+});
+
+test("the stopped containers of the long-lived stacks are never removed: no command can match one", () => {
+  assert.deepEqual(DEFAULT_KEEP_PROJECTS, ["gavriq-test-engine", "sand-bench-enterprise", "gavriq-ftp-desk", "gavriq-kafka-desk", "gavriq-mq-desk", "gavriq-api-desk", "gpw-stage", "gavriq-sfs-platform", "sbe-sfs-preprod"]);
+  // Every protected stack is down, and two other projects have leftovers.
+  const plan = prunePlan("10m", DEFAULT_KEEP_PROJECTS, [...DEFAULT_KEEP_PROJECTS, "", "scratch-b", "scratch-a", "scratch-a"]);
+  assert.deepEqual(containerSteps(plan).map((s) => s.args), [
+    ["container", "prune", "-f", "--filter", "until=10m", "--filter", `label!=${COMPOSE_PROJECT_LABEL}`],
+    ["container", "prune", "-f", "--filter", "until=10m", "--filter", `label=${COMPOSE_PROJECT_LABEL}=scratch-a`],
+    ["container", "prune", "-f", "--filter", "until=10m", "--filter", `label=${COMPOSE_PROJECT_LABEL}=scratch-b`],
+  ]);
+  assert.deepEqual(containerSteps(plan).map((s) => s.what), ["stopped containers", "stopped containers of scratch-a", "stopped containers of scratch-b"]);
+  for (const step of plan) {
+    for (const project of DEFAULT_KEEP_PROJECTS) assert.ok(!step.args.some((a) => a.includes(project)), `"docker ${step.args.join(" ")}" names ${project}`);
+  }
+  assert.deepEqual(plan.map((s) => s.args.slice(0, 2).join(" ")), ["container prune", "container prune", "container prune", "image prune", "network prune", "builder prune", "buildx history"], "containers still go first");
+});
+
+test("the container commands never rely on several label!= filters, which Docker reads as protecting nothing", () => {
+  // Docker spares a container only when it carries ALL the label!= values of one prune, and no container belongs to two projects. So the
+  // only label!= filter allowed is the label's name with no value: it spares every container that belongs to a compose project.
+  for (const stopped of [[], ["scratch"], [...DEFAULT_KEEP_PROJECTS, "scratch", "other"]]) {
+    for (const step of containerSteps(prunePlan("10m", DEFAULT_KEEP_PROJECTS, stopped))) {
+      const labels = filtersOf(step.args).filter((f) => f.startsWith("label"));
+      assert.equal(labels.length, 1, `one label filter in "docker ${step.args.join(" ")}"`);
+      assert.ok(labels[0] === `label!=${COMPOSE_PROJECT_LABEL}` || /^label=com\.docker\.compose\.project=[a-z0-9][a-z0-9_-]*$/.test(labels[0]!), labels[0]);
+    }
+  }
+  assert.equal(COMPOSE_PROJECT_LABEL, "com.docker.compose.project");
+});
+
+test("a project name Docker reports that compose would never use is not put into a command", () => {
+  const plan = prunePlan("10m", DEFAULT_KEEP_PROJECTS, ["Weird Name", "x --volumes", "a=b", "-lead", "", null as never]);
+  assert.equal(containerSteps(plan).length, 1, "only the command for containers outside every compose project");
+});
+
+test("DOCKER_RECLAIM_KEEP_PROJECTS replaces the list of protected projects", () => {
+  assert.deepEqual(parseArgs([], {}).keepProjects, DEFAULT_KEEP_PROJECTS);
+  assert.notEqual(parseArgs([], {}).keepProjects, DEFAULT_KEEP_PROJECTS, "a copy: a caller cannot change the default list");
+  const keep = parseArgs([], { DOCKER_RECLAIM_KEEP_PROJECTS: "alpha, beta_2,alpha" }).keepProjects;
+  assert.deepEqual(keep, ["alpha", "beta_2"]);
+  const steps = containerSteps(prunePlan("10m", keep, ["alpha", "beta_2", "gavriq-test-engine"]));
+  assert.deepEqual(steps.map((s) => filtersOf(s.args).at(-1)), [`label!=${COMPOSE_PROJECT_LABEL}`, `label=${COMPOSE_PROJECT_LABEL}=gavriq-test-engine`], "the default projects are no longer protected; the named ones are");
+});
+
+test("an empty DOCKER_RECLAIM_KEEP_PROJECTS protects none: the one plain prune of stopped containers", () => {
+  for (const value of ["", "  "]) assert.deepEqual(parseArgs([], { DOCKER_RECLAIM_KEEP_PROJECTS: value }).keepProjects, []);
+  assert.deepEqual(parseKeepProjects(undefined), DEFAULT_KEEP_PROJECTS, "not set is not the same as empty");
+  const plan = prunePlan("10m", [], ["gavriq-test-engine", "scratch"]);
+  assert.deepEqual(containerSteps(plan).map((s) => s.args), [["container", "prune", "-f", "--filter", "until=10m"]]);
+  assert.equal(plan.length, 5);
+});
+
+test("a bad name in DOCKER_RECLAIM_KEEP_PROJECTS is refused before anything runs", () => {
+  for (const value of ["Gavriq-Test-Engine", "a b", "a;b", "a,,b", "a,", ",", "-lead", "_lead", "a=b", "gavriq-test-engine --volumes", "x,label=y", "*"]) {
+    assert.throws(() => parseArgs([], { DOCKER_RECLAIM_KEEP_PROJECTS: value }), ReclaimArgError, JSON.stringify(value));
+  }
+  assert.deepEqual(parseKeepProjects("a1,b-2,c_3"), ["a1", "b-2", "c_3"]);
+});
+
+test("the image, network and build cache commands are the same whatever is protected", () => {
+  const rest = (plan: { args: string[] }[]) => plan.filter((s) => s.args[0] !== "container").map((s) => s.args);
+  const expected = [
+    ["image", "prune", "-a", "-f", "--filter", "until=10m"],
+    ["network", "prune", "-f", "--filter", "until=10m"],
+    ["builder", "prune", "-a", "-f", "--filter", "until=10m"],
+    ["buildx", "history", "rm", "--all"],
+  ];
+  assert.deepEqual(rest(prunePlan()), expected);
+  assert.deepEqual(rest(prunePlan("10m", [])), expected);
+  assert.deepEqual(rest(prunePlan("10m", ["alpha"], ["alpha", "scratch"])), expected);
+});
+
+test("the stopped containers are listed with commands that only read, and odd lines are dropped", () => {
+  assert.deepEqual(STOPPED_LIST_ARGS.slice(0, 3), ["ps", "-a", "-q"]);
+  assert.deepEqual(filtersOf(STOPPED_LIST_ARGS), ["status=exited", "status=created", "status=dead"]);
+  assert.equal(STOPPED_INSPECT_FORMAT, `{{index .Config.Labels "com.docker.compose.project"}}|{{.HostConfig.RestartPolicy.Name}}`);
+  const rows = parseStopped("gavriq-test-engine|unless-stopped\r\n|no\nscratch|\nerror: no such object: 0123456789ab\nWeird Name|always\nsand-bench-enterprise|on-failure\n\n");
+  assert.deepEqual(rows, [
+    { project: "gavriq-test-engine", restart: "unless-stopped" },
+    { project: "", restart: "no" },
+    { project: "scratch", restart: "no" },
+    { project: "sand-bench-enterprise", restart: "on-failure" },
+  ]);
+  assert.deepEqual(parseStopped(null), []);
+});
+
+test("a protected stack that is down is named in the notes, counting only containers that are meant to be running", () => {
+  const stopped = [
+    ...Array.from({ length: 43 }, (_, i) => ({ project: "gavriq-test-engine", restart: i % 2 ? "always" : "unless-stopped" })),
+    { project: "gavriq-test-engine", restart: "no" },
+    { project: "sand-bench-enterprise", restart: "unless-stopped" },
+    { project: "gavriq-ftp-desk", restart: "no" },
+    { project: "gavriq-mq-desk", restart: "on-failure" },
+    { project: "scratch", restart: "always" },
+    { project: "", restart: "always" },
+  ];
+  assert.deepEqual(keptStackNotes(stopped, DEFAULT_KEEP_PROJECTS), [
+    "kept 43 stopped container(s) of gavriq-test-engine: start them with docker compose up -d",
+    "kept 1 stopped container(s) of sand-bench-enterprise: start them with docker compose up -d",
+  ]);
+  assert.deepEqual(keptStackNotes(stopped, []), []);
+  assert.deepEqual(keptStackNotes([], DEFAULT_KEEP_PROJECTS), []);
+  assert.deepEqual(keptStackNotes(null, DEFAULT_KEEP_PROJECTS), []);
 });
 
 test("options: defaults, the environment setting, and the command line winning over it", () => {
-  assert.deepEqual(parseArgs([], {}), { dryRun: false, force: false, checkBusy: false, minAge: DEFAULT_MIN_AGE });
+  assert.deepEqual(parseArgs([], {}), { dryRun: false, force: false, checkBusy: false, minAge: DEFAULT_MIN_AGE, keepProjects: DEFAULT_KEEP_PROJECTS });
   assert.equal(parseArgs([], { DOCKER_RECLAIM_MIN_AGE: "45m" }).minAge, "45m");
-  assert.deepEqual(parseArgs(["--dry-run", "--force", "--min-age=0"], { DOCKER_RECLAIM_MIN_AGE: "45m" }), { dryRun: true, force: true, checkBusy: false, minAge: "0" });
+  assert.deepEqual(parseArgs(["--dry-run", "--force", "--min-age=0"], { DOCKER_RECLAIM_MIN_AGE: "45m" }), { dryRun: true, force: true, checkBusy: false, minAge: "0", keepProjects: DEFAULT_KEEP_PROJECTS });
   assert.equal(parseArgs(["--check-busy"], {}).checkBusy, true);
 });
 
@@ -147,6 +261,15 @@ test("a skip, a dry run and a failure are each named as what they are, never as 
   const failed = summaryLine({ status: "failed", reclaimedBytes: 0, steps: [{ what: "unused images", ok: false, bytes: 0, error: "daemon timeout" }] });
   assert.match(failed, /^FAILED, reclaimed 0 B \(unused images FAILED\); errors: unused images: daemon timeout$/);
   assert.equal(summaryLine({ status: "failed", reason: "the docker command was not found on PATH", steps: [] }), "FAILED: the docker command was not found on PATH");
+});
+
+test("a dry run names the projects whose stopped containers would stay, and a stack that is down shows in the log line", () => {
+  const note = "kept 43 stopped container(s) of gavriq-test-engine: start them with docker compose up -d";
+  const dry = summaryLine({ status: "dry-run", before: parseDf(DF), keepProjects: ["gavriq-test-engine", "sand-bench-enterprise"], notes: [note] });
+  assert.equal(dry, `dry run, nothing removed: reclaimable now images 88 kB, containers 0 B, build cache 0 B (volumes are never removed); stopped containers of gavriq-test-engine, sand-bench-enterprise are kept; note: ${note}`);
+  assert.ok(!summaryLine({ status: "dry-run", before: parseDf(DF), keepProjects: [] }).includes("are kept"), "nothing is protected, so nothing is claimed");
+  const run = summaryLine({ status: "reclaimed", reclaimedBytes: 0, steps: [{ what: "stopped containers", ok: true, bytes: 0 }], notes: [note] });
+  assert.equal(run, `reclaimed 0 B (stopped containers 0 B); note: ${note}`);
 });
 
 test("the log keeps only its newest lines", () => {

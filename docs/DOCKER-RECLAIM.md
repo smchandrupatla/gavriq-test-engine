@@ -9,11 +9,37 @@ keeps itself tidy when the Sand Bench checkout is not there, or its scheduled ta
 ## What a run does
 
 1. Stops quietly if Docker is not running, or if another reclaim (this repo's or Sand Bench's) is already working. Two prunes at once would fight over the same files.
-2. Prunes nothing while a build, a deploy or a gate run is in flight, and removes nothing newer than 10 minutes (so an image just built or about to be started again is safe).
+2. Prunes nothing while a build, a deploy or a gate run is in flight, and removes nothing created less than 10 minutes ago (so an image just built or about to be started again is safe).
 3. Removes the browser profile folders in each worker's temp directory that are older than 10 minutes and that no live browser is using. This is not a prune, so it runs even while a build is in flight.
-4. Prunes stopped containers, unused images, unused networks and build cache.
+4. Prunes stopped containers, unused images, unused networks and build cache. Stopped containers of the long-lived stacks are left alone (see the next section).
 5. **Never removes volumes** (the database and the evidence live there). `tests/docker-reclaim.test.ts` fails if a volume flag is ever added.
 6. Writes what it did to `logs/docker-reclaim/reclaim.log` (one line per run) and `logs/docker-reclaim/last.json` (sizes before and after, and Docker's disk file size).
+
+## Stacks that are never removed
+
+The 10-minute grace period counts from when a container or image was **created**, not from when it stopped. So when the long-lived stacks stopped for any
+reason (a Windows restart, a Docker Desktop restart, a disk compaction), the next run used to remove every one of their containers and then every image,
+because no container used the images any more. That deleted the whole local stack on 2026-12-20 and again on 2026-12-22, and a rebuild takes about an hour.
+
+Now the stopped containers of these compose projects are never removed, however old they are: `gavriq-test-engine`, `sand-bench-enterprise`,
+`gavriq-ftp-desk`, `gavriq-kafka-desk`, `gavriq-mq-desk`, `gavriq-api-desk`, `gpw-stage`, `gavriq-sfs-platform` and `sbe-sfs-preprod`. Their images stay too, because a stopped container still
+counts as using its image.
+
+- **Changing the list.** Set the environment variable `DOCKER_RECLAIM_KEEP_PROJECTS` to the project names, separated by commas. It replaces the list, so
+  repeat the names you still want. Set to an empty value it protects none (the old behaviour). A name that is not a compose project name (lower-case
+  letters, digits, `-` and `_`) stops the run with an error. The scheduled task does not see a variable typed into a terminal: save it for the Windows
+  user (`setx`), and sign out and in again if the task still uses the old value. In `cmd` and Windows PowerShell an empty value removes the variable, so
+  the default list applies again. Another long-lived stack on the machine is protected only once its project name is in the list.
+- **When a stack is down.** The routine never starts anything. When it finds stopped containers of a protected project that are meant to be running
+  (restart policy `always` or `unless-stopped`), the run's line in `reclaim.log` says so, for example
+  `kept 43 stopped container(s) of gavriq-test-engine: start them with docker compose up -d`. Use `docker compose up -d`, not `docker start`: the stack's
+  network may have been pruned while it was down, and `up` makes it again.
+- **How it is done.** Docker cannot say "not this project and not that one" in one prune: given two or more `label!=project=<name>` filters it protects
+  nothing. So the routine prunes the containers that belong to no compose project with one command, and each other project that has stopped containers
+  with a command that names it. A protected project is never named. `npm run ops:docker-reclaim:dry` names the protected projects and writes the exact
+  commands a run would use to `last.json` (`plan`).
+- **What is not covered.** Sand Bench's own copy of the routine (scheduled task `SandBench-DockerReclaim`) is a separate file. Until it has the same rule,
+  it still removes the stopped containers and images of every stack on this machine.
 
 ## Running it
 
