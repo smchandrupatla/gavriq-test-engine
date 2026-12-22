@@ -7,6 +7,21 @@ import { SANDBENCH_PENDING_CASES, SANDBENCH_PENDING_SUITE } from './sandbench-pe
 import { SANDBENCH_RESILIENCE_CASES, SANDBENCH_RESILIENCE_SUITE } from './sandbench-resilience-cases.js';
 import { SANDBENCH_E2E_JOURNEY_CASES, SANDBENCH_E2E_JOURNEY_SUITES } from './sandbench-e2e-journey-cases.js';
 import { SANDBENCH_DBVIEWER_ACCESS_CASES } from './sandbench-dbviewer-access-cases.js';
+import { SB_NEW_GUI_ANALYTICS_CASES, SB_NEW_GUI_ANALYTICS_SUITE } from './sandbench-new-gui-analytics-cases.js';
+import { SB_NEW_GUI_CONFIG_CASES, SB_NEW_GUI_CONFIG_SUITE } from './sandbench-new-gui-configuration-cases.js';
+import { SB_NEW_GUI_DATA_CASES, SB_NEW_GUI_DATA_SUITE } from './sandbench-new-gui-data-cases.js';
+import { SB_NEW_GUI_MSG_CASES, SB_NEW_GUI_MSG_SUITE } from './sandbench-new-gui-message-cases.js';
+import { SB_NEW_GUI_RS_CASES, SB_NEW_GUI_RS_SUITE } from './sandbench-new-gui-rs-cases.js';
+import { SB_NEW_GUI_TZ_CASES, SB_NEW_GUI_TZ_SUITE } from './sandbench-new-gui-tz-cases.js';
+import { SB_NEW_GUI_ACCT_CASES, SB_NEW_GUI_ACCT_SUITE } from './sandbench-new-gui-account-cases.js';
+import { SB_NEW_ENDURANCE_CASES, SB_NEW_ENDURANCE_SUITE } from './sandbench-new-endurance-cases.js';
+import { SB_NEW_INT_FTP_CASES, SB_NEW_INT_FTP_SUITE } from './sandbench-new-int-ftp-cases.js';
+import { SB_NEW_INT_KAFKA_CASES, SB_NEW_INT_KAFKA_SUITE } from './sandbench-new-int-kafka-cases.js';
+import { SB_NEW_INT_MQ_CASES, SB_NEW_INT_MQ_SUITE } from './sandbench-new-int-mq-cases.js';
+import { SB_NEW_INT_APIDESK_CASES, SB_NEW_INT_APIDESK_SUITE } from './sandbench-new-int-apidesk-cases.js';
+import { SB_NEW_INT_EVENTS_CASES, SB_NEW_INT_EVENTS_SUITE } from './sandbench-new-int-events-cases.js';
+import { SB_NEW_INT_TOOLS_CASES, SB_NEW_INT_TOOLS_SUITE } from './sandbench-new-int-tools-cases.js';
+import { SB_NEW_FN_FLOWS_CASES, SB_NEW_FN_FLOWS_SUITE } from './sandbench-new-functional-flows-cases.js';
 import { withSignInGate } from './sandbench-require-sign-in.js';
 import { withPatientTimeouts } from './patient-timeouts.js';
 import type { CaseDef, SuiteDef } from './types.js';
@@ -20,6 +35,21 @@ export const SANDBENCH_ALL_CASES: CaseDef[] = withPatientTimeouts(withSignInGate
   ...SANDBENCH_RESILIENCE_CASES,
   ...SANDBENCH_E2E_JOURNEY_CASES,
   ...SANDBENCH_DBVIEWER_ACCESS_CASES,
+  ...SB_NEW_GUI_ANALYTICS_CASES,
+  ...SB_NEW_GUI_CONFIG_CASES,
+  ...SB_NEW_GUI_DATA_CASES,
+  ...SB_NEW_GUI_MSG_CASES,
+  ...SB_NEW_GUI_RS_CASES,
+  ...SB_NEW_GUI_TZ_CASES,
+  ...SB_NEW_GUI_ACCT_CASES,
+  ...SB_NEW_ENDURANCE_CASES,
+  ...SB_NEW_INT_FTP_CASES,
+  ...SB_NEW_INT_KAFKA_CASES,
+  ...SB_NEW_INT_MQ_CASES,
+  ...SB_NEW_INT_APIDESK_CASES,
+  ...SB_NEW_INT_EVENTS_CASES,
+  ...SB_NEW_INT_TOOLS_CASES,
+  ...SB_NEW_FN_FLOWS_CASES,
 ]));
 
 export const SANDBENCH_ALL_SUITES: SuiteDef[] = [
@@ -30,4 +60,19 @@ export const SANDBENCH_ALL_SUITES: SuiteDef[] = [
   SANDBENCH_PENDING_SUITE,
   SANDBENCH_RESILIENCE_SUITE,
   ...SANDBENCH_E2E_JOURNEY_SUITES,
+  SB_NEW_GUI_ANALYTICS_SUITE,
+  SB_NEW_GUI_CONFIG_SUITE,
+  SB_NEW_GUI_DATA_SUITE,
+  SB_NEW_GUI_MSG_SUITE,
+  SB_NEW_GUI_RS_SUITE,
+  SB_NEW_GUI_TZ_SUITE,
+  SB_NEW_GUI_ACCT_SUITE,
+  SB_NEW_ENDURANCE_SUITE,
+  SB_NEW_INT_FTP_SUITE,
+  SB_NEW_INT_KAFKA_SUITE,
+  SB_NEW_INT_MQ_SUITE,
+  SB_NEW_INT_APIDESK_SUITE,
+  SB_NEW_INT_EVENTS_SUITE,
+  SB_NEW_INT_TOOLS_SUITE,
+  SB_NEW_FN_FLOWS_SUITE,
 ];

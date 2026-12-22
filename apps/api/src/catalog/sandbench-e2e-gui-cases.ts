@@ -370,7 +370,46 @@ const PAGES: Array<{ code: string; path: string; name: string; publicPage?: bool
   { code: 'UC-TABLES',          path: '/use-case-tables.html',                   name: 'Use case · tables tab' },
   { code: 'UC-TEMPLATES',       path: '/use-case-templates.html',                name: 'Use case · templates' },
   { code: 'USER-MGMT',          path: '/user-management.html',                   name: 'User management',                           admin: true, proof: '#ta-rows tr' },
+
+  // Pages of the build now under test that had no row (Sand Bench main at 6427323c; every document
+  // of apps/web/public compared with this table on 2026-12-22). Each name below is, word for word,
+  // the page's own browser title and visible heading: these pages are not in the page baseline
+  // (sandbench-page-baseline.ts), so the name is what the identity steps look for.
+  //
+  // The four legal pages are the only documents besides the sign-in page that the web server hands
+  // to a visitor with no session (apps/web/nginx.conf.template, KAN-2769: the nested location for
+  // /legal.html, /terms.html, /privacy.html and /cookies.html switches the session check off).
+  // `assertText` is a heading only that page carries, so the link row the four pages share cannot
+  // satisfy it.
+  { code: 'LEGAL',              path: '/legal.html',                             name: 'Legal and privacy',                         publicPage: true, assertText: 'Checklist and status' },
+  { code: 'PRIVACY',            path: '/privacy.html',                           name: 'Privacy notice',                            publicPage: true, assertText: 'Sand Bench Enterprise: Privacy notice' },
+  { code: 'COOKIES',            path: '/cookies.html',                           name: 'Cookie policy',                             publicPage: true, assertText: 'Cookie and browser storage policy' },
+  { code: 'TERMS',              path: '/terms.html',                             name: 'Terms of use',                              publicPage: true, assertText: 'Terms of Use and Acceptable Use Policy' },
+
+  // Screens any signed-in person has in the menu (apps/web/public/js/sbe-nav.js: My Account > My
+  // profile, Drill runs > Run history).
+  { code: 'MY-PROFILE',         path: '/my-profile.html',                        name: 'My profile' },
+  { code: 'TR-HISTORY',         path: '/test-runs-history.html',                 name: 'Run history' },
+
+  // Administrator screens: each loads js/admin-guard.js, which covers the screen with an
+  // "Administrators only" notice for anyone else, so they are opened as the administrator.
+  // User configuration shows its user-limit card (#ta-limit-card) once the limit and the sign-up
+  // rules have loaded (js/configuration-user-limits.js); Active connections shows its list card
+  // (#tas-card) once the live sign-ins have loaded (js/configuration-active-sessions.js); User roles
+  // is the screen the retired /configuration-user-roles.html address forwards to, at its own address.
+  // The four Application Configuration screens are tab strips whose tabs are separate framed
+  // screens (js/app-config-tabs.js), so there is no record of their own to wait for.
+  { code: 'USER-CONFIG',        path: '/user-configuration.html',                name: 'User configuration',                        admin: true, proof: '#ta-limit-card' },
+  { code: 'USER-ROLES',         path: '/user-roles.html',                        name: 'User roles',                                admin: true, proof: ROLES_LOADED },
+  { code: 'ACTIVE-CONN',        path: '/active-connections.html',                name: 'Active connections',                        admin: true, proof: '#tas-card' },
+  { code: 'APP-CFG-DEFAULTS',   path: '/app-config-defaults.html',               name: 'Defaults & limits',                         admin: true },
+  { code: 'APP-CFG-LISTS',      path: '/app-config-lists.html',                  name: 'Lists & naming',                            admin: true },
+  { code: 'APP-CFG-EVENTS',     path: '/app-config-events.html',                 name: 'Events',                                    admin: true },
+  { code: 'APP-CFG-SECURITY',   path: '/app-config-security.html',               name: 'Security & access',                         admin: true },
 ];
+
+/** The four legal pages added on 2026-12-22: their snapshots confirm the page's own text first. */
+const LEGAL_PAGE_CODES = new Set(['LEGAL', 'PRIVACY', 'COOKIES', 'TERMS']);
 
 /**
  * One E2E case per signed-in page: sign in as the demo operator and deep-link
@@ -577,24 +616,29 @@ function visualSnapshot(
   key: string,
   path: string,
   pageName: string,
-  options: { signedIn?: boolean; admin?: boolean; browser?: 'chromium' | 'firefox' | 'webkit' | 'chrome' | 'edge' | 'safari'; browserLabel?: string; browserTag?: string; browserNote?: string } = {}
+  options: { signedIn?: boolean; admin?: boolean; assertText?: string; browser?: 'chromium' | 'firefox' | 'webkit' | 'chrome' | 'edge' | 'safari'; browserLabel?: string; browserTag?: string; browserNote?: string } = {}
 ): CaseDef {
   const browser = options.browser || 'chromium';
   const browserLabel = options.browserLabel || browser;
   const browserTag = options.browserTag || `browser:${browser}`;
   const browserNote = options.browserNote ? ` ${options.browserNote}` : '';
+  // A page open to visitors has no identity baseline: its verified content fragment (the same one
+  // its responsive cases check) is confirmed before the picture, so an error page is never stored.
+  const publicCheck = options.assertText
+    ? [{ action: 'assert_text', expected: options.assertText, description: 'the verified content fragment is visible' }]
+    : [];
   // The picture is taken of the page that was asked for: its own title and heading are
   // confirmed first, so a sign-in page or a "not found" page is never stored as evidence.
   const steps = options.signedIn
     ? [...signInFor(options.admin), { action: 'navigate', value: `{{web}}${path}`, description: `deep-link to ${pageName}` }, ...pageIdentitySteps(path, pageName), { action: 'wait', value: '1000', description: 'let the page settle before the snapshot' }, { action: 'screenshot', value: `visual-${key.toLowerCase()}`, description: `capture ${pageName} in ${browserLabel}` }]
-    : [{ action: 'navigate', value: `{{web}}${path}`, description: `open ${pageName}` }, { action: 'wait', value: '1500', description: 'let the page settle' }, { action: 'screenshot', value: `visual-${key.toLowerCase()}`, description: `capture ${pageName} in ${browserLabel}` }];
+    : [{ action: 'navigate', value: `{{web}}${path}`, description: `open ${pageName}` }, ...publicCheck, { action: 'wait', value: '1500', description: 'let the page settle' }, { action: 'screenshot', value: `visual-${key.toLowerCase()}`, description: `capture ${pageName} in ${browserLabel}` }];
   return {
     key,
     name: `Visual snapshot of ${pageName} in ${browserLabel}`,
     objective:
       `Capture a Playwright screenshot of ${pageName} in ${browserLabel} as evidence — a reviewer can diff the image across browsers and across runs to spot visual regressions in colors, spacing, labels, buttons and tooltips until automated baseline-diff is wired.`,
     description:
-      `${options.signedIn ? `Sign in as the ${options.admin ? 'administrator' : 'demo operator'} and open` : 'Open'} {{web}}${path} in ${browserLabel} at the standard viewport, ${options.signedIn ? 'confirm its own title and heading, ' : ''}let the page settle, and capture a screenshot of the first viewport as evidence. True baseline-diff visual regression is a tracked follow-up (docs/E2E-GUI-COVERAGE-STATUS.md).`,
+      `${options.signedIn ? `Sign in as the ${options.admin ? 'administrator' : 'demo operator'} and open` : 'Open'} {{web}}${path} in ${browserLabel} at the standard viewport, ${options.signedIn ? 'confirm its own title and heading, ' : options.assertText ? `confirm it shows "${options.assertText}", ` : ''}let the page settle, and capture a screenshot of the first viewport as evidence. True baseline-diff visual regression is a tracked follow-up (docs/E2E-GUI-COVERAGE-STATUS.md).`,
     suiteKey: SANDBENCH_E2E_GUI_SUITE.key,
     testType: 'ui',
     method: 'playwright',
@@ -3655,6 +3699,9 @@ const ALL_E2E_GUI_CASES: CaseDef[] = [
         {
           signedIn: !p.publicPage,
           admin: p.admin,
+          // Only the four legal pages for now: the older visitor pages keep their capture-only
+          // snapshot until each fragment is re-checked against the build (several now forward).
+          assertText: p.publicPage && LEGAL_PAGE_CODES.has(p.code) ? p.assertText : undefined,
           browser: b.name,
           browserLabel: b.label,
           browserTag: b.tag,
