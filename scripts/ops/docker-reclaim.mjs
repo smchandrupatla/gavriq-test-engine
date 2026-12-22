@@ -12,6 +12,16 @@
 //   node scripts/ops/docker-reclaim.mjs --min-age=0  no grace period (default 10m; also DOCKER_RECLAIM_MIN_AGE)
 //   node scripts/ops/docker-reclaim.mjs --check-busy exit 3 when a gate or build is in flight, 0 when idle; prunes nothing
 //
+// Stopped containers of the long-lived compose projects (DEFAULT_KEEP_PROJECTS below) are never removed, however old they are. The
+// grace period counts from when a container was CREATED, not from when it stopped, so before this rule a Windows restart, a Docker
+// Desktop restart or a disk compaction was enough: the next run removed every container of the stopped stacks and then, because no
+// container used them any more, every image. That deleted the whole local stack on 2026-12-20 and again on 2026-12-22, and a rebuild
+// takes about an hour. The images now stay because the stopped containers still refer to them. A run that finds such a stack stopped
+// says so in its notes ("kept 43 stopped container(s) of gavriq-test-engine: start them with docker compose up -d"); it never starts
+// anything itself. The environment variable DOCKER_RECLAIM_KEEP_PROJECTS (names separated by commas) replaces the list; set to an
+// empty value it protects none, which is the old behaviour. `--dry-run` names the protected projects and records the commands a run
+// would use in last.json.
+//
 // A run is skipped, not failed, when Docker is not running, when a gate holds its lock (the daily gates, the release
 // gate) or when a build or deploy command started in the last hour is still running: pruning then would delete images
 // that were just built or are about to be started again. Result: logs/docker-reclaim/reclaim.log (one line per run)
@@ -33,17 +43,37 @@ export const DAILY_LOCK_STALE_MS = 6 * 3600_000;
 export const GATE_LOCK_STALE_MS = 120 * 60_000;
 /** reclaim.log keeps this many lines: about two months of half-hourly runs. */
 export const MAX_LOG_LINES = 3000;
+/** The long-lived compose projects of this host. Their stopped containers are never removed, so their images never count as unused. */
+export const DEFAULT_KEEP_PROJECTS = ["gavriq-test-engine", "sand-bench-enterprise", "gavriq-ftp-desk", "gavriq-kafka-desk", "gavriq-mq-desk", "gavriq-api-desk", "gpw-stage", "gavriq-sfs-platform", "sbe-sfs-preprod"];
+/** The label docker compose puts on every container it creates; its value is the project name. */
+export const COMPOSE_PROJECT_LABEL = "com.docker.compose.project";
+/** What docker compose accepts as a project name. No other text is ever put into a docker filter. */
+const COMPOSE_PROJECT_NAME = /^[a-z0-9][a-z0-9_-]*$/;
 
 /** A bad command-line option or setting. Thrown before anything runs, so a typo never reaches a docker command. */
 export class ReclaimArgError extends Error {}
 
 /**
+ * Reads the compose projects to protect from the value of DOCKER_RECLAIM_KEEP_PROJECTS (names separated by commas).
+ * Not set: the default list. Set but empty: none. A name docker compose would not accept throws ReclaimArgError: such a name can match
+ * no container, so a typo would silently protect nothing.
+ */
+export function parseKeepProjects(value) {
+  if (value === undefined || value === null) return [...DEFAULT_KEEP_PROJECTS];
+  if (String(value).trim() === "") return [];
+  const names = String(value).split(",").map((name) => name.trim());
+  const bad = names.find((name) => !COMPOSE_PROJECT_NAME.test(name));
+  if (bad !== undefined) throw new ReclaimArgError(`"${bad}" in DOCKER_RECLAIM_KEEP_PROJECTS is not a compose project name (lower-case letters, digits, - and _, separated by commas; for example gavriq-test-engine,sand-bench-enterprise)`);
+  return [...new Set(names)];
+}
+
+/**
  * Reads the options of one run from the command line and the environment.
- * Returns { dryRun, force, checkBusy, minAge }. minAge is "0" (no grace period) or a number with s, m or h; anything else throws
- * ReclaimArgError, because the value is passed into a docker `until=` filter.
+ * Returns { dryRun, force, checkBusy, minAge, keepProjects }. minAge is "0" (no grace period) or a number with s, m or h; anything else
+ * throws ReclaimArgError, because the value is passed into a docker `until=` filter. keepProjects comes from parseKeepProjects.
  */
 export function parseArgs(argv, env = {}) {
-  const opts = { dryRun: false, force: false, checkBusy: false, minAge: env.DOCKER_RECLAIM_MIN_AGE || DEFAULT_MIN_AGE };
+  const opts = { dryRun: false, force: false, checkBusy: false, minAge: env.DOCKER_RECLAIM_MIN_AGE || DEFAULT_MIN_AGE, keepProjects: parseKeepProjects(env.DOCKER_RECLAIM_KEEP_PROJECTS) };
   for (const arg of argv) {
     if (arg === "--dry-run") opts.dryRun = true;
     else if (arg === "--force") opts.force = true;
@@ -59,17 +89,62 @@ export function parseArgs(argv, env = {}) {
  * The docker commands of one run, in the order they must run: stopped containers go first, because an image is
  * "unused" only once no container, running or stopped, refers to it. There is no volume command and no `--volumes`
  * flag here, and tests/docker-reclaim.test.ts fails if one is ever added.
+ *
+ * No command can match a stopped container of a project in keepProjects. Docker has no way to say "not this project and not that
+ * one" in one prune: given several `label!=<label>=<name>` filters it spares only a container that carries all of them, and no container
+ * belongs to two projects, so two or more of them protect nothing (moby daemon/prune.go matchLabels, read at v28.5 and v29.0). So the
+ * first command takes only containers that belong to no compose project at all (`label!=<label>`, the label name with no value), and each
+ * other project that has stopped containers right now (stoppedProjects) gets a command of its own that names it. A project in
+ * keepProjects is never named, and neither is a name compose would not use. With nothing to keep, it is the one plain prune it used to be.
  */
-export function prunePlan(minAge = DEFAULT_MIN_AGE) {
+export function prunePlan(minAge = DEFAULT_MIN_AGE, keepProjects = DEFAULT_KEEP_PROJECTS, stoppedProjects = []) {
   const until = minAge === "0" ? [] : ["--filter", `until=${minAge}`];
+  const containers = (what, ...filter) => ({ what, args: ["container", "prune", "-f", ...until, ...filter] });
+  const others = [...new Set(stoppedProjects)].filter((p) => typeof p === "string" && COMPOSE_PROJECT_NAME.test(p) && !keepProjects.includes(p)).sort();
   return [
-    { what: "stopped containers", args: ["container", "prune", "-f", ...until] },
+    ...(keepProjects.length === 0 ? [containers("stopped containers")] : [
+      containers("stopped containers", "--filter", `label!=${COMPOSE_PROJECT_LABEL}`),
+      ...others.map((p) => containers(`stopped containers of ${p}`, "--filter", `label=${COMPOSE_PROJECT_LABEL}=${p}`)),
+    ]),
     { what: "unused images", args: ["image", "prune", "-a", "-f", ...until] },
     { what: "unused networks", args: ["network", "prune", "-f", ...until] },
     { what: "build cache", args: ["builder", "prune", "-a", "-f", ...until] },
     // The records of past builds (`docker buildx history ls`). This command has no age filter and no --force.
     { what: "build history", args: ["buildx", "history", "rm", "--all"] },
   ];
+}
+
+/** Lists the ids of the containers a prune could take: every state that is not running. Reads only. */
+export const STOPPED_LIST_ARGS = ["ps", "-a", "-q", "--filter", "status=exited", "--filter", "status=created", "--filter", "status=dead"];
+/** What `docker inspect` prints for each of them: its compose project (empty when it has none), a bar, its restart policy. */
+export const STOPPED_INSPECT_FORMAT = `{{index .Config.Labels "${COMPOSE_PROJECT_LABEL}"}}|{{.HostConfig.RestartPolicy.Name}}`;
+/** Restart policies that mean the container is meant to be running: Docker brings it back by itself after a crash or a restart. */
+const MEANT_TO_RUN = new Set(["always", "unless-stopped"]);
+
+/**
+ * Turns the lines `docker inspect --format STOPPED_INSPECT_FORMAT` printed into [{ project, restart }]. A line of any other shape (an
+ * error about a container that went away meanwhile, a project name compose would not use) is dropped, so its container is never named.
+ */
+export function parseStopped(output) {
+  const rows = [];
+  for (const line of String(output ?? "").split(/\r?\n/)) {
+    const m = line.trim().match(/^([a-z0-9][a-z0-9_-]*)?\|(no|always|unless-stopped|on-failure)?$/);
+    if (m) rows.push({ project: m[1] ?? "", restart: m[2] ?? "no" });
+  }
+  return rows;
+}
+
+/**
+ * One note per protected project that has stopped containers which are meant to be running (restart policy always or unless-stopped):
+ * the stack is down and a person has to start it, because this routine never starts anything. Containers that ran once and finished
+ * (a migration, a seeder) are not counted. Takes parseStopped rows and the protected projects; returns the notes, in name order.
+ */
+export function keptStackNotes(stopped, keepProjects) {
+  const counts = new Map();
+  for (const c of stopped ?? []) {
+    if (keepProjects.includes(c.project) && MEANT_TO_RUN.has(c.restart)) counts.set(c.project, (counts.get(c.project) ?? 0) + 1);
+  }
+  return [...counts.keys()].sort().map((project) => `kept ${counts.get(project)} stopped container(s) of ${project}: start them with docker compose up -d`);
 }
 
 /** A worker's browser leaves a profile folder in /tmp for every case and never removes it; only folders this old are cleared, so one a running case still uses is left alone. */
@@ -228,7 +303,9 @@ export function summaryLine(result) {
   if (result.status === "skipped") return `skipped: ${result.reason}${disk}`;
   if (result.status === "dry-run") {
     const parts = (result.before ?? []).filter((r) => r.type !== "Local Volumes").map((r) => `${r.type.toLowerCase()} ${formatBytes(r.reclaimableBytes)}`);
-    return `dry run, nothing removed: reclaimable now ${parts.join(", ") || "unknown"} (volumes are never removed)${disk}${notes}`;
+    // Docker's own "reclaimable" figure counts the protected stacks' stopped containers too, so the line says they would stay.
+    const kept = result.keepProjects?.length ? `; stopped containers of ${result.keepProjects.join(", ")} are kept` : "";
+    return `dry run, nothing removed: reclaimable now ${parts.join(", ") || "unknown"} (volumes are never removed)${kept}${disk}${notes}`;
   }
   // A failure before any prune ran (docker is not installed) has no steps to list, only its reason.
   if (result.status === "failed" && !result.steps?.length) return `FAILED: ${result.reason}${disk}`;
@@ -355,6 +432,21 @@ function cleanWorkerTemp(notes, dryRun) {
 }
 
 /**
+ * Lists the containers that are not running as [{ project, restart }] (see parseStopped), with two docker commands that only read.
+ * When docker cannot list them the result is empty and a note says so: the run then names no compose project, so it removes only
+ * containers that belong to none.
+ */
+function listStopped(notes) {
+  const list = docker(STOPPED_LIST_ARGS, 60_000);
+  if (!list.ok) { notes.push("the stopped containers could not be listed: only those outside every compose project were considered"); return []; }
+  const ids = list.output.split(/\r?\n/).map((id) => id.trim()).filter((id) => /^[0-9a-f]{12,64}$/.test(id));
+  const rows = [];
+  // inspect still prints the others when one container was removed meanwhile, so its exit code is not used.
+  for (let i = 0; i < ids.length; i += 100) rows.push(...parseStopped(docker(["inspect", "--format", STOPPED_INSPECT_FORMAT, ...ids.slice(i, i + 100)], 60_000).output));
+  return rows;
+}
+
+/**
  * One reclaim run: check Docker is up and nothing is building, run the prune plan, record the result.
  * Returns the process exit code: 0 for a run, a skip or a dry run; 1 when a prune command failed or docker is not
  * installed. Changes Docker's stored containers, images, networks and build cache; never a volume.
@@ -367,7 +459,7 @@ function main() {
     console.log(reason || "idle");
     return reason ? 3 : 0;
   }
-  const result = { startedAt: new Date().toISOString(), status: "", reason: "", dryRun: opts.dryRun, minAge: opts.minAge, steps: [], before: [], after: [], reclaimedBytes: 0, diskFileBytes: diskFileBytes(process.env), notes: [] };
+  const result = { startedAt: new Date().toISOString(), status: "", reason: "", dryRun: opts.dryRun, minAge: opts.minAge, keepProjects: opts.keepProjects, steps: [], before: [], after: [], reclaimedBytes: 0, diskFileBytes: diskFileBytes(process.env), notes: [] };
   const finish = (status, reason = "") => { result.status = status; result.reason = reason; record(ROOT, result); return status === "failed" ? 1 : 0; };
 
   const up = docker(["version", "--format", "{{.Server.Version}}"], 60_000);
@@ -381,9 +473,14 @@ function main() {
   if (reason) return finish("skipped", reason);
 
   result.before = parseDf(docker(["system", "df", "--format", "{{json .}}"], 120_000).output);
-  if (opts.dryRun) return finish("dry-run");
+  // Which projects have stopped containers decides the container commands. A protected stack that is down goes first in the notes,
+  // where a reader of the log sees it.
+  const stopped = opts.keepProjects.length ? listStopped(result.notes) : [];
+  result.notes.unshift(...keptStackNotes(stopped, opts.keepProjects));
+  const plan = prunePlan(opts.minAge, opts.keepProjects, stopped.map((c) => c.project));
+  if (opts.dryRun) { result.plan = plan.map((step) => `docker ${step.args.join(" ")}`); return finish("dry-run"); }
 
-  for (const step of prunePlan(opts.minAge)) {
+  for (const step of plan) {
     let r = docker(step.args);
     if (!r.ok && /already running/i.test(r.error)) r = { ok: true, output: "", error: "" }; // someone else's prune is doing this step
     const bytes = r.ok ? reclaimedBytes(r.output) : 0;
