@@ -571,7 +571,7 @@ const C: CaseDef[] = [
     key: 'SB-NEW-INT-FTP-EMPTY-SEND-DELIVERS-SAMPLE',
     name: 'Sending through an FTP connection with no message of your own delivers the sample message',
     objective: 'Confirm that pressing Send with nothing filled in still delivers something recognisable: the application sends its own sample message, marked as a practice message and carrying the name of the connection, and the FTP desk shows exactly that content in the delivered file.',
-    description: 'The case saves its own connection (family ftp). GET /api/v1/external-systems/{id}/sample answers the sample (dummy true, family ftp, channel file, target = the connection id). POST …/send with an empty body sends sampleDummyPayload() (externalSystems.ts) and answers acknowledged. {{ftpPortal}}/app/ledger?q=<connection id> finds exactly one file by its content; {{ftpPortal}}/app/file?name=<that file> shows "dummy":true, the connection id and the sample debtor name. Cleanup deletes the connection.',
+    description: 'The case saves its own connection (family ftp). GET /api/v1/external-systems/{id}/sample answers the sample (dummy true, family ftp, channel file, target = the connection id); the read is repeated for up to 8 seconds until the application knows the freshly saved connection. POST …/send with an empty body sends sampleDummyPayload() (externalSystems.ts) and answers acknowledged. {{ftpPortal}}/app/ledger?q=<connection id> finds exactly one file by its content; {{ftpPortal}}/app/file?name=<that file> shows "dummy":true, the connection id and the sample debtor name. Cleanup deletes the connection.',
     suiteKey: SUITE, testType: 'integration', method: 'http', severity: 'medium', priority: 'p2',
     preconditions: 'The application, its file-transfer server and the FTP desk (reading the folder the server writes to) are running, and the administrator can sign in.',
     steps: [
@@ -587,8 +587,9 @@ const C: CaseDef[] = [
           { path: 'data.name', equals: 'TE file transfer sample {{rand}}-{{ts}}' },
           { path: 'data.MsgId', matches: '^DUM-[0-9]+$' },
         ],
-        description: 'read the sample message the application would send for this connection',
-        text: 'Ask the application which sample message it would send through this connection',
+        poll: { timeout_ms: 8000, interval_ms: 1000 },
+        description: 'read the sample message the application would send for this connection (asked again until the freshly saved connection is known)',
+        text: 'Ask the application which sample message it would send through this connection (and again if it does not know the freshly saved connection yet)',
         expected: 'The application shows a sample marked as a practice message, carrying this connection\'s name and identity.' },
       sendTo('ext_te_int_ftp_smp_{{rand}}{{ts}}', {}, '^/outbound/te-int-smp-{{rand}}-{{ts}}/sandbench-[0-9]+-[a-z0-9]*\\.dat$', {
         text: 'Ask the application to send through that connection without giving it any message (and again if it reports that the server did not answer)',
