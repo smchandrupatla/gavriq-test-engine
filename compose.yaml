@@ -187,6 +187,12 @@ services:
       # Worker-only DB Viewer catalogue access. Never put the credential in a case or its variables.
       SB_DBVIEWER_ORIGIN: ${SB_DBVIEWER_ORIGIN:-http://host.docker.internal:8090}
       SB_DBVIEWER_TOKEN: ${SB_DBVIEWER_TOKEN:-}
+      # Sand Bench's SIT cases for the DB viewer and the SIT console (178, KAN-2422/2423) need those tools' shared
+      # secrets, or they skip. The defaults are the development values Sand Bench's own docker-compose.yml uses for its
+      # local stack; set the variables for any other deployment.
+      SIT_DBVIEWER_TOKEN: ${SIT_DBVIEWER_TOKEN:-sandbench-dev-dbviewer-token}
+      SIT_CONSOLE_BASE: ${SIT_CONSOLE_BASE:-http://host.docker.internal:8098}
+      SIT_CONSOLE_TOKEN: ${SIT_CONSOLE_TOKEN:-sandbench-dev-sit-console-token}
       SB_STAGING_PASSWORD: ${SB_STAGING_PASSWORD:-password}
       # Password of the dedicated test-worker identities (scripts/seed-sandbench-pool.mjs) on the local Sand Bench.
       SB_POOL_PASSWORD: ${SB_POOL_PASSWORD:-}
