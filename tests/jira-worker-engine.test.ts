@@ -52,7 +52,7 @@ function server(table: Table): { fetchFn: typeof fetch; calls: Call[]; count: (k
   return { fetchFn, calls, count: (key) => hits.get(key) ?? 0 };
 }
 
-/** A clock that only moves when the code sleeps. */
+/** A clock that only moves when the code sleeps, or when a test says a request took time. */
 function clock(start = 1_000_000) {
   let t = start;
   const sleeps: number[] = [];
@@ -60,13 +60,13 @@ function clock(start = 1_000_000) {
     now: () => t,
     sleep: async (ms: number) => { sleeps.push(ms); t += ms; },
     sleeps,
+    advance: (ms: number) => { t += ms; },
     elapsed: () => t - start,
   };
 }
 
-function engineWith(table: Table, opts: { pollMs?: number; requestTimeoutMs?: number } = {}) {
+function engineWith(table: Table, opts: { pollMs?: number; requestTimeoutMs?: number } = {}, clk = clock()) {
   const srv = server(table);
-  const clk = clock();
   const engine = makeEngine(`${BASE}/`, srv.fetchFn, { ...opts, sleep: clk.sleep, now: clk.now });
   return { engine, clk, ...srv };
 }
@@ -353,9 +353,50 @@ test('if the evidence is never readable the answer at the deadline is inconclusi
   assert.ok(count(E) >= 5);
 });
 
-test('a run that finishes exactly as the deadline passes is still read, not thrown away', async () => {
-  const { engine } = engineWith({ [D]: [detailOf('running'), detailOf('completed')], [E]: evidenceOf([['K', 'passed']]) }, { pollMs: 61_000 });
+test('a run that finishes while the deadline passes is still read, not thrown away', async () => {
+  const clk = clock();
+  const slow = (make: Make): Make => () => { clk.advance(90_000); return make(); }; // each request takes 90 s, longer than the whole wait
+  const { engine } = engineWith({ [D]: slow(detailOf('completed')), [E]: slow(evidenceOf([['K', 'passed']])) }, {}, clk);
   assert.deepEqual(await engine.waitRun('run-1', 1, ['K']), [{ key: 'K', status: 'passed' }]);
+  assert.deepEqual(clk.sleeps, [], 'and it did not sleep');
+});
+
+test('the last sleep is cut to the time left, so the deadline is passed by at most one request', async () => {
+  const clk = clock();
+  const slow = (make: Make): Make => () => { clk.advance(1000); return make(); }; // each request takes 1 s
+  const { engine } = engineWith({ [D]: slow(detailOf('running')) }, {}, clk);
+  assert.deepEqual(await engine.waitRun('run-1', 0.5, ['K']), [{ key: 'K', status: 'inconclusive' }]);
+  assert.deepEqual(clk.sleeps, [6000, 6000, 6000, 6000, 1000], 'the fifth sleep is the 1 s that was left');
+  assert.equal(clk.elapsed(), 31_000, 'the 30 s deadline plus the one request that was under way');
+});
+
+test('waiting to read the evidence is cut to the time left as well', async () => {
+  const { engine, clk, count } = engineWith({ [D]: detailOf('completed'), [E]: text('busy', 503) });
+  assert.deepEqual(await engine.waitRun('run-1', 0.15, ['K']), [{ key: 'K', status: 'inconclusive' }]);
+  assert.deepEqual(clk.sleeps, [6000, 3000], 'the 9 s deadline is met, not passed by a whole poll');
+  assert.equal(clk.elapsed(), 9000);
+  assert.equal(count(E), 3);
+});
+
+test('a request that outlasts the whole deadline ends the wait without any sleep, and no sleep is ever negative', async () => {
+  const clk = clock();
+  const slow = (make: Make): Make => () => { clk.advance(200_000); return make(); };
+  const a = engineWith({ [D]: slow(detailOf('running')) }, {}, clk);
+  assert.deepEqual(await a.engine.waitRun('run-1', 1, ['K']), [{ key: 'K', status: 'inconclusive' }]);
+  assert.deepEqual(clk.sleeps, []);
+  const clk2 = clock();
+  const slowFail = (make: Make): Make => () => { clk2.advance(200_000); return make(); };
+  const b = engineWith({ [D]: detailOf('completed'), [E]: slowFail(text('busy', 503)) }, {}, clk2);
+  assert.deepEqual(await b.engine.waitRun('run-1', 1, ['K']), [{ key: 'K', status: 'inconclusive' }]);
+  assert.deepEqual(clk2.sleeps, []);
+});
+
+test('a poll interval that is not a positive number falls back to 6000', async () => {
+  for (const bad of [0, -1, -6000, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, '250' as unknown as number]) {
+    const { engine, clk } = engineWith({ [D]: [detailOf('running'), detailOf('completed')], [E]: evidenceOf([['K', 'passed']]) }, { pollMs: bad });
+    assert.deepEqual(await engine.waitRun('run-1', 5, ['K']), [{ key: 'K', status: 'passed' }]);
+    assert.deepEqual(clk.sleeps, [6000], String(bad));
+  }
 });
 
 test('an unusable timeout means one look, not a wait for ever', async () => {
@@ -520,64 +561,149 @@ test('clearTriage throws on any other refusal, with the status and the first 200
   }
 });
 
-// ---------------------------------------------------------------------------------------------------------------- known defects: real file
+// ---------------------------------------------------------------------------------------------------------------- known defects: the live script
 
-const real = fs.readFileSync(new URL('../scripts/link-known-defects.mjs', import.meta.url), 'utf8');
+// scripts/link-known-defects.mjs changes all the time: people link cases to issues by hand, and every release by this worker
+// removes an issue from it. So nothing in this part may name an issue, a case key, a count or a comment of the LIVE file. These
+// checks hold for ANY content of it and fail only when the file's FORMAT drifts away from what known-defects.ts can read.
+// Everything that does depend on content (which issue lists which cases, how many lines a removal takes) is pinned in the
+// snapshot part further down, on a frozen copy.
+
+const live = fs.readFileSync(new URL('../scripts/link-known-defects.mjs', import.meta.url), 'utf8');
 const linesOf = (t: string): string[] => t.split('\n'); // keeps any carriage return on its line
 const listLines = (t: string): string[] => linesOf(t).filter((l) => /^\s*'KAN-\d+[a-z]?':/.test(l));
+const baseOf = (listName: string): string => listName.replace(/[a-z]$/, ''); // 'KAN-1833b' is a second list of KAN-1833
+const OBJECT_MARK = 'KNOWN_DEFECTS = {';
+const headOf = (t: string): string => t.slice(0, t.indexOf(OBJECT_MARK));
+const tailOf = (t: string): string => t.slice(t.indexOf('\n};', t.indexOf(OBJECT_MARK)));
 
-/** The object literal of the real file, evaluated as data: an independent reading to compare the scanner with. */
-function realObject(): Record<string, string[]> {
-  const open = real.indexOf('{', real.indexOf('KNOWN_DEFECTS = {'));
-  const end = real.indexOf('\n};', open);
-  assert.ok(open > 0 && end > open);
-  return new Function(`return (${real.slice(open, end + 2)})`)() as Record<string, string[]>;
+/** The object literal of a script text, evaluated as data: an independent reading to compare the scanner with. */
+function objectOf(text: string): Record<string, string[]> {
+  const open = text.indexOf('{', text.indexOf(OBJECT_MARK));
+  const end = text.indexOf('\n};', open);
+  assert.ok(open > 0 && end > open, 'the KNOWN_DEFECTS object literal is where the tests expect it');
+  return new Function(`return (${text.slice(open, end + 2)})`)() as Record<string, string[]>;
+}
+
+/** Issues one of whose list names is written more than once: the evaluated object keeps only the last such list. */
+function listedTwice(text: string): Set<string> {
+  const seen = new Set<string>();
+  const twice = new Set<string>();
+  for (const line of listLines(text)) {
+    const name = /'(KAN-\d+[a-z]?)'/.exec(line)?.[1] ?? '';
+    if (seen.has(name)) twice.add(baseOf(name));
+    seen.add(name);
+  }
+  return twice;
+}
+
+/** Every issue the text lists, read from its evaluated object. */
+const issuesIn = (text: string): string[] => [...new Set(Object.keys(objectOf(text)).map(baseOf))];
+
+/** casesWaitingOn against the evaluated object, issue by issue; returns the issues found. */
+function checkAgainstObject(text: string): string[] {
+  const groups = new Map<string, string[]>();
+  for (const [name, keys] of Object.entries(objectOf(text))) groups.set(baseOf(name), [...(groups.get(baseOf(name)) ?? []), ...keys]);
+  const doubled = listedTwice(text);
+  for (const [issue, keys] of groups) {
+    const found = casesWaitingOn(text, issue);
+    if (doubled.has(issue)) {
+      for (const key of keys) assert.ok(found.includes(key), `${issue}: ${key}`); // the object kept only the last of its lists
+    } else {
+      assert.deepEqual(found, keys, issue);
+    }
+  }
+  return [...groups.keys()];
+}
+
+/** Removing each listed issue changes only lines, leaves everything outside the object alone and a valid object behind. */
+function checkEveryRemoval(text: string): number {
+  const original = objectOf(text);
+  const issues = issuesIn(text);
+  for (const issue of issues) {
+    const out = removeIssue(text, issue);
+    assert.notEqual(out, text, `${issue} is listed, so a removal takes something out`);
+    assert.deepEqual(Object.entries(objectOf(out)), Object.entries(original).filter(([name]) => baseOf(name) !== issue), `${issue}: the object that is left`);
+    assert.equal(headOf(out), headOf(text), `${issue}: everything above the object is untouched`);
+    assert.equal(tailOf(out), tailOf(text), `${issue}: everything below the object is untouched`);
+    assert.deepEqual(casesWaitingOn(out, issue), [], `${issue}: nothing is left of it`);
+    let at = 0;
+    const kept = linesOf(out);
+    for (const line of linesOf(text)) if (at < kept.length && line === kept[at]) at++;
+    assert.equal(at, kept.length, `${issue}: what is left is the original lines, in order, minus removed ones`);
+  }
+  return issues.length;
+}
+
+/** Removal gives the same lines for LF and for CRLF text, and never mixes the two. */
+function checkLineEndings(text: string): void {
+  const lf = text.replace(/\r\n/g, '\n');
+  const crlf = lf.replace(/\n/g, '\r\n');
+  for (const issue of issuesIn(lf)) {
+    const fromLf = removeIssue(lf, issue);
+    const fromCrlf = removeIssue(crlf, issue);
+    assert.notEqual(fromLf, lf, issue);
+    assert.equal(fromCrlf.replace(/\r\n/g, '\n'), fromLf, issue);
+    assert.ok(!/(^|[^\r])\n/.test(fromCrlf), `${issue}: no bare line feed in the CRLF result`);
+    assert.ok(!fromLf.includes('\r'), `${issue}: no carriage return in the LF result`);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------- known defects: the snapshot
+
+// tests/fixtures/link-known-defects.snapshot.mjs.txt is a frozen copy of scripts/link-known-defects.mjs (the stored text, LF
+// line endings; a .txt so nothing runs or lints it). Facts about particular issues are pinned on it and not on the live script,
+// because the live one loses an issue every time the worker releases one: a test that named KAN-1833 would then fail the
+// worker's own pull request. Refresh the snapshot only to cover a new shape of the file. The generic checks right below run on
+// the live script as well as on the snapshot: they are what catches the live script drifting away from the format.
+const snapshot = fs.readFileSync(new URL('./fixtures/link-known-defects.snapshot.mjs.txt', import.meta.url), 'utf8');
+
+for (const [label, text, atLeast] of [['the live script', live, 0], ['the snapshot', snapshot, 21]] as const) {
+  test(`${label}: casesWaitingOn agrees with the evaluated object on every issue it lists`, () => {
+    const issues = checkAgainstObject(text);
+    assert.ok(issues.length >= atLeast, `${issues.length} issues`);
+  });
+
+  test(`${label}: removing any issue leaves valid JavaScript whose object is the original minus that issue`, () => {
+    assert.ok(checkEveryRemoval(text) >= atLeast);
+  });
+
+  test(`${label} loses the same lines whether it uses LF or CRLF line endings`, () => {
+    checkLineEndings(text);
+  });
 }
 
 test('casesWaitingOn finds single-line and multi-line lists and the b variant', () => {
-  assert.deepEqual(casesWaitingOn(real, 'KAN-1810'), ['SB-UC-roleCreate-EXC-1', 'SB-UC-roles-EXC-2'], 'a one-line list with a trailing comment');
-  assert.deepEqual(casesWaitingOn(real, 'KAN-1815'), ['SB-VS-CORS-NOT-REFLECTED']);
-  const kan1833 = casesWaitingOn(real, 'KAN-1833');
+  assert.deepEqual(casesWaitingOn(snapshot, 'KAN-1810'), ['SB-UC-roleCreate-EXC-1', 'SB-UC-roles-EXC-2'], 'a one-line list with a trailing comment');
+  assert.deepEqual(casesWaitingOn(snapshot, 'KAN-1815'), ['SB-VS-CORS-NOT-REFLECTED']);
+  const kan1833 = casesWaitingOn(snapshot, 'KAN-1833');
   assert.equal(kan1833.length, 10, 'five in KAN-1833 and five in KAN-1833b');
   assert.ok(kan1833[0]!.startsWith('BUC-BUC11-'), 'the multi-line list comes first, in file order');
   assert.ok(kan1833[4]!.startsWith('BUC-BUC15-'));
   assert.ok(kan1833[5]!.startsWith('SIT-115_BUSINESS-USE-CASE-BUC16-CORE-BANKING'), 'then the b list');
   assert.ok(kan1833[9]!.startsWith('SIT-119_'));
-  assert.deepEqual(casesWaitingOn(real, 'KAN-1833b'), [], 'the b list is reached through its issue, not by its own name');
+  assert.deepEqual(casesWaitingOn(snapshot, 'KAN-1833b'), [], 'the b list is reached through its issue, not by its own name');
 });
 
 test('casesWaitingOn does not mistake one issue number for another that starts with it', () => {
-  assert.deepEqual(casesWaitingOn(real, 'KAN-18'), []);
-  assert.deepEqual(casesWaitingOn(real, 'KAN-183'), []);
-  assert.deepEqual(casesWaitingOn(real, 'KAN-9999'), []);
-  assert.deepEqual(casesWaitingOn(real, 'OTHER-1833'), []);
+  assert.deepEqual(casesWaitingOn(snapshot, 'KAN-18'), []);
+  assert.deepEqual(casesWaitingOn(snapshot, 'KAN-183'), []);
+  assert.deepEqual(casesWaitingOn(snapshot, 'KAN-9999'), []);
+  assert.deepEqual(casesWaitingOn(snapshot, 'OTHER-1833'), []);
 });
 
-test('casesWaitingOn reads every block of an issue the file lists twice', () => {
-  const kan1834 = casesWaitingOn(real, 'KAN-1834');
+test('casesWaitingOn reads every block of an issue the snapshot lists twice', () => {
+  assert.deepEqual(listedTwice(snapshot), new Set(['KAN-1834']), 'the snapshot lists KAN-1834 in two places');
+  const kan1834 = casesWaitingOn(snapshot, 'KAN-1834');
   assert.equal(kan1834.length, 15, '12 in the first block, 3 in the second');
   assert.ok(kan1834[0]!.startsWith('SIT-101_BUSINESS_USE_CASE_CARD_PAYMENTS'));
   assert.ok(kan1834[11]!.startsWith('SIT-72_SELENIUM_BUSINESS_E2E-E2E-J4'));
   assert.ok(kan1834[12]!.startsWith('SIT-74B_SELENIUM_SAVED_DEFINITIONS-SD1'));
 });
 
-test('casesWaitingOn agrees with the real object on every issue in the real file', () => {
-  const defs = realObject();
-  const groups = new Map<string, string[]>();
-  for (const [name, keys] of Object.entries(defs)) {
-    const base = name.replace(/[a-z]$/, '');
-    groups.set(base, [...(groups.get(base) ?? []), ...keys]);
-  }
-  assert.ok(groups.size > 20, 'the real file lists dozens of issues');
-  for (const [issue, keys] of groups) {
-    if (issue === 'KAN-1834') continue; // listed twice, so the object keeps only the last block; checked on its own above
-    assert.deepEqual(casesWaitingOn(real, issue), keys, issue);
-  }
-});
-
 test('removeIssue removes KAN-1833 and KAN-1833b and their comments and leaves other issues untouched', () => {
-  const out = removeIssue(real, 'KAN-1833');
-  const before = linesOf(real);
+  const out = removeIssue(snapshot, 'KAN-1833');
+  const before = linesOf(snapshot);
   const after = linesOf(out);
 
   const object = (t: string): string => t.slice(0, t.indexOf('let failed = 0;')); // the script's own code below mentions KAN-1833b in a comment
@@ -586,7 +712,7 @@ test('removeIssue removes KAN-1833 and KAN-1833b and their comments and leaves o
   assert.ok(!out.includes('more SIT files still fill the removed #screen-action form'), 'the comment above KAN-1833b is gone');
   assert.ok(!out.includes('BUC-BUC11-') && !out.includes('SIT-119_BUSINESS-USE-CASE-BUC20-MSSP'), 'their keys are gone');
 
-  assert.deepEqual(listLines(out), listLines(real).filter((l) => !/'KAN-1833b?':/.test(l)), 'every other issue line is still there, unchanged');
+  assert.deepEqual(listLines(out), listLines(snapshot).filter((l) => !/'KAN-1833b?':/.test(l)), 'every other issue line is still there, unchanged');
 
   const first = before.findIndex((l) => l.includes('upstream SIT files drive the removed #screen-action form'));
   const next = before.findIndex((l) => l.includes('Message Designer: Publish never enables'));
@@ -595,39 +721,36 @@ test('removeIssue removes KAN-1833 and KAN-1833b and their comments and leaves o
   assert.deepEqual(after, [...before.slice(0, first), ...before.slice(next)], 'the text differs from the original only by those lines');
 
   const mark = 'let failed = 0;';
-  assert.equal(out.slice(out.indexOf(mark)), real.slice(real.indexOf(mark)), 'the code below the object is identical');
+  assert.equal(out.slice(out.indexOf(mark)), snapshot.slice(snapshot.indexOf(mark)), 'the code below the object is identical');
   const head = 'export const KNOWN_DEFECTS';
-  assert.equal(out.slice(0, out.indexOf(head)), real.slice(0, real.indexOf(head)), 'so is everything above it');
-  assert.equal(real.includes('\r\n'), out.includes('\r\n'), 'the line ending style is kept');
+  assert.equal(out.slice(0, out.indexOf(head)), snapshot.slice(0, snapshot.indexOf(head)), 'so is everything above it');
+  assert.equal(snapshot.includes('\r\n'), out.includes('\r\n'), 'the line ending style is kept');
   assert.deepEqual(casesWaitingOn(out, 'KAN-1833'), []);
   assert.equal(removeIssue(out, 'KAN-1833'), out, 'a second removal changes nothing');
 });
 
-test('the real file loses the same lines whether it uses LF or CRLF line endings', () => {
-  const lf = real.replace(/\r\n/g, '\n');
-  const crlf = lf.replace(/\n/g, '\r\n');
-  const fromLf = removeIssue(lf, 'KAN-1833');
-  const fromCrlf = removeIssue(crlf, 'KAN-1833');
-  assert.notEqual(fromLf, lf);
-  assert.equal(fromCrlf.replace(/\r\n/g, '\n'), fromLf);
-  assert.ok(!/(^|[^\r])\n/.test(fromCrlf), 'no bare line feed in the CRLF result');
-  assert.ok(!fromLf.includes('\r'), 'no carriage return in the LF result');
+test('after removing KAN-1833 the snapshot still evaluates, to its object minus the KAN-1833 and KAN-1833b lists', () => {
+  const original = objectOf(snapshot);
+  assert.ok('KAN-1833' in original && 'KAN-1833b' in original);
+  const expected = Object.entries(original).filter(([name]) => name !== 'KAN-1833' && name !== 'KAN-1833b');
+  assert.equal(expected.length, Object.keys(original).length - 2);
+  assert.deepEqual(Object.entries(objectOf(removeIssue(snapshot, 'KAN-1833'))), expected);
 });
 
-test('removeIssue removes both blocks of an issue the file lists twice, and only the comment that sits directly above a block', () => {
-  const out = removeIssue(real, 'KAN-1834');
+test('removeIssue removes both blocks of an issue the snapshot lists twice, and only the comment that sits directly above a block', () => {
+  const out = removeIssue(snapshot, 'KAN-1834');
   assert.ok(!out.includes("'KAN-1834'"));
   assert.ok(!out.includes('Message Designer: Publish never enables'), 'the comment above the first block goes');
   assert.ok(out.includes('upstream SIT files drive the removed #screen-action form'), 'the one above KAN-1833 stays');
   assert.ok(out.includes('Rule Bench Existing rules steps search the row text'), 'the one above KAN-1835 stays');
-  assert.deepEqual(listLines(out), listLines(real).filter((l) => !/'KAN-1834':/.test(l)));
-  assert.equal(linesOf(real).length - linesOf(out).length, 15 + 5, 'the comment and the 14 lines of the first block, then the 5 lines of the second block');
+  assert.deepEqual(listLines(out), listLines(snapshot).filter((l) => !/'KAN-1834':/.test(l)));
+  assert.equal(linesOf(snapshot).length - linesOf(out).length, 15 + 5, 'the comment and the 14 lines of the first block, then the 5 lines of the second block');
 });
 
-test('removeIssue on an issue that is not in the file returns the text unchanged', () => {
-  assert.equal(removeIssue(real, 'KAN-9999'), real);
-  assert.equal(removeIssue(real, 'KAN-18'), real);
-  assert.equal(removeIssue(real, 'KAN-1833b'), real, 'the b name is not an issue key');
+test('removeIssue on an issue that is not in the snapshot returns the text unchanged', () => {
+  assert.equal(removeIssue(snapshot, 'KAN-9999'), snapshot);
+  assert.equal(removeIssue(snapshot, 'KAN-18'), snapshot);
+  assert.equal(removeIssue(snapshot, 'KAN-1833b'), snapshot, 'the b name is not an issue key');
 });
 
 test('known-defects.ts imports nothing, so the script and its network loop can never run from it', () => {
@@ -717,6 +840,14 @@ test('an issue key that is not an issue key finds nothing and removes nothing', 
     assert.equal(removeIssue(src, bad), src, JSON.stringify(bad));
   }
   assert.deepEqual(casesWaitingOn(src, 'KAN-1'), ['A', 'B']);
+});
+
+test('a list that does not start its line is not seen: its cases stay linked', () => {
+  const src = "{\n  'KAN-1': ['A'], 'KAN-2': ['B'],\n  'KAN-3': ['C'],\n}\n";
+  assert.deepEqual(casesWaitingOn(src, 'KAN-2'), [], 'the second entry of a line is not read');
+  assert.equal(removeIssue(src, 'KAN-2'), src, 'and not removed');
+  assert.deepEqual(casesWaitingOn(src, 'KAN-3'), ['C'], 'the line after it is read as usual');
+  assert.equal(removeIssue(src, 'KAN-3'), "{\n  'KAN-1': ['A'], 'KAN-2': ['B'],\n}\n");
 });
 
 test('removeIssue refuses a list it cannot cut out by whole lines', () => {

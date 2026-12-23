@@ -103,7 +103,8 @@ async function readJson(res: Response): Promise<unknown> {
 
 export function makeEngine(base: string, fetchFn: typeof fetch = fetch, opts: EngineOptions = {}): Engine {
   const root = base.replace(/\/+$/, '');
-  const pollMs = opts.pollMs ?? 6000;
+  // A poll interval that is not a positive number (0 would spin, NaN or Infinity would never come back) is the default.
+  const pollMs = typeof opts.pollMs === 'number' && Number.isFinite(opts.pollMs) && opts.pollMs > 0 ? opts.pollMs : 6000;
   const requestTimeoutMs = opts.requestTimeoutMs ?? 90_000;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = opts.now ?? Date.now;
@@ -180,6 +181,8 @@ export function makeEngine(base: string, fetchFn: typeof fetch = fetch, opts: En
     const keys = unique(caseKeys ?? remembered.get(runId) ?? []);
     const limitMs = Number.isFinite(timeoutMin) ? Math.max(0, timeoutMin) * 60_000 : 0;
     const deadline = now() + limitMs;
+    // Never sleep past the deadline: it is then overshot by at most the one request that is under way, not by a whole poll.
+    const pause = (): Promise<void> => sleep(Math.min(pollMs, Math.max(0, deadline - now())));
 
     let notFound = 0;
     for (;;) {
@@ -188,7 +191,7 @@ export function makeEngine(base: string, fetchFn: typeof fetch = fetch, opts: En
       if (seen === 'done') break;
       if (notFound >= 3) return allInconclusive(keys);
       if (now() >= deadline) return allInconclusive(keys);
-      await sleep(pollMs);
+      await pause();
     }
 
     // The run is over. A finished run is read even if the deadline passed while it finished; only a failure to read it is bounded.
@@ -196,7 +199,7 @@ export function makeEngine(base: string, fetchFn: typeof fetch = fetch, opts: En
       const cases = await readEvidence(runId);
       if (cases) return resultsFor(keys, cases);
       if (now() >= deadline) return allInconclusive(keys);
-      await sleep(pollMs);
+      await pause();
     }
   }
 

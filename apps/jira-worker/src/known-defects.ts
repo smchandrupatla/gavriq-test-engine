@@ -15,6 +15,10 @@
  * small character scanner that honours quoted strings and `//` comments (a `]` in either does not close the list); there is no
  * pattern over the whole file. The text is cut into lines that keep their own line endings, so a removal leaves everything else
  * byte for byte, CRLF included.
+ *
+ * A list must start its line (`'KAN-n': [` first on the line, after blanks). A list that shares its line with an earlier entry
+ * (`'KAN-1': ['A'], 'KAN-2': ['B'],`) is not seen by casesWaitingOn or removeIssue, so its cases simply stay linked: the safe
+ * direction. The file keeps one entry per line, and a removal works on whole lines.
  */
 
 const ISSUE_KEY = /^[A-Z][A-Z0-9]*-\d+$/;
