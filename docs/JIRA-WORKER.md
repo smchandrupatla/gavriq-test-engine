@@ -1,0 +1,251 @@
+# Jira worker: operating notes
+
+The Jira worker is a loop that takes open issues from Sand Bench's Jira project **KAN**
+(https://gavriqlabsglobal.atlassian.net), completes thin ones, fixes or builds them in Sand Bench, writes and fixes the test
+cases that prove the change, and closes an issue only when a check made by code (not by a model) proves the full record.
+The code is in `apps/jira-worker/src/`; the design is `docs/superpowers/specs/2026-12-23-jira-worker-design.md`.
+
+Jira has no credentials on this machine. Every Jira read and write is made by a headless `claude -p` run through the
+claude.ai Atlassian connector, which acts as the owner. **So every comment, label and status change the worker makes appears
+under the owner's own Jira account.** The worker's comments always start with `Jira worker:` so they can be told apart.
+
+## What it does on its own, and what waits for you
+
+- **On its own, end to end:** Bugs and small Tasks. Pick, review (missing parts of the description are added below the
+  original text, never replacing it), claim, implement in a fresh worktree, a separate review of the diff, local checks,
+  pull requests, wait for the merge agents, rebuild the local Sand Bench, roll new test cases into the engine, rerun,
+  record, close.
+- **Planned, then waits for you:** Stories, Features, Epics, any work the review sizes as large, and anything in a
+  security-sensitive area (sign-in and identity, passwords and secrets, permissions, encryption and keys, tenant isolation,
+  audit, data access, uploads, sessions and tokens). The worker posts a written plan, labels the issue `needs-go-ahead` and
+  moves on. **Add the label `worker-go` and a later cycle builds it as planned.** `worker-go` is yours: the worker never adds
+  it.
+- `--stories auto` lets Stories and Features that are not security-sensitive run without `worker-go`. Epics,
+  security-sensitive work and a Bug or Task the review found large still wait.
+- Issues that cannot be reproduced, duplicates, "works as designed" and non-code Tasks are never closed by the worker: it
+  posts what it found and labels them `needs-owner`.
+- Issues assigned to someone else are left alone. The worker knows your Atlassian account id only from the environment
+  variable `JIRA_WORKER_ACCOUNT_ID` (put it in the engine's `.env`); without it, every assigned issue counts as someone
+  else's, including your own.
+- Issues whose title starts with `[IMP-…]` mirror a spec of Sand Bench's own improvement loop. The worker reads where that
+  spec sits on Sand Bench `origin/main` (`improvements/new/`, `in-progress/`, `completed/` or `done/`, as
+  `scripts/improvement-loop.mjs` in the Sand Bench repository moves them) and skips the issue while the spec is in progress,
+  and for good once it is completed. A spec in `incomplete/`, outside these folders, or a listing that fails counts as
+  unknown, and the issue may be taken.
+- Order: Bugs, then Tasks, then the rest; High before Low; oldest first.
+
+## Start, stop, status
+
+From the engine checkout (`D:\smchandrupatla\gavriq-test-engine`), in Git Bash:
+
+```
+.tmp/start-loop.sh jira-worker --import tsx apps/jira-worker/src/worker.ts
+```
+
+That loads `.env` (CR-safe) and appends the output to `logs/jira-worker.out` and `logs/jira-worker.err`. The worker also
+writes its own timestamped log to `logs/jira-worker.log`. `npm run start:jira-worker` starts it in the foreground.
+
+- **Stop:** create the stop file `logs/jira-worker.stop`. The worker finishes the step it is in and exits 0. The idle
+  sleep, the merge wait and the wait for the engine's fix loop end within seconds; a step can still be long: an engine run
+  is waited for up to 90 minutes, a Claude run up to its stage limit (45 minutes for implement), and a rebuild up to about
+  two hours. Ctrl+C does the same; a second Ctrl+C exits at once (progress is saved after every step, so a restart
+  resumes). **Remove the stop file before starting again:** while it exists the worker does not start.
+- **Status:** `node --import tsx apps/jira-worker/src/worker.ts --status` prints the number of issues in each stage, every
+  parked issue with its reason, and the planned issues waiting for `worker-go`. It reads the state file only.
+- **One cycle:** `--once` runs one cycle and stops.
+- **Preview:** `--dry-run` lists the issues the worker would take, and for the first one reads its description and prints
+  what the review would add (checklist names only, never the Jira text) and whether it would wait for `worker-go`. It runs
+  only the read-only pick and read-back stages and writes nothing to Jira, git, GitHub, the engine or docker. It takes no
+  lock, so it can run beside a running worker.
+- **One worker at a time.** The worker takes the lock `logs/jira-worker.state.json.lock` (its pid and start time) before it
+  touches anything. A second worker refuses with exit code 2 while the first one's pid lives. A lock whose pid is gone, or
+  that is older than a day, is taken over. Two workers would undo each other (one's start-up unpause could release engine
+  workers the other paused mid-seed).
+- At start-up the worker warns when `logs/pr-merger/poll.log` was not written in the last 10 minutes (the PR merge agent
+  may not be running, so this repository's PRs would wait and park) and when the engine does not answer `/health`. Neither
+  stops it.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--idle-min N` | 20 | Minutes to sleep when there is nothing to do (1 to 1440). An idle worker spends no Claude runs while it sleeps. |
+| `--merge-wait-min N` | 45 | Minutes to wait for every PR of an issue to be merged before parking it (1 to 10080). |
+| `--stories wait\|auto` | wait | See above. |
+| `--run-ceiling N` | 20 | Claude runs per rolling hour (1 to 200). At the ceiling the worker waits; it does not fail anything. |
+| `--proof-gap-min N` | 180 | Minutes between two rebuilds of the local Sand Bench (0 to 10080; 0: whenever the queue is quiet). |
+| `--state-file PATH` | `logs/jira-worker.state.json` | Saved progress per issue; a restart resumes from it. |
+| `--stop-file PATH` | `logs/jira-worker.stop` | See Stop. |
+
+Numbers must be plain whole numbers in range; anything else is refused before the worker starts (exit code 2). Exit codes:
+0 stopped or finished, 1 stopped by the breaker or a start-up failure, 2 refused (bad option, another worker running, or
+`TEST_ENGINE_API` pointing at the other stack's ports). Environment: `TEST_ENGINE_API` (default `http://127.0.0.1:8797`),
+`JIRA_WORKER_ACCOUNT_ID`, `SEED_TOKEN` (sent with the engine seed when the engine has one), `CLAUDE_BIN` (optional; the
+claude binary is otherwise found again on every run by `apps/fixer-agent/src/claude-bin.ts`).
+
+## Issues waiting for you
+
+Save this filter in Jira:
+
+```
+project = KAN AND labels in (needs-go-ahead, needs-owner) AND statusCategory != Done
+```
+
+`needs-go-ahead`: read the plan comment and add `worker-go` (or not). `needs-owner`: read the worker's comment; it asks a
+question or says why it will not do the work. Parked issues (`worker-parked`) are listed by `--status` with the reason.
+
+## The labels
+
+| Label | Set by | Meaning |
+| --- | --- | --- |
+| `worker-reviewed` | worker | The review ran; any parts it added are below the original description. |
+| `jira-worker` | worker | The worker claimed the issue (In Progress) and is working on it. |
+| `needs-go-ahead` | worker | A plan is posted; the issue waits for `worker-go`. |
+| `worker-go` | **you** | Go ahead with the posted plan. The worker never adds it, and a run that adds it is rejected by the code. |
+| `needs-owner` | worker | Only you can settle it (a question, cannot reproduce, duplicate, works as designed, not code work, or the description may have changed under the review). The worker leaves it alone. |
+| `worker-parked` | worker | The worker gave up after 3 attempts or a bounded wait; the reason is in the last comment and in `--status`. |
+| `worker-done` | worker | The closing check passed and the worker moved the issue to Done. |
+
+Remove `needs-owner` or `worker-parked` (and answer the question in the issue) to let the worker take it again.
+
+## What each comment means
+
+All start with `Jira worker:` and appear under your account.
+
+- **The review comment:** which parts were added to the description and which of them are verified (from the code, the
+  issue's comments, engine results) or inferred. The additions are under the heading "Added by Jira worker, <date>".
+- **"plan for KAN-…"** with the plan: it waits for `worker-go`.
+- **"started on branch …"**: claimed, In Progress; the branch is `fix/kan-<n>-<slug>` in Sand Bench and
+  `claude/jira-kan-<n>-<slug>` in this repository.
+- **"attempt N of 3 … did not succeed"** with what went wrong: the worker will try again (the issue stays In Progress).
+- **"the worker has stopped working on … and labelled it …"** with the reason: parked or `needs-owner`.
+- **The closing record:** problem or request, root cause or design, what changed and the files, every test with its
+  status and how it was run, each PR with its link and merge commit, and what it was verified on. The code builds this text
+  from facts; the model only posts it.
+- **"the closing check passed … moving this issue to Done"**: the last comment, with `worker-done`.
+
+## The proof window and the rebuild lock
+
+A merged issue is not closed at once. It waits for a proof window: `--proof-gap-min` minutes since the last rebuild ended
+(counted from the end, also of a failed one) and a quiet engine queue. Quiet means no execution other than the worker's own
+is queued, preparing or running: one count in the engine database (`docker exec gavriq-test-engine-sit-console-db-1 psql`,
+the way `scripts/fix-case-loop.mjs` reads it); a query that fails counts as not quiet. Then one pass, for every merged issue
+together: the clean Sand Bench worktree `D:\smchandrupatla\sbe-local-stack` is brought to Sand Bench `origin/main`, only `api`
+and `web` are rebuilt (`docker compose -p sand-bench-enterprise … up -d --build --no-deps`, ports 28787 and 28080 from the
+engine's `.env`), and the database migration runs after an api rebuild. New catalogue cases are then rolled into the engine:
+the engine workers are paused, the files copied, the engine restarted and seeded (retried on deadlocks), and the workers
+unpaused whatever happened. Then the cases are rerun and the closing check runs.
+
+- Rebuilds are serialised by the lock `logs/jira-worker.deploy.lock`. A lock older than **150 minutes** is stale and taken
+  over; a live rebuild refreshes it after each long step. The end time of the last rebuild is in
+  `logs/jira-worker.deploy.last`.
+- Before pausing engine workers the names are written to `logs/jira-worker.deploy.lock.paused`. If the worker dies between
+  pause and unpause, the next start (`recoverPaused`, before the first cycle) and the next roll-out unpause them. If that
+  unpause fails the worker stops at start-up and says so: unpause them by hand (`docker unpause <names>`) and start again.
+- The owner said yes on 2026-12-23 to this worker rebuilding the local Sand Bench and rolling cases into this engine
+  unattended (Sand Bench's `AGENTS.md` otherwise reserves redeploying the shared stack for the operator's session). It
+  applies to the local Sand Bench and this engine only.
+- A case that fails after the rebuild goes through the engine's own case-fix path: a run with the engine's auto-fix loop on
+  (the host fixer agents must be running for it to patch anything), then, once that loop has ended, a fresh run of the same
+  cases with the fixer off. That fresh run's result is what counts.
+
+## What it changes outside this repository, and what it never does
+
+It changes:
+- **Jira (KAN only, through your account):** comments, the description (additions below the original only), the seven
+  labels, and the transitions to In Progress and Done.
+- **Sand Bench:** worktrees `D:\smchandrupatla\sbe-wt-kan-<n>` made from the Sand Bench repository off `origin/main` (never
+  in the real checkout's working tree; `node_modules` is a junction to it), branches `fix/kan-<n>-…`, pushes of those
+  branches and pull requests. Sand Bench's own merge agent merges them.
+- **This repository:** worktrees `D:\smchandrupatla\gte-jw-kan-<n>` (and `gte-jw-kan-<n>-known-defects` for a follow-up that
+  takes released lines out of `scripts/link-known-defects.mjs`), branches `claude/jira-kan-<n>-…`, pushes and pull requests.
+  `scripts/pr-merger/poll.mjs` merges them.
+- **The local Sand Bench stack** (28787/28080, compose project `sand-bench-enterprise`): rebuilt from the clean worktree
+  `sbe-local-stack` during a proof window.
+- **This engine:** runs queued at priority tier 3 with `trigger_source: 'jira-worker'`; catalogue files copied into the
+  running engine container, the engine restarted and seeded, its workers paused and unpaused; the triage of a case that
+  waited on a fixed issue cleared.
+
+It never:
+- merges anything, force-pushes, or uses `--admin` or `--auto`;
+- works in or edits the real Sand Bench checkout `D:\smchandrupatla\sand-bench-enterprise` (only its repository is asked to
+  fetch and to make or remove worktrees);
+- touches the `gavriq-sfs-platform` stack (ports 8787, 8080, 5432) or rebuilds anything but `api` and `web`;
+- syncs the SIT mirror or registers SIT cases (SIT tests it adds in Sand Bench are recorded `deferred`);
+- creates Jira issues, edits anyone's comments, or works on another project;
+- weakens or deletes a test to get green (a change that deletes a test file fails the checks before the PR).
+
+## The safety model
+
+- **Facts, not words.** Whether an issue may close is decided by code from git (changed files, merge commits on `main`),
+  GitHub (PR states) and the engine (case results), never from what a model run or the Jira issue says. A model's file list
+  and test statuses are dropped; the worker reads the changed files from git and runs the tests itself.
+- **The code writes the record.** The closing record and the PR text are built by the code from those facts; the model only
+  posts them. Free text in a PR is neutralised so it cannot close or mention other issues.
+- **Jira text is data.** Prompts say so, each stage has a fixed tool allow-list and deny-list in code
+  (`apps/jira-worker/src/claude-run.ts`), and the Jira stages have no shell or file tools. Label changes are checked by code
+  against the labels before the run.
+- **Bounded.** Three attempts per issue, then `worker-parked`. A PR that is not merged within `--merge-wait-min`, or is
+  closed, parks the issue; the worker never reopens or merges it. At most `--run-ceiling` Claude runs an hour. **Three Claude
+  runs in a row that fail with no output stop the whole worker** (exit code 1, the reason printed): that pattern means
+  Claude itself is not working (a stale binary path, a logged-out connector, a usage limit). Timeouts and refused runs do
+  not count. Check `echo "Reply with exactly the word ok" | claude -p` by hand, then start again.
+- **Resumable.** Progress is saved after every step; a restart resumes the same issue with the same worktrees, branch, PRs
+  and engine run, and never opens a second PR.
+
+## Residual risks and known limits
+
+Stated honestly; none of them is hidden by the tests.
+
+1. **The implement stage can run code (R20).** It may run `node`, `npx` and `npm` in its worktree, and those cannot be
+   fenced by tool patterns. A Jira issue written to inject instructions could make that run execute code with the
+   operator's git credentials. Defence in depth only: the deny-lists (no push, no gh, no docker, no curl/wget/ssh, no
+   Atlassian tools, no `npm install` family), the separate diff review, the local checks, worktrees, and the loop (not the
+   model) pushing and opening PRs.
+2. **The claim, close and note stages hold `editJiraIssue`** (labels can only be set through it) and could edit any field of
+   the issue. The prompts forbid it and the code verifies the label lists those runs return, but not the other fields.
+3. **The record stage holds `transitionJiraIssue`** and runs before the closing check. The prompt forbids any transition;
+   nothing in code stops one.
+4. **"Description complete" is read by a model run.** The read-back is a model run reporting the description; the code
+   assesses that text, but cannot prove the run reported it faithfully.
+5. **An image swapped for another image** in a description with no visible text is not detected by the review's
+   append-only check (it compares text and the number of images).
+6. **GitHub references** such as `GH-7` in Jira-derived text can still cross-reference something on GitHub.
+7. **A case key counts as proof when it appears in any line the worker's diff adds to a catalogue file**, a comment
+   included. Mitigated by the diff review and by the case having to run green in the engine.
+8. **A squash-merged engine PR cannot fast-forward** the engine worktree to `origin/main`, so its new cases are never rolled
+   in and the issue parks after 3 attempts. `poll.mjs` merges with a merge commit, so this needs a hand merge to happen.
+9. **The three attempts of a failing rebuild are not spaced** beyond the proof gap; a rebuild that fails three windows in a
+   row parks every issue of those passes.
+10. **Sand Bench unit tests run as `node --import tsx --test <file>`** in the worktree. That this matches Sand Bench's own
+    test runner is a first-run live check.
+11. **File names with non-ASCII characters** (git's `core.quotePath` quoting) are not recognised by the deleted-test check
+    and the web-rebuild check. Deferred defect.
+12. **A stuck execution row** (queued or running for ever) keeps the queue from ever being quiet, so the proof window never
+    opens and merged issues wait without parking. `--status` shows them at `merged`; look for old rows in `executions`.
+13. **Linked cases** (cases the issue names) are rerun after the gated run but do not count for the closing check.
+14. **A duplicate closing record** can be posted if the worker dies between posting it and saving that it did.
+15. **Worktrees of an issue** are removed when it closes or parks; a crash at that moment leaves them for the operator.
+16. **A fix the engine's fixer applies** through the case-fix path lives in the engine's catalogue until the fix loop's own
+    PR (`scripts/fix-case-loop.mjs`) ships it to this repository.
+
+## First supervised run (checklist)
+
+Do these in order, watching; the owner decides when to go past step 2.
+
+1. `node --import tsx apps/jira-worker/src/worker.ts --once --dry-run`: the next KAN Bug is printed with its completeness
+   result, and nothing changes in Jira.
+2. Confirm the KAN workflow's transition names for In Progress and Done with a read-only transitions check on one issue; if
+   they differ, fix the stage prompts first.
+3. `--once` on one small, well-described Bug while watching: the worktree, the PR, the merge by Sand Bench's merge agent,
+   the rebuild, the reruns and the closing record, and that the Jira closes only after the closing check passes. Also check
+   that the Sand Bench unit test ran under `node --import tsx --test` (limit 10).
+4. Only then start the loop with `.tmp/start-loop.sh` and leave it running; write down what the first hours looked like.
+
+## Files
+
+- `logs/jira-worker.state.json` saved progress; `.lock` beside it is the single-instance lock.
+- `logs/jira-worker.log` the worker's own log (no `.env` values; no Jira bodies).
+- `logs/jira-worker.stop` the stop file.
+- `logs/jira-worker.deploy.lock`, `.paused`, `logs/jira-worker.deploy.last` the rebuild lock, the paused engine workers, the
+  end of the last rebuild.
+- Code: `apps/jira-worker/src/worker.ts` (entry point), `wire.ts` (real dependencies), `cycle.ts` (the state machine), and
+  the modules it names. Tests: `tests/jira-worker-*.test.ts`.

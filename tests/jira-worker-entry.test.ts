@@ -1,0 +1,435 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { CycleResult, WorkerDeps } from '../apps/jira-worker/src/cycle.js';
+import { deployExec } from '../apps/jira-worker/src/deploy.js';
+import type { Exec } from '../apps/jira-worker/src/repos.js';
+import type { SpawnLike } from '../apps/jira-worker/src/claude-run.js';
+import type { IssueRecord, WorkerState } from '../apps/jira-worker/src/state.js';
+import { pathsFor, type WorkerIo } from '../apps/jira-worker/src/wire.js';
+import { UsageError, formatStatus, parseArgs, run, runLoop } from '../apps/jira-worker/src/worker.js';
+
+/**
+ * The entry point against fakes: argument parsing, the status text, the loop around runCycle, and `run()` (what `main()`
+ * does) with a fake machine: a fake claude, a fake git/gh, a fake docker, a fake engine, a fake clock and sleep. Files are
+ * written only in a fresh temporary folder. No real claude, Jira, GitHub, engine, docker, timer or network is touched.
+ */
+
+// ---------------------------------------------------------------- parseArgs
+
+test('parseArgs applies the defaults', () => {
+  assert.deepEqual(parseArgs([]), {
+    once: false,
+    dryRun: false,
+    status: false,
+    idleMin: 20,
+    mergeWaitMin: 45,
+    storiesAuto: false,
+    runCeiling: 20,
+    proofGapMin: 180,
+    stateFile: 'logs/jira-worker.state.json',
+    stopFile: 'logs/jira-worker.stop',
+  });
+});
+
+test('parseArgs reads every option, as "--name value" and as "--name=value"', () => {
+  assert.deepEqual(
+    parseArgs([
+      '--once', '--dry-run', '--status', '--idle-min', '5', '--merge-wait-min=60', '--stories', 'auto', '--run-ceiling', '10',
+      '--proof-gap-min', '0', '--state-file', 'x\\y.json', '--stop-file=a/b.stop',
+    ]),
+    {
+      once: true,
+      dryRun: true,
+      status: true,
+      idleMin: 5,
+      mergeWaitMin: 60,
+      storiesAuto: true,
+      runCeiling: 10,
+      proofGapMin: 0,
+      stateFile: 'x\\y.json',
+      stopFile: 'a/b.stop',
+    },
+  );
+  assert.equal(parseArgs(['--stories', 'wait']).storiesAuto, false);
+  assert.equal(parseArgs(['--stories=auto']).storiesAuto, true);
+});
+
+test('parseArgs refuses every number that is not a plain whole number in range, before anything uses it', () => {
+  const bad = ['NaN', '-1', 'Infinity', '-Infinity', '1.5', '', ' 5', '5 ', 'abc', '1e3', '0x10', '+5', '5min', '٣'];
+  for (const flag of ['--idle-min', '--merge-wait-min', '--run-ceiling', '--proof-gap-min']) {
+    for (const value of bad) {
+      assert.throws(() => parseArgs([flag, value]), UsageError, `${flag} ${JSON.stringify(value)} must be refused`);
+      assert.throws(() => parseArgs([`${flag}=${value}`]), UsageError, `${flag}=${JSON.stringify(value)} must be refused`);
+    }
+    assert.throws(() => parseArgs([flag, '99999999']), UsageError, `${flag}: far too large`);
+  }
+  // Zero: allowed only for the proof gap ("open whenever the queue is quiet").
+  assert.throws(() => parseArgs(['--idle-min', '0']), UsageError);
+  assert.throws(() => parseArgs(['--merge-wait-min', '0']), UsageError);
+  assert.throws(() => parseArgs(['--run-ceiling', '0']), UsageError);
+  assert.equal(parseArgs(['--proof-gap-min', '0']).proofGapMin, 0);
+  assert.equal(parseArgs(['--idle-min', '007']).idleMin, 7);
+});
+
+test('parseArgs refuses unknown options, missing values, a value given to a switch and stray words', () => {
+  for (const argv of [['--bogus'], ['--idle-min'], ['--state-file'], ['--stories', 'sometimes'], ['--stories'], ['run'], ['--once=yes'], ['-once'], ['--state-file', '']]) {
+    assert.throws(() => parseArgs(argv), UsageError, JSON.stringify(argv));
+  }
+});
+
+// ---------------------------------------------------------------- formatStatus
+
+function rec(key: string, stage: IssueRecord['stage'], extra: Partial<IssueRecord> = {}): IssueRecord {
+  return { key, type: 'Bug', stage, attempts: 0, worktrees: {}, prs: [], tests: [], fixedCases: [], updatedAt: '2026-12-24T00:00:00.000Z', ...extra };
+}
+
+test('formatStatus lists counts and parked reasons', () => {
+  const s: WorkerState = {
+    version: 1,
+    issues: {
+      'KAN-1': rec('KAN-1', 'closed'),
+      'KAN-2': rec('KAN-2', 'closed'),
+      'KAN-3': rec('KAN-3', 'pr-open'),
+      'KAN-4': rec('KAN-4', 'parked', { parkedReason: 'the pull request https://github.com/o/r/pull/7 was closed\nwithout being merged' }),
+      'KAN-5': rec('KAN-5', 'parked', { parkedReason: 'the review found no code work' }),
+      'KAN-6': rec('KAN-6', 'planned'),
+      'KAN-7': rec('KAN-7', 'parked'),
+    },
+    skipped: { 'KAN-9': 'its spec is completed' },
+  };
+  const out = formatStatus(s);
+  assert.match(out, /closed\s+2\b/);
+  assert.match(out, /pr-open\s+1\b/);
+  assert.match(out, /parked\s+3\b/);
+  assert.match(out, /planned\s+1\b/);
+  assert.match(out, /picked\s+0\b/, 'every stage is listed, also with no issue in it');
+  assert.match(out, /7 issues/);
+  // Each parked issue with its reason, on one line.
+  assert.match(out, /KAN-4: the pull request https:\/\/github\.com\/o\/r\/pull\/7 was closed without being merged/);
+  assert.match(out, /KAN-5: the review found no code work/);
+  assert.match(out, /KAN-7: \(no reason recorded\)/);
+  assert.match(out, /KAN-6/, 'the planned issue waiting for worker-go is named');
+  assert.match(out, /skipped\s+1\b/);
+  assert.ok(!out.includes('\nwithout'), 'a reason never breaks the line');
+});
+
+test('formatStatus on an empty state says so', () => {
+  const out = formatStatus({ version: 1, issues: {}, skipped: {} });
+  assert.match(out, /0 issues/);
+  assert.match(out, /Parked: none/);
+});
+
+// ---------------------------------------------------------------- runLoop
+
+function loopDeps(stop: () => boolean): WorkerDeps {
+  return { stopRequested: stop, breaker: { tripped: false } } as unknown as WorkerDeps;
+}
+
+test('runLoop sleeps idle-min on an idle cycle, in short slices, and loops again at once after a worked one', async () => {
+  const script: CycleResult[] = ['worked', 'idle', 'worked', 'stopped'];
+  const cycles: string[] = [];
+  const sleeps: number[] = [];
+  const out = await runLoop(loopDeps(() => false), {
+    once: false,
+    idleMin: 2,
+    sliceMs: 5000,
+    stopRequested: () => false,
+    sleep: async (ms) => { sleeps.push(ms); },
+    log: () => {},
+    cycle: async () => { const r = script.shift()!; cycles.push(r); return r; },
+  });
+  assert.deepEqual(cycles, ['worked', 'idle', 'worked', 'stopped']);
+  assert.equal(out.code, 0);
+  assert.equal(sleeps.reduce((a, b) => a + b, 0), 2 * 60_000, 'one idle sleep of idle-min');
+  assert.ok(sleeps.every((ms) => ms <= 5000), 'in slices of at most 5 s');
+  assert.equal(sleeps.length, 24);
+});
+
+test('runLoop: the stop file during an idle sleep ends the loop after the slice, without another cycle', async () => {
+  let stop = false;
+  let cycles = 0;
+  const sleeps: number[] = [];
+  const out = await runLoop(loopDeps(() => stop), {
+    once: false,
+    idleMin: 20,
+    sliceMs: 5000,
+    stopRequested: () => stop,
+    sleep: async (ms) => { sleeps.push(ms); if (sleeps.length === 3) stop = true; },
+    log: () => {},
+    cycle: async () => { cycles++; return 'idle'; },
+  });
+  assert.equal(cycles, 1);
+  assert.equal(sleeps.length, 3, 'the sleep ends at the first slice after the stop');
+  assert.equal(out.code, 0);
+  assert.match(out.reason, /stop/i);
+});
+
+test('runLoop: a tripped breaker ends with exit code 1 and the reason; stopped ends with 0; --once runs one cycle', async () => {
+  const lines: string[] = [];
+  const tripped = await runLoop(loopDeps(() => false), {
+    once: false, idleMin: 1, stopRequested: () => false, sleep: async () => {}, log: (l) => lines.push(l),
+    cycle: async () => 'tripped',
+  });
+  assert.equal(tripped.code, 1);
+  assert.match(tripped.reason, /three Claude runs in a row/);
+  assert.ok(lines.some((l) => /three Claude runs in a row/.test(l)), 'the reason is printed');
+
+  let n = 0;
+  const once = await runLoop(loopDeps(() => false), {
+    once: true, idleMin: 1, stopRequested: () => false, sleep: async () => { throw new Error('--once never sleeps'); }, log: () => {},
+    cycle: async () => { n++; return 'idle'; },
+  });
+  assert.equal(n, 1);
+  assert.equal(once.code, 0);
+
+  const onceTripped = await runLoop(loopDeps(() => false), {
+    once: true, idleMin: 1, stopRequested: () => false, sleep: async () => {}, log: () => {}, cycle: async () => 'tripped',
+  });
+  assert.equal(onceTripped.code, 1);
+});
+
+test('runLoop: a cycle that throws is logged and treated as idle, and the loop carries on', async () => {
+  const lines: string[] = [];
+  const script: Array<CycleResult | Error> = [new Error('disk full'), 'stopped'];
+  let slept = 0;
+  const out = await runLoop(loopDeps(() => false), {
+    once: false, idleMin: 1, sliceMs: 60_000, stopRequested: () => false, sleep: async (ms) => { slept += ms; }, log: (l) => lines.push(l),
+    cycle: async () => { const r = script.shift()!; if (r instanceof Error) throw r; return r; },
+  });
+  assert.equal(out.code, 0);
+  assert.equal(slept, 60_000);
+  assert.ok(lines.some((l) => /disk full/.test(l)));
+});
+
+test('runLoop: a stop requested before the first cycle runs none', async () => {
+  let n = 0;
+  const out = await runLoop(loopDeps(() => true), { once: false, idleMin: 1, stopRequested: () => true, sleep: async () => {}, log: () => {}, cycle: async () => { n++; return 'idle'; } });
+  assert.equal(n, 0);
+  assert.equal(out.code, 0);
+});
+
+// ---------------------------------------------------------------- run(): the fake machine
+
+interface Call { cmd: string; args: string[]; cwd: string }
+interface SpawnCall { args: string[]; input: string; tools: string[] }
+
+const WRITE_TOOLS = /editJiraIssue|addOrEditJiraIssueComment|transitionJiraIssue|^Edit$|^Write$|git commit/;
+
+function toolsOf(args: string[]): string[] {
+  const from = args.indexOf('--allowedTools');
+  const to = args.indexOf('--disallowedTools');
+  return from === -1 ? [] : args.slice(from + 1, to === -1 ? undefined : to);
+}
+
+const bugDescription = 'Steps to reproduce:\n1. open the page\nExpected: it loads\n';
+
+function world(o: { spawn?: (input: string, n: number) => { exitCode: number; stdout: string }; unpauseFails?: boolean } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jw-entry-'));
+  const engineRoot = path.join(root, 'engine');
+  for (const d of [engineRoot, path.join(root, 'sand-bench-enterprise'), path.join(root, 'sbe-local-stack'), path.join(engineRoot, 'logs'), path.join(engineRoot, 'scripts')]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(engineRoot, 'scripts', 'link-known-defects.mjs'), 'const LISTS = {\n};\n');
+  const events: string[] = [];
+  const execs: Call[] = [];
+  const quick: Call[] = [];
+  const docker: Call[] = [];
+  const spawns: SpawnCall[] = [];
+  const requests: Array<{ url: string; method: string; body: string }> = [];
+  const printed: string[] = [];
+  const signals: Array<(sig: string) => void> = [];
+  const exitHooks: Array<() => void> = [];
+  const alive = new Set<number>();
+  const exec: Exec = (cmd, args, cwd) => {
+    execs.push({ cmd, args, cwd });
+    events.push(`exec ${cmd} ${args.join(' ')}`);
+    if (cmd === 'git' && args[0] === 'show') return 'const LISTS = {\n};\n';
+    return '';
+  };
+  const quickExec: Exec = (cmd, args, cwd) => {
+    quick.push({ cmd, args, cwd });
+    events.push(`quick ${cmd} ${args[0]}`);
+    if (cmd === 'docker') return 'SET\n0\n';
+    return '';
+  };
+  const dexec = deployExec((cmd, args, cwd) => {
+    docker.push({ cmd, args, cwd });
+    events.push(`docker ${args.join(' ')}`);
+    if (args[0] === 'unpause' && o.unpauseFails) throw Object.assign(new Error('Error response from daemon: cannot unpause'), { status: 1 });
+    return '';
+  });
+  let n = 0;
+  const spawn: SpawnLike = async (_cmd, args, opts) => {
+    n++;
+    spawns.push({ args, input: opts.input, tools: toolsOf(args) });
+    events.push(`claude ${n}`);
+    const r = o.spawn?.(opts.input, n) ?? { exitCode: 0, stdout: '<result>{"issues": []}</result>' };
+    return { exitCode: r.exitCode, stdout: r.stdout, stderr: '' };
+  };
+  const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    requests.push({ url, method, body: typeof init?.body === 'string' ? init.body : '' });
+    events.push(`fetch ${method} ${url}`);
+    if (url.endsWith('/health')) return new Response('{"ok":true}', { status: 200 });
+    return new Response('{"data":{"run_id":"run-1"}}', { status: 202 });
+  }) as typeof fetch;
+  const io: WorkerIo = {
+    exec,
+    quickExec,
+    deployExec: dexec,
+    fetch: fetchFn,
+    spawn,
+    lookupClaude: () => 'claude-for-tests',
+    now: () => new Date('2026-12-24T10:00:00.000Z'),
+    // Yields to the event loop, so a loop that never stops fails by the test timeout instead of starving it.
+    sleep: () => new Promise((resolve) => setImmediate(resolve)),
+    print: (l) => printed.push(l),
+    printErr: (l) => printed.push(`ERR ${l}`),
+    env: {},
+    pid: 4242,
+    isAlive: (pid) => alive.has(pid),
+    onSignal: (cb) => { signals.push(cb); },
+    onExit: (cb) => { exitHooks.push(cb); },
+    exit: (code) => { throw new Error(`exit ${code}`); },
+  };
+  const paths = pathsFor(engineRoot, parseArgs([]));
+  return { root, engineRoot, io, events, execs, quick, docker, spawns, requests, printed, signals, exitHooks, alive, paths };
+}
+
+const pickOne = (type = 'Bug'): string =>
+  `<result>${JSON.stringify({ issues: [{ key: 'KAN-11', type, priority: 'High', created: '2026-12-01T10:00:00.000+0000', labels: [], summary: 'The page does not load', assignee: null }] })}</result>`;
+
+test('--dry-run is the only mode that skips Jira writes', async () => {
+  // Dry run: pick, then the read-only read-back; what the review would add is printed; nothing is written anywhere.
+  const dry = world({
+    spawn: (input) =>
+      /list the open issues/.test(input)
+        ? { exitCode: 0, stdout: pickOne() }
+        : { exitCode: 0, stdout: `<result>${JSON.stringify({ description: bugDescription, comments: [], labels: [] })}</result>` },
+  });
+  const code = await run(['--dry-run'], dry.io, dry.engineRoot);
+  assert.equal(code, 0, dry.printed.join('\n'));
+  assert.equal(dry.spawns.length, 2, 'one pick run and one read-back run');
+  assert.match(dry.spawns[0]!.input, /list the open issues/);
+  assert.match(dry.spawns[1]!.input, /read Jira issue KAN-11 back exactly/);
+  for (const s of dry.spawns) assert.ok(!s.tools.some((t) => WRITE_TOOLS.test(t)), `a dry-run claude run had a writing tool: ${s.tools.join(' ')}`);
+  assert.equal(dry.docker.length, 0, 'no docker command');
+  assert.ok(!dry.execs.some((c) => /worktree add|push|commit|pr create/.test(`${c.args.join(' ')}`)), dry.execs.map((c) => c.args.join(' ')).join('\n'));
+  assert.ok(!dry.quick.some((c) => c.args.includes('fetch')), 'no git fetch either');
+  assert.ok(dry.requests.every((r) => r.method === 'GET'), 'the engine is only asked, never written to');
+  assert.ok(!fs.existsSync(dry.paths.stateFile), 'no state written');
+  assert.ok(!fs.existsSync(dry.paths.lockFile), 'no instance lock taken');
+  const out = dry.printed.join('\n');
+  assert.match(out, /KAN-11/);
+  assert.match(out, /would add/i);
+  assert.match(out, /Actual result/i, 'a missing part of the Bug checklist is named');
+  assert.ok(!out.includes('open the page'), 'the Jira description itself is never printed');
+
+  // Any other mode wires the writers: the same pick leads straight into the review run, which may write to Jira.
+  const live = world({ spawn: (input) => (/list the open issues/.test(input) ? { exitCode: 0, stdout: pickOne() } : { exitCode: 1, stdout: 'not today' }) });
+  const liveCode = await run(['--once'], live.io, live.engineRoot);
+  assert.equal(liveCode, 0, live.printed.join('\n'));
+  assert.ok(live.spawns.length >= 2);
+  assert.ok(live.spawns.slice(1).some((s) => s.tools.some((t) => /editJiraIssue/.test(t))), 'the review run holds the Jira writer');
+  assert.ok(fs.existsSync(live.paths.stateFile), 'progress is saved');
+});
+
+test('run(): recoverPaused runs once, after the lock and before the first cycle', async () => {
+  const w = world();
+  fs.writeFileSync(`${w.paths.deployLockFile}.paused`, JSON.stringify(['gavriq-test-engine-test-engine-worker-3']));
+  const code = await run(['--once'], w.io, w.engineRoot);
+  assert.equal(code, 0, w.printed.join('\n'));
+  const unpause = w.events.findIndex((e) => e.startsWith('docker unpause'));
+  const firstClaude = w.events.findIndex((e) => e.startsWith('claude'));
+  assert.ok(unpause !== -1, 'the left-paused worker is unpaused');
+  assert.ok(firstClaude !== -1 && unpause < firstClaude, w.events.join('\n'));
+  assert.equal(w.events.filter((e) => e.startsWith('docker unpause')).length, 1);
+  assert.ok(!fs.existsSync(`${w.paths.deployLockFile}.paused`));
+});
+
+test('run(): a recoverPaused that throws stops the worker before any cycle, with the reason and a non-zero code', async () => {
+  const w = world({ unpauseFails: true });
+  fs.writeFileSync(`${w.paths.deployLockFile}.paused`, JSON.stringify(['gavriq-test-engine-test-engine-worker-3']));
+  const code = await run([], w.io, w.engineRoot);
+  assert.notEqual(code, 0);
+  assert.equal(w.spawns.length, 0, 'no claude run');
+  assert.match(w.printed.join('\n'), /unpaus/i);
+  assert.ok(!fs.existsSync(w.paths.lockFile), 'the instance lock is released');
+});
+
+test('run(): a second worker refuses to start while the first one lives, and takes over from a dead one', async () => {
+  const w = world();
+  fs.writeFileSync(w.paths.lockFile, JSON.stringify({ pid: 777, at: '2026-12-24T09:00:00.000Z' }));
+  w.alive.add(777);
+  const refused = await run(['--once'], w.io, w.engineRoot);
+  assert.equal(refused, 2);
+  assert.equal(w.spawns.length, 0);
+  assert.equal(w.docker.length, 0);
+  assert.ok(!fs.existsSync(w.paths.stateFile));
+  assert.match(w.printed.join('\n'), /777/);
+  assert.equal(JSON.parse(fs.readFileSync(w.paths.lockFile, 'utf8')).pid, 777, 'the live lock is left alone');
+
+  w.alive.delete(777);
+  const taken = await run(['--once'], w.io, w.engineRoot);
+  assert.equal(taken, 0, w.printed.join('\n'));
+  assert.ok(w.spawns.length >= 1);
+  assert.ok(!fs.existsSync(w.paths.lockFile), 'released on the way out');
+  assert.ok(w.exitHooks.length >= 1, 'a release is also hooked on process exit');
+});
+
+test('run(): a signal during a cycle ends the loop after that step, exit 0, lock released', async () => {
+  let w!: ReturnType<typeof world>;
+  w = world({
+    spawn: () => {
+      for (const s of w.signals) s('SIGINT');
+      return { exitCode: 0, stdout: '<result>{"issues": []}</result>' };
+    },
+  });
+  const code = await run([], w.io, w.engineRoot);
+  assert.equal(code, 0, w.printed.join('\n'));
+  assert.equal(w.spawns.length, 1, 'no further cycle after the signal');
+  assert.ok(!fs.existsSync(w.paths.lockFile));
+});
+
+test('run(): an existing stop file means nothing starts; --status prints the saved state without a lock', async () => {
+  const w = world();
+  fs.writeFileSync(w.paths.stopFile, '');
+  assert.equal(await run([], w.io, w.engineRoot), 0);
+  assert.equal(w.spawns.length + w.docker.length + w.execs.length, 0);
+  assert.match(w.printed.join('\n'), /stop file/i);
+
+  const s = world();
+  fs.writeFileSync(s.paths.stateFile, JSON.stringify({ version: 1, issues: { 'KAN-4': rec('KAN-4', 'parked', { parkedReason: 'held' }) }, skipped: {} }));
+  fs.writeFileSync(s.paths.lockFile, JSON.stringify({ pid: 999, at: '2026-12-24T09:00:00.000Z' }));
+  s.alive.add(999);
+  assert.equal(await run(['--status'], s.io, s.engineRoot), 0);
+  assert.match(s.printed.join('\n'), /KAN-4: held/);
+  assert.equal(s.spawns.length + s.docker.length + s.execs.length + s.requests.length, 0);
+});
+
+test('run(): a usage error and an engine address on the other stack\'s ports both refuse with code 2', async () => {
+  const w = world();
+  assert.equal(await run(['--idle-min', 'NaN'], w.io, w.engineRoot), 2);
+  assert.match(w.printed.join('\n'), /Usage/);
+  const other = world();
+  other.io.env = { TEST_ENGINE_API: 'http://127.0.0.1:8787' };
+  assert.equal(await run(['--once'], other.io, other.engineRoot), 2);
+  assert.equal(other.spawns.length + other.docker.length, 0);
+});
+
+test('run(): a stale merge-agent log and an unreachable engine are warnings, never fatal', async () => {
+  const w = world();
+  const realFetch = w.io.fetch;
+  w.io.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input).endsWith('/health')) throw new Error('connect ECONNREFUSED');
+    return realFetch(input, init);
+  }) as typeof fetch;
+  const code = await run(['--once'], w.io, w.engineRoot);
+  assert.equal(code, 0);
+  const out = w.printed.join('\n');
+  assert.match(out, /warning.*merge agent/i);
+  assert.match(out, /warning.*engine/i);
+  assert.ok(w.spawns.length >= 1, 'the cycle still ran');
+});
