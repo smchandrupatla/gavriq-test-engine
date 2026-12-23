@@ -5,6 +5,7 @@ import { appendReviewSection, assess } from '../apps/jira-worker/src/completenes
 import { RECORD_HEADINGS, validateRecord } from '../apps/jira-worker/src/close-gate.js';
 import type { Candidate } from '../apps/jira-worker/src/pick.js';
 import { proseText } from '../apps/jira-worker/src/prompts.js';
+import { ENGINE_FILES_RULE } from '../apps/jira-worker/src/repos.js';
 import type { PrRecord, TestRecord } from '../apps/jira-worker/src/state.js';
 import {
   DATA_NOTICE,
@@ -237,6 +238,23 @@ test('the catalogue implement prompt names the skills, the screen shape and forb
   assert.match(p, /plain language/i);
   assert.match(p, /never weaken, delete or skip/i);
   assert.equal(calls[0]!.cwd, 'D:/wt/gte-jw-kan-41-1');
+});
+
+test('the catalogue implement prompt states what the engine pull request may change, for every kind of work (R74)', async () => {
+  for (const kind of ['change', 'test-only', 'test-fix'] as const) {
+    const { run, calls } = fake({ implement: res({ caseKeys: [], tests: [] }) });
+    await stages(run).implementCatalogue(BUG, { engine: 'D:/wt/gte-jw-kan-41-1' }, { ...PLAN, kind });
+    const p = calls[0]!.prompt;
+    assert.ok(p.includes(ENGINE_FILES_RULE), `${kind}: the rule the code enforces, word for word`);
+    assert.match(p, /refuses the whole round/i, kind);
+    assert.equal(p.includes('Change the code so the issue is resolved'), false, `${kind}: the engine run is never told to change code`);
+    assert.match(p, /Sand Bench repository/, `${kind}: where a product change belongs`);
+  }
+  // The Sand Bench run keeps its own rule.
+  const sb = fake({ implement: res({ changedFiles: [], tests: [] }) });
+  await stages(sb.run).implementProduction(BUG, { sandBench: 'D:/wt/sbe-wt-kan-41-1' }, { ...PLAN, kind: 'change' });
+  assert.ok(sb.calls[0]!.prompt.includes('Change the code so the issue is resolved'));
+  assert.equal(sb.calls[0]!.prompt.includes(ENGINE_FILES_RULE), false);
 });
 
 // ---------------------------------------------------------------- review

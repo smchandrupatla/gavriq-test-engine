@@ -5,8 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import * as repos from '../apps/jira-worker/src/repos.js';
 import {
+  ENGINE_FILES_RULE,
   createWorktree,
   defaultExec,
+  engineFileRefusal,
   linkDirectory,
   makeDefaultExec,
   mergerFresh,
@@ -879,10 +881,89 @@ test('in the real Sand Bench checkout only fetch, rev-parse and worktree list, p
   }
 });
 
+// ---------------------------------------------------------------------------
+// What the worker's pull request into the test engine may change (R74)
+// ---------------------------------------------------------------------------
+
+test('engineFileRefusal: case files, tests and documentation may change (R74)', () => {
+  const allowed = [
+    'apps/api/src/catalog/kan-cases.ts',
+    'apps/api/src/catalog/sandbench-catalog.ts',
+    'apps/api/src/catalog/sandbench-route-baseline.json',
+    'apps/api/src/catalog/README.md',
+    'tests/catalog-kan.test.ts',
+    'tests/fixtures/kan/report.json',
+    'docs/guide/cases.txt',
+    'docs/JIRA-NOTES.md',
+    'docs/api/cases.md',
+    'NOTES.md',
+    'apps/worker/README.md',
+  ];
+  for (const f of allowed) assert.equal(engineFileRefusal(f), null, f);
+});
+
+test('engineFileRefusal: the worker itself, scripts, workflows, instructions, packages, secrets, engine code, deploy and docker files are refused whatever else would allow them (R74)', () => {
+  const refused = [
+    // Named by the ruling; several of them are markdown, tests or docs, which would otherwise pass.
+    'apps/jira-worker/src/close-gate.ts', 'apps/jira-worker/README.md',
+    'tests/jira-worker-close-gate.test.ts', 'tests/jira-worker-notes.md',
+    'scripts/pr-merger/poll.mjs', 'scripts/README.md',
+    '.github/workflows/ci.yml', '.github/skills/plain-language-test-cases/SKILL.md',
+    'CLAUDE.md', 'docs/CLAUDE.md', 'AGENTS.md',
+    'package.json', 'apps/api/package.json', 'package-lock.json', 'tests/package-lock.json', 'docs/yarn.lock', 'tests/pnpm-lock.yaml',
+    '.env', '.env.example', 'tests/.env.local', 'docs/.env',
+    'apps/api/src/routes/export.ts', 'apps/api/src/routes/README.md', 'apps/api/src/priority.ts',
+    'deploy/compose.yaml', 'deploy/README.md',
+    'Dockerfile', 'Dockerfile.worker', 'docker-compose.yml', '.dockerignore', 'docs/docker-deployment.md', 'tests/docker-reclaim.test.ts', 'sit/Dockerfile',
+    // Other settings and instruction folders that start with a dot.
+    '.agents/skills/x/SKILL.md', '.claude/settings.json', '.vscode/settings.json', 'docs/.hidden/notes.md',
+    // Not on the list at all.
+    'apps/api/src/catalog/sub/x-cases.ts', 'apps/api/src/catalog/kan-cases.js', 'apps/api/src/catalog/kan-cases.ts.bak',
+    'sit/cases/x.sit.ts', 'improvements/kan.json', 'docs/api/openapi.yaml', 'docs/API/openapi.yaml',
+    'apps/api/public/catalog/testbench.js', 'tsconfig.json', 'compose.yaml', 'verify_catalog.mjs', 'config/x.json',
+    // Another spelling of a refused path is refused too.
+    'Apps/Jira-Worker/src/close-gate.md', 'SCRIPTS/notes.md', 'claude.md', 'TESTS/JIRA-WORKER-notes.md', 'tests/Jira-Worker-x.test.ts',
+    'apps\\jira-worker\\notes.md', './scripts/notes.md', 'docs/../scripts/notes.md', '../outside.md', '/abs/notes.md', 'D:/x/notes.md',
+    '"tests/\\303\\251.md"', '', ' ', 'tests/', 'docs//notes.md',
+  ];
+  for (const f of refused) {
+    const why = engineFileRefusal(f);
+    assert.equal(typeof why, 'string', `${JSON.stringify(f)} must be refused`);
+    assert.ok((why as string).length > 5, 'with a reason in words');
+  }
+  assert.equal(engineFileRefusal(7 as unknown as string) === null, false, 'not a path at all');
+});
+
+test('engineFileRefusal: the shared modules in the catalogue folder are not case files; every other file there is (R74)', () => {
+  const logic = [
+    'types.ts', 'plain-language.ts',
+    // Not named by the ruling, same kind of file (logic other cases and the engine import): see docs/JIRA-WORKER.md.
+    'engine-case-kit.ts', 'literal-check.ts', 'patient-timeouts.ts', 'quality-score.ts', 'sandbench-cleanup.ts', 'sandbench-identity.ts',
+    'sandbench-require-sign-in.ts', 'stability.ts', 'user-edits.ts', 'user-pool.ts',
+  ];
+  for (const name of logic) assert.equal(typeof engineFileRefusal(`apps/api/src/catalog/${name}`), 'string', name);
+  assert.equal(typeof engineFileRefusal('apps/api/src/catalog/Types.ts'), 'string', 'another spelling of types.ts');
+  // The real folder: every file in it is a case file (or the registry, or a baseline) the worker may change, or one of the modules above.
+  const folder = new URL('../apps/api/src/catalog/', import.meta.url);
+  const names = fs.readdirSync(folder, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name);
+  assert.ok(names.length > 40, 'the catalogue folder was read');
+  for (const name of logic) assert.ok(names.includes(name), `${name} is still in the catalogue folder`);
+  for (const name of names) {
+    assert.equal(engineFileRefusal(`apps/api/src/catalog/${name}`) === null, !logic.includes(name), `${name}: a new shared module must be added to the list in repos.ts`);
+  }
+});
+
+test('ENGINE_FILES_RULE says in words what engineFileRefusal enforces (R74)', () => {
+  for (const must of ['apps/api/src/catalog/', 'types.ts', 'plain-language.ts', 'tests/', 'tests/jira-worker-', 'docs/', 'docs/api/', '.md', 'apps/jira-worker/', 'scripts/', '.github/', 'CLAUDE.md', 'package.json', 'lock files', '.env', 'deploy/', 'docker', 'apps/api/src/']) {
+    assert.ok(ENGINE_FILES_RULE.includes(must), must);
+  }
+  assert.equal(/\n/.test(ENGINE_FILES_RULE), false, 'one line: it goes into prompts, comments and notes');
+});
+
 test('the exported surface is exactly the functions the policy tests cover', () => {
   const functions = Object.entries(repos).filter(([, v]) => typeof v === 'function').map(([k]) => k).sort();
   assert.deepEqual(functions, [
-    'createWorktree', 'defaultExec', 'linkDirectory', 'makeDefaultExec', 'mergerFresh', 'onMain', 'openPr', 'prState', 'removeNodeModulesLink', 'removeWorktree', 'sanitizeSlug',
+    'createWorktree', 'defaultExec', 'engineFileRefusal', 'linkDirectory', 'makeDefaultExec', 'mergerFresh', 'onMain', 'openPr', 'prState', 'removeNodeModulesLink', 'removeWorktree', 'sanitizeSlug',
   ]);
 });
 

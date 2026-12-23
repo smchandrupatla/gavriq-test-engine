@@ -1,6 +1,7 @@
 import { appendReviewSection, checklistFor } from './completeness.js';
 import { CONTROL_CHARS, RECORD_HEADINGS, charCount, firstChars, noMarkers, recordName, withoutZeroWidth } from './close-gate.js';
 import type { Candidate } from './pick.js';
+import { ENGINE_FILES_RULE } from './repos.js';
 import type { PrRecord, RepoName, TestRecord } from './state.js';
 
 /**
@@ -400,6 +401,14 @@ function planData(plan: ReviewResult): string {
   return ['<plan-data>', escapeData(body), '</plan-data>'].join('\n');
 }
 
+/** The same kinds on the test engine's side: only test cases are written there, whatever the kind (R74). */
+const ENGINE_KIND_RULE: Record<ReviewResult['kind'], string> = {
+  change: 'Write or correct the catalogue cases that prove the issue is resolved in Sand Bench. The product change itself is made in the Sand Bench repository by another run, never here.',
+  'test-only': 'The review found this already fixed on main: add the regression cases that prove the fix holds.',
+  'test-fix': 'The review found the cause is a wrong or stale test: fix that case so it asserts the documented, intended behaviour. Never make a case expect a defect.',
+  'no-action': 'The review found no code work. Change nothing and report empty lists.',
+};
+
 const KIND_RULE: Record<ReviewResult['kind'], string> = {
   change: 'Change the code so the issue is resolved, with tests that prove it.',
   'test-only': 'The review found this already fixed on main: change no production code; add the regression tests that prove the fix holds.',
@@ -470,7 +479,11 @@ export function implementCataloguePrompt(c: Candidate, wt: { engine: string }, p
     noJira(o.cloudId),
     '',
     'What to do:',
-    `- ${KIND_RULE[plan.kind]}`,
+    `- ${ENGINE_KIND_RULE[plan.kind]}`,
+    `- ${ENGINE_FILES_RULE}`,
+    '  The worker checks every changed file against this list before any pull request and refuses the whole round when one',
+    '  is outside it. If the issue seems to need a change to the product, say so in a case\'s notes: that change belongs',
+    '  in the Sand Bench repository.',
     '- Read and follow .github/skills/plain-language-test-cases/SKILL.md and .github/skills/test-case-lifecycle/SKILL.md.',
     '- Every case has the shape of Sand Bench\'s Test cases screen (now called Drills): Title, Test ID, Priority, Owner,',
     '  Component, Environment, Estimated duration, Tags, Visibility, Objective, Preconditions, numbered Steps (what is done /',

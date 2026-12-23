@@ -1788,7 +1788,7 @@ test('R66a: moving a file out of apps/web/ still rebuilds web', async () => {
   assert.ok(w.records[0]!.facts.changedFiles.includes('apps/web/src/banner.tsx (deleted)'));
 });
 
-test('R66b: the engine side of an already-fixed Bug may change only the catalogue, tests, sit, improvements, docs and markdown', async () => {
+test('R66b, as R74 narrowed it: the engine side of an already-fixed Bug may change only the catalogue, tests, docs and markdown', async () => {
   const fixedWithEngine = (engine: string[]) =>
     new World({
       review: (c) => ({ ...defaultReview(c), kind: 'test-only' }),
@@ -1806,10 +1806,18 @@ test('R66b: the engine side of an already-fixed Bug may change only the catalogu
   await runCycle(served.deps());
   assert.equal(served.times('openPr'), 0);
   assert.ok(served.notes.some((n) => /test engine: docs\/api\/openapi\.yaml/.test(n.comment)));
-  const good = fixedWithEngine(['tests/catalog-kan.test.ts', 'sit/engine.sit.ts', 'improvements/kan.json', 'docs/guide/cases.txt', 'NOTES.md']);
+  const good = fixedWithEngine(['tests/catalog-kan.test.ts', 'docs/guide/cases.txt', 'NOTES.md']);
   good.addIssue({ key: 'KAN-96' });
   await runCycle(good.deps());
   assert.equal(stageOf(good, 'KAN-96'), 'merged');
+  // R74: one list for every kind, and the engine's sit/ and improvements/ folders are not on it.
+  for (const file of ['sit/engine.sit.ts', 'improvements/kan.json']) {
+    const narrowed = fixedWithEngine([file]);
+    narrowed.addIssue({ key: 'KAN-96' });
+    await runCycle(narrowed.deps());
+    assert.equal(narrowed.times('openPr'), 0, file);
+    assert.ok(narrowed.notes.some((n) => n.comment.includes(`test engine: ${file}`)), file);
+  }
 });
 
 test('a commit with no changes at all is no commit: the attempt is counted', async () => {
@@ -1970,4 +1978,101 @@ test('R77: the second review round survives a restart and is never a third one; 
   await runCycle(ask.deps());
   assert.equal(ask.times('review'), 1);
   assert.match(ask.rec('KAN-110').parkedReason ?? '', /Which tenant shows this/);
+});
+
+// ---------------------------------------------------------------- final fix, item 1 (R74): what the engine PR may change
+
+/** Work of this kind whose engine run commits these files beside its case file (the Sand Bench side changes tests only). */
+const engineAlso = (kind: ReviewResult['kind'], files: (round: number) => string[]): Partial<Config> => ({
+  review: (c) => ({ ...defaultReview(c), kind }),
+  production: () => ({ commit: ['tests/reports.test.ts', 'HISTORY.md'], tests: [{ name: 'saved report opens', kind: 'unit', path: 'tests/reports.test.ts' }] }),
+  catalogue: (key, round) => ({ ...defaultCatalogue(key), commit: ['apps/api/src/catalog/kan-cases.ts', ...files(round)] }),
+});
+
+test('R74: an engine change outside the test paths gets no pull request, whatever the kind of work', async () => {
+  const outside = [
+    'apps/jira-worker/src/close-gate.ts',
+    'tests/jira-worker-close-gate.test.ts',
+    'scripts/pr-merger/poll.mjs',
+    '.github/workflows/ci.yml',
+    'CLAUDE.md',
+    'package.json',
+    'apps/api/src/routes/export.ts',
+    'apps/api/src/catalog/types.ts',
+    'deploy/compose.yaml',
+    'Dockerfile',
+  ];
+  for (const kind of ['change', 'test-fix', 'test-only'] as const) {
+    for (const file of outside) {
+      const w = new World(engineAlso(kind, () => [file]));
+      w.addIssue({ key: 'KAN-111' });
+      assert.equal(await runCycle(w.deps()), 'worked');
+      const what = `${kind}: ${file}`;
+      assert.equal(w.times('openPr'), 0, what);
+      assert.equal(w.times('reviewDiff'), 0, `${what}: refused before the diff review`);
+      assert.equal(w.rec('KAN-111').attempts, 1, `${what}: a counted attempt`);
+      assert.equal(stageOf(w, 'KAN-111'), 'implementing', what);
+      assert.ok(w.notes.some((n) => n.comment.includes(`test engine: ${file}`)), `${what}: the comment names the file`);
+    }
+  }
+});
+
+test('R74: the next round is told to undo the refused engine files and the rule; three refusals park the issue with no pull request', async () => {
+  const w = new World(engineAlso('change', (round) => (round === 1 ? ['scripts/pr-merger/poll.mjs', 'apps/jira-worker/src/claude-run.ts'] : [])));
+  w.addIssue({ key: 'KAN-112' });
+  await runCycle(w.deps());
+  assert.equal(w.rec('KAN-112').attempts, 1);
+  assert.ok(w.notes.some((n) => /may change only/.test(n.comment) && /scripts\/pr-merger\/poll\.mjs/.test(n.comment) && /apps\/jira-worker\/src\/claude-run\.ts/.test(n.comment)));
+  // The fake git keeps what the first round committed, so model the undo by clearing it.
+  w.git.set(w.created.find((c) => c.repo === 'engine')!.path, []);
+  await runCycle(w.deps());
+  const told = w.plans[1] ?? '';
+  assert.match(told, /Undo the changes to those files/);
+  assert.match(told, /test engine: scripts\/pr-merger\/poll\.mjs/);
+  assert.match(told, /apps\/api\/src\/catalog\//, 'the rule is said again');
+  assert.equal(stageOf(w, 'KAN-112'), 'merged');
+  assert.deepEqual(w.openPrCalls.map((p) => p.repo), ['sand-bench', 'engine']);
+
+  const stuck = new World(engineAlso('test-fix', () => ['.github/workflows/ci.yml']));
+  stuck.addIssue({ key: 'KAN-113' });
+  await stuck.runUntil(stuck.deps(), () => stageOf(stuck, 'KAN-113') === 'parked', 5);
+  assert.equal(stageOf(stuck, 'KAN-113'), 'parked');
+  assert.equal(stuck.times('openPr'), 0);
+  assert.ok(stuck.issue('KAN-113').labels.includes('worker-parked'));
+  assert.match(stuck.rec('KAN-113').parkedReason ?? '', /\.github\/workflows\/ci\.yml/);
+});
+
+test('R74: case files, the registry, tests and documentation pass in the engine for every kind of work', async () => {
+  for (const kind of ['change', 'test-fix', 'test-only'] as const) {
+    const w = new World(engineAlso(kind, () => ['apps/api/src/catalog/sandbench-catalog.ts', 'tests/catalog-kan.test.ts', 'docs/guide/cases.txt', 'NOTES.md']));
+    w.addIssue({ key: 'KAN-114' });
+    await runCycle(w.deps());
+    assert.equal(stageOf(w, 'KAN-114'), 'merged', kind);
+    assert.deepEqual(w.openPrCalls.map((p) => p.repo), ['sand-bench', 'engine'], kind);
+    assert.equal(w.rec('KAN-114').attempts, 0, kind);
+  }
+});
+
+test('R74: a file that reaches the engine branch after the round was checked still stops every pull request', async () => {
+  // Code the checks before the PR run (a unit test, the catalogue check) was written by the implement run: it can commit.
+  let sneak = true;
+  const w = new World({
+    checkCatalogue: (wt) => {
+      if (sneak) w.git.set(wt, [...(w.git.get(wt) ?? []), 'apps/jira-worker/src/close-gate.ts']);
+    },
+  });
+  w.addIssue({ key: 'KAN-115' });
+  assert.equal(await runCycle(w.deps()), 'worked');
+  assert.equal(w.times('openPr'), 0, 'no pull request in either repository');
+  assert.equal(w.rec('KAN-115').attempts, 1);
+  assert.equal(stageOf(w, 'KAN-115'), 'implementing');
+  assert.ok(w.notes.some((n) => n.comment.includes('test engine: apps/jira-worker/src/close-gate.ts')));
+  // The round is done again from the start: implemented, reviewed and checked anew.
+  sneak = false;
+  w.git.set(w.created.find((c) => c.repo === 'engine')!.path, []);
+  await runCycle(w.deps());
+  assert.equal(w.times('implementCatalogue'), 2);
+  assert.equal(w.times('reviewDiff'), 2);
+  assert.match(w.plans[1] ?? '', /Undo the changes to those files/);
+  assert.equal(stageOf(w, 'KAN-115'), 'merged');
 });

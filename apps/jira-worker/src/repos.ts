@@ -296,6 +296,75 @@ export function removeWorktree(p: RepoPaths, worktreePath: string, exec: Exec = 
 }
 
 // ---------------------------------------------------------------------------
+// What the worker's pull request into this repository (the test engine) may change
+// ---------------------------------------------------------------------------
+
+/**
+ * Modules in the catalogue folder that are logic other cases and the engine itself import, not case files. `types.ts` and
+ * `plain-language.ts` are named by the ruling (R74); the others are the same kind of file. A new shared module put into the
+ * catalogue folder must be added here (tests/jira-worker-repos.test.ts fails until it is).
+ */
+const CATALOGUE_LOGIC = new Set([
+  'types.ts',
+  'plain-language.ts',
+  'engine-case-kit.ts',
+  'literal-check.ts',
+  'patient-timeouts.ts',
+  'quality-score.ts',
+  'sandbench-cleanup.ts',
+  'sandbench-identity.ts',
+  'sandbench-require-sign-in.ts',
+  'stability.ts',
+  'user-edits.ts',
+  'user-pool.ts',
+]);
+
+/** A catalogue file: directly inside the catalogue folder, `.ts` or `.json`. */
+const CATALOGUE_PATH = /^apps\/api\/src\/catalog\/([^/]+\.(?:ts|json))$/;
+
+/**
+ * Never in the worker's engine pull request, whatever the kind of work and whatever else would let the path through (a
+ * markdown file, a test, a doc). Read without regard to case: on Windows `Scripts/x` is the folder `scripts`.
+ */
+const ENGINE_NEVER: Array<[RegExp, string]> = [
+  [/(?:^|\/)\.[^/]*/, 'a folder or file whose name starts with a dot (workflows, agent instructions, settings, .env files)'],
+  [/^apps\/jira-worker\//i, "the Jira worker's own code"],
+  [/^tests\/jira-worker-/i, "the Jira worker's own tests"],
+  [/^scripts\//i, 'a script (the merge script is one of them)'],
+  [/(?:^|\/)(?:claude|agents)\.md$/i, 'instructions for agents'],
+  [/(?:^|\/)package\.json$/i, 'a package file'],
+  [/(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|[^/]*\.lockb?)$/i, 'a lock file'],
+  [/^apps\/api\/src\/(?!catalog\/)/i, 'engine code'],
+  [/^deploy\//i, 'a deployment file'],
+  [/(?:^|\/)docker[^/]*/i, 'a docker file'],
+];
+
+/** The rule in one line of plain words: for the engine prompt, the failure comment and the next round's notes. */
+export const ENGINE_FILES_RULE =
+  'In the test engine repository the change may touch only: case files directly inside apps/api/src/catalog/ (.ts or .json; not types.ts, plain-language.ts or the other shared modules there), ' +
+  'tests under tests/ (never tests/jira-worker-*), documentation under docs/ (not docs/api/) and .md files. ' +
+  'Never, whatever the work: apps/jira-worker/, scripts/, .github/ or anything else whose name starts with a dot (.env files among them), CLAUDE.md, AGENTS.md, package.json, lock files, deploy/, docker files, ' +
+  'and engine code under apps/api/src/ outside the catalogue folder.';
+
+/**
+ * Why the worker's pull request into the test engine may not change this file (a path relative to the repository, as git
+ * prints it), or null when it may. One list for every kind of work (R74): case files of the catalogue, tests, documentation.
+ * Anything that is not a plain relative path (empty, absolute, with `..`, quoted by git) is refused.
+ */
+export function engineFileRefusal(file: string): string | null {
+  if (typeof file !== 'string') return 'not a file path';
+  const f = file.replace(/\\/g, '/');
+  if (f === '' || f !== f.trim() || /^\/|^[A-Za-z]:|"|(?:^|\/)\.{1,2}(?:\/|$)|\/\/|\/$/.test(f)) return 'not a plain path inside the repository';
+  for (const [never, what] of ENGINE_NEVER) if (never.test(f)) return what;
+  const catalogue = CATALOGUE_PATH.exec(f);
+  if (catalogue?.[1] !== undefined) return CATALOGUE_LOGIC.has(catalogue[1].toLowerCase()) ? 'a shared module of the catalogue, not a case file' : null;
+  if (/^tests\//.test(f)) return null;
+  if (/^docs\//.test(f) && !/^docs\/api\//i.test(f)) return null;
+  if (/\.md$/i.test(f)) return null;
+  return 'not a case file, a test or documentation';
+}
+
+// ---------------------------------------------------------------------------
 // Pull requests
 // ---------------------------------------------------------------------------
 

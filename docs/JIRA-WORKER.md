@@ -214,7 +214,8 @@ It changes:
   branches and pull requests. Sand Bench's own merge agent merges them.
 - **This repository:** worktrees `D:\smchandrupatla\gte-jw-kan-<n>` (and `gte-jw-kan-<n>-known-defects` for a follow-up that
   takes released lines out of `scripts/link-known-defects.mjs`), branches `claude/jira-kan-<n>-…`, pushes and pull requests.
-  `scripts/pr-merger/poll.mjs` merges them. One more worktree, `D:\smchandrupatla\gte-jw-reference`, holds this
+  `scripts/pr-merger/poll.mjs` merges them. **An issue's pull request here may change test cases, tests and documentation
+  only** (see "What an engine pull request may change" below). One more worktree, `D:\smchandrupatla\gte-jw-reference`, holds this
   repository at `origin/main` with no branch (detached): the worker makes it when it is missing and brings it to
   `origin/main` before each review. It is the only copy of the engine code a review run may read; nothing is built or
   committed there, and the worker never removes it.
@@ -231,7 +232,10 @@ It never:
 - touches the `gavriq-sfs-platform` stack (ports 8787, 8080, 5432) or rebuilds anything but `api` and `web`;
 - syncs the SIT mirror or registers SIT cases (SIT tests it adds in Sand Bench are recorded `deferred`);
 - creates Jira issues, edits anyone's comments, or works on another project;
-- weakens or deletes a test to get green (a change that deletes a test file fails the checks before the PR).
+- weakens or deletes a test to get green (a change that deletes a test file fails the checks before the PR);
+- opens an issue's pull request in this repository that touches anything but test cases, tests and documentation: not its
+  own code or tests, not `scripts/`, `.github/`, `CLAUDE.md`, `package.json`, lock files, `.env` files, `deploy/`, docker
+  files or engine code.
 
 ## The safety model
 
@@ -244,6 +248,23 @@ It never:
   (`apps/jira-worker/src/claude-run.ts`). Label changes are checked by code against the labels before the run. Only the
   claim run (to In Progress) and the close run (to Done) hold a tool that changes the status; the close run starts only
   after the closing check has passed.
+- **What an engine pull request may change.** `scripts/pr-merger/poll.mjs` merges this repository's clean pull requests
+  without a person, so the code, not the model, decides what the worker's pull request here may hold. One list for every
+  kind of work (`engineFileRefusal` in `apps/jira-worker/src/repos.ts`): case files directly inside
+  `apps/api/src/catalog/` (`.ts` or `.json`; the registry `sandbench-catalog.ts` and the baselines included), tests under
+  `tests/`, documentation under `docs/` (not `docs/api/`) and `.md` files. Never, whatever else would let the path
+  through: `apps/jira-worker/`, `tests/jira-worker-*`, `scripts/`, `.github/` and every other folder or file whose name
+  starts with a dot (`.env` files, `.agents/`, `.claude/`), `CLAUDE.md`, `AGENTS.md`, `package.json`, lock files,
+  `deploy/`, docker files (any name starting with `docker`), and engine code under `apps/api/src/` outside the catalogue
+  folder. The shared modules in the catalogue folder are not case files either: `types.ts`, `plain-language.ts`,
+  `engine-case-kit.ts`, `literal-check.ts`, `patient-timeouts.ts`, `quality-score.ts`, `sandbench-cleanup.ts`,
+  `sandbench-identity.ts`, `sandbench-require-sign-in.ts`, `stability.ts`, `user-edits.ts`, `user-pool.ts` (a new shared
+  module there must be added to that list; `tests/jira-worker-repos.test.ts` fails until it is). The changed files are
+  read from git after each implement round: one file outside the list fails the round before the diff review, the Jira
+  comment names the files, the next round is told to undo them, and it counts as an attempt (three park the issue). The
+  branch is read once more right before the first push, because the checks in between run code the implement run wrote.
+  The follow-up pull request that takes released lines out of `scripts/link-known-defects.mjs` is built by the code
+  itself, not by a model run, and is not under this list. The engine run's prompt states the same list.
 - **What a Jira run can read on this machine.** Every run that talks to Jira (pick, review, claim, note, record,
   read-back, close) starts in the empty folder `logs/jira-worker.scratch`, not in a checkout; the worker refuses to start
   when that folder holds anything. Six of them (all but the review) are refused every local tool: reading, searching and

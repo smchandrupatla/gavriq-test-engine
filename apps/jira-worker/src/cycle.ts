@@ -4,7 +4,7 @@ import type { CaseStatus, Engine } from './engine.js';
 import { casesWaitingOn } from './known-defects.js';
 import { isEligible, needsGoAhead, rank, type Candidate, type ImpStatus } from './pick.js';
 import type { WorkerLabel } from './prompts.js';
-import { sanitizeSlug, type Exec, type PrStatus } from './repos.js';
+import { ENGINE_FILES_RULE, engineFileRefusal, sanitizeSlug, type Exec, type PrStatus } from './repos.js';
 import {
   DescriptionChangedError,
   RecordTooLargeError,
@@ -112,8 +112,7 @@ const SAND_BENCH_TEST = /^(?:tests\/|sit\/cases\/)/;
  * outside docs/api (the api serves those files, so they are production content).
  */
 const TEST_ONLY_ALLOWED = /^(?:tests\/|sit\/|improvements\/|docs\/(?!api\/))|\.md$/i;
-/** The same for the engine side of an already-fixed Bug: the catalogue as well, and nothing else that runs. */
-const ENGINE_TEST_ONLY_ALLOWED = /^(?:apps\/api\/src\/catalog\/|tests\/|sit\/|improvements\/|docs\/(?!api\/))|\.md$/i;
+// What the engine side may touch is one list for every kind of work: `engineFileRefusal` in repos.ts (R74).
 
 /**
  * What the worker keeps about an issue between cycles, saved in the record's `review` field (state.ts gives the record no
@@ -545,6 +544,16 @@ async function implementStep(d: WorkerDeps, key: string): Promise<Step> {
   // One PR per repository; one that is already recorded is never opened again, and openPr itself reuses an open or merged one.
   const r0 = recOf(d, key);
   const result = saved(r0).result;
+  // The engine branch is looked at once more before anything is pushed: the checks above ran code the implement run
+  // wrote (a unit test, the catalogue files), and that code could have committed more files since the round was checked.
+  const engineWt = r0.worktrees.engine;
+  if (engineWt && result?.repos.includes('engine') && !r0.prs.some((p) => p.repo === 'engine')) {
+    const refused = engineRefused(gitChanged(d, engineWt), gitDeleted(d, engineWt));
+    if (refused.length) {
+      const why = engineRefusedWhy(key, refused);
+      return failAttempt(d, key, why, 'implementing', { implemented: false, approved: false, notes: `${why}. ${ENGINE_UNDO}` });
+    }
+  }
   for (const repo of result?.repos ?? []) {
     const r = recOf(d, key);
     if (r.prs.some((p) => p.repo === repo)) continue;
@@ -560,6 +569,19 @@ async function implementStep(d: WorkerDeps, key: string): Promise<Step> {
   put(d, key, 'pr-open', {}, { prWaitFrom: saved(recOf(d, key)).prWaitFrom ?? d.now().toISOString() });
   return 'continue';
 }
+
+/** The changed engine files the worker's pull request may not touch, each as the comment names it. */
+function engineRefused(changed: string[], gone: string[]): Array<{ file: string; line: string; why: string }> {
+  return changed.flatMap((file) => {
+    const why = engineFileRefusal(file);
+    return why === null ? [] : [{ file, line: `test engine: ${file}${gone.includes(file) ? ' (deleted)' : ''}`, why }];
+  });
+}
+
+const engineRefusedWhy = (key: string, refused: Array<{ line: string; why: string }>): string =>
+  `the test engine pull request for ${key} may change only test cases, tests and documentation, but the change touches: ${refused.map((x) => `${x.line} (${x.why})`).join(', ')}`;
+
+const ENGINE_UNDO = `Undo the changes to those files: a change the product needs belongs in the Sand Bench repository, and nothing else in the test engine is the worker's to change. ${ENGINE_FILES_RULE}`;
 
 /** One implement round in each worktree; the file list and the tests are then taken from git, not from the run. */
 async function implementOnce(d: WorkerDeps, key: string): Promise<void> {
@@ -592,18 +614,23 @@ async function implementOnce(d: WorkerDeps, key: string): Promise<void> {
   if (result.repos.includes('engine') && !enFiles.length) throw new Error('the implement run left no commit in the engine worktree');
   const sbGone = sb && inSb ? gitDeleted(d, sb) : [];
   const enGone = en && inEn ? gitDeleted(d, en) : [];
+  // In the test engine only case files, tests and documentation may change, whatever the kind of work (R74).
+  const enRefused = engineRefused(enFiles, enGone);
   if (result.kind === 'test-only') {
     // An already-fixed Bug changes, adds and deletes nothing outside the test paths, in either repository.
-    const production = [
-      ...sbFiles.filter((f) => !TEST_ONLY_ALLOWED.test(f)).map((f) => (sbGone.includes(f) ? `${f} (deleted)` : f)),
-      ...enFiles.filter((f) => !ENGINE_TEST_ONLY_ALLOWED.test(f)).map((f) => `test engine: ${f}${enGone.includes(f) ? ' (deleted)' : ''}`),
-    ];
+    const production = [...sbFiles.filter((f) => !TEST_ONLY_ALLOWED.test(f)).map((f) => (sbGone.includes(f) ? `${f} (deleted)` : f)), ...enRefused.map((x) => x.line)];
     if (production.length) {
       const why = `the review found ${key} already fixed on main, so only regression tests may change, but these files are production code: ${production.join(', ')}`;
       // The next round is told to take the production change out again.
-      put(d, key, 'implementing', {}, { implemented: false, notes: `${why}. Undo the changes to those files and keep only the regression tests.` });
+      put(d, key, 'implementing', {}, { implemented: false, notes: `${why}. Undo the changes to those files and keep only the regression tests.${enRefused.length ? ` ${ENGINE_FILES_RULE}` : ''}` });
       throw new Error(why);
     }
+  }
+  if (enRefused.length) {
+    const why = engineRefusedWhy(key, enRefused);
+    // The round fails before the diff review and long before any pull request; the next one is told to take the files out.
+    put(d, key, 'implementing', {}, { implemented: false, notes: `${why}. ${ENGINE_UNDO}` });
+    throw new Error(why);
   }
   // The worker never deletes a test: a deleted test or catalogue file fails the checks before the PR.
   const deletedTests = [...sbGone.filter((f) => SAND_BENCH_TEST.test(f)), ...enGone.filter((f) => CATALOGUE_FILE.test(f) || f.startsWith('tests/'))];
