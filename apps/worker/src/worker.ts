@@ -25,6 +25,7 @@ import { runEndurance, type EndurancePassState } from './endurance.js';
 import { hasGuidance, reviewBatch, type ReviewInput } from './qa-analysis.js';
 import { prepareAssignment } from './gpw-roles.js';
 import { verifyDispatch } from './gpw-dispatch.js';
+import { maybeSweepAfterCase } from './sandbench-user-sweep.js';
 
 const API = process.env.TEST_ENGINE_API || 'http://127.0.0.1:8787';
 const pinnedHost = process.env.GPW_DEDICATED_LOCAL === '1' && process.env.HOSTNAME;
@@ -290,6 +291,16 @@ function executionVars(env: any, lane: unknown) {
 }
 
 async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?: boolean, signal?: AbortSignal, lane?: unknown): Promise<RunnerResult> {
+  try {
+    return await executeCaseOnce(tc, baseUrl, env, headlessOverride, signal, lane);
+  } finally {
+    // Deactivates the throwaway users cases leave behind (timed-out ones included), at most
+    // once per half hour per worker, in the background: see sandbench-user-sweep.ts.
+    try { void maybeSweepAfterCase(env?.key, executionVars(env, lane)); } catch { /* no account: nothing to sweep with */ }
+  }
+}
+
+async function executeCaseOnce(tc: any, baseUrl: string, env: any, headlessOverride?: boolean, signal?: AbortSignal, lane?: unknown): Promise<RunnerResult> {
   const method = (tc?.execution_method || 'selenium').toLowerCase();
   const script = tc?.script || '';
   const rules = tc?.validation_rules || {};
