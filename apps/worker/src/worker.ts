@@ -25,6 +25,7 @@ import { runEndurance, type EndurancePassState } from './endurance.js';
 import { hasGuidance, reviewBatch, type ReviewInput } from './qa-analysis.js';
 import { prepareAssignment } from './gpw-roles.js';
 import { verifyDispatch } from './gpw-dispatch.js';
+import { runOutcome } from './run-outcome.js';
 import { maybeSweepAfterCase } from './sandbench-user-sweep.js';
 
 const API = process.env.TEST_ENGINE_API || 'http://127.0.0.1:8787';
@@ -603,6 +604,7 @@ async function runJob(execution: any) {
   const baseUrl = reachable(env?.base_url || DEFAULT_BASE_URL);
   const headlessOverride = typeof execution?.metadata?.headless === 'boolean' ? execution.metadata.headless : undefined;
   let anyFailed = false;
+  const caseStatuses: string[] = [];
   const settings = await fetchSettings();
   const failureLimit = failureLimitOf(settings);
   let consecutiveFailures = 0;
@@ -680,6 +682,7 @@ async function runJob(execution: any) {
    */
   const report = async (caseId: string, tc: any, started: string, result: RunnerResult, endurance = false): Promise<'next' | 'cancelled' | 'circuit'> => {
     if (result.status !== 'passed' && result.status !== 'skipped') anyFailed = true;
+    caseStatuses.push(String(result.status));
     // An endurance run has its own stop limit (stop_after_failures); the consecutive-failure breaker does not apply.
     if (!endurance) {
       if (result.status === 'passed') consecutiveFailures = 0;
@@ -968,13 +971,13 @@ async function runJob(execution: any) {
   await apiDurable(`/api/v1/executions/${execution.id}/complete`, {
     method: 'POST',
     body: JSON.stringify({
-      status: anyFailed ? 'failed' : 'passed',
+      status: anyFailed ? 'failed' : runOutcome(caseStatuses),
       ...(circuitBroken
         ? { metadata: { circuit_breaker: { triggered: true, consecutive_failures: consecutiveFailures, limit: failureLimit } } }
         : {}),
     }),
   });
-  console.log(`[worker] completed ${execution.key} → ${anyFailed ? 'failed' : 'passed'}${circuitBroken ? ' (circuit breaker stopped the run early)' : ''}`);
+  console.log(`[worker] completed ${execution.key} → ${anyFailed ? 'failed' : runOutcome(caseStatuses)}${circuitBroken ? ' (circuit breaker stopped the run early)' : ''}`);
 }
 
 let inFlight = 0;
