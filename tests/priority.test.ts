@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { PRIORITY_TIER_SQL, TIER_LABEL, tierOf } from "../apps/api/src/priority.ts";
+import { FIRST_IN_TIER_SQL, PRIORITY_TIER_SQL, TIER_LABEL, tierOf } from "../apps/api/src/priority.ts";
 
 const src = (p: string) => readFileSync(p, "utf8");
 
@@ -27,8 +27,13 @@ test("the SQL tier is the same answer as the code, read from the execution's met
 
 test("the claim takes the lowest tier first, before the suite spread and the queue order", () => {
   const claim = src("apps/api/src/routes/executions.ts");
-  assert.match(claim, /ORDER BY \$\{PRIORITY_TIER_SQL\('q'\)\}, \(/);
-  assert.match(claim, /import \{ PRIORITY_TIER_SQL \} from '\.\.\/priority\.js'/);
+  assert.match(claim, /ORDER BY \$\{PRIORITY_TIER_SQL\('q'\)\}, \$\{FIRST_IN_TIER_SQL\('q'\)\}, \(/);
+  assert.match(claim, /import \{ FIRST_IN_TIER_SQL, PRIORITY_TIER_SQL \} from '\.\.\/priority\.js'/);
+});
+
+test("inside a tier the fix loop's runs are taken first (owner decision 2026-12-23)", () => {
+  const sql = FIRST_IN_TIER_SQL("q");
+  assert.match(sql, /q\.trigger_source IN \('fix-case-loop','auto-fix-loop'\) THEN 0 ELSE 1 END/);
 });
 
 test("the fix loop is tier 1, the quality loop and its filler tier 3 (its stability mode tier 2), and the sweep names a tier per chunk", () => {
@@ -38,7 +43,8 @@ test("the fix loop is tier 1, the quality loop and its filler tier 3 (its stabil
   assert.match(q, /priority_tier: STABILITY \? 2 : 3/, "rewrite validation: tier 3 for a quality rewrite, tier 2 for the stability step (steadying flaky cases is part of reaching 10 runs)");
   const s = src("scripts/regression-sweep.mjs");
   assert.match(s, /metadata: \{ priority_tier: tier \}/);
-  assert.match(s, /tier: x\[3\] === 't' \? 0 : 2/, "not run or skipped is tier 0, a passing case still short of the target is tier 2");
-  assert.match(s, /todo\.filter\(\(c\) => c\.tier === tier\)/, "a chunk never mixes tiers");
-  assert.match(s, /p\.test_case_id is null or p\.latest_any = 'skipped'/, "a case that has never run is in the first bucket");
+  assert.match(s, /CLASS_TIER = \{ failing: 1, skipped: 0, never: 0, passing: 2 \}/, "failing is tier 1, not run or skipped is tier 0, a passing case still short of the target is tier 2");
+  assert.match(s, /todo\.filter\(\(c\) => c\.cls === kind\)/, "a chunk never mixes kinds (so never mixes tiers)");
+  assert.match(s, /p\.test_case_id is null or p\.latest_any = 'skipped' or p\.latest is distinct from 'passed' or p\.p10 < \$\{TARGET\}/, "never run, skipped, failing and passing-below-target cases are picked; a case whose last 10 runs all passed is not");
+  assert.match(s, /order by case cls when 'failing' then 0 when 'skipped' then 1 when 'never' then 2 else 3 end, passes/, "owner order 2026-12-23: failing, skipped, never run, then the fewest passes first");
 });

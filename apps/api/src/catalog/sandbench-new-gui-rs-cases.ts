@@ -474,7 +474,7 @@ const C: CaseDef[] = [
         description: 'the notice is headed "Administrators only"', text: 'Read the heading of the notice', expected_text: 'It says "Administrators only".' },
       { action: 'assert_selector_text', selector: '#sbe-admin-blocked-message', must_contain: 'This screen is restricted to tenant administrators.',
         description: 'the notice explains who may use the page', text: 'Read the notice', expected_text: 'It says "This screen is restricted to tenant administrators."' },
-      { action: 'assert_attribute', selector: '#sbe-admin-blocked-message a', value: 'href', expected: '/',
+      { action: 'assert_attribute', selector: '#sbe-admin-blocked-message a[href="/"]', value: 'href', must_contain: '/', expected: '/',
         description: 'the notice offers the way back to the console', text: 'Check the link on the notice', expected_text: 'The link "Return to the console" leads to the console.' },
       { action: 'wait_for', selector: '#status:has-text("Missing permission security:manage")', state: 'attached', timeout_ms: 30000,
         description: 'the application refused the encryption status to the operator', text: 'Check what the page under the notice was told', expected_text: 'It was told the operator lacks the permission to manage security.' },

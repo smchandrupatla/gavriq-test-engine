@@ -280,6 +280,7 @@ function matchesFilters(c){
   if(f.environment.size&&!f.environment.has(c.environment))return false;
   if(f.tag.size&&!tagsOf(c).some(t=>f.tag.has(t)))return false;
   if(f.flakyOnly&&!c.flaky)return false;
+  if(f.passes&&!(c.recent_verdict_runs>0&&c.recent_passes>=f.passes.min&&c.recent_passes<=f.passes.max))return false;
   return true;
 }
 function matchesSearch(c){const s=S.search.trim().toLowerCase();if(!s)return true;return [c.key,c.name,c.objective,c.owner,c.environment,c.component].concat(tagsOf(c)).join(' ').toLowerCase().includes(s);}
@@ -295,8 +296,13 @@ function visibleRows(){
     return av<bv?-1*d:av>bv?1*d:0;});
   return rows;
 }
-function activeFilterParts(){const p=[];for(const k of ['status','priority','owner','environment','tag'])if(S.filters[k].size)p.push(k+': '+[...S.filters[k]].join(', '));if(S.filters.flakyOnly)p.push('flaky only');if(S.search.trim())p.push('search: “'+S.search.trim()+'”');return p;}
-function clearFilters(){S.filters={status:new Set(),priority:new Set(),owner:new Set(),environment:new Set(),tag:new Set(),flakyOnly:false};S.search='';}
+function activeFilterParts(){const p=[];for(const k of ['status','priority','owner','environment','tag'])if(S.filters[k].size)p.push(k+': '+[...S.filters[k]].join(', '));if(S.filters.flakyOnly)p.push('flaky only');if(S.filters.passes)p.push(passesLabel(S.filters.passes));if(S.search.trim())p.push('search: “'+S.search.trim()+'”');return p;}
+function clearFilters(){S.filters={status:new Set(),priority:new Set(),owner:new Set(),environment:new Set(),tag:new Set(),flakyOnly:false,passes:null};S.search='';}
+/** "passes=10" or "passes=9-10" (from the Overview's last-10-runs chart) as {min,max}; null when absent or not a number from 0 to 10. */
+function parsePasses(v){const m=/^(\d{1,2})(?:-(\d{1,2}))?$/.exec(String(v||''));if(!m)return null;const min=Number(m[1]),max=m[2]==null?min:Number(m[2]);return min<=max&&max<=10?{min,max}:null;}
+function passesLabel(r){return r.min===r.max?r.min+' of the last 10 runs passed':r.max===10?r.min+' or more of the last 10 runs passed':r.min+' to '+r.max+' of the last 10 runs passed';}
+/** A link such as #/test-cases?passes=10 or ?flaky=1 opens the list of all types with only that filter on (applied once per link, so chip clicks afterwards still work). */
+function applyHashFilters(){const qs=state.hashQuery,raw=qs&&qs.toString();if(!raw||raw===S.appliedQuery)return;S.appliedQuery=raw;const passes=parsePasses(qs.get('passes'));if(!passes&&qs.get('flaky')!=='1')return;clearFilters();S.filters.passes=passes;S.filters.flakyOnly=qs.get('flaky')==='1';S.typeSel='__all';S.shown=PAGE_SIZE;}
 
 function stripHtml(){
   const s=S.summary||{};const total=s.total!=null?s.total:S.cases.length;const pct=total?Math.round((s.passing||0)/total*100):0;
@@ -1024,6 +1030,7 @@ async function route(view,mode,arg){
   if(S.appKey!==state.appKey||S.envId!==state.envId){S.loaded=false;S.suitesLoaded=false;S.analytics=null;S.selected=new Set();S.detail=null;S.currentId=null;}
   render(view);
   if(view==='test-cases'){
+    applyHashFilters();
     await loadCases();render(view);
     if(mode){if(S.currentId!==mode||!S.detail||S.detail.partial)await loadDetail(mode);}
     else if(S.detail){S.detail=null;S.currentId=null;render(view);}

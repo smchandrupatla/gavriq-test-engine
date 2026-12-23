@@ -1,0 +1,28 @@
+# Overlay for gavriq-api-desk next to the LOCAL Sand Bench stack (see local.md in this folder).
+#
+# The desk's own compose.yaml publishes the desk on 8093 and its Postgres on 5434, on every
+# interface, and points the desk at a Sand Bench API on host port 8787. Locally:
+#   - the desk must answer on 18093: that is where the local Sand Bench API delivers
+#     (SBE_API_DELIVERY_BASE / SBE_API_PORTAL_BASE default to http://host.docker.internal:18093)
+#     and where the engine's sand-bench-local environment looks for it ({{apiPortal}});
+#     8093 is the port of Sand Bench's own stand-in, not of this desk;
+#   - both ports are bound to the loopback interface only;
+#   - the Sand Bench API is on the port the engine's .env names (SB_LOCAL_API_PORT, see
+#     deploy/sandbench-local/README.md). On this machine host port 8787 belongs to another
+#     product, so run compose with "--env-file <engine checkout>/.env" or set the variable.
+#
+# "!override" replaces the list of ports instead of adding to it.
+name: gavriq-api-desk
+services:
+  api-desk-db:
+    ports: !override
+      - "127.0.0.1:${API_DESK_DB_PORT:-5434}:5432"
+    mem_limit: 512m
+  api-desk:
+    ports: !override
+      - "127.0.0.1:18093:8093"
+    environment:
+      SBE_APP_BASE: http://host.docker.internal:${SB_LOCAL_API_PORT:-8787}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    mem_limit: 256m

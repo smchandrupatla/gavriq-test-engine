@@ -14,7 +14,7 @@ import { PREEMPT_AFTER_SECONDS, PREEMPT_CHECK_EVERY_MS, PREEMPT_FILLER_SQL } fro
 import { LANES_EXHAUSTED_SQL, PUBLIC_READ_SQL, refusals, sitMayOverlapSql } from '../allocation.js';
 import { dealCases, parallelSlots, shardCountFor } from '../run-planner.js';
 import { AGED_AFTER_MS, AGED_OVERSHOOT, admits, capacityNow, executionWeightSql, weightClassOf } from '../capacity.js';
-import { PRIORITY_TIER_SQL } from '../priority.js';
+import { FIRST_IN_TIER_SQL, PRIORITY_TIER_SQL } from '../priority.js';
 
 /** "<case name> — <timestamp>" for a single case, "<suite name> — <timestamp>" for many, else "Run — <timestamp>". */
 function runName(caseNames: string[], suiteName: string | null, at: Date): string {
@@ -568,8 +568,10 @@ export async function executionRoutes(app: FastifyInstance) {
 
   // Status only — what a worker polls while it runs a job, to learn it was cancelled.
   app.get<{ Params: { id: string } }>('/api/v1/executions/:id/status', async (req, reply) => {
+    // By id when it is a uuid, else by key, so an index is used (id::text = $1 OR key = $1 read the whole table): every running worker polls this.
+    const byId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.params.id);
     const { rows } = await query(`SELECT id,status,metadata->>'application_key' AS app,metadata->>'gpw_revision' AS revision
-      FROM executions WHERE id::text=$1 OR key=$1`, [req.params.id]);
+      FROM executions WHERE ${byId ? 'id = $1::uuid' : 'key = $1'}`, [req.params.id]);
     const row=rows[0];
     if (!row) return reply.status(404).send({ error: 'Execution not found' });
     if (row.revision && row.status==='running') {
@@ -688,7 +690,10 @@ export async function executionRoutes(app: FastifyInstance) {
            (SELECT count(*)::int FROM workers w
              WHERE w.id <> $1 AND w.status <> 'draining' AND w.last_heartbeat > now() - interval '45 seconds'
                AND NOT EXISTS (SELECT 1 FROM executions e WHERE e.worker_id = w.id AND e.status IN ('running','preparing'))) AS idle_others,
-           COALESCE((SELECT extract(epoch FROM now() - GREATEST(max(started_at), max(finished_at))) * 1000 FROM executions WHERE started_at IS NOT NULL), 1e9) AS since_last_claim_ms`,
+           -- Two index lookups (idx_executions_started, idx_executions_finished_started) instead of one aggregate over every execution.
+           COALESCE(extract(epoch FROM now() - GREATEST(
+             (SELECT max(started_at) FROM executions WHERE started_at IS NOT NULL),
+             (SELECT max(finished_at) FROM executions WHERE started_at IS NOT NULL AND finished_at IS NOT NULL))) * 1000, 1e9) AS since_last_claim_ms`,
         [workerId]
       );
       if (spread[0]?.registered_gpw && !declared?.includes('gpw.context')) return reply.status(204).send();
@@ -751,7 +756,7 @@ export async function executionRoutes(app: FastifyInstance) {
              AND (NOT $2::boolean
                   OR COALESCE((q.metadata->>'weight')::int, 1) <= $3::int
                   OR (q.created_at < now() - make_interval(secs => $5::double precision) AND COALESCE((q.metadata->>'weight')::int, 1) <= $4::int))
-           ORDER BY ${PRIORITY_TIER_SQL('q')}, (
+           ORDER BY ${PRIORITY_TIER_SQL('q')}, ${FIRST_IN_TIER_SQL('q')}, (
              SELECT count(*) FROM executions active
              WHERE active.environment_id IS NOT DISTINCT FROM q.environment_id
                AND active.test_suite_id IS NOT DISTINCT FROM q.test_suite_id

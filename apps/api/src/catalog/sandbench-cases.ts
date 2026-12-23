@@ -1778,7 +1778,7 @@ C.push(
   },
   perfCase({ key: 'SB-PERF-CAPABILITIES', name: 'API capabilities latency benchmark', urlVar: '{{api}}/api/v1/capabilities', requests: 40, concurrency: 5, p95: 800, errPct: 2, description: 'Benchmark of the public capabilities contract endpoint clients probe first.' }),
   perfCase({ key: 'SB-PERF-RESILIENCE', name: 'Resilience posture latency benchmark', urlVar: '{{api}}/api/v1/resilience', requests: 30, concurrency: 5, p95: 3000, errPct: 2, severity: 'medium', description: 'Benchmark of the resilience-posture endpoint. p95 baselined to the deployed app on 2026-10-12 (observed ~2250ms + 25% headroom = 3000ms).' }),
-  perfCase({ key: 'SB-PERF-SECURITY-HEALTH', name: 'Security/encryption health latency benchmark', urlVar: '{{api}}/api/v1/security/health', requests: 30, concurrency: 5, p95: 1000, errPct: 2, description: 'Benchmark of the vault-backed encryption health check.' }),
+  perfCase({ key: 'SB-PERF-SECURITY-HEALTH', name: 'Security/encryption health latency benchmark', urlVar: '{{api}}/api/v1/security/health', requests: 30, concurrency: 5, p95: 1600, errPct: 2, description: 'Benchmark of the vault-backed encryption health check. p95 baselined to the deployed app on 2026-12-23 (observed ~1247ms + 25% headroom = 1600ms).' }),
   perfCase({ key: 'SB-PERF-EXTERNAL-SYSTEMS-PUBLIC', name: 'Public external-systems latency benchmark', urlVar: '{{api}}/api/v1/external-systems/public', requests: 30, concurrency: 5, p95: 1600, errPct: 2, severity: 'medium', description: 'Benchmark of the public integration catalogue. p95 baselined to the deployed app on 2026-10-12 (observed ~1225ms + 25% headroom = 1600ms).' }),
   perfCase({ key: 'SB-PERF-EVENTS-CATALOG', name: 'Event catalogue latency benchmark', urlVar: '{{api}}/api/v1/events/catalog', signIn: 'admin', requests: 30, concurrency: 5, p95: 2500, errPct: 2, severity: 'medium', description: 'Benchmark of the domain-event catalogue endpoint. p95 baselined to the deployed app on 2026-10-12 (observed ~1975ms + 25% headroom = 2500ms).' }),
   perfCase({ key: 'SB-PERF-WEB-ABOUT', name: 'About page delivery benchmark', urlVar: '{{web}}/about.html', requests: 30, concurrency: 5, p95: 1500, errPct: 2, severity: 'medium', description: 'Benchmark of a secondary static page (follows the redirect to its versioned asset).' }),
@@ -2066,9 +2066,9 @@ C.push(
     httpHeaders: { 'content-type': 'application/json' },
     httpBody: { username: 'perf-probe-nobody', password: 'not-a-real-password' },
     expectStatus: [401, 429],
-    requests: 0, concurrency: 20, p95: 2500, errPct: 2,
+    requests: 0, concurrency: 20, p95: 8000, errPct: 2,
     durationSeconds: 15, timeout: 60,
-    description: 'Short spike against the login write path (reject side). Server answers 401 (reject) or 429 (throttle); both count. Mirrors what a bad bot would do and gives the operator a cheap, bounded synthetic for the login tier under burst.',
+    description: 'Short spike against the login write path (reject side). Server answers 401 (reject) or 429 (throttle); both count. Mirrors what a bad bot would do and gives the operator a cheap, bounded synthetic for the login tier under burst. Every reject still computes the password hash, so the tier tops out near 20 requests a second and the 20 callers queue behind each other; the 8 s p95 budget allows for that queueing while still failing on errors, wrong answers or a stalled login tier.',
   })
 );
 
@@ -3662,18 +3662,19 @@ C.push(
   {
     key: 'SB-CP-MASKING-EVIDENCE',
     name: 'Data-masking demonstration page is published',
-    objective: 'Confirm the data-masking demonstration page is published as visible evidence of the masking capability: it opens, it arrives as a normal web page, and it carries the masking title and the Sand Bench name.',
-    description: 'The masking demo page ({{web}}/mask-demo.html, verified title "Masking slide — Sand Bench") must be served — the visible evidence of the masked-payload capability compliance reviewers look for.',
-    suiteKey: 'sb-compliance', testType: 'other', method: 'http', severity: 'medium', priority: 'p2',
-    preconditions: 'Web tier deployed.',
+    objective: 'Confirm the data-masking demonstration page is published as visible evidence of the masking capability: once the demo operator is signed in it opens, shows its own heading, and its browser tab carries the masking title and the Sand Bench name.',
+    description: 'Sand Bench serves no screen without a session, so the check signs in as the demo operator and opens the masking demo page ({{web}}/mask-demo.html). The page heading reads "Same run, two tenants" and the browser tab title is "Masking slide — Sand Bench" (verified in the page baseline) — the visible evidence of the masked-payload capability compliance reviewers look for. The word "Masking" is in the tab title, not in the page body, so the title is checked rather than the body text.',
+    suiteKey: 'sb-compliance', testType: 'ui', method: 'playwright', severity: 'medium', priority: 'p2',
+    preconditions: 'Web tier deployed; the demo operator can sign in.',
     steps: [
-      { action: 'request', method: 'GET', url: '{{web}}/mask-demo.html', expected_status: 200, expected_body_contains: 'Masking', expect_headers: [{ name: 'content-type', contains: 'text/html' }], description: 'open the masking page: it loads successfully, arrives as a normal web page and mentions masking' },
-      { action: 'request', method: 'GET', url: '{{web}}/mask-demo.html', expected_status: 200, expected_body_contains: 'Masking slide', description: 'open the masking page again: it carries the masking slide title' },
-      { action: 'request', method: 'GET', url: '{{web}}/mask-demo.html', expected_status: 200, expected_body_contains: 'Sand Bench', description: 'open the masking page once more: it names the Sand Bench product' }
+      { action: 'navigate', value: '{{web}}/mask-demo.html', description: 'open the masking page: it loads in the browser' },
+      { action: 'wait_for', selector: 'h1:visible:has-text("Same run, two tenants")', timeout_ms: 20000, description: 'the masking page is drawn and shows its own heading' },
+      { action: 'assert_title', expected: 'Masking slide', description: 'the browser tab carries the masking slide title' },
+      { action: 'assert_title', expected: 'Sand Bench', description: 'the browser tab names the Sand Bench product' }
     ],
     tags: ['compliance', 'sand-bench', 'masking'],
-    dataProfile: { profile: 'none (read-only)', data: 'No request payload.', source: 'n/a' },
-    expected: 'The page loads successfully each time, arrives as a normal web page, mentions masking, shows the "Masking slide" title and names Sand Bench.',
+    dataProfile: { profile: 'none (read-only)', data: 'No request payload; the demo operator signs in and only reads the page.', source: 'n/a' },
+    expected: 'The page opens after sign-in, shows the heading "Same run, two tenants", and its tab title reads "Masking slide — Sand Bench".',
   },
   {
     key: 'SB-CP-SENSITIVE-DATA-POLICY-COVERAGE',

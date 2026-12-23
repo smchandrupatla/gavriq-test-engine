@@ -1,0 +1,16 @@
+# Overlay for gavriq-mq-desk next to the LOCAL Sand Bench stack (see local.md in this folder).
+#
+# The desk's own compose.yaml already is the local layout: the desk on 127.0.0.1:18092 and its
+# IBM MQ queue manager QM1 on 127.0.0.1:19414 (MQ) and 127.0.0.1:19443 (REST). The local Sand
+# Bench API sends to that REST endpoint (its SBE_MQ_REST default is
+# https://host.docker.internal:19443, user "app") and names the desk at
+# http://host.docker.internal:18092 (SBE_MQ_PORTAL_BASE). Nothing in it points at Sand Bench.
+#
+# So this overlay changes no address and no port. It only puts memory ceilings on the two
+# containers, because the Docker VM is shared with many other containers.
+name: gavriq-mq-desk
+services:
+  mqportal:
+    mem_limit: 256m
+  mqmgr:
+    mem_limit: 1g

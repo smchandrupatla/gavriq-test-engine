@@ -1,0 +1,52 @@
+# Overlay for gavriq-ftp-desk next to the LOCAL Sand Bench stack (see local.md in this folder).
+#
+# The desk lists the files on the FTP server's data volume. Locally that volume is the Sand
+# Bench project's own "sand-bench-enterprise_ftp-data" (on staging it is "sbe-shared-ftp", which
+# the desk's compose.yaml names). The volume stays external: this project never owns it, so a
+# "down -v" here cannot delete it. The desk's port is narrowed to the loopback interface.
+#
+# The FTP server itself. The local Sand Bench API delivers to ftp://sandbench:...@ftp:21/
+# (its SBE_FTP_URL default), i.e. to a host called "ftp" on its own compose network. Sand Bench
+# has that server as an optional service of its own project (profile "ftp"). The local stack is
+# started without it, so this overlay runs the same server (same image, same user, same home
+# folder, same data volume) as a service of THIS project and attaches it to the Sand Bench
+# network under the name "ftp". It publishes no host port: only Sand Bench needs to reach it.
+#
+# Two things follow from that, and both are in local.md:
+#   - the Sand Bench network must exist first (start Sand Bench before this project);
+#   - if Sand Bench's own "ftp" service is ever started, remove this one first
+#     (two servers would answer to the same name).
+name: gavriq-ftp-desk
+services:
+  ftp-desk:
+    ports: !override
+      - "127.0.0.1:18102:8102"
+    mem_limit: 128m
+  ftp:
+    image: stilliard/pure-ftpd:latest
+    hostname: ftp
+    environment:
+      FTP_USER_NAME: sandbench
+      FTP_USER_PASS: ${SBE_FTP_PASSWORD:-sandbench}
+      FTP_USER_HOME: /home/ftpusers/sandbench
+      # Passive-mode data connections advertise this name; Sand Bench reaches it on its network.
+      PUBLICHOST: ftp
+      FTP_PASSIVE_PORTS: "30000:30009"
+    volumes:
+      - ftp-data:/home/ftpusers
+    networks:
+      sandbench:
+        aliases:
+          - ftp
+    restart: unless-stopped
+    mem_limit: 128m
+
+volumes:
+  ftp-data:
+    external: true
+    name: ${SB_LOCAL_FTP_VOLUME:-sand-bench-enterprise_ftp-data}
+
+networks:
+  sandbench:
+    external: true
+    name: ${SB_LOCAL_NETWORK:-sand-bench-enterprise_default}

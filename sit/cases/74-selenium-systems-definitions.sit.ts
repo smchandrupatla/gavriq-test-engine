@@ -20,7 +20,7 @@ import {
   apiJson, saveShot, sharedBrowser, sleep, text, uniqueName, value, visible, waitFor as baseWaitFor, count,
 } from "../lib/selenium/flow.mjs";
 import {
-  addConnection, allConnections, clickRowAction, connectionFromApi, destinationCell, dropConnection, familyOf,
+  addConnection, allConnections, clickRowAction, connectionCell, connectionFromApi, destinationCell, dropConnection, familyOf,
   idsInConnectionsList, integration, lastCheckCell, openConnections, updateConnection,
 } from "../lib/selenium/definitions.mjs";
 
@@ -165,7 +165,7 @@ test("EXT10 a connection name with markup is shown as text and stored as typed",
   const row = await findByName(name);
   assert.ok(row);
   assert.equal(await count(sess, "#sit-inj"), 0, "the markup must not become elements");
-  const shown = await sess.exec("const r=document.querySelector(\"#conn-rows tr[data-connection-id='\"+arguments[0]+\"']\");return r?r.cells[0].textContent:null;", [row.id]);
+  const shown = await connectionCell(sess, row.id, "Name");
   assert.ok(String(shown).includes(name), `row text was ${shown}`);
 });
 
@@ -307,7 +307,8 @@ test("EXT26 Send dummy message reaches a registered API route", async (sess) => 
 test("EXT27 after Send dummy message the row's result does not claim it fired when the call failed", async (sess) => {
   await openConnections(sess, browser, "ftp");
   await clickRowAction(sess, "ext_ftp", "Send dummy message");
-  const shown = await waitFor(async () => (await lastCheckCell(sess, "ext_ftp")) || null, { message: "a send result" });
+  // The cell reads "Not checked" (or the last saved check) before the click and "Sending…" while the call runs.
+  const shown = await waitFor(async () => { const t = await lastCheckCell(sess, "ext_ftp"); return t && !/^(Sending…|Not checked)$/.test(t) && /^(Dummy message sent|Send failed)/.test(t) ? t : null; }, { message: "a send result" });
   const res = await apiJson("/api/v1/external-systems/ext_ftp/send", { method: "POST" });
   const claimedSent = /sent/i.test(shown);
   assert.ok(!claimedSent || res.status < 400, `the row says the dummy was sent but the API answers ${res.status}: ${shown}`);
@@ -326,9 +327,11 @@ test("EXT29 Test connection on a row shows a visible Healthy or Unhealthy result
   await clickRowAction(sess, "ext_ftp", "Test connection");
   const shown = await waitFor(async () => {
     const t = await lastCheckCell(sess, "ext_ftp");
-    return t && t !== "Testing…" ? t : null;
+    return t && !/^(Testing…|Not checked)$/.test(t) ? t : null;
   }, { message: "a test-connection result" });
-  assert.match(shown, /Healthy|Unhealthy|Test failed/);
+  // Since KAN-2696 (2026-12-09) a check reads "Passed (<time>): ..." or "Failed (<time>): ...";
+  // "Healthy"/"Unhealthy" is the older wording, still accepted.
+  assert.match(shown, /^(Passed|Failed)\b|Healthy|Unhealthy|Test failed/);
   assert.doesNotMatch(shown, /not found|Route POST/i, `the row shows a raw routing error: ${shown}`);
 });
 
@@ -364,10 +367,10 @@ test("EXT32 Send dummy message and Test connection on a Kafka row give a visible
   await addConnection(sess, "kafka", { name, topic: "sit.dummy" });
   const id = (await findByName(name))!.id;
   await clickRowAction(sess, id, "Send dummy message");
-  const dummy = await waitFor(async () => { const t = await lastCheckCell(sess, id); return t && t !== "Sending…" ? t : null; }, { message: "the dummy result" });
+  const dummy = await waitFor(async () => { const t = await lastCheckCell(sess, id); return t && !/^(Sending…|Not checked)$/.test(t) ? t : null; }, { message: "the dummy result" });
   assert.doesNotMatch(dummy, /not found|Route POST/i, `the Kafka row shows a raw routing error: ${dummy}`);
   await clickRowAction(sess, id, "Test connection");
-  const probe = await waitFor(async () => { const t = await lastCheckCell(sess, id); return t && t !== "Testing…" ? t : null; }, { message: "the probe result" });
+  const probe = await waitFor(async () => { const t = await lastCheckCell(sess, id); return t && !/^(Testing…|Not checked)$/.test(t) && !/^(Dummy message sent|Send failed)/.test(t) ? t : null; }, { message: "the probe result" });
   assert.doesNotMatch(probe, /not found|Route POST/i, `the Kafka row shows a raw routing error: ${probe}`);
 });
 

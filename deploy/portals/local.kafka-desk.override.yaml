@@ -1,0 +1,30 @@
+# Overlay for gavriq-kafka-desk next to the LOCAL Sand Bench stack (see local.md in this folder).
+#
+# The desk's own compose.yaml already publishes what the local layout needs, on the loopback
+# interface only: the desk on 8105, and (profile "kafka") its Redpanda broker with the Kafka
+# listener on 19192 and the REST proxy on 18182. The local Sand Bench API sends to that REST
+# proxy (its SBE_REDPANDA_PROXY default is http://host.docker.internal:18182) and names the desk
+# at http://host.docker.internal:8105 (SBE_KAFKA_PORTAL_BASE).
+#
+# This overlay adds what is specific to this machine:
+#   - the desk's test hub wire points at the local Sand Bench test hub (host port 8091);
+#   - the broker gets a health check, so "docker compose ps" says when it is ready;
+#   - memory ceilings, because the Docker VM is shared with many other containers.
+#
+# Start with:  --profile kafka up -d --build redpanda kafkaportal
+# (the bundled testhub stub and the Kafka console are left out on purpose).
+name: gavriq-kafka-desk
+services:
+  kafkaportal:
+    environment:
+      SBE_STUB_BASE: ${KAFKAPORTAL_SBE_STUB_BASE:-http://host.docker.internal:8091}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    mem_limit: 256m
+  redpanda:
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster info >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+    mem_limit: 1536m
