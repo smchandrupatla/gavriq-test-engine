@@ -272,7 +272,7 @@ export async function runLoop(d: WorkerDeps, o: LoopOptions): Promise<{ code: nu
       return { code: 1, reason: TRIPPED };
     }
     if (r === 'halted') {
-      // The cycle saved why (a rebuild that left the local Sand Bench not working, or five environment faults in a row).
+      // The cycle saved why (a rebuild that failed or left the local Sand Bench not working, or five environment faults in a row).
       const reason = d.state.env?.halted?.reason ?? 'the cycle asked the worker to stop and gave no reason';
       o.log(`stopping: ${oneLine(reason, 1500)}`);
       return { code: 1, reason };

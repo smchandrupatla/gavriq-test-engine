@@ -1068,11 +1068,13 @@ async function proofPass(d: WorkerDeps): Promise<CycleResult | 'nothing'> {
         if (rebuildTargets(files).length) deployed = (await d.deploy.deployLocal(files)).deployed;
       } catch (e) {
         const keys = ready.map((r) => r.key).join(', ');
-        // The rebuilt stack does not work (the earlier images are back, or it is down): the worker stops, the owner looks.
+        // The rebuild command failed or the rebuilt stack does not work (the earlier images are back, or it is down):
+        // the worker stops, the owner looks.
         if (e instanceof DeployStopError) return halt(d, `${errText(e)} The rebuild was for ${keys}; no attempt was counted against them.`);
         // Nothing was rebuilt, for a reason that is the machine's: no attempt for any issue, a wait, a stop if it goes on.
         if (e instanceof EnvironmentFault) return environmentFault(d, `the local Sand Bench rebuild for the proof of ${keys} was refused: ${errText(e)}`);
-        // Bounded: one proof attempt for every issue of the pass (the third parks it), and the loop moves on to picks.
+        // An error of no known kind (a build that fails is a DeployStopError). Bounded: one proof attempt for every issue
+        // of the pass (the third parks it), and the loop moves on to picks.
         const reason = `the local Sand Bench rebuild for the proof failed: ${errText(e)}`;
         log(d, reason);
         for (const r of ready) {

@@ -11,10 +11,12 @@
  *   `sand-bench-enterprise-<service>:jira-worker-previous`. After it the api (`/health`) and the web (`/`) must answer within a
  *   bounded wait, and the migration must pass; otherwise the tagged images are put back under the names compose uses, the
  *   services recreated from them without a build, the stack waited for again, and a `DeployStopError` thrown: the worker
- *   stops and the owner looks. A service with no running container is not rebuilt at all (there would be no way back).
+ *   stops and the owner looks. A rebuild command that itself fails goes the same way at once, without a look at the stack
+ *   and without a migration: which containers it replaced before it stopped is not known. A service with no running
+ *   container is not rebuilt at all (there would be no way back).
  * - Two kinds of failure are told apart for the caller. `EnvironmentFault`: nothing was rebuilt and no issue is to blame (a
  *   port setting, the lock, a busy queue, git or docker not answering, an engine image older than main at a roll-in).
- *   `DeployStopError`: see above. Anything else (the build itself failing) is an ordinary error.
+ *   `DeployStopError`: see above, the rebuild command failing included. Anything else is an ordinary error of no known kind.
  * - The rebuild takes the Sand Bench source from the clean worktree (`origin/main`), never from the operator's real checkout,
  *   which is only named as the place secrets and state live (`--env-file`, `SBE_HOST_STATE_DIR`). The clean worktree may not be
  *   the real checkout, the engine checkout or inside either. Catalogue files are copied from a checkout the caller names, never
@@ -98,8 +100,9 @@ export class EnvironmentFault extends Error {
 }
 
 /**
- * A rebuild left the local Sand Bench not answering, or its migration failed. The previous images were put back when that
- * was possible (the message says how it ended). The worker must stop: the owner looks before anything else is built.
+ * A rebuild left the local Sand Bench not answering, its migration failed, or the rebuild command itself failed. The
+ * previous images were put back when that was possible (the message says how it ended). The worker must stop: the owner
+ * looks before anything else is built.
  */
 export class DeployStopError extends Error {
   constructor(message: string) {
@@ -123,6 +126,12 @@ const SEED_ATTEMPTS = 5;
 /** The seed route answers `seed exit <code>` (its child writes straight to the engine's own log); "deadlock detected" is the cause it hides. */
 const SEED_RETRY = /deadlock detected|seed exit 1\b/i;
 const OUTPUT_TAIL = 2000;
+/**
+ * How much of a failed rebuild command's text the stop reason carries: its end, where a build says what stopped it. Short
+ * on purpose: the worker keeps the first 800 characters of a stop reason and `--status` shows the first 600, and how the
+ * way back ended must be inside them. The log has the rest.
+ */
+const STOP_REASON_TAIL = 200;
 /** A container name docker accepts, so a state file cannot smuggle an option or a second argument into `docker unpause`. */
 const CONTAINER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
@@ -266,6 +275,7 @@ function outputOf(err: unknown): string {
 
 const tail = (text: string, n = OUTPUT_TAIL): string => (text.length > n ? text.slice(-n) : text);
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 const unique = <T>(items: T[]): T[] => [...new Set(items)];
 const errorCode = (err: unknown): string | undefined => (err as NodeJS.ErrnoException | null)?.code;
 
@@ -379,8 +389,8 @@ export interface Deployer {
    * the services run now, rebuilds what `rebuildTargets(changedFiles)` names, waits for the api and the web to answer (and
    * migrates after an api rebuild), writes the end time and releases the lock. With nothing deployable it does nothing at
    * all. The result lists the files that cannot be deployed here. Throws `EnvironmentFault` when nothing was rebuilt for a
-   * reason that is not an issue's, `DeployStopError` when the rebuilt stack did not work (the earlier images are brought
-   * back first), and an ordinary error when the build itself failed.
+   * reason that is not an issue's, and `DeployStopError` when the rebuild command failed or the rebuilt stack did not work
+   * (the earlier images are brought back first).
    */
   deployLocal(changedFiles: string[]): Promise<DeployResult>;
   /**
@@ -764,11 +774,26 @@ export function makeDeployer(o: DeployerOptions): Deployer {
     return out;
   };
 
+  /** What the owner is told to look at when the earlier images are back and answer. */
+  const LOOK_AT_MAIN = 'Sand Bench main holds a change that does not run here: look at it before the worker is started again.';
+  /** The same after a rebuild command that failed: why it failed is not known here (the source, or the machine). */
+  const LOOK_AT_OUTPUT =
+    "Look at what the command wrote (the worker's log has more of it) before the worker is started again: Sand Bench main may hold a change that does not build here, or this machine could not build it.";
+
   /**
-   * After a rebuild that left the stack broken: the tagged images back under the names compose uses, the services recreated
-   * from them without a build, and the wait for the stack. Never throws; returns the whole reason for the DeployStopError.
+   * After a rebuild that left the stack broken, or whose command failed: the tagged images back under the names compose
+   * uses, the services recreated from them without a build, and the wait for the stack. Never throws; returns the whole
+   * reason for the DeployStopError, which says how the way back ended before anything else (`look` closes it when the
+   * stack answers again).
    */
-  const takeBack = async (previous: Previous[], compose: string[], env: Record<string, string>, settings: Record<string, string | undefined>, broken: string): Promise<string> => {
+  const takeBack = async (
+    previous: Previous[],
+    compose: string[],
+    env: Record<string, string>,
+    settings: Record<string, string | undefined>,
+    broken: string,
+    look: string = LOOK_AT_MAIN,
+  ): Promise<string> => {
     const services = previous.map((p) => p.target).join(' and ');
     const kept = previous.map((p) => p.tag).join(' and ');
     const start = `the rebuild of the local Sand Bench (${services}) did not leave it working: ${broken}.`;
@@ -781,7 +806,7 @@ export function makeDeployer(o: DeployerOptions): Deployer {
     const still = await waitForStack(settings);
     if (still.length) return `${start} The images it ran before (${kept}) were brought back, but ${still.join(' and ')}: the local Sand Bench is down.`;
     log(`deploy: the rebuild was taken back; the local Sand Bench runs ${kept} again and answers`);
-    return `${start} The images it ran before (${kept}) were brought back and the local Sand Bench answers again. Sand Bench main holds a change that does not run here: look at it before the worker is started again.`;
+    return `${start} The images it ran before (${kept}) were brought back and the local Sand Bench answers again. ${look}`;
   };
 
   async function deployLocal(changedFiles: string[]): Promise<DeployResult> {
@@ -811,21 +836,33 @@ export function makeDeployer(o: DeployerOptions): Deployer {
           throw new EnvironmentFault(`the clean Sand Bench worktree could not be brought to origin/main, so nothing was rebuilt: ${errorText(err)}`);
         }
         const previous = tagPrevious(targets, compose, env);
-        run('docker compose up', 'docker', [...compose, 'up', '-d', '--build', '--no-deps', ...targets], engineRoot, BUILD_MS, env);
-        lock = refreshLock(lock);
         let broken = '';
-        const down = await waitForStack(settings);
-        if (down.length) broken = `${down.join(' and ')} within ${stackWaitMs / MIN} minutes of the rebuild`;
-        else if (targets.includes('api')) {
-          try {
-            run('the database migration', 'docker', [...compose, 'exec', '-T', 'api', 'npx', 'tsx', 'apps/api/src/db/migrate.ts'], engineRoot, MIGRATE_MS, env);
-          } catch (err) {
-            broken = `${errorText(err)} (the database may hold a part of that migration)`;
+        let look: string | undefined;
+        try {
+          run('docker compose up', 'docker', [...compose, 'up', '-d', '--build', '--no-deps', ...targets], engineRoot, BUILD_MS, env);
+        } catch (err) {
+          // Which containers the command replaced before it stopped is not known. So the way back is always taken, also
+          // when the stack answers at this moment; the stack is not asked first and no migration is run.
+          const wrote = oneLine(errorText(err)); // run() replaced every .env value and kept the last 2,000 characters
+          log(`deploy: ${wrote}`);
+          broken = `the compose command failed, so what the services run now is not known (${wrote.length > STOP_REASON_TAIL ? `… ${wrote.slice(-STOP_REASON_TAIL)}` : wrote})`;
+          look = LOOK_AT_OUTPUT;
+        }
+        lock = refreshLock(lock);
+        if (!broken) {
+          const down = await waitForStack(settings);
+          if (down.length) broken = `${down.join(' and ')} within ${stackWaitMs / MIN} minutes of the rebuild`;
+          else if (targets.includes('api')) {
+            try {
+              run('the database migration', 'docker', [...compose, 'exec', '-T', 'api', 'npx', 'tsx', 'apps/api/src/db/migrate.ts'], engineRoot, MIGRATE_MS, env);
+            } catch (err) {
+              broken = `${errorText(err)} (the database may hold a part of that migration)`;
+            }
           }
         }
         if (broken) {
           lock = refreshLock(lock);
-          throw new DeployStopError(await takeBack(previous, compose, env, settings, broken));
+          throw new DeployStopError(await takeBack(previous, compose, env, settings, broken, look));
         }
       } finally {
         releaseLock(lock);

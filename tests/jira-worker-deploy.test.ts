@@ -449,13 +449,17 @@ test('a bad path throws before the lock and before any command', async (t) => {
 test('the lock is released when the rebuild fails', async (t) => {
   const f = fixture(t);
   const clk = clock();
+  let lockAtTheWayBack = '';
   const rec = recorder((c) => {
-    if (isCompose(c) && c.args.includes('up')) { clk.advance(20 * MIN); throw failure('Command failed: docker compose up', 'ERROR: failed to solve: build step 4 failed'); }
+    if (isCompose(c) && c.args.includes('--build')) { clk.advance(20 * MIN); throw failure('Command failed: docker compose up', 'ERROR: failed to solve: build step 4 failed'); }
+    if (isCompose(c) && c.args.includes('--no-build')) lockAtTheWayBack = (JSON.parse(fs.readFileSync(f.lockFile, 'utf8')) as { at: string }).at;
   });
   const d = make(f, clk, rec.exec);
   await assert.rejects(() => d.deployLocal(['apps/api/src/a.ts']), /failed to solve/);
   assert.equal(fs.existsSync(f.lockFile), false, 'the lock file is gone');
   assert.equal(rec.lines().some((l) => l.includes('migrate')), false, 'no migration after a failed build');
+  // R90: the build that failed is taken back, under a lock refreshed after the 20 minutes the build took.
+  assert.equal(lockAtTheWayBack, new Date(NOW0 + 20 * MIN).toISOString(), 'the way back never runs under a lock that looks old');
   // The attempt ended after the 20 minute build: that is the time the gap counts from, so a failing rebuild does not re-fire at once.
   assert.equal(fs.readFileSync(f.lastFile, 'utf8').trim(), new Date(NOW0 + 20 * MIN).toISOString());
   // and a later deploy can take the lock again
@@ -709,7 +713,12 @@ test('secrets from .env never appear in a thrown message, and the output is cut 
   assert.ok(message.includes('abc'), 'a value under 6 characters is not masked');
   assert.ok(message.includes('END-OF-OUTPUT'));
   assert.equal(message.includes('START-OF-OUTPUT'), false, 'only the tail is kept');
-  assert.ok(message.length < 2300, `message length ${message.length}`);
+  // R90: two failure texts are in this message, the short end of the build that failed and the last 2000 characters of
+  // the way back that failed with the same output.
+  assert.match(message, /could not be brought back \(docker compose up \(the previous images, no build\) failed: x{1900}/);
+  assert.ok(message.length < 2700, `message length ${message.length}`);
+  const line = logs.find((l) => l.startsWith('deploy: docker compose up failed: ')) ?? '';
+  assert.ok(line.endsWith('END-OF-OUTPUT') && !line.includes('START-OF-OUTPUT') && line.length < 2100, `the log has the last 2000 characters of the build that failed: length ${line.length}`);
   for (const s of SECRETS) for (const l of logs) assert.equal(l.includes(s), false, 'a log line leaked a secret');
 });
 
@@ -1456,11 +1465,17 @@ test('a secret that straddles the 2000 character cut of a command output never l
   // 10 + 14 + 1993 characters: the last 2000 start in the middle of the secret
   const output = `${'.'.repeat(10)}${STRADDLE}${'.'.repeat(1993)}`;
   const rec = recorder((c) => { if (isCompose(c) && c.args.includes('up')) throw failure('Command failed', output); });
+  const logs: string[] = [];
   let message = '';
-  await make(f, clock(), rec.exec).deployLocal(['apps/api/src/a.ts']).catch((e: Error) => { message = e.message; });
-  assert.ok(message.includes('docker compose up failed'));
+  await make(f, clock(), rec.exec, { log: (l) => logs.push(l) }).deployLocal(['apps/api/src/a.ts']).catch((e: Error) => { message = e.message; });
+  // R90: the build that failed goes to the log with its last 2000 characters, and the way back, which failed with the same
+  // output here, is in the error with its own last 2000.
+  const line = logs.find((l) => l.startsWith('deploy: docker compose up failed: ')) ?? '';
+  assert.ok(line.length > 2000 && line.length <= 2100, `log line length ${line.length}`);
+  assert.ok(message.includes('docker compose up (the previous images, no build) failed: '));
   assert.equal(leaksFragment(message, STRADDLE), false, 'a piece of the secret is in the error');
-  assert.ok(message.length <= 2100);
+  for (const l of logs) assert.equal(leaksFragment(l, STRADDLE), false, 'a piece of the secret is in the log');
+  assert.ok(message.length <= 2700, `message length ${message.length}`);
 });
 
 test('a secret that straddles the cut of the catalogue check output never leaks either', (t) => {
@@ -1971,6 +1986,137 @@ test('a failed migration takes the rebuild back and stops the worker too; the ea
   assert.equal(fs.existsSync(f.lockFile), false);
 });
 
+// A rebuild command that fails (R90). Which containers it replaced before it stopped is not known, so it is taken back like a
+// rebuild that does not answer, whatever the stack says at that moment, and the worker stops.
+
+/** A fake whose `up -d --build` fails with `wrote` as its output; every other command works. */
+const buildFails = (wrote: string) => (c: Call): void => {
+  if (isCompose(c) && c.args.includes('--build')) throw failure('Command failed: docker compose up', wrote);
+};
+/** A stop reason as the worker keeps it: on one line, its first 800 characters (errText in cycle.ts). */
+const keptByTheWorker = (message: string): string => message.replace(/\s+/g, ' ').trim().slice(0, 800);
+/** The same as `--status` shows it: the first 600 characters, the last of them a mark that it was cut (worker.ts). */
+const shownByStatus = (message: string): string => keptByTheWorker(message).slice(0, 599);
+
+test('a rebuild command that fails is taken back like a rebuild that does not answer: the earlier image returns, nothing is migrated, and a DeployStopError says so (R90)', async (t) => {
+  // The stack answers all along here. That is no reason to skip the way back: the command may have replaced a container.
+  const { f, events, clk, logs, d } = stackSetup(t, {}, buildFails('ERROR: failed to solve: build step 4 failed\nthe build read demo-pw-7f3a9c from its settings'));
+  const err = await thrown(() => d.deployLocal(['apps/api/src/a.ts']));
+  assert.equal(err.name, 'DeployStopError', err.message);
+  assert.match(
+    err.message,
+    /^the rebuild of the local Sand Bench \(api\) did not leave it working: the compose command failed, so what the services run now is not known \(docker compose up failed: ERROR: failed to solve: build step 4 failed the build read \*\*\* from its settings\)\. /,
+  );
+  assert.match(err.message, /sand-bench-enterprise-api:jira-worker-previous\) were brought back and the local Sand Bench answers again\. /);
+  assert.match(err.message, /Sand Bench main may hold a change that does not build here, or this machine could not build it/);
+  assert.doesNotMatch(err.message, /holds a change that does not run here/, 'that much is not known when the command itself failed');
+  for (const s of SECRETS) assert.equal(err.message.includes(s), false, `${s} leaked into the stop reason`);
+
+  const up = events.findIndex(upBuild);
+  assert.ok(up > 0, 'the build was tried');
+  // Straight to the way back: the stack is not asked first, and nothing else runs in between or afterwards.
+  assert.deepEqual(events.slice(up + 1), [`exec docker tag ${PREVIOUS.api} ${STACK.api.name}`, events.find(takeBackUp), `fetch ${HEALTH}`, `fetch ${WEB}`]);
+  assert.ok(events.find(takeBackUp)!.endsWith('up -d --no-deps --no-build --force-recreate api'), 'only the service that was to be rebuilt, no build, no dependencies');
+  assert.equal(events.some((e) => e.includes('migrate.ts') || e.includes(' exec -T ')), false, 'no migration after a command that failed');
+  assert.equal(
+    events.some((e) => e.startsWith('exec ') && (/ web$/.test(e) || e.includes(STACK.web.name) || e.includes(STACK.web.container))),
+    false,
+    'the web was not to be rebuilt, so no command names it',
+  );
+  assert.deepEqual(clk.sleeps, [], 'the earlier image answered at the first look');
+  assert.equal(fs.existsSync(f.lockFile), false, 'the lock is released');
+  assert.equal(fs.readFileSync(f.lastFile, 'utf8').trim(), clk.now().toISOString(), 'the end time is written');
+  assert.ok(logs.some((l) => l.startsWith('deploy: docker compose up failed: ERROR: failed to solve: build step 4 failed')), `the log has what the command wrote: ${logs.join(' | ')}`);
+  assert.ok(logs.some((l) => /taken back/.test(l)));
+  for (const s of SECRETS) for (const l of logs) assert.equal(l.includes(s), false, 'a log line leaked a secret');
+});
+
+test('when a rebuild command fails and the earlier images cannot be brought back either, the error says so and names the tags that hold them (R90)', async (t) => {
+  // docker no longer has the earlier api image under its tag
+  const noTag = stackSetup(t, {}, (c) => {
+    buildFails('ERROR: failed to solve: build step 4 failed')(c);
+    if (c.cmd === 'docker' && c.args[0] === 'tag' && c.args[1] === PREVIOUS.api) throw failure('Command failed: docker tag', 'Error response from daemon: No such image');
+  });
+  const e1 = await thrown(() => noTag.d.deployLocal(['apps/api/src/a.ts', 'apps/web/public/a.html']));
+  assert.equal(e1.name, 'DeployStopError', e1.message);
+  assert.match(
+    e1.message,
+    /^the rebuild of the local Sand Bench \(api and web\) did not leave it working: the compose command failed, so what the services run now is not known \(docker compose up failed: ERROR: failed to solve: build step 4 failed\)\. The images it ran before \(sand-bench-enterprise-api:jira-worker-previous and sand-bench-enterprise-web:jira-worker-previous\) could not be brought back \(.*No such image.*\), so the local Sand Bench may be down/,
+  );
+  assert.equal(noTag.events.some(takeBackUp), false, 'nothing is recreated from a name that was not put back');
+  assert.equal(noTag.events.some((e) => e.startsWith('fetch')), false, 'the stack is not asked: the error already says it may be down');
+  assert.equal(noTag.events.some((e) => e.includes('migrate.ts')), false);
+  assert.equal(fs.existsSync(noTag.f.lockFile), false, 'the lock is released');
+  assert.equal(fs.readFileSync(noTag.f.lastFile, 'utf8').trim(), noTag.clk.now().toISOString(), 'the end time is written');
+
+  // docker does not run at all: the build fails, and so does the recreate from the earlier images
+  const noDocker = stackSetup(t, {}, (c) => {
+    if (isCompose(c) && c.args.includes('up')) throw failure('Command failed: docker compose up', 'error during connect: the docker daemon is not running');
+  });
+  const e2 = await thrown(() => noDocker.d.deployLocal(['apps/api/src/a.ts', 'apps/web/public/a.html']));
+  assert.equal(e2.name, 'DeployStopError', e2.message);
+  assert.match(e2.message, /could not be brought back \(docker compose up \(the previous images, no build\) failed: error during connect: the docker daemon is not running\), so the local Sand Bench may be down/);
+  assert.ok(
+    noDocker.events.includes(`exec docker tag ${PREVIOUS.api} ${STACK.api.name}`) && noDocker.events.includes(`exec docker tag ${PREVIOUS.web} ${STACK.web.name}`),
+    'both names were put back before the recreate was tried',
+  );
+  assert.ok(noDocker.events.find(takeBackUp)!.endsWith('--force-recreate api web'), 'the same services as the build');
+  assert.equal(noDocker.events.some((e) => e.includes('migrate.ts')), false);
+  assert.equal(fs.existsSync(noDocker.f.lockFile), false, 'the lock is released');
+});
+
+test('however much a failed rebuild command wrote, the stop reason says how the way back ended within what the worker keeps and --status shows (R90)', async (t) => {
+  const wrote = `#1 START-OF-OUTPUT\n${'#9 npm warn deprecated something old\n'.repeat(200)}#14 ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 2\nfailed to solve: END-OF-OUTPUT`;
+  // The longest reason there is: both services, and neither answers with the earlier images back.
+  const down = stackSetup(t, { [HEALTH]: refused, [WEB]: refused }, buildFails(wrote), { stackWaitMin: 1 });
+  const e1 = await thrown(() => down.d.deployLocal(['apps/api/src/a.ts', 'apps/web/public/a.html']));
+  assert.equal(e1.name, 'DeployStopError', e1.message);
+  assert.match(
+    keptByTheWorker(e1.message),
+    /the compose command failed, so what the services run now is not known \(… .*did not complete successfully: exit code: 2 failed to solve: END-OF-OUTPUT\)\. The images it ran before \(.*\) were brought back, but the local Sand Bench api at \S+ did not answer and the local Sand Bench web at \S+ did not answer: the local Sand Bench is down\.$/,
+  );
+  assert.equal(e1.message.includes('START-OF-OUTPUT'), false, 'the end of what the command wrote is kept: that is where a build says what stopped it');
+  assert.equal(e1.message.includes('\n'), false, 'the reason is one line');
+  assert.match(shownByStatus(e1.message), /were brought back, but the local Sand Bench api at \S+ did not answer/, '--status names the outcome and the first service that is down');
+  // The 800 and the 600 are the worker's own: the files cannot drift apart unseen.
+  const source = (name: string): string => fs.readFileSync(path.join(import.meta.dirname, '..', 'apps', 'jira-worker', 'src', name), 'utf8');
+  assert.match(source('cycle.ts'), /return line\.length > 800 \? `\$\{line\.slice\(0, 799\)\}…` : line;/);
+  assert.match(source('worker.ts'), /The worker stopped itself at .*oneLine\(String\(env\.halted\.reason\), 600\)/);
+  assert.equal(down.clk.sleeps.length, 12, 'one bounded wait of a minute, after the way back and not before it');
+
+  // The way back worked: the reason says that inside the 800 characters too.
+  const back = stackSetup(t, {}, buildFails(wrote));
+  const e2 = await thrown(() => back.d.deployLocal(['apps/api/src/a.ts', 'apps/web/public/a.html']));
+  assert.match(keptByTheWorker(e2.message), /failed to solve: END-OF-OUTPUT\)\. The images it ran before \(.*\) were brought back and the local Sand Bench answers again\. Look at what the command wrote \(the worker's log has more of it\)/);
+  assert.match(shownByStatus(e2.message), /were brought back and the local Sand Bench answers again\. Look at what the command wrote/);
+  // The log has the rest: the last 2,000 characters of what the command wrote, on one line.
+  const line = back.logs.find((l) => l.startsWith('deploy: docker compose up failed: ')) ?? '';
+  assert.ok(line.endsWith('did not complete successfully: exit code: 2 failed to solve: END-OF-OUTPUT'), `the failed command is in the log: ${back.logs.join(' | ').slice(0, 300)}`);
+  assert.equal(line.includes('\n'), false);
+  assert.ok(line.length > 1900 && line.length < 2100, `log line length ${line.length}`);
+  assert.equal(line.includes('START-OF-OUTPUT'), false);
+
+  // The way back could not be done: that too is said inside what --status shows.
+  const gone = stackSetup(t, {}, (c) => {
+    buildFails(wrote)(c);
+    if (c.cmd === 'docker' && c.args[0] === 'tag' && c.args[1] === PREVIOUS.api) throw failure('Command failed: docker tag', 'Error response from daemon: No such image');
+  });
+  const e3 = await thrown(() => gone.d.deployLocal(['apps/api/src/a.ts', 'apps/web/public/a.html']));
+  assert.match(shownByStatus(e3.message), /failed to solve: END-OF-OUTPUT\)\. The images it ran before \(.*\) could not be brought back \(.*No such image/);
+});
+
+test('a secret that straddles the cut of a failed rebuild command in the stop reason never leaks, not even a fragment (R90)', async (t) => {
+  const f = fixture(t, straddleEnv);
+  const logs: string[] = [];
+  // The reason keeps the last 200 characters of the failure text: here they start in the middle of the secret.
+  const rec = recorder(buildFails(`${'.'.repeat(40)}${STRADDLE}${'.'.repeat(193)}`));
+  const err = await thrown(() => make(f, clock(), rec.exec, { log: (l) => logs.push(l) }).deployLocal(['apps/api/src/a.ts']));
+  assert.equal(err.name, 'DeployStopError', err.message);
+  assert.match(err.message, /is not known \(… \.{4}\*\*\*\.{193}\)\. /, 'the value was replaced before the text was cut');
+  assert.equal(leaksFragment(err.message, STRADDLE), false, 'a piece of the secret is in the stop reason');
+  for (const l of logs) assert.equal(leaksFragment(l, STRADDLE), false, 'a piece of the secret is in the log');
+});
+
 test('a service with no running container, or whose image docker does not name, is not rebuilt: an EnvironmentFault (R80, R81)', async (t) => {
   const none = stackSetup(t, {}, (c) => (isCompose(c) && c.args.includes('ps') ? '\n' : undefined));
   const e1 = await thrown(() => none.d.deployLocal(['apps/api/src/a.ts']));
@@ -1992,7 +2138,7 @@ test('a service with no running container, or whose image docker does not name, 
   assert.match(e3.message, /could not be kept for a way back \(.*daemon is not running.*\), so nothing was rebuilt/);
 });
 
-test('a refusal for a port setting, the lock, a busy queue or git is an EnvironmentFault; a build that fails is an ordinary error (R81)', async (t) => {
+test('a refusal for a port setting, the lock, a busy queue or git is an EnvironmentFault; a build that fails is taken back and stops the worker (R81, R90)', async (t) => {
   const kinds: Record<string, string> = {};
   const noPort = fixture(t, 'SB_LOCAL_WEB_PORT=28080\r\n');
   kinds.port = (await thrown(() => make(noPort, clock(), recorder().exec).deployLocal(['apps/api/src/a.ts']))).name;
@@ -2006,8 +2152,8 @@ test('a refusal for a port setting, the lock, a busy queue or git is an Environm
   assert.match(gitErr.message, /could not be brought to origin\/main, so nothing was rebuilt: git fetch failed: fatal: unable to access remote/);
   const noBuild = recorder((c) => { if (isCompose(c) && c.args.includes('--build')) throw failure('Command failed: docker compose up', 'ERROR: failed to solve'); });
   kinds.build = (await thrown(() => make(fixture(t), clock(), noBuild.exec).deployLocal(['apps/api/src/a.ts']))).name;
-  assert.deepEqual(kinds, { port: 'EnvironmentFault', lock: 'EnvironmentFault', queue: 'EnvironmentFault', git: 'EnvironmentFault', build: 'Error' });
-  assert.equal(noBuild.lines().some((l) => l.includes('--no-build')), false, 'a build that failed changed nothing, so nothing is taken back');
+  assert.deepEqual(kinds, { port: 'EnvironmentFault', lock: 'EnvironmentFault', queue: 'EnvironmentFault', git: 'EnvironmentFault', build: 'DeployStopError' });
+  assert.equal(noBuild.lines().filter((l) => l.includes('--no-build')).length, 1, 'what a failed build changed is not known, so it is taken back, once');
 });
 
 test('every attempt that had something to rebuild writes the end time, also one refused before the lock; nothing to rebuild writes none (R81)', async (t) => {

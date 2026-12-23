@@ -1468,10 +1468,12 @@ test('R60: a change that deletes a test file fails the checks before the PR, and
   assert.equal(w.times('unit tests/old-reports.test.ts'), 0);
 });
 
-// Since R81 a refusal for a port setting or the lock is an environment fault (not counted, see the R81 tests below); what
-// still counts against the issues of a pass is a build that fails.
-test('R61: a failing rebuild three passes in a row parks the issues with that reason and picks go on', async () => {
-  const w = new World({ deployError: () => new Error('docker compose up failed: ERROR: failed to solve: build step 4 failed') });
+// Since R81 a refusal for a port setting or the lock is an environment fault (not counted, see the R81 tests below), and
+// since R90 a build that fails is taken back and stops the worker (a DeployStopError, see the R80 test below). What still
+// counts against the issues of a pass is a rebuild that fails with an error of no known kind.
+const UNKNOWN_REBUILD_ERROR = "EACCES: permission denied, open 'logs/jira-worker.deploy.lock'";
+test('R61: a rebuild that fails for no known reason three passes in a row parks the issues with that reason and picks go on', async () => {
+  const w = new World({ deployError: () => new Error(UNKNOWN_REBUILD_ERROR) });
   w.addIssue({ key: 'KAN-66' });
   w.addIssue({ key: 'KAN-67', type: 'Task', summary: 'Rename the export button' });
   const d = w.deps();
@@ -1481,7 +1483,7 @@ test('R61: a failing rebuild three passes in a row parks the issues with that re
   assert.notEqual(await runCycle(d), 'idle');
   assert.notEqual(await runCycle(d), 'idle');
   assert.equal(stageOf(w, 'KAN-66'), 'parked');
-  assert.match(w.rec('KAN-66').parkedReason ?? '', /3 proof attempts failed; the last one: the local Sand Bench rebuild for the proof failed: docker compose up failed/);
+  assert.match(w.rec('KAN-66').parkedReason ?? '', /3 proof attempts failed; the last one: the local Sand Bench rebuild for the proof failed: EACCES: permission denied/);
   assert.equal(w.rec('KAN-66').attempts, 0, 'the proof has its own counter');
   assert.equal(w.times('deployLocal'), 3);
   assert.equal(w.issue('KAN-66').status, 'In Progress');
@@ -1491,7 +1493,7 @@ test('R61: a failing rebuild three passes in a row parks the issues with that re
 });
 
 test('R61: two merged issues in one failing pass each count an attempt', async () => {
-  const w = new World({ window: () => false, deployError: () => new Error('docker compose up failed: ERROR: failed to solve') });
+  const w = new World({ window: () => false, deployError: () => new Error(UNKNOWN_REBUILD_ERROR) });
   w.addIssue({ key: 'KAN-68' });
   w.addIssue({ key: 'KAN-69' });
   const d = w.deps();

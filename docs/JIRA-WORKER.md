@@ -141,10 +141,10 @@ log files are then the named engine root's.
   was closed without being merged is parked again with that reason: use `--forget` to start it over. One key at a time;
   not together with `--status`, `--dry-run`, `--once` or `--forget` (exit code 2).
 - **When the worker stops itself (exit code 1).** Three things make it stop, each with the reason printed and written to
-  the log: three Claude runs in a row that say nothing (see "Bounded" below); a rebuild that left the local Sand Bench
-  not working (see "The proof window"); and five environment faults in a row. `--status` shows the last two, with the
-  time. `.tmp/start-loop.sh` does not start the worker again. Read the reason, put right what it names, then start the
-  worker: nothing was counted against an issue, so every issue carries on where it stood.
+  the log: three Claude runs in a row that say nothing (see "Bounded" below); a rebuild whose command failed or that
+  left the local Sand Bench not working (see "The proof window"); and five environment faults in a row. `--status`
+  shows the last two, with the time. `.tmp/start-loop.sh` does not start the worker again. Read the reason, put right
+  what it names, then start the worker: nothing was counted against an issue, so every issue carries on where it stood.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -162,8 +162,8 @@ log files are then the named engine root's.
 | `--sand-bench-clean PATH` | `sbe-local-stack` beside the engine | The clean Sand Bench worktree the local stack is rebuilt from. |
 
 Numbers must be plain whole numbers in range; anything else is refused before the worker starts (exit code 2). Exit codes:
-0 stopped or finished, 1 stopped by the breaker, the worker stopped itself (a rebuild that left the local Sand Bench not
-working, or five environment faults in a row), a start-up failure, a `--once` cycle that failed, a lost lock, `--forget`
+0 stopped or finished, 1 stopped by the breaker, the worker stopped itself (a rebuild that failed or left the local Sand
+Bench not working, or five environment faults in a row), a start-up failure, a `--once` cycle that failed, a lost lock, `--forget`
 with nothing to forget, or a `--retry` that was refused, 2 refused (bad option or combination, another worker running, a checkout missing or
 confused with another, or `TEST_ENGINE_API` pointing at the other stack's ports), 130 a second Ctrl+C. Environment: `TEST_ENGINE_API` (default `http://127.0.0.1:8797`),
 `JIRA_WORKER_ACCOUNT_ID`, `SEED_TOKEN` (sent with the engine seed when the engine has one), `CLAUDE_BIN` (optional; the
@@ -250,17 +250,25 @@ cases are rerun and the closing check runs.
   over; a live rebuild refreshes it after each long step. The end time of the last rebuild is in
   `logs/jira-worker.deploy.last`; it is written for every attempt that had something to rebuild, also one refused before
   anything was built, so a refused rebuild is not tried again before the proof gap has passed.
-- **A rebuild that leaves the local Sand Bench not working is taken back, and the worker stops.** Before the build the
+- **A rebuild that fails, or leaves the local Sand Bench not working, is taken back, and the worker stops.** Before the build the
   image each service runs now is tagged `sand-bench-enterprise-api:jira-worker-previous` (and `-web`); a service with no
   running container, or an image docker cannot name, means nothing is built. After the build the worker asks the api
   (`/health` on 28787, which must answer with success) and the web (`/` on 28080, any answer that is not a server error),
   every 5 seconds for up to 10 minutes. When they do not answer in that time, or the migration fails, the tagged images
   are put back under the names compose uses, the services are started from them without a build
   (`up -d --no-deps --no-build --force-recreate`), and the stack is waited for again. Then the worker stops (exit code 1).
+  A rebuild command that itself fails (`docker compose up -d --build`: a build error, docker stopping part-way, or the
+  30 minutes one command may take) is taken back the same way, and at once. The worker does not ask the stack first:
+  the command may have replaced one container and not the other, so a stack that answers proves nothing. It runs no
+  migration, and it starts the services again from the earlier images even when the build had changed nothing. The
+  reason then carries the end of what the command wrote (200 characters; the log line
+  `deploy: docker compose up failed: ...` has the last 2,000).
   The reason says which of three things is true: the earlier images are back and the stack answers; they are back and it
   still does not answer; or they could not be brought back. No attempt is counted against the issues of that pass, and
-  they stay at `merged`. Sand Bench `main` then holds a change that does not run here: look at it before starting the
-  worker again, because the next proof window rebuilds the same `main`. To bring the earlier image back by hand:
+  they stay at `merged`. Sand Bench `main` then holds a change that does not run here (after a command that failed: one
+  that does not build here, unless it was the machine that could not build, for want of disk space or the network; what
+  the command wrote says which). Look at it before starting the worker again, because the next proof window rebuilds
+  the same `main`. To bring the earlier image back by hand:
   `docker tag sand-bench-enterprise-api:jira-worker-previous sand-bench-enterprise-api`, then the `up` command above for
   `api` (see `deploy/sandbench-local/README.md` for the compose files). The clean worktree stays at `origin/main`, and a
   migration that ran in part is not undone. Once the rebuild has replaced the container no container uses the earlier
@@ -279,8 +287,9 @@ cases are rerun and the closing check runs.
   then takes the same step again; each further fault in a row doubles the wait (10, 20, 40 minutes, at most 60), and the
   **fifth fault in a row stops the worker** with the last reason. The wait is saved, so a restart does not shorten it.
   The count starts again when a rebuild works or an issue's reruns get through; it is one count for all these faults,
-  and a review that works again does not end it. A build that itself fails (`docker
-  compose up --build`) is not an environment fault: it costs every issue of that pass one proof attempt, as before.
+  and a review that works again does not end it. A rebuild command that itself fails (`docker
+  compose up --build`) is not an environment fault either: it is taken back and stops the worker at once (see above),
+  and it costs no attempt.
 - **Before anything is rerun the worker asks whether the engine and the local Sand Bench answer** (the engine's
   `/health`, the local api's `/health` and the local web's `/`; what does not answer is named in the log). It asks once
   per issue, before the roll-in or the run, and again when a case comes back with no result. An issue with nothing to
@@ -445,10 +454,14 @@ Stated honestly; none of them is hidden by the tests.
    included. Mitigated by the diff review and by the case having to run green in the engine.
 8. **A squash-merged engine PR cannot fast-forward** the engine worktree to `origin/main`, so its new cases are never rolled
    in and the issue parks after 3 attempts. `poll.mjs` merges with a merge commit, so this needs a hand merge to happen.
-9. **A build that fails three proof windows in a row parks every issue of those passes** (three proof attempts each;
-   the windows are a proof gap apart). The worker cannot tell whose change broke the build, so all of them pay. A rebuild
-   that is refused before anything was built, or taken back afterwards, costs no attempt; `--retry` gives a parked issue
-   three new proof attempts once the build works again.
+9. **A build that fails stops the worker, whoever's change broke it.** The rebuild is taken back and the worker stops at
+   the first rebuild command that fails; no attempt is counted, and every issue of that pass stays at `merged`. The
+   worker cannot tell whose change broke the build, or whether the machine did (disk space, the network), so all of them
+   wait until the owner has looked: a build that failed once for a passing reason stops the worker all the same, and a
+   worker started again while the build still fails stops again at the next proof window. A rebuild that is refused
+   before anything was built costs no attempt either. What still costs every issue of a pass one proof attempt is a
+   rebuild that fails with an error of no known kind (the lock file cannot be written, say): three of those in a row,
+   a proof gap apart, park them, and `--retry` gives a parked issue three new proof attempts.
 10. **Sand Bench unit tests run as `node --import tsx --test <file>`** in the worktree. That this matches Sand Bench's own
     test runner is a first-run live check.
 11. **File names with non-ASCII characters** (git's `core.quotePath` quoting) are not recognised by the deleted-test check
