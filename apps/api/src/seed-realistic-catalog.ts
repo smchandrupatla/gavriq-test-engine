@@ -389,7 +389,9 @@ async function main() {
   if (ONLY_APP && !APPLICATIONS.includes(ONLY_APP)) {
     throw new Error(`--app must be one of ${APPLICATIONS.join(', ')} (got "${ONLY_APP}")`);
   }
-  await migrate();
+  // A reseed the running server asks for (an applied fix) skips the migration: the server ran it at start-up, and its
+  // ALTER TABLE locks, taken on every applied fix, deadlocked the workers' claims (2026-12-24).
+  if (process.env.SEED_SKIP_MIGRATE !== '1') await migrate();
 
   if (!ONLY_APP) {
     // 1) Remove the display-only dummy catalog (cases + their suites).

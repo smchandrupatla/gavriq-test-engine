@@ -31,6 +31,7 @@ import { resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { query } from '../db/client.js';
+import { createReseedQueue } from '../reseed-queue.js';
 import { audit } from '../middleware/rbac.js';
 import { fixerMode, recordFixAction, resumeAfterPatch, setCaseAside } from '../run-fix-loop.js';
 import { findCaseSource } from './catalog-source.js';
@@ -514,16 +515,27 @@ async function markRejected(id: string, reason: string, b: Record<string, unknow
   );
 }
 
-/** Spawn the catalog reseed; fire-and-forget. See apps/api/src/routes/ops.ts. */
-export function spawnReseed(): void {
-  const cwd = REPO_ROOT;
-  const child = spawn('npx', ['tsx', 'apps/api/src/seed-realistic-catalog.ts'], {
-    cwd,
-    env: { ...process.env },
-    stdio: 'ignore',
-    shell: process.platform === 'win32',
-    detached: false,
+/**
+ * Runs the catalogue reseed once, waiting for it to end. The server ran the schema migration when it started, so the
+ * reseed skips it (SEED_SKIP_MIGRATE): run on every applied fix, its ALTER TABLE locks deadlocked the workers' claims.
+ */
+function runReseedOnce(): Promise<void> {
+  return new Promise((done, fail) => {
+    const child = spawn('npx', ['tsx', 'apps/api/src/seed-realistic-catalog.ts'], {
+      cwd: REPO_ROOT,
+      env: { ...process.env, SEED_SKIP_MIGRATE: '1' },
+      stdio: 'ignore',
+      shell: process.platform === 'win32',
+      detached: false,
+    });
+    child.on('error', fail);
+    child.on('exit', (code) => (code === 0 ? done() : fail(new Error(`reseed exit ${code}`))));
   });
-  child.on('error', (err) => console.warn(`[fix-proposals] reseed spawn failed: ${err.message}`));
-  child.unref();
+}
+
+const reseeds = createReseedQueue(runReseedOnce, (err) => console.warn(`[fix-proposals] reseed failed: ${err.message}`));
+
+/** Ask for a catalogue reseed; fire-and-forget. Requests made while one runs are folded into one more run (reseed-queue.ts). */
+export function spawnReseed(): void {
+  void reseeds.request();
 }
