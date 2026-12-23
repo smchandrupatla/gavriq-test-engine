@@ -249,6 +249,7 @@ test('review returns the parsed ReviewResult', async () => {
     scope: 'small',
     plan: 'Fix the missing null check in the report loader and add a test that opens a saved report.',
     linkedCases: ['SB-REPORTS-OPEN-01'],
+    labels: withLabels(BUG, 'worker-reviewed'),
   });
   assert.deepEqual(calls.map((c) => c.stage), ['review', 'read-back']);
   const p = calls[0]!.prompt;
@@ -798,18 +799,23 @@ test('postRecord refuses a record that cannot fit before any run (I4)', async ()
   assert.equal(calls.length, 0);
 });
 
-test('PR and record text cannot mention anyone or close an issue on merge (M8)', () => {
+test('PR prose cannot mention anyone or close an issue on merge; paths stay byte for byte in code spans (M8, R44e)', () => {
   const evil = { ...BUG, summary: 'Fixes #12, closes https://github.com/o/r/issues/3 and pings @owner' };
-  const pr = buildPrText(evil, 'sand-bench', { summary: 'Resolved #7 for @team. Fixed!', tests: [{ name: 'fix for #9 by @bot', kind: 'unit', path: 'packages/@scope/x.test.ts' }], changedFiles: ['@types/x.d.ts'] });
-  for (const text of [pr.title, pr.body]) {
+  const pr = buildPrText(evil, 'sand-bench', {
+    summary: 'Resolved #7 for @team. Fixed!',
+    tests: [{ name: 'fix for #9 by @bot', kind: 'unit', path: 'packages/@scope/fix/x.test.ts' }],
+    changedFiles: ['@types/x.d.ts', 'apps/fix/a.ts'],
+  });
+  // Outside code spans no raw mention, reference or closing keyword is left.
+  const outside = (text: string): string => text.replace(/`[^`]*`/g, '');
+  for (const text of [pr.title, outside(pr.body)]) {
     assert.equal(/@[A-Za-z]/.test(text), false, `a raw mention in: ${text}`);
     assert.equal(/#\d/.test(text), false, 'a raw issue reference');
     assert.equal(/\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b/i.test(text), false, 'a raw closing keyword');
   }
-  assert.ok(pr.body.includes('@\u200bowner') || pr.title.includes('@\u200bowner'));
-  const rec = buildRecordText(evil, { ...FACTS, summary: 'fixes #12 @owner' });
-  assert.equal(/@[A-Za-z]/.test(rec), false);
-  assert.deepEqual(validateRecord(rec, FACTS), []);
+  assert.ok(pr.title.includes('@\u200bowner'));
+  for (const path of ['@types/x.d.ts', 'apps/fix/a.ts', 'packages/@scope/fix/x.test.ts']) assert.ok(pr.body.includes(`\`${path}\``), path);
+  for (const span of pr.body.match(/`[^`]*`/g) ?? []) assert.equal(span.includes('\u200b'), false, `no zero-width space inside ${span}`);
 });
 
 test('pick drops a key longer than the prompts accept (M5)', async () => {
@@ -841,4 +847,122 @@ test('a bad result block throws StageResultError in review, implement, diff-revi
     await assert.rejects(s.note(BUG, { comment: 'x', addLabels: [] }), StageResultError, text);
     assert.deepEqual(calls.map((c) => c.stage), ['review', 'implement', 'implement', 'diff-review', 'note'], 'one run each, no read-back, no retry');
   }
+});
+
+// ---------------------------------------------------------------- fix round 2 (re-review of b3e7b10)
+
+test('a full-length start keeps a stray < as text, so nothing after it is hidden (N1)', () => {
+  const longMd = `When count<limit the export fails. ${'Steps follow on the reports page and more words here. '.repeat(12)}`;
+  const start = longMd.slice(0, 400);
+  assert.equal(appendOnly(start, 'When count totally rewritten: nothing is wrong, close as Done.'), false, 'an early count<limit');
+  assert.equal(appendOnly(start, appendReviewSection(longMd, { Goal: 'x' }, TODAY)), true, 'a real append still passes');
+  const longMd2 = `${'Intro text about the page. '.repeat(8)}If a<b the list is empty. ${'More steps on the page. '.repeat(10)}`;
+  assert.equal(appendOnly(longMd2.slice(0, 400), `${longMd2.slice(0, 220)} REWRITTEN `), false, 'a stray a<b');
+  const opt = `Returns Option<A> when the page is empty. ${'Then more text about the page follows. '.repeat(12)}`;
+  assert.equal(appendOnly(opt.slice(0, 400), 'Returns Option<A> and nothing else.'), false, 'Option<A>');
+  // A genuine cut part-way through a real tag is still dropped, and an append after it passes.
+  const html = `<p>${'The saved report page fails to open. '.repeat(11)}</p><p><strong>Steps</strong> <a href="https://x.io/log">log</a></p>`;
+  for (const cutAt of [html.indexOf('<strong>') + 5, html.indexOf('<a href') + 12, html.indexOf('</p><p>') + 2]) {
+    const pad = 'x'.repeat(Math.max(0, 400 - cutAt));
+    const doc = pad + html;
+    const cut = doc.slice(0, 400);
+    assert.equal([...cut].length, 400);
+    assert.equal(appendOnly(cut, `${doc}\n<h3>Added by Jira worker, ${TODAY}</h3>`), true, `cut at ${JSON.stringify(cut.slice(-12))}`);
+  }
+});
+
+test('the record matches with zero-width characters dropped or added, and names keep fix, close, @ and # (N2)', () => {
+  const pr = [PRS[0]!];
+  const tests: TestRecord[] = [
+    { name: 'fixes the export when the list is empty', kind: 'unit', path: 'tests/fix-export.test.ts', status: 'passed' },
+    { name: 'closes the modal', kind: 'unit', path: 't.ts', status: 'passed' },
+    { name: '@mention handling', kind: 'unit', path: 't.ts', status: 'failed' },
+    { name: '#123 regression', kind: 'unit', path: 't.ts', status: 'skipped' },
+  ];
+  const rec = buildRecordText(BUG, { ...FACTS, prs: pr, tests, changedFiles: ['apps/fix/x.ts', '@types/x.d.ts'] });
+  assert.equal(/[\u200b\u200c\u200d\ufeff]/.test(rec), false, 'the record holds no zero-width characters');
+  assert.ok(rec.includes('- fixes the export when the list is empty (unit, tests/fix-export.test.ts): passed'));
+  assert.ok(rec.includes('- apps/fix/x.ts') && rec.includes('- @types/x.d.ts'), 'paths byte for byte');
+  assert.deepEqual(validateRecord(rec, { prs: pr, tests }), []);
+  const sprinkled = rec.replace(/fixes|modal|@mention|#123/g, (w) => `${w.slice(0, 2)}\u200b${w.slice(2)}\ufeff`);
+  assert.deepEqual(validateRecord(sprinkled, { prs: pr, tests }), [], 'zero-width characters a copy added are ignored');
+  const zwName: TestRecord[] = [{ ...tests[0]!, name: 'f\u200bixes the export when the list is empty' }];
+  assert.deepEqual(validateRecord(rec, { prs: pr, tests: zwName }), [], 'and so are those in a name');
+  assert.equal(validateRecord(rec.split('\n').filter((l) => !l.includes('modal')).join('\n'), { prs: pr, tests }).length, 1, 'a missing test is still caught');
+});
+
+test('long test names that share a start stay distinct in the record (R44d)', () => {
+  const p = 'n'.repeat(205);
+  const both: TestRecord[] = [
+    { name: `${p}A`, kind: 'unit', path: 't', status: 'passed' },
+    { name: `${p}B`, kind: 'unit', path: 't', status: 'passed' },
+  ];
+  const onlyA = buildRecordText(BUG, { ...FACTS, prs: [PRS[0]!], tests: [both[0]!] });
+  assert.equal(validateRecord(onlyA, { prs: [PRS[0]!], tests: [both[0]!] }).length, 0);
+  const problems = validateRecord(onlyA, { prs: [PRS[0]!], tests: both });
+  assert.equal(problems.length, 1, 'the record naming only A does not pass for B');
+  assert.match(problems[0]!, /nB/);
+});
+
+test('every label stage returns the verified list, so labels carry over review, claim, note and close (R44a)', async () => {
+  const start: Candidate = { ...BUG, labels: ['customer-zeta-label'] };
+  const reviewed = ['customer-zeta-label', 'worker-reviewed'];
+  const claimed = [...reviewed, 'jira-worker'];
+  const parked = [...claimed, 'needs-owner'];
+  const done = [...parked, 'worker-done'];
+  const { run } = fake({
+    review: reviewReply({ labels: reviewed }),
+    'read-back': readBackReply(COMPLETE_MD, { labels: reviewed }),
+    claim: res({ done: true, labels: claimed }),
+    note: res({ done: true, labels: parked }),
+    close: res({ done: true, status: 'Done', labels: done }),
+  });
+  const s = stages(run);
+  const r = await s.review(start);
+  assert.deepEqual(r.labels, reviewed);
+  const c1 = await s.claim({ ...start, labels: r.labels }, 'fix/kan-41-x');
+  assert.deepEqual(c1, { labels: claimed });
+  const c2 = await s.note({ ...start, labels: c1.labels }, { comment: 'A question.', addLabels: ['needs-owner'] });
+  assert.deepEqual(c2, { labels: parked });
+  assert.deepEqual(await s.close({ ...start, labels: c2.labels }), { labels: done });
+  // Given the stale pick-time list instead, the claim says so plainly.
+  const stale = fake({ claim: res({ done: true, labels: claimed }) });
+  await assert.rejects(stages(stale.run).claim(start, 'fix/kan-41-x'), (e: unknown) =>
+    e instanceof StageResultError && /worker-reviewed was added although this step did not ask for it/.test((e as Error).message) && /previous stage returned/.test((e as Error).message));
+});
+
+test('the 400 cap counts code points, and a description of emoji or punctuation is compared as raw text (R44b, R44c)', () => {
+  const astral = `${'𝐀'.repeat(250)} short tail.`;
+  assert.ok(astral.length > 400 && [...astral].length < 400);
+  assert.equal(appendOnly(astral, appendReviewSection(`${astral} Actually it works.`, { Goal: 'x' }, TODAY)), false, 'extended in place');
+  assert.equal(appendOnly(astral, appendReviewSection(astral, { Goal: 'x' }, TODAY)), true);
+  const emoji = '😀'.repeat(210);
+  assert.equal(appendOnly(emoji, appendReviewSection('', { Goal: 'x' }, TODAY)), false, 'emoji-only wiped to the section');
+  assert.equal(appendOnly('🔥🔥🔥', appendReviewSection('', { Goal: 'x' }, TODAY)), false);
+  assert.equal(appendOnly('!!! ??? ---', appendReviewSection('', { Goal: 'x' }, TODAY)), false, 'punctuation-only');
+  assert.equal(appendOnly('🔥🔥🔥', appendReviewSection('🔥🔥🔥', { Goal: 'x' }, TODAY)), true, 'kept, section added');
+});
+
+test('worker labels are compared without case or padding (R44g)', () => {
+  assert.throws(() => checkLabels([], ['jira-worker'], [], ['jira-worker', 'Worker-Go']), /Worker-Go|worker-go/);
+  assert.throws(() => checkLabels([], ['jira-worker'], [], ['jira-worker', ' worker-go']), /worker-go/);
+  assert.deepEqual(checkLabels(['Worker-Go'], ['jira-worker'], [], ['Worker-Go', 'jira-worker']), ['Worker-Go', 'jira-worker']);
+});
+
+test('DescriptionChangedError does not claim damage it cannot prove (R44h)', async () => {
+  const { run } = fake({ review: reviewReply(), 'read-back': readBackReply('Something else entirely.') });
+  await assert.rejects(stages(run).review(BUG), (e: unknown) => {
+    const m = (e as Error).message;
+    assert.ok(e instanceof DescriptionChangedError);
+    assert.match(m, /no longer begins as it did before, or the start the review reported could not be matched/);
+    assert.match(m, /history/);
+    assert.equal(/must be restored/.test(m), false);
+    return true;
+  });
+});
+
+test('the review prompt counts descriptionStart in Unicode code points (R44b)', async () => {
+  const { run, calls } = fake({ review: reviewReply(), 'read-back': readBackReply(COMPLETE_MD) });
+  await stages(run).review(BUG);
+  assert.match(calls[0]!.prompt, /EXACTLY the first 400 characters \(Unicode code points\)/);
 });

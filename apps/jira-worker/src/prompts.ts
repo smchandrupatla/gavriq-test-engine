@@ -1,5 +1,5 @@
 import { appendReviewSection, checklistFor } from './completeness.js';
-import { CONTROL_CHARS, RECORD_HEADINGS, noGithubRefs, noMarkers, recordName } from './close-gate.js';
+import { CONTROL_CHARS, RECORD_HEADINGS, noMarkers, recordName } from './close-gate.js';
 import type { Candidate } from './pick.js';
 import type { PrRecord, RepoName, TestRecord } from './state.js';
 
@@ -234,10 +234,10 @@ export function reviewPrompt(c: Candidate, o: { cloudId: string; today: string; 
     '- question: only when a gap can be settled by a business decision alone: the one specific question to ask.',
     '- added: each part you wrote into the description, its checklist label to the exact text you wrote ({} if none).',
     '- linkedCases: the keys of engine test cases the issue or its comments name.',
-    `- descriptionStart: EXACTLY the first ${DESCRIPTION_START} characters of the description as getJiraIssue returned it`,
-    `  in step 1, before any edit, or the WHOLE description when it is shorter than ${DESCRIPTION_START} characters ("" when`,
-    '  it was empty). Never an excerpt or a summary: a shorter value is read as the whole description, and then',
-    '  anything after it that is not your "Added by Jira worker" section counts as a change to the original.',
+    `- descriptionStart: EXACTLY the first ${DESCRIPTION_START} characters (Unicode code points) of the description as`,
+    `  getJiraIssue returned it in step 1, before any edit, or the WHOLE description when it is shorter than`,
+    `  ${DESCRIPTION_START} characters ("" when it was empty). Never an excerpt or a summary: a shorter value is read as the`,
+    '  whole description, and then anything after it that is not your "Added by Jira worker" section counts as a change.',
     '- labels: the label list as Jira gives it after step 5.',
     '',
     resultShape(
@@ -485,10 +485,32 @@ const FILE_MAX = 200;
 const SHORT_PATH = 60;
 const SUMMARY_MAX = 300;
 
-/** Untrusted free text for a code-built comment or PR: one line, capped, no comment-block marker, no GitHub reference. */
-const field = (value: unknown, max: number): string => noGithubRefs(noMarkers(oneLine(value, max)));
-/** A value that must stay exactly as it is to be found again (a link, a commit, a status): one line, capped, no marker. */
-const exact = (value: unknown, max: number): string => noMarkers(oneLine(value, max));
+/** Untrusted text for a code-built comment or PR: one line, capped, no comment-block marker. Kept as it is otherwise. */
+const field = (value: unknown, max: number): string => noMarkers(oneLine(value, max));
+
+/**
+ * Text bound for GitHub: a zero-width space goes after each `@` (no mention), between `#` and a digit (no issue or PR
+ * reference), and after the first letter of a closing keyword (close, fix, resolve and their forms), so merging a pull
+ * request can never ping anyone or close an issue because of what a model or a Jira author wrote. For prose only: paths,
+ * commands and links are written as code spans instead, byte for byte.
+ */
+export function noGithubRefs(text: string): string {
+  return text
+    .replace(/@/g, '@\u200b')
+    .replace(/#(?=\d)/g, '#\u200b')
+    .replace(/\b(c)(los(?:e[sd]?|ing))\b|\b(f)(ix(?:e[sd]|ing)?)\b|\b(r)(esol(?:ve[sd]?|ving))\b/gi, (_m, a, b, c, d, e, f) => `${a ?? c ?? e}\u200b${b ?? d ?? f}`);
+}
+
+/** Prose for a pull request: one line, capped, no marker, no GitHub reference. */
+const prose = (value: unknown, max: number): string => noGithubRefs(field(value, max));
+
+/** A path or command for a pull request, as a markdown code span (GitHub links nothing inside one), byte for byte. */
+function codeSpan(value: unknown, max: number): string {
+  const text = field(value, max);
+  if (text === '') return '';
+  const fence = text.includes('`') ? '`` ' : '`';
+  return `${fence}${text}${fence.split('').reverse().join('')}`;
+}
 
 /** Even the shortest form of the closing record does not fit in one Jira comment. */
 export class RecordTooLargeError extends Error {
@@ -507,12 +529,12 @@ function listed(items: string[], max: number): string[] {
 }
 
 const repoName = (repo: unknown): string => (repo === 'sand-bench' ? 'Sand Bench' : repo === 'engine' ? 'Test engine' : field(repo, 40));
-const statusOf = (t: TestRecord): string => (t.status ? exact(t.status, 20) : 'status not recorded');
+const statusOf = (t: TestRecord): string => (t.status ? field(t.status, 20) : 'status not recorded');
 
 function prLine(pr: PrRecord): string {
   const n = Number.isSafeInteger(pr.number) ? `#${pr.number}` : '';
-  const state = pr.merged ? `merged, merge commit ${exact(pr.mergeCommit, 64) || 'not recorded'}` : 'not merged';
-  return `- ${repoName(pr.repo)} pull request ${n}: ${exact(pr.url, FILE_MAX)} (${state})`;
+  const state = pr.merged ? `merged, merge commit ${field(pr.mergeCommit, 64) || 'not recorded'}` : 'not merged';
+  return `- ${repoName(pr.repo)} pull request ${n}: ${field(pr.url, FILE_MAX)} (${state})`;
 }
 
 interface RecordForm {
@@ -543,7 +565,7 @@ export function buildRecordText(c: Candidate, facts: RecordFacts): string {
   const testLine = (t: TestRecord, f: RecordForm): string => {
     if (f.minimal) return `- ${recordName(t.name)} — ${statusOf(t)}`;
     const how = f.how && t.how ? `; run with: ${field(t.how, NAME_MAX)}` : '';
-    return `- ${recordName(t.name)} (${exact(t.kind, 20)}, ${field(t.path, f.pathMax)}): ${statusOf(t)}${how}`;
+    return `- ${recordName(t.name)} (${field(t.kind, 20)}, ${field(t.path, f.pathMax)}): ${statusOf(t)}${how}`;
   };
   const changed = (f: RecordForm): string[] =>
     f.minimal
@@ -597,7 +619,8 @@ const PR_CLOSING = "Opened by the Jira worker; the repository's merge agent deci
 
 /**
  * The pull request title and body, built from facts: the key in both, the body at most 8,000 characters. Every value
- * from Jira or a model goes through `noGithubRefs`, so the text cannot mention anyone or close an issue on merge.
+ * from Jira or a model is either prose through `noGithubRefs` or a path in a code span, so the text cannot mention
+ * anyone or close an issue on merge, and paths stay byte for byte.
  */
 export function buildPrText(
   c: Candidate,
@@ -605,15 +628,15 @@ export function buildPrText(
   facts: { summary?: string; tests: TestRecord[]; changedFiles: string[] },
 ): { title: string; body: string } {
   const key = issueKey(c);
-  const title = `${key}: ${field(c.summary, 100) || 'work from the Jira issue'}`;
-  const tests = (facts.tests ?? []).slice(0, PR_TESTS_MAX).map((t) => `${field(t.name, NAME_MAX)} (${field(t.kind, 20)}, ${field(t.path, FILE_MAX)})`);
-  const files = (facts.changedFiles ?? []).map((f) => field(f, FILE_MAX)).filter(Boolean);
+  const title = `${key}: ${prose(c.summary, 100) || 'work from the Jira issue'}`;
+  const tests = (facts.tests ?? []).slice(0, PR_TESTS_MAX).map((t) => `${prose(t.name, NAME_MAX)} (${field(t.kind, 20)}, ${codeSpan(t.path, FILE_MAX)})`);
+  const files = (facts.changedFiles ?? []).map((f) => codeSpan(f, FILE_MAX)).filter(Boolean);
   const head = [
     `Jira: ${key} (${JIRA_SITE}/browse/${key})`,
     `Repository: ${repo === 'sand-bench' ? 'Sand Bench' : 'GAVRIQ test engine'}`,
     '',
     '## What and why',
-    field(facts.summary, 600) || `See ${key} for the request.`,
+    prose(facts.summary, 600) || `See ${key} for the request.`,
   ].join('\n');
   const compose = (testCount: number, fileCount: number): string =>
     [

@@ -98,6 +98,10 @@ const NPM_WRITES = [
   'Bash(npm add:*)', 'Bash(npm rm:*)', 'Bash(npm r:*)', 'Bash(npm un:*)', 'Bash(npm remove:*)', 'Bash(npm up:*)',
   'Bash(npm upgrade:*)', 'Bash(npm prune:*)', 'Bash(npm dedupe:*)', 'Bash(npm rebuild:*)', 'Bash(npm it:*)',
   'Bash(npm install-test:*)', 'Bash(npm install-ci-test:*)', 'Bash(npm cit:*)', 'Bash(npm ln:*)',
+  'Bash(npm unlink:*)', 'Bash(npm in:*)', 'Bash(npm ins:*)', 'Bash(npm inst:*)', 'Bash(npm insta:*)', 'Bash(npm instal:*)',
+  'Bash(npm isnt:*)', 'Bash(npm isnta:*)', 'Bash(npm isntal:*)', 'Bash(npm isntall:*)', 'Bash(npm udpate:*)',
+  'Bash(npm clean-install:*)', 'Bash(npm ic:*)', 'Bash(npm install-clean:*)', 'Bash(npm isntall-clean:*)',
+  'Bash(npm clean-install-test:*)', 'Bash(npm sit:*)', 'Bash(npm ddp:*)', 'Bash(npm rb:*)', 'Bash(npm audit fix:*)',
 ];
 const DENIED: Record<StageName, readonly string[]> = {
   implement: [...CODE_DENIED, ...NPM_WRITES],

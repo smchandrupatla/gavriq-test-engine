@@ -1,6 +1,6 @@
 import { StageResultError, parseStageResult, type Runner, type StageName } from './claude-run.js';
 import { assess } from './completeness.js';
-import { RECORD_HEADINGS, stripTags, validateRecord } from './close-gate.js';
+import { MAX_TAG_LENGTH, RECORD_HEADINGS, isTagNamePrefix, stripTags, validateRecord } from './close-gate.js';
 import { buildPickJql, type Candidate } from './pick.js';
 import {
   COMMENT_MAX,
@@ -69,6 +69,9 @@ export class DescriptionChangedError extends Error {
   }
 }
 
+/** What review returns: the review's findings, plus the issue's labels as verified after it (the next stage's before). */
+export type ReviewOutcome = ReviewResult & { labels: string[] };
+
 export interface StageOptions {
   cloudId: string;
   budgets: Record<StageName, number>;
@@ -111,11 +114,27 @@ function mediaCount(text: string): number {
   return n;
 }
 
-/** A start cut at the cap may end inside a tag or an entity; that broken end is dropped before comparing. */
+/**
+ * The end of a start cut part-way through a real tag: `<` or `</`, then a lower-case name of up to 12 characters, then
+ * attributes that each have a value, then at most one unfinished attribute (`href`, `href=`, `href="https://x`). Prose such
+ * as `<b the list is empty` does not fit: a bare word followed by more text is not the start of an attribute.
+ */
+const CUT_TAG =
+  /^<\/?(?:[a-z][a-z0-9]{0,11}(?:\s+[a-zA-Z_:][-\w:.]*=(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<>=`]+))*(?:\s+(?:[a-zA-Z_:][-\w:.]*(?:=(?:"[^"<>]*|'[^'<>]*|[^\s"'<>=`]*))?)?)?)?$/;
+
+/**
+ * A start cut at the cap may end inside a real tag (`…<stro`, `…<a href="x`) or an entity; only that broken end is
+ * dropped before comparing. The tail goes only when it can be the start of a real tag: the shape above, a known tag name
+ * or the start of one, within MAX_TAG_LENGTH. Any other `<` (`count<limit`, `a<b`, `Option<A>`) stays text.
+ */
 function withoutCutEnd(start: string): string {
   let s = start;
   const lt = s.lastIndexOf('<');
-  if (lt !== -1 && s.indexOf('>', lt) === -1) s = s.slice(0, lt);
+  if (lt !== -1 && s.length - lt <= MAX_TAG_LENGTH && s.indexOf('>', lt) === -1) {
+    const tail = s.slice(lt);
+    const name = /^<\/?([a-z0-9]*)/.exec(tail)?.[1] ?? '';
+    if (CUT_TAG.test(tail) && isTagNamePrefix(name)) s = s.slice(0, lt);
+  }
   return s.replace(/&[#a-z0-9]{0,32}$/i, '');
 }
 
@@ -133,8 +152,11 @@ function withoutCutEnd(start: string): string {
 export function appendOnly(before: string, after: string): boolean {
   if (typeof before !== 'string' || typeof after !== 'string') return false;
   if (mediaCount(after) < mediaCount(before)) return false;
-  const whole = before.length < DESCRIPTION_START;
+  // Characters as the prompt counts them: Unicode code points, not UTF-16 units.
+  const whole = [...before].length < DESCRIPTION_START;
   const b = textStream(whole ? before : withoutCutEnd(before));
+  // An original with no words at all (only emoji or punctuation) has an empty stream, so it is compared as raw text.
+  if (b === '' && before.trim() !== '' && !after.startsWith(before.trimEnd())) return false;
   const a = textStream(after);
   if (!a.startsWith(b)) return false;
   if (!whole) return true;
@@ -145,9 +167,11 @@ export function appendOnly(before: string, after: string): boolean {
 /**
  * Checks a label change: every label asked for is on the issue, every label asked to be removed is gone, and every label the
  * issue had before that was not asked to be removed is still there (editJiraIssue replaces the whole list, so a run that
- * sent only the new label wipes the others). Throws `StageResultError` ("label list lost: ...") otherwise.
+ * sent only the new label wipes the others), and no worker label appeared that nobody asked for. Returns the verified
+ * list (trimmed), which the caller passes on as the next stage's before; throws `StageResultError` ("label list lost: ...")
+ * otherwise.
  */
-export function checkLabels(before: readonly string[], add: readonly string[], remove: readonly string[], after: unknown): void {
+export function checkLabels(before: readonly string[], add: readonly string[], remove: readonly string[], after: unknown): string[] {
   if (!Array.isArray(after) || after.some((l) => typeof l !== 'string')) {
     throw new StageResultError('label list lost: what the run returned as the issue\'s labels is not a list of words, so the change cannot be checked.');
   }
@@ -161,10 +185,15 @@ export function checkLabels(before: readonly string[], add: readonly string[], r
   const lost = (Array.isArray(before) ? before : []).filter((l): l is string => typeof l === 'string' && !removing.has(l) && !have.has(l.trim()));
   if (lost.length) problems.push(`the label${lost.length > 1 ? 's' : ''} ${lost.join(', ')} ${lost.length > 1 ? 'were' : 'was'} on the issue before and ${lost.length > 1 ? 'are' : 'is'} gone (the full list must be sent back when labels change)`);
   // A worker label nobody asked for is never accepted: worker-go above all is the owner's go-ahead, not the worker's.
-  const had = new Set((Array.isArray(before) ? before : []).filter((l): l is string => typeof l === 'string').map((l) => l.trim()));
-  const extra = WORKER_LABELS.filter((l) => have.has(l) && !had.has(l) && !add.includes(l));
-  if (extra.length) problems.push(`the worker label${extra.length > 1 ? 's' : ''} ${extra.join(', ')} ${extra.length > 1 ? 'were' : 'was'} added although this step did not ask for ${extra.length > 1 ? 'them' : 'it'}`);
+  // Worker labels are compared without case or padding, so a `Worker-Go` the run made up counts as worker-go.
+  const fold = (l: string): string => l.trim().toLowerCase();
+  const had = new Set((Array.isArray(before) ? before : []).filter((l): l is string => typeof l === 'string').map(fold));
+  const asked = new Set(add.map(fold));
+  const haveFolded = new Set((after as string[]).map(fold));
+  const extra = WORKER_LABELS.filter((l) => haveFolded.has(l) && !had.has(l) && !asked.has(l));
+  if (extra.length) problems.push(`the worker label${extra.length > 1 ? 's' : ''} ${extra.join(', ')} ${extra.length > 1 ? 'were' : 'was'} added although this step did not ask for ${extra.length > 1 ? 'them' : 'it'} (if the issue already had ${extra.length > 1 ? 'them' : 'it'}, the stage was given an old label list: pass on the labels the previous stage returned)`);
   if (problems.length) throw new StageResultError(`label list lost: ${problems.join('; ')}.`);
+  return (after as string[]).map((l) => l.trim());
 }
 
 // ---------------------------------------------------------------- result validation
@@ -342,20 +371,20 @@ export function makeStages(run: Runner, o: StageOptions) {
      * the description back. Throws `DescriptionChangedError` when the author's text was not kept as the start. `complete`
      * is `assess` on the description now, and a claimed addition the description does not hold is dropped.
      */
-    async review(c: Candidate): Promise<ReviewResult> {
+    async review(c: Candidate): Promise<ReviewOutcome> {
       const prompt = reviewPrompt(c, { cloudId, today: today(), ...(o.dirs ? { dirs: o.dirs } : {}) });
       const addDirs = [o.dirs?.sandBench, o.dirs?.engine].filter((d): d is string => typeof d === 'string' && d !== '');
       const r = validateReview(asObject(await call('review', prompt, { addDirs }), 'review'));
       const back = await readDescription(c);
       if (!appendOnly(r.descriptionStart, back.description)) {
         throw new DescriptionChangedError(
-          `The review of ${c.key} changed the original Jira description instead of only adding below it; the original text must be restored by hand from the issue history.`,
+          `After the review of ${c.key} the Jira description no longer begins as it did before, or the start the review reported could not be matched (it may have miscounted). Check the issue's history before working on it.`,
           r.descriptionStart,
           back.description,
         );
       }
       checkLabels(c.labels, ['worker-reviewed'], [], r.labels);
-      checkLabels(c.labels, ['worker-reviewed'], [], back.labels);
+      const labels = checkLabels(c.labels, ['worker-reviewed'], [], back.labels);
       const now = textStream(back.description);
       const added: Record<string, string> = {};
       for (const [label, text] of Object.entries(r.added)) {
@@ -371,16 +400,17 @@ export function makeStages(run: Runner, o: StageOptions) {
         scope: r.scope,
         ...(r.plan !== undefined ? { plan: r.plan } : {}),
         linkedCases: r.linkedCases,
+        labels,
       };
     },
 
     /** In Progress, label `jira-worker`, and a comment naming the branch. */
-    async claim(c: Candidate, branch: string): Promise<void> {
+    async claim(c: Candidate, branch: string): Promise<{ labels: string[] }> {
       issueKey(c);
       if (typeof branch !== 'string' || !BRANCH.test(branch) || branch.includes('..')) throw new Error(`not a branch name the worker makes: ${JSON.stringify(oneLine(branch, 80))}`);
       const r = asObject(await call('claim', claimPrompt(c, branch, { cloudId })), 'claim');
       mustBeDone(r, 'claim');
-      checkLabels(c.labels, ['jira-worker'], [], r.labels);
+      return { labels: checkLabels(c.labels, ['jira-worker'], [], r.labels) };
     },
 
     async implementProduction(c: Candidate, wt: { sandBench: string }, plan: ReviewResult): Promise<{ changedFiles: string[]; tests: TestRecord[] }> {
@@ -422,7 +452,7 @@ export function makeStages(run: Runner, o: StageOptions) {
     },
 
     /** Posts a worker comment and changes labels (only the worker's seven). Everything is checked before the run. */
-    async note(c: Candidate, n: { comment: string; addLabels: string[]; removeLabels?: string[] }): Promise<void> {
+    async note(c: Candidate, n: { comment: string; addLabels: string[]; removeLabels?: string[] }): Promise<{ labels: string[] }> {
       issueKey(c);
       const add = unique(n.addLabels ?? []);
       const remove = unique(n.removeLabels ?? []);
@@ -438,7 +468,7 @@ export function makeStages(run: Runner, o: StageOptions) {
       if (text.length > COMMENT_MAX) throw new Error(`note: the comment is ${text.length} characters, more than the 30,000 allowed`);
       const r = asObject(await call('note', notePrompt(c, { cloudId, comment: text, add, remove })), 'note');
       mustBeDone(r, 'note');
-      checkLabels(c.labels, add, remove, r.labels);
+      return { labels: checkLabels(c.labels, add, remove, r.labels) };
     },
 
     /** Posts the closing record, built by the code from facts; the run only posts it. */
@@ -461,13 +491,13 @@ export function makeStages(run: Runner, o: StageOptions) {
     },
 
     /** Label `worker-done` and Done; the run must report the status Done and the full label list. */
-    async close(c: Candidate): Promise<void> {
+    async close(c: Candidate): Promise<{ labels: string[] }> {
       const r = asObject(await call('close', closePrompt(c, { cloudId })), 'close');
       mustBeDone(r, 'close');
       if (typeof r.status !== 'string' || r.status.trim().toLowerCase() !== 'done') {
         throw new StageResultError(`the close run reports the status ${JSON.stringify(oneLine(r.status, 40))}, not Done`);
       }
-      checkLabels(c.labels, ['worker-done'], [], r.labels);
+      return { labels: checkLabels(c.labels, ['worker-done'], [], r.labels) };
     },
   };
 }

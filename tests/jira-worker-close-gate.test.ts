@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateCloseGate, noGithubRefs, recordName, stripTags, validateRecord, type GateFacts } from '../apps/jira-worker/src/close-gate.js';
+import { evaluateCloseGate, recordName, stripTags, validateRecord, type GateFacts } from '../apps/jira-worker/src/close-gate.js';
+import { noGithubRefs } from '../apps/jira-worker/src/prompts.js';
 import type { PrRecord, TestRecord } from '../apps/jira-worker/src/state.js';
 
 const SB_URL = 'https://github.com/gavriq/sand-bench-enterprise/pull/412';
@@ -414,7 +415,8 @@ test('validateRecord matches a test by recordName, the same normaliser the recor
   assert.equal(recordName(tests[0]!.name), 'opens the report <<x>>');
   const body = ['## Problem or request', 'x', '## Root cause or design', 'x', '## What changed', 'x', '## Tests', '- opens the report <<x>> (unit, t.ts): passed', '## Pull requests', 'x', '## Verified on', 'x'].join('\n');
   assert.deepEqual(validateRecord(body, { prs: [], tests }), []);
-  assert.equal(recordName('n'.repeat(250)).length, 200);
+  assert.equal(recordName('n'.repeat(250)).length, 199);
+  assert.match(recordName('n'.repeat(250)), /^n{190}~[0-9a-f]{8}$/);
   assert.equal(recordName(undefined), '');
 });
 

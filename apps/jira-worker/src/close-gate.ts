@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { PrRecord, RepoName, TestRecord } from './state.js';
 
 /**
@@ -57,6 +58,12 @@ const KNOWN_TAGS: ReadonlySet<string> = new Set([
   'kbd', 'samp', 'var', 'tt', 'font', 'img', 'mark', 'cite', 'q', 'strike', 'time', 'media', 'wbr', 'html', 'head',
   'body', 'script', 'style',
 ]);
+/** True when `name` is a known tag name or the start of one (a tag cut off part-way through its name). */
+export function isTagNamePrefix(name: string): boolean {
+  for (const tag of KNOWN_TAGS) if (tag.startsWith(name)) return true;
+  return false;
+}
+
 /** After the tag name: nothing, a `/`, or attributes that each have a value (a bare word like `<b and c>` is prose). */
 const TAG_REST = /^(?:\s+[a-zA-Z_:][-\w:.]*=(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<>=`]+))*\s*\/?$/;
 
@@ -69,7 +76,6 @@ const isHex = (ch: string): boolean => ch !== '' && /[a-f0-9]/i.test(ch);
 
 /** Control characters, line and paragraph separators, and bidirectional overrides. */
 export const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
-const ZWSP = '\u200b';
 
 /**
  * For text that is posted as it is (so it cannot be escaped): runs of three or more angle brackets are cut to two, so it
@@ -81,27 +87,25 @@ export function noMarkers(text: string): string {
 }
 
 /**
- * Model-written text bound for GitHub (and the record that quotes it): a zero-width space goes after each `@` (no
- * mention), between `#` and a digit (no issue or PR reference), and after the first letter of a closing keyword (close,
- * fix, resolve and their forms), so merging a pull request can never ping anyone or close an issue because of what a
- * model or a Jira author wrote. The text looks the same to a reader.
+ * Zero-width characters. A model copying text into a tool call, or Jira storing it, may drop or add them, so the record
+ * check ignores them on both sides.
  */
-export function noGithubRefs(text: string): string {
-  return text
-    .replace(/@/g, `@${ZWSP}`)
-    .replace(/#(?=\d)/g, `#${ZWSP}`)
-    .replace(/\b(c)(los(?:e[sd]?|ing))\b|\b(f)(ix(?:e[sd]|ing)?)\b|\b(r)(esol(?:ve[sd]?|ving))\b/gi, (_m, a, b, c, d, e, f) => `${a ?? c ?? e}${ZWSP}${b ?? d ?? f}`);
-}
+const ZERO_WIDTH = /[\u200b\u200c\u200d\ufeff]/g;
+export const withoutZeroWidth = (text: string): string => text.replace(ZERO_WIDTH, '');
 
 const RECORD_NAME_MAX = 200;
+const RECORD_NAME_KEEP = 190;
 
 /**
- * A test name as the closing record writes it and as `validateRecord` looks for it: control characters out, white space
- * collapsed, markers and GitHub references neutralised, at most 200 characters. One function for both sides.
+ * A test name as the closing record writes it and as `validateRecord` looks for it: control and zero-width characters out,
+ * white space collapsed, block markers neutralised. A name over 200 characters becomes its first 190, `~` and the first 8
+ * hex digits of the SHA-256 of the whole normalised name, so two long names that share a start stay distinct. One function
+ * for both sides, so they cannot disagree. (No GitHub neutralising here: the record is a Jira comment.)
  */
 export function recordName(name: unknown): string {
-  const text = noGithubRefs(noMarkers((typeof name === 'string' ? name : '').replace(CONTROL_CHARS, ' ').replace(/\s+/g, ' ').trim()));
-  return text.length > RECORD_NAME_MAX ? `${text.slice(0, RECORD_NAME_MAX - 1).trimEnd()}…` : text;
+  const text = noMarkers(withoutZeroWidth((typeof name === 'string' ? name : '').replace(CONTROL_CHARS, ' ')).replace(/\s+/g, ' ').trim());
+  if (text.length <= RECORD_NAME_MAX) return text;
+  return `${text.slice(0, RECORD_NAME_KEEP).trimEnd()}~${createHash('sha256').update(text).digest('hex').slice(0, 8)}`;
 }
 
 /**
@@ -211,6 +215,8 @@ export function validateRecord(body: string, facts: Pick<GateFacts, 'prs' | 'tes
   const problems: string[] = [];
 
   const headings = new Set<string>();
+  // Zero-width characters a copy may have added or dropped are ignored throughout (recordName strips them from names).
+  body = withoutZeroWidth(body);
   for (const line of stripTags(body).split(LINE_BREAK)) {
     const key = headingKey(line);
     if (key !== null) headings.add(key);
