@@ -176,6 +176,8 @@ class World {
   /** Main's catalogue content when each engine worktree's branch was cut (the merge base). */
   cut = new Map<string, Map<string, string[]>>();
   plans: string[] = [];
+  /** What each review run was asked to add: null for a first round, the missing labels for a second one. */
+  reviewAsks: Array<string[] | null> = [];
   copied: Array<Record<string, string[]>> = [];
   clock = Date.parse('2026-12-23T08:00:00.000Z');
   state: WorkerState = { version: 1, issues: {}, skipped: {} };
@@ -267,8 +269,9 @@ class World {
           .filter((i) => !i.labels.includes('needs-go-ahead') || i.labels.includes('worker-go'))
           .map((i) => ({ key: i.key, type: i.type, priority: i.priority, created: i.created, summary: i.summary, labels: [...i.labels], assignee: null }));
       },
-      review: async (c) => {
+      review: async (c, o) => {
         this.calls.push(`review ${c.key}`);
+        this.reviewAsks.push(o?.missing ? [...o.missing] : null);
         const r = this.cfg.review(c, this.count(`review ${c.key}`));
         if (r instanceof DescriptionChangedError) {
           this.labelChange(c, 'review', ['worker-reviewed'], []);
@@ -1886,4 +1889,85 @@ test('R75: a refused close run is not the worker\'s own close: Done after it sti
   assert.equal(stageOf(w, 'KAN-104'), 'parked');
   assert.equal(w.times('close'), 1, 'only the refused run');
   assert.ok(w.issue('KAN-104').labels.includes('needs-owner'));
+});
+
+test('R77: a description the code still finds incomplete gets one more review that names the missing labels, then the work goes on', async () => {
+  const w = new World({
+    review: (c, n) => (n === 1 ? { ...defaultReview(c), complete: false, missing: ['Where seen', 'Evidence'] } : { ...defaultReview(c), complete: true, missing: [] }),
+  });
+  w.addIssue({ key: 'KAN-105' });
+  assert.equal(await runCycle(w.deps()), 'worked');
+  assert.equal(w.times('review'), 2, 'one more review round, not more');
+  assert.deepEqual(w.reviewAsks, [null, ['Where seen', 'Evidence']]);
+  assert.equal(stageOf(w, 'KAN-105'), 'merged');
+  // The second review ran before anything was built.
+  const second = w.calls.lastIndexOf('review KAN-105');
+  for (const built of ['create', 'claim', 'implementProduction', 'openPr']) {
+    const first = w.calls.findIndex((c) => c === built || c.startsWith(`${built} `));
+    assert.ok(first > second, `${built} comes after the second review`);
+  }
+  assert.equal(w.rec('KAN-105').attempts, 0);
+});
+
+test('R77: still incomplete after the second review: parked needs-owner with the missing labels, before any worktree, claim or code', async () => {
+  const w = new World({ review: (c) => ({ ...defaultReview(c), complete: false, missing: ['Evidence'] }) });
+  w.addIssue({ key: 'KAN-106', labels: ['customer-x'] });
+  assert.equal(await runCycle(w.deps()), 'worked');
+  const rec = w.rec('KAN-106');
+  assert.equal(rec.stage, 'parked');
+  assert.equal(w.times('review'), 2);
+  assert.equal(w.times('create') + w.times('claim') + w.times('implementProduction') + w.times('implementCatalogue') + w.times('openPr'), 0, 'nothing was built');
+  assert.match(rec.parkedReason ?? '', /Evidence/);
+  assert.match(rec.parkedReason ?? '', /heading/);
+  assert.deepEqual(w.issue('KAN-106').labels, ['customer-x', 'worker-reviewed', 'needs-owner']);
+  assert.equal(w.issue('KAN-106').status, 'To Do', 'never claimed');
+  assert.equal(rec.attempts, 0, 'not a failed attempt');
+  const note = w.notes.find((n) => n.add.includes('needs-owner'));
+  assert.ok(note && /Evidence/.test(note.comment) && /two reviews/.test(note.comment), note?.comment);
+  // Parked for the owner: later cycles leave it alone.
+  assert.equal(await runCycle(w.deps()), 'idle');
+  assert.equal(w.times('review'), 2);
+});
+
+test('R77: an incomplete Story is parked for its missing parts before a plan is posted or a go-ahead asked for', async () => {
+  const w = new World({ review: (c) => ({ ...defaultReview(c), complete: false, missing: ['Acceptance criteria', 'How it will be tested'] }) });
+  w.addIssue({ key: 'KAN-107', type: 'Story', summary: 'Export drill runs as a CSV file' });
+  await runCycle(w.deps());
+  assert.equal(stageOf(w, 'KAN-107'), 'parked');
+  assert.ok(!w.issue('KAN-107').labels.includes('needs-go-ahead'));
+  assert.ok(w.issue('KAN-107').labels.includes('needs-owner'));
+  assert.match(w.rec('KAN-107').parkedReason ?? '', /Acceptance criteria, How it will be tested/);
+  assert.ok(!w.notes.some((n) => /plan for KAN-107/.test(n.comment)));
+});
+
+test('R77: the second review round survives a restart and is never a third one; a no-action or a question still parks first', async () => {
+  const w = new World({ review: (c) => ({ ...defaultReview(c), complete: false, missing: ['Evidence'] }) });
+  w.addIssue({ key: 'KAN-108' });
+  w.stopWhen = () => w.times('review') === 1;
+  assert.equal(await runCycle(w.deps()), 'stopped');
+  assert.equal(stageOf(w, 'KAN-108'), 'reviewed');
+  w.stopWhen = () => false;
+  const d2 = w.restart();
+  // Stopped again right after the code sent it back for the second round: that fact is saved, not kept in memory.
+  w.stopWhen = () => stageOf(w, 'KAN-108') === 'picked';
+  assert.equal(await runCycle(d2), 'stopped');
+  assert.equal(stageOf(w, 'KAN-108'), 'picked');
+  assert.equal(w.times('review'), 1);
+  w.stopWhen = () => false;
+  await w.runUntil(w.restart(), () => stageOf(w, 'KAN-108') === 'parked', 4);
+  assert.equal(stageOf(w, 'KAN-108'), 'parked');
+  assert.equal(w.times('review'), 2, 'two reviews in all, across the restarts');
+  assert.deepEqual(w.reviewAsks, [null, ['Evidence']]);
+
+  // The review found nothing to build: that is said first, whatever the description lacks.
+  const none = new World({ review: () => ({ kind: 'no-action', repos: [], complete: false, missing: ['Evidence'], added: {}, scope: 'small', linkedCases: [] }) });
+  none.addIssue({ key: 'KAN-109' });
+  await runCycle(none.deps());
+  assert.equal(none.times('review'), 1);
+  assert.match(none.rec('KAN-109').parkedReason ?? '', /no code work/);
+  const ask = new World({ review: (c) => ({ ...defaultReview(c), complete: false, missing: ['Evidence'], question: 'Which tenant shows this?' }) });
+  ask.addIssue({ key: 'KAN-110' });
+  await runCycle(ask.deps());
+  assert.equal(ask.times('review'), 1);
+  assert.match(ask.rec('KAN-110').parkedReason ?? '', /Which tenant shows this/);
 });

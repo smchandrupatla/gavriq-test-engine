@@ -24,6 +24,15 @@ under the owner's own Jira account.** The worker's comments always start with `J
   security-sensitive work and a Bug or Task the review found large still wait.
 - Issues that cannot be reproduced, duplicates, "works as designed" and non-code Tasks are never closed by the worker: it
   posts what it found and labels them `needs-owner`.
+- **A description the worker cannot complete waits for you, before anything is built.** After the review the code reads
+  the description by form, not by meaning: each part of the checklist needs a line of its own, a heading that is the
+  label or a line that starts with the label and a colon, with text under or after it (a Bug: Steps to reproduce, Test
+  data, Expected result, Actual result, Where seen, Evidence; every other type: Goal, Who it is for, Acceptance criteria,
+  Scope and non-goals, Affected screens or APIs, How it will be tested; a few fixed other names also count, listed in
+  `apps/jira-worker/src/completeness.ts`). When parts are still missing after the review, the worker reviews the issue
+  once more and names them to that run. When they are still missing after the second review it posts which parts are
+  missing and labels the issue `needs-owner`: no plan, no worktree, no claim and no code before that. The closing check
+  reads the description the same way, so such an issue could never have been closed.
 - Issues assigned to someone else are left alone. The worker knows your Atlassian account id only from the environment
   variable `JIRA_WORKER_ACCOUNT_ID` (put it in the engine's `.env`); without it, every assigned issue counts as someone
   else's, including your own (the worker warns at start-up when it is not set).
@@ -146,7 +155,7 @@ question or says why it will not do the work. Parked issues (`worker-parked`) ar
 | `jira-worker` | worker | The worker claimed the issue (In Progress) and is working on it. |
 | `needs-go-ahead` | worker | A plan is posted; the issue waits for `worker-go`. |
 | `worker-go` | **you** | Go ahead with the posted plan. The worker never adds it, and a run that adds it is rejected by the code. |
-| `needs-owner` | worker | Only you can settle it (a question, cannot reproduce, duplicate, works as designed, not code work, the description may have changed under the review, or the issue was already Done before the worker's closing check ran). The worker leaves it alone. |
+| `needs-owner` | worker | Only you can settle it (a question, cannot reproduce, duplicate, works as designed, not code work, the description is still missing named parts after two reviews, the description may have changed under the review, or the issue was already Done before the worker's closing check ran). The worker leaves it alone. |
 | `worker-parked` | worker | The worker gave up after 3 attempts or a bounded wait; the reason is in the last comment and in `--status`. |
 | `worker-done` | worker | The closing check passed and the worker moved the issue to Done. |
 
@@ -274,7 +283,10 @@ Stated honestly; none of them is hidden by the tests.
    is parked `needs-owner` with that reason. That status is reported by a model run, like the description (see 4); a
    read-back that gives no status fails the step instead of passing.
 4. **"Description complete" is read by a model run.** The read-back is a model run reporting the description; the code
-   assesses that text, but cannot prove the run reported it faithfully.
+   assesses that text, but cannot prove the run reported it faithfully. The assessment is by form (a heading or a
+   `Label:` line per part), so a description that says everything in other words counts as incomplete: the review is
+   told this rule, gets one second round naming the missing labels, and after that the issue waits for you as
+   `needs-owner`. The second review is one more paid run; it is not counted as a failed attempt.
 5. **An image swapped for another image** in a description with no visible text is not detected by the review's
    append-only check (it compares text and the number of images).
 6. **GitHub references** such as `GH-7` in Jira-derived text can still cross-reference something on GitHub.

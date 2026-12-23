@@ -417,10 +417,17 @@ export function makeStages(run: Runner, o: StageOptions) {
     /**
      * Reviews the issue: the run may add missing parts below the description and adds `worker-reviewed`; a second run reads
      * the description back. Throws `DescriptionChangedError` when the author's text was not kept as the start. `complete`
-     * is `assess` on the description now, and a claimed addition the description does not hold is dropped.
+     * and `missing` are `assess` on the description now, and a claimed addition the description does not hold is dropped.
+     * `again` makes it the second round: the run is told the code still found the description incomplete, and which
+     * checklist labels it found missing.
      */
-    async review(c: Candidate): Promise<ReviewOutcome> {
-      const prompt = reviewPrompt(c, { cloudId, today: today(), ...(o.dirs ? { dirs: o.dirs } : {}) });
+    async review(c: Candidate, again?: { missing?: readonly string[] }): Promise<ReviewOutcome> {
+      const prompt = reviewPrompt(c, {
+        cloudId,
+        today: today(),
+        ...(o.dirs ? { dirs: o.dirs } : {}),
+        ...(again ? { secondRound: true, missing: (again.missing ?? []).filter((l): l is string => typeof l === 'string') } : {}),
+      });
       const addDirs = [o.dirs?.sandBench, o.dirs?.engine].filter((d): d is string => typeof d === 'string' && d !== '');
       const r = validateReview(asObject(await call('review', prompt, { addDirs }), 'review'));
       const back = await readDescription(c);
@@ -439,10 +446,12 @@ export function makeStages(run: Runner, o: StageOptions) {
         const start = textStream(text).slice(0, 30);
         if (start !== '' && now.includes(start)) added[label] = text;
       }
+      const assessed = assess(back.description, c.type);
       return {
         kind: r.kind,
         repos: r.repos,
-        complete: assess(back.description, c.type).complete,
+        complete: assessed.complete,
+        missing: assessed.missing,
         added,
         ...(r.question !== undefined ? { question: r.question } : {}),
         scope: r.scope,

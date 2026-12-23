@@ -125,6 +125,12 @@ interface Saved {
   /** The labels the last stage verified: the next stage's "before" list. */
   labels?: string[];
   result?: ReviewResult;
+  /**
+   * 2 once the code found the description still incomplete after the first review: the next review is the second and last
+   * round, told the labels in `missing`. Still incomplete after it, the issue is parked for the owner.
+   */
+  reviewRound?: number;
+  missing?: string[];
   /** The slug of the first worktree, reused on every later createWorktree so the branch never changes. */
   slug?: string;
   branches?: Partial<Record<RepoName, string>>;
@@ -399,7 +405,9 @@ async function workIssue(d: WorkerDeps, key: string): Promise<CycleResult> {
 // ---------------------------------------------------------------- picked -> reviewed -> planned | claimed
 
 async function reviewStep(d: WorkerDeps, key: string): Promise<Step> {
-  const out = await d.stages.review(candidateOf(recOf(d, key)));
+  const r = recOf(d, key);
+  const again = saved(r).reviewRound === 2 ? { missing: [...(saved(r).missing ?? [])] } : undefined;
+  const out = again ? await d.stages.review(candidateOf(r), again) : await d.stages.review(candidateOf(r));
   const { labels, ...result } = out;
   put(d, key, 'reviewed', { linkedCases: [...result.linkedCases] }, { labels: [...labels], result });
   return 'continue';
@@ -424,6 +432,26 @@ async function decideStep(d: WorkerDeps, key: string): Promise<Step> {
   }
   if (result.question) {
     return park(d, key, `the review of ${key} found a gap only the owner can settle, so no work was started.\n\nQuestion for the owner: ${result.question}`, ['needs-owner']);
+  }
+  // The checklist, as the code reads the description after the review (the closing check reads it the same way, so an
+  // issue that is incomplete here could never be closed): one more review round naming the missing parts, then the owner.
+  // Before the plan note and before any worktree, so nothing is built on a description that cannot pass.
+  if (result.complete === false) {
+    const missing = (result.missing ?? []).filter((l) => typeof l === 'string' && l !== '');
+    const named = missing.length ? missing.join(', ') : 'the code could not name them';
+    if (saved(r).reviewRound !== 2) {
+      put(d, key, 'picked', {}, { reviewRound: 2, missing });
+      log(d, `${key}: the description is still incomplete after the review (missing: ${named}); one more review round`);
+      return 'continue';
+    }
+    return park(
+      d,
+      key,
+      `the description of ${key} is still incomplete after two reviews, so no work was started. Missing: ${named}. ` +
+        'The worker reads the description by form: each part needs a heading that is exactly that label, or a line that starts with the label and a colon, with text under or after it. ' +
+        'Without these parts the closing check can never pass, so the worker builds nothing on it. The owner adds the missing parts (or says they do not apply), then the issue can be taken again.',
+      ['needs-owner'],
+    );
   }
   if (needsGoAhead(c, d.storiesAuto, result.scope)) {
     const out = await d.stages.note(c, {

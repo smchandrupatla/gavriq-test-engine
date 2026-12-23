@@ -25,7 +25,10 @@ export const DESCRIPTION_START = 400;
 export interface ReviewResult {
   kind: 'change' | 'test-only' | 'test-fix' | 'no-action';
   repos: RepoName[];
+  /** Computed by the code (`assess`) from the description as it is after the review, never taken from the model. */
   complete: boolean;
+  /** The checklist labels `assess` still finds missing after the review, in checklist order; empty when complete. */
+  missing?: string[];
   added: Record<string, string>;
   question?: string;
   scope: 'small' | 'large';
@@ -181,10 +184,30 @@ export function pickPrompt(o: { cloudId: string; jql: string }): string {
   ].join('\n');
 }
 
-export function reviewPrompt(c: Candidate, o: { cloudId: string; today: string; dirs?: { sandBench?: string; engine?: string } }): string {
+/**
+ * `secondRound`: the code found the description still incomplete after an earlier review; `missing` are the checklist
+ * labels it found missing (only labels of this issue type's checklist are written into the prompt; anything else is dropped).
+ */
+export function reviewPrompt(
+  c: Candidate,
+  o: { cloudId: string; today: string; dirs?: { sandBench?: string; engine?: string }; secondRound?: boolean; missing?: readonly string[] },
+): string {
   const key = issueKey(c);
   const date = oneLine(o.today, 40);
   const checklist = checklistFor(oneLine(c.type, 40));
+  const stillMissing = checklist.filter((label) => (o.missing ?? []).includes(label));
+  const again = o.secondRound
+    ? [
+        '',
+        'This is a second review round. After the first one the worker\'s code still found the description incomplete' +
+          (stillMissing.length
+            ? `: these parts are missing by the rule in step 3: ${stillMissing.map((l) => `"${l}"`).join('; ')}.`
+            : ': check every part of the checklist by the rule in step 3.'),
+        'Add each missing part now (step 4), under exactly that label, even where the description already says it in other',
+        'words: restate it, or point to where it stands. If a part cannot be known from Jira or the code, say so in the',
+        'result\'s question instead of inventing it.',
+      ]
+    : [];
   const sample = { 'Expected result': 'Inferred: the saved report opens and shows its rows.', 'Test data': 'Verified: any tenant with one saved report.' };
   const mdExample = appendReviewSection('The report page shows an error.', sample, date);
   const htmlExample = appendReviewSection('<p>The report page shows an error.</p><p><img src="screenshot.png"></p>', sample, date);
@@ -194,6 +217,7 @@ export function reviewPrompt(c: Candidate, o: { cloudId: string; today: string; 
   ].filter(Boolean);
   return [
     head(c, `Task: review Jira issue ${key} so it can be worked on, and complete its description if parts are missing.`),
+    ...again,
     '',
     jiraRules(key, o.cloudId),
     '',
@@ -211,7 +235,12 @@ export function reviewPrompt(c: Candidate, o: { cloudId: string; today: string; 
         ]
       : ['   You have no file tools in this run: work from what Jira holds.']),
     `3. Check the description against the checklist for a ${dataField(c.type, 40)}: ${checklist.join('; ')}.`,
-    '4. ONLY IF parts are missing or too thin to work from, write them into the description, in this exact form: the',
+    '   The worker\'s code checks this afterwards by form, not by meaning: each of these parts needs a line of its own in',
+    '   the description, either a heading that is the label, or a line that starts with the label and a colon',
+    `   ("${checklist[checklist.length - 1]}: ..."), with text under or after it. Information that is there under another name, or`,
+    '   inside a paragraph without a label line of its own, does not count, and the issue cannot be closed without it:',
+    '   such a part is missing, and you add it under its checklist label.',
+    '4. ONLY IF parts are missing by that rule, or too thin to work from, write them into the description, in this exact form: the',
     '   current description unchanged (every character, in its order), then a blank line, then the heading',
     `   "Added by Jira worker, ${date}", then each added part under its checklist label as a sub-heading. Start each`,
     '   part\'s text with "Verified:" (you checked it in code or in a result) or "Inferred:" (your best reading). Never',
