@@ -132,7 +132,7 @@ type OutboxRow = { event_id: string; tenant_id: string; body: unknown; attempts:
 
 export type RelayResult = { leased: number; published: number; failed: number };
 
-/** Lease one batch, produce it, and record each row's outcome. One transaction. */
+/** Lease one batch, produce it, and record each row's outcome. One transaction; discards client if ROLLBACK fails. */
 export async function relayOnce(
   pool: Pick<pg.Pool, "connect">,
   producer: Producer,
@@ -141,6 +141,7 @@ export async function relayOnce(
   const topic = options.topic || EVENT_TOPIC_V1;
   const batchSize = options.batchSize || 100;
   const client = await pool.connect();
+  let discard = false;
   try {
     await client.query("BEGIN");
     const leased = await client.query(
@@ -203,10 +204,13 @@ export async function relayOnce(
     await client.query("COMMIT");
     return { leased: rows.length, published: published.length, failed: failed.length };
   } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
+    await client.query("ROLLBACK").catch(() => {
+      discard = true;
+    });
     throw error;
   } finally {
-    client.release();
+    if (discard) client.release(true);
+    else client.release();
   }
 }
 

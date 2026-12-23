@@ -1,6 +1,6 @@
 {
   "executionStatus": "No product step definitions are supplied. These are specification examples, not passing test results.",
-  "total": 1018,
+  "total": 1024,
   "cases": [
     {
       "id": "UC-overview-EX-001",
@@ -5283,6 +5283,26 @@
       "source": "docs/use-cases/features/UC-connectionsMq.feature"
     },
     {
+      "id": "UC-connectionsMq-EX-005",
+      "useCaseId": "UC-connectionsMq",
+      "useCaseName": "Connections · MQ",
+      "page": "connectionsMq",
+      "name": "Payload format json",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-connectionsMq",
+        "@AC-05",
+        "@specification"
+      ],
+      "steps": [
+        "the connection's payload format is json and a dataset message is stored as json",
+        "a drill run sends it",
+        "the stored JSON content itself is delivered, not the {name, format, content} wrapper"
+      ],
+      "source": "docs/use-cases/features/UC-connectionsMq.feature"
+    },
+    {
       "id": "UC-connectionsFtp-EX-001",
       "useCaseId": "UC-connectionsFtp",
       "useCaseName": "Connections · FTP",
@@ -5363,6 +5383,66 @@
       "source": "docs/use-cases/features/UC-connectionsFtp.feature"
     },
     {
+      "id": "UC-connectionsFtp-EX-005",
+      "useCaseId": "UC-connectionsFtp",
+      "useCaseName": "Connections · FTP",
+      "page": "connectionsFtp",
+      "name": "Case run over FTP",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-connectionsFtp",
+        "@AC-05",
+        "@specification"
+      ],
+      "steps": [
+        "a drill targets a saved FTP connection and the FTP service is configured",
+        "the drill runs",
+        "the stored message is uploaded under the connection's base directory and the delivery is acknowledged"
+      ],
+      "source": "docs/use-cases/features/UC-connectionsFtp.feature"
+    },
+    {
+      "id": "UC-connectionsFtp-EX-006",
+      "useCaseId": "UC-connectionsFtp",
+      "useCaseName": "Connections · FTP",
+      "page": "connectionsFtp",
+      "name": "Data feeder over FTP",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-connectionsFtp",
+        "@AC-06",
+        "@specification"
+      ],
+      "steps": [
+        "a data feeder targets a saved FTP connection and the FTP service is configured",
+        "the feeder runs",
+        "each message it sends is uploaded under the connection's base directory"
+      ],
+      "source": "docs/use-cases/features/UC-connectionsFtp.feature"
+    },
+    {
+      "id": "UC-connectionsFtp-EX-007",
+      "useCaseId": "UC-connectionsFtp",
+      "useCaseName": "Connections · FTP",
+      "page": "connectionsFtp",
+      "name": "Payload format json",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-connectionsFtp",
+        "@AC-07",
+        "@specification"
+      ],
+      "steps": [
+        "the connection's payload format is json and a dataset message is stored as json",
+        "a drill run sends it",
+        "the stored JSON content itself is delivered, not the {name, format, content} wrapper"
+      ],
+      "source": "docs/use-cases/features/UC-connectionsFtp.feature"
+    },
+    {
       "id": "UC-connectionsApi-EX-001",
       "useCaseId": "UC-connectionsApi",
       "useCaseName": "Connections · HTTP API",
@@ -5439,6 +5519,46 @@
         "the HTTP request is acknowledged but the business response does not accept the payload",
         "the result is reviewed",
         "transport success and business rejection are presented separately"
+      ],
+      "source": "docs/use-cases/features/UC-connectionsApi.feature"
+    },
+    {
+      "id": "UC-connectionsApi-EX-005",
+      "useCaseId": "UC-connectionsApi",
+      "useCaseName": "Connections · HTTP API",
+      "page": "connectionsApi",
+      "name": "Payload format xml",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-connectionsApi",
+        "@AC-05",
+        "@specification"
+      ],
+      "steps": [
+        "the connection's payload format is xml and a dataset message is stored as xml",
+        "a drill run sends it",
+        "the stored XML itself is posted as application/xml"
+      ],
+      "source": "docs/use-cases/features/UC-connectionsApi.feature"
+    },
+    {
+      "id": "UC-connectionsApi-EX-006",
+      "useCaseId": "UC-connectionsApi",
+      "useCaseName": "Connections · HTTP API",
+      "page": "connectionsApi",
+      "name": "Payload format json",
+      "language": "en",
+      "status": "specified-not-executed",
+      "tags": [
+        "@UC-connectionsApi",
+        "@AC-06",
+        "@specification"
+      ],
+      "steps": [
+        "the connection's payload format is json and a dataset message is stored as json",
+        "a drill run sends it",
+        "the stored JSON content itself is delivered, not the {name, format, content} wrapper"
       ],
       "source": "docs/use-cases/features/UC-connectionsApi.feature"
     },

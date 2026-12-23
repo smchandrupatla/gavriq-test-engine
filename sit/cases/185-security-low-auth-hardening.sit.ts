@@ -1,7 +1,6 @@
 import { must } from "../lib/must.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { ENV } from "../lib/env.ts";
 import { raw } from "../lib/pentest/http.ts";
 import { adminToken, defaultTenantId, withThrowawayUsers } from "../lib/pentest/provision.ts";
 import { acceptTemporaryPassword } from "../lib/forcedPasswordChange.ts";

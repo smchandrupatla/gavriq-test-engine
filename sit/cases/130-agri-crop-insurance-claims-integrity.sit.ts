@@ -12,17 +12,22 @@
 // operator for Jira filing + defect-loop; this case pins them as live regression, not a one-off
 // manual finding):
 //
-//  1. (apps/api/src/modules/registerDatasetItems.ts, the POST /api/v1/datasets/:id/messages
-//     handler, ~line 50) stores a named dataset message's payload column as the WHOLE
-//     { name, format, content } envelope, with the actual claim fields left serialized inside
-//     `content` as a JSON string. testExecution.ts's runTestCase (~line 115) later feeds that
-//     same envelope straight into orchestration.ts's executeRun() as `preGenerated` payload,
-//     which validator.ts's validateBatch() (~line 54) schema-checks against the message type's
-//     real fields (claimId, policyId, ...) -- none of which exist at the envelope's top level,
-//     so EVERY message in a dataset built this way is blocked with "failed schema validation",
-//     genuine and fraudulent claims alike. This is the exact mechanism Message Designer's own
-//     "Save to dataset" button uses, so it affects any business case built that way, not just
-//     this one.
+//  1. A dataset message is stored as its { name, format, content } envelope, with the claim
+//     itself serialized in `content`, and a run (testExecution.ts runTestCase -> orchestration.ts
+//     executeRun) receives that envelope. A run now validates a stored message by what its target
+//     sends (validator.ts validateBatch, payloadEncoding.ts sentAsContent): only a connection with a
+//     payload format sends a stored xml/json message as its content, so only there is the claim in
+//     `content` checked against the message type's fields. The suite run below uses channel api
+//     with no connection, so it has no payload format: the envelope itself is what would be sent,
+//     and it is checked as the envelope against the claim fields (claimId, policyId, ...). Read
+//     from the code, not observed on a run: every claim is then blocked. A person running the case
+//     sees only the delivery detail "failed schema validation" (delivery.ts, deliverEligible); the
+//     validator's stored_wrapper_sent finding, which says to set a payload format on the
+//     connection, does not reach the delivery. The same holds for any business case built with
+//     Message Designer's "Save to dataset" and run through a connection without a payload format.
+//     Even when the claims are dispatched, the rule_fires assertions are evaluated against the
+//     delivery's request payload, the envelope (assertionEvaluation.ts), not the claim in its
+//     content, so the fraud rules cannot fire on it.
 //  2. A message definition published through Message Designer (POST /api/v1/definitions +
 //     .../publish) never registers a matching row in the separate `message_types` catalogue
 //     that Test Runs/Test Suites actually resolve fields against (catalogue.ts's
@@ -108,7 +113,8 @@ async function buildClaimsIntegrityPipeline(root: string) {
   ];
   const stored = await apiJson<{ stored: number }>(`/api/v1/datasets/${dataset.body.id}/messages`, {
     method: "POST",
-    body: JSON.stringify({ messages: claims.map((c) => ({ name: c.name, format: "json", content: JSON.stringify(c) })) }),
+    // The claim document is the content; the dataset message's name is not a claim field.
+    body: JSON.stringify({ messages: claims.map(({ name, ...claim }) => ({ name, format: "json", content: JSON.stringify(claim) })) }),
   });
   assert.equal(stored.status, 200, `dataset messages: ${stored.status} ${JSON.stringify(stored.body)}`);
   assert.equal(stored.body.stored, claims.length);
@@ -170,8 +176,9 @@ test("BUC-077 crop-insurance claims-integrity: schema, definition, dataset, frau
 // Defect-pinned: this is step 8 of the business case's own workflow ("Run the claims-integrity
 // suite ... Review results: confirm every seeded fraud pattern fired and no genuine claim was
 // flagged"). Marked todo rather than a hard failure so it doesn't block every other commit's
-// release gate, but it is a real, live regression that must start passing once defects #1/#2
-// above are fixed -- removing the `todo` marker is itself the fix's own acceptance test.
+// release gate, but it is a real, live regression that must start passing once what blocks it
+// (#1: no payload format on the run's target, and rule_fires judging the envelope; #2 above) is
+// resolved -- removing the `todo` marker is itself the fix's own acceptance test.
 test(
   "BUC-077 crop-insurance claims-integrity: running the suite actually fires the fraud rules and clears the genuine claim",
   { todo: "Pinned to the two confirmed defects documented at the top of this file (dataset message payload envelope vs. message-type/message-definition catalogue split) -- see docs/business-cases/077-crop-insurance-subsidy-fraud.md's Pilot login & end-to-end usage section for the Jira-filing-pending note." },
@@ -202,8 +209,8 @@ test(
     });
     assert.equal(run.status, 202, `suite run: ${run.status}`);
     // The ideal outcome: the one member case passes (both fraud rules fired on the fraud claims,
-    // and the genuine claim was never flagged). Confirmed live defects #1/#2 currently make this
-    // "blocked" or "failed" instead -- that is exactly what this todo-marked assertion pins.
+    // and the genuine claim was never flagged). Item #1 above currently makes this "failed" (every
+    // claim blocked) -- that is exactly what this todo-marked assertion pins.
     assert.equal(run.body.outcome.passed, 1, `expected the claims-integrity case to pass; outcome was ${JSON.stringify(run.body.outcome)}`);
   }
 );

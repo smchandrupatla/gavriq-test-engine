@@ -51,6 +51,7 @@ function ev(
 }
 
 export const EVENT_CATALOG: EventDefinition[] = [
+  ev("biz.audit.gap", "technical", "gap", "audit", "A write left no audit row", "A request changed data (a POST, PUT, PATCH or DELETE that answered 2xx) but wrote no audit_events row, and its route is not on the exempt list. The payload names the route template, method and status. Raised by the response hook (KAN-2752); it is mandatory and cannot be switched off by a tenant.", "A mutating request answers 2xx with no audit row written", [], [], { optional: ["payload", "custom"], resolution: ["Audit the route through auditedCreate/auditedUpdate or writeAudit", "If it truly changes nothing, add it to AUDIT_GAP_EXEMPT with a reason"] }),
   ev("biz.session.login.success", "business", "login", "session", "User signed in", "Operator authenticated against a tenant.", "POST /api/v1/session/login returns a token", [], ["biz.console.bootstrap"]),
   ev("biz.session.login.failure", "business", "login", "session", "Sign-in failed", "Credentials or tenant rejected.", "Login validation fails", [], [], { optional: ["error", "custom"], resolution: ["Check tenant slug"] }),
   // KAN-2679: switching between accounts signed in on one browser. Payloads carry session ids and a reason, never a token, a password or a code.
