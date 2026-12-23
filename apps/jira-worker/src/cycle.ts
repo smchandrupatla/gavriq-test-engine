@@ -1,5 +1,6 @@
 import { evaluateCloseGate, stripTags } from './close-gate.js';
-import { rebuildTargets, undeployable, type Deployer } from './deploy.js';
+import { StageResultError } from './claude-run.js';
+import { DeployStopError, EnvironmentFault, rebuildTargets, undeployable, type Deployer } from './deploy.js';
 import type { CaseStatus, Engine } from './engine.js';
 import { casesWaitingOn } from './known-defects.js';
 import { isEligible, needsGoAhead, rank, type Candidate, type ImpStatus } from './pick.js';
@@ -9,6 +10,7 @@ import {
   DescriptionChangedError,
   RecordTooLargeError,
   StageNotRunError,
+  StageOutageError,
   buildPrText,
   type ReviewResult,
   type makeStages,
@@ -40,9 +42,16 @@ import {
  * against main. What a model run returns is a claim: its file list and test statuses are never used, and nothing from Jira
  * changes which stage comes next. The worker merges nothing; it waits a bounded time for the merge agents and parks
  * otherwise. Everything external comes in through `WorkerDeps`, so tests run it against fakes.
+ *
+ * Two kinds of failure are kept apart. An issue's failure is counted: three before the merge park it, and three of the
+ * proof (merged onward) park it, each on its own counter. The machine's failure is never counted against an issue: a
+ * refused rebuild, the engine or the local Sand Bench not answering, an engine image behind main, Claude saying nothing.
+ * The cycle then waits (a saved time, 5 minutes doubling up to 60) and the fifth proof-environment fault in a row stops
+ * the worker ('halted'); a rebuild that leaves the local Sand Bench not working stops it at once.
  */
 
-export type CycleResult = 'idle' | 'worked' | 'stopped' | 'tripped';
+/** 'halted': the worker must stop itself; the reason is in `state.env.halted` (the loop prints it and exits with 1). */
+export type CycleResult = 'idle' | 'worked' | 'stopped' | 'tripped' | 'halted';
 type Step = CycleResult | 'continue';
 type MaybePromise<T> = T | Promise<T>;
 
@@ -76,6 +85,8 @@ export interface WorkerDeps {
   deploy: Pick<Deployer, 'windowOpen' | 'deployLocal' | 'registerCatalogue' | 'checkCatalogue'>;
   /** The same quiet-queue check the deployer uses; registerCatalogue neither takes the lock nor waits for quiet. */
   quietQueue(): Promise<boolean>;
+  /** True when the engine and the local Sand Bench (api and web) answer their health checks; asked before anything is rerun. */
+  environmentOk(): Promise<boolean>;
   /** Queues the cases on the engine's existing case-fix path (a run with the fixer on); returns the run id. */
   queueCaseFix(caseKeys: string[]): Promise<string>;
   knownDefects: KnownDefects;
@@ -100,6 +111,15 @@ export interface WorkerDeps {
 
 const MAX_ATTEMPTS = 3;
 const MAX_DIFF_ROUNDS = 2;
+/** This many proof-environment faults in a row stop the worker. */
+const MAX_ENV_FAULTS = 5;
+/** The wait after an environment fault: 5 minutes, doubled for each further one in a row, at most 60. */
+const BACKOFF_FIRST_MIN = 5;
+const BACKOFF_MAX_MIN = 60;
+/** The wait after a Claude run that said nothing (the circuit breaker stops the worker at three in a row). */
+const OUTAGE_BACKOFF_MIN = 5;
+/** The stages of the proof: their failed attempts are counted apart from those before the merge. */
+const PROOF_STAGES: ReadonlySet<Stage> = new Set<Stage>(['merged', 'deployed', 'proved']);
 const DEFAULT_RUN_WAIT_MIN = 90;
 const DEFAULT_MERGE_POLL_MS = 5 * 60_000;
 
@@ -159,6 +179,8 @@ interface Saved {
   /** Set right before the worker's own close run starts (cleared when that run was refused): see closeIfProven. */
   closeStarted?: boolean;
   pendingPark?: { reason: string; labels: WorkerLabel[] };
+  /** Set by `--retry`: the issue's first step is `resumeRetried` (its worktrees again, a comment that it carries on). */
+  retried?: { at: string; to: Stage };
 }
 
 // ---------------------------------------------------------------- bookkeeping
@@ -214,6 +236,70 @@ function labelsDone(d: WorkerDeps, key: string, labels: string[]): void {
   put(d, key, recOf(d, key).stage, {}, { labels });
 }
 
+// ---------------------------------------------------------------- the environment
+
+/**
+ * How long a saved back-off still has to run, in ms; 0 when there is none. One that lies further ahead than the longest
+ * back-off cannot be real (a clock that jumped, a damaged file) and is not obeyed.
+ */
+export function backoffLeftMs(state: WorkerState, now: Date): number {
+  const left = Date.parse(state.env?.backoffUntil ?? '') - now.getTime();
+  return Number.isFinite(left) && left > 0 && left <= BACKOFF_MAX_MIN * 60_000 ? left : 0;
+}
+
+/** The worker stops itself: the reason is saved for the loop (which prints it and exits with 1) and for `--status`. */
+function halt(d: WorkerDeps, reason: string): CycleResult {
+  d.state.env = { faults: 0, halted: { at: d.now().toISOString(), reason } };
+  d.save();
+  log(d, `the worker stops itself: ${reason}`);
+  return 'halted';
+}
+
+/**
+ * The proof environment failed (a refused rebuild, the engine or the local Sand Bench down, an engine image behind main):
+ * nothing is counted against an issue. The cycle waits (5 minutes, doubled for each further fault in a row, at most 60)
+ * and the fifth fault in a row stops the worker with the reason.
+ */
+function environmentFault(d: WorkerDeps, why: string): CycleResult {
+  const faults = (d.state.env?.faults ?? 0) + 1;
+  if (faults >= MAX_ENV_FAULTS) {
+    return halt(d, `${MAX_ENV_FAULTS} environment faults in a row, so the worker stops until the owner has looked. No attempt was counted against an issue. The last fault: ${why}`);
+  }
+  const minutes = Math.min(BACKOFF_FIRST_MIN * 2 ** (faults - 1), BACKOFF_MAX_MIN);
+  d.state.env = { faults, backoffUntil: new Date(d.now().getTime() + minutes * 60_000).toISOString(), reason: why };
+  d.save();
+  log(d, `environment fault ${faults} of ${MAX_ENV_FAULTS} (no attempt is counted against an issue): ${why}. Waiting ${minutes} minutes.`);
+  return 'idle';
+}
+
+/** A proof step worked: the run of faults is over (and a stop the worker made itself is history). */
+function environmentWorked(d: WorkerDeps): void {
+  if (!d.state.env) return;
+  delete d.state.env;
+  d.save();
+}
+
+/**
+ * A Claude run started and said nothing: not the issue's failed attempt. The cycle waits a little and takes the same step
+ * again; the circuit breaker stops the worker when it happens three times in a row.
+ */
+function outage(d: WorkerDeps, e: unknown): CycleResult {
+  if (d.breaker.tripped) return 'tripped';
+  d.state.env = { ...(d.state.env ?? { faults: 0 }), backoffUntil: new Date(d.now().getTime() + OUTAGE_BACKOFF_MIN * 60_000).toISOString(), reason: errText(e) };
+  d.save();
+  log(d, `Claude did not answer (no attempt is counted against an issue): ${errText(e)}. Waiting ${OUTAGE_BACKOFF_MIN} minutes.`);
+  return 'idle';
+}
+
+async function environmentOk(d: WorkerDeps): Promise<boolean> {
+  try {
+    return (await d.environmentOk()) === true;
+  } catch (e) {
+    log(d, `the environment check failed: ${errText(e)}`);
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------- failures and parking
 
 /**
@@ -238,10 +324,13 @@ async function park(d: WorkerDeps, key: string, reason: string, labels: WorkerLa
   } catch (e) {
     if (e instanceof StageNotRunError) return 'idle';
     if (d.breaker.tripped) return 'tripped';
+    // Claude said nothing: the park stays due and is taken up again after the wait.
+    if (e instanceof StageOutageError) return outage(d, e);
     missing = ` (the Jira comment and label could not be confirmed: ${errText(e)})`;
     log(d, `${key}: the parking comment failed: ${errText(e)}`);
   }
-  put(d, key, 'parked', { parkedReason: `${reason}${missing}` }, { pendingPark: undefined });
+  // The stage it stood at is kept: `--retry` puts the issue back there.
+  put(d, key, 'parked', { parkedReason: `${reason}${missing}`, parkedFrom: r.stage }, { pendingPark: undefined });
   await removeWorktrees(d, key);
   log(d, `${key}: parked: ${reason}`);
   return 'worked';
@@ -249,17 +338,22 @@ async function park(d: WorkerDeps, key: string, reason: string, labels: WorkerLa
 
 /**
  * One failed attempt: counted, and commented on the issue (which stays as it is: In Progress once claimed). The third parks
- * it with `worker-parked`. `bag` carries what the next attempt needs (for example the notes for the next implement round).
+ * it with `worker-parked`. The proof (merged onward) has a counter of its own, so the attempts an issue used before its
+ * merge leave it all three for the proof. `bag` carries what the next attempt needs (for example the notes for the next
+ * implement round).
  */
 async function failAttempt(d: WorkerDeps, key: string, reason: string, stage?: Stage, bag: Partial<Saved> = {}): Promise<CycleResult> {
   const before = recOf(d, key);
-  const attempts = before.attempts + 1;
-  const r = put(d, key, stage ?? before.stage, { attempts }, bag);
-  log(d, `${key}: attempt ${attempts} of ${MAX_ATTEMPTS} failed: ${reason}`);
-  if (attempts >= MAX_ATTEMPTS) return park(d, key, `${MAX_ATTEMPTS} attempts failed; the last one: ${reason}`, ['worker-parked']);
+  const to = stage ?? before.stage;
+  const proof = PROOF_STAGES.has(to);
+  const attempts = (proof ? (before.proofAttempts ?? 0) : before.attempts) + 1;
+  const r = put(d, key, to, proof ? { proofAttempts: attempts } : { attempts }, bag);
+  const what = proof ? 'proof attempt' : 'attempt';
+  log(d, `${key}: ${what} ${attempts} of ${MAX_ATTEMPTS} failed: ${reason}`);
+  if (attempts >= MAX_ATTEMPTS) return park(d, key, `${MAX_ATTEMPTS} ${what}s failed; the last one: ${reason}`, ['worker-parked']);
   try {
     const out = await d.stages.note(candidateOf(r), {
-      comment: `attempt ${attempts} of ${MAX_ATTEMPTS} on ${key} did not succeed, so the worker will try again. What went wrong:\n${reason}`,
+      comment: `${what} ${attempts} of ${MAX_ATTEMPTS} on ${key} did not succeed, so the worker will try again. What went wrong:\n${reason}`,
       addLabels: r.stage === 'picked' ? ['worker-reviewed'] : [],
     });
     labelsDone(d, key, out.labels);
@@ -274,6 +368,7 @@ async function failAttempt(d: WorkerDeps, key: string, reason: string, stage?: S
 async function failure(d: WorkerDeps, key: string, e: unknown, where: string): Promise<CycleResult> {
   if (e instanceof StageNotRunError) return 'idle'; // the hourly limit: try later, count nothing
   if (d.breaker.tripped) return 'tripped'; // Claude itself is not working: not this issue's attempt
+  if (e instanceof StageOutageError) return outage(d, e); // one run that said nothing: wait, count nothing
   if (e instanceof DescriptionChangedError) {
     return park(
       d,
@@ -301,16 +396,128 @@ async function removeWorktrees(d: WorkerDeps, key: string): Promise<void> {
   put(d, key, recOf(d, key).stage, { worktrees: {} });
 }
 
+// ---------------------------------------------------------------- --retry: a parked issue put back to work
+
+/** Where `--retry` puts an issue back, by the stage it was parked at. Before any code was written the review runs again. */
+const RETRY_TO: Partial<Record<Stage, Stage>> = {
+  picked: 'picked',
+  reviewed: 'picked',
+  claimed: 'implementing',
+  implementing: 'implementing',
+  'pr-open': 'pr-open',
+  merged: 'merged',
+  deployed: 'deployed',
+  proved: 'proved',
+};
+const RETRY_WORDS: Partial<Record<Stage, string>> = {
+  picked: 'the review',
+  implementing: 'the implementation',
+  'pr-open': 'the wait for its pull request to be merged',
+  merged: 'the proof on the rebuilt local Sand Bench',
+  deployed: 'the reruns on the rebuilt local Sand Bench',
+  proved: 'the closing check',
+};
+/** Stages that work in the issue's worktrees (parking removed them). */
+const NEEDS_WORKTREES: ReadonlySet<Stage> = new Set<Stage>(['implementing', 'pr-open', 'merged', 'deployed', 'proved']);
+const PARK_LABELS: readonly string[] = ['worker-parked', 'needs-owner'];
+
+export interface RetryOutcome {
+  ok: boolean;
+  /** What happened, or why nothing was changed, in words for the operator. */
+  message: string;
+  from?: Stage;
+  to?: Stage;
+}
+
+/**
+ * `--retry KEY`: puts a parked issue back at the stage it was parked at, with both attempt counters at zero. Changes the
+ * saved state only (the caller holds the lock and saves); nothing is written to Jira. The two park labels are taken out of
+ * the saved label list, because the owner removes them in Jira: the worker never removes `worker-parked` itself. An issue
+ * that is not parked, or was parked without a note of its stage, is refused and left exactly as it is.
+ */
+export function retryParked(state: WorkerState, key: string, now: Date): RetryOutcome {
+  const r = state.issues[key];
+  if (!r) return { ok: false, message: `${key}: nothing is recorded for it, so there is nothing to put back` };
+  if (r.stage !== 'parked') return { ok: false, message: `${key} is not parked (it is at stage ${r.stage}), so it is left as it is` };
+  const from = r.parkedFrom;
+  const to = from ? RETRY_TO[from] : undefined;
+  if (!from || !to) {
+    return { ok: false, message: `${key} was parked without a note of the stage it was at, so it cannot be put back there; use --forget ${key} to start it over` };
+  }
+  const s = saved(r);
+  const bag: Saved = { ...s, labels: (s.labels ?? []).filter((l) => !PARK_LABELS.includes(l)), retried: { at: now.toISOString(), to } };
+  delete bag.pendingPark;
+  if (to === 'picked') {
+    // A fresh first review round: the issue may have changed since it was parked.
+    delete bag.reviewRound;
+    delete bag.missing;
+  }
+  if (to === 'implementing') {
+    // Three more attempts start with a new implement round on the branch as it is.
+    bag.implemented = false;
+    bag.approved = false;
+  }
+  // The wait for the merge agents starts over: a pull request merged since the park is seen at the first look.
+  if (to === 'pr-open') bag.prWaitFrom = now.toISOString();
+  const next: IssueRecord = { ...r, stage: to, attempts: 0, proofAttempts: 0, updatedAt: now.toISOString(), review: bag as Record<string, unknown> };
+  delete next.parkedReason;
+  state.issues[key] = next;
+  return { ok: true, from, to, message: `${key}: put back to ${RETRY_WORDS[to] ?? to} (it was parked at stage ${from}); both attempt counters are at zero` };
+}
+
+/**
+ * The first step for an issue the owner put back with `--retry`: its worktrees again (parking removed them; the branches
+ * are still there, so each comes back on its own branch), then a comment that the worker carries on. That comment is also
+ * the check that the labels in Jira are what the saved list says: when they are not (a park label still on the issue),
+ * the issue is parked again at once instead of failing later, at the close.
+ */
+async function resumeRetried(d: WorkerDeps, key: string): Promise<Step> {
+  const r = recOf(d, key);
+  const s = saved(r);
+  if (NEEDS_WORKTREES.has(r.stage)) {
+    const slug = s.slug ?? sanitizeSlug(candidateOf(r).summary);
+    for (const repo of s.result?.repos ?? []) {
+      if (recOf(d, key).worktrees[repo]) continue;
+      const made = await d.repos.create(repo, key, slug);
+      const now = recOf(d, key);
+      put(d, key, now.stage, { worktrees: { ...now.worktrees, [repo]: made.path }, branch: now.branch ?? made.branch }, { slug, branches: { ...saved(now).branches, [repo]: made.branch } });
+    }
+  }
+  let out: { labels: string[] };
+  try {
+    out = await d.stages.note(candidateOf(recOf(d, key)), {
+      comment: `the owner asked the worker to try ${key} again (--retry). It carries on from ${RETRY_WORDS[r.stage] ?? `the stage ${r.stage}`}, with a fresh count of attempts.`,
+      addLabels: [],
+    });
+  } catch (e) {
+    if (e instanceof StageResultError && /label list lost/.test(e.message) && !d.breaker.tripped) {
+      return park(
+        d,
+        key,
+        `${key} was put back to work with --retry, but its labels in Jira are not what the worker expects. Most likely worker-parked or needs-owner is still on the issue: remove it in Jira first, then run --retry ${key} again. What the check found: ${errText(e)}`,
+        ['worker-parked'],
+      );
+    }
+    throw e;
+  }
+  put(d, key, recOf(d, key).stage, {}, { labels: out.labels, retried: undefined });
+  log(d, `${key}: carried on after --retry, from stage ${r.stage}`);
+  return 'continue';
+}
+
 // ---------------------------------------------------------------- the entry point
 
 /**
  * One unit of work: the in-flight issue resumed from its saved stage, else a proof-window pass over the merged issues when it
- * can make progress, else the next pick. 'idle' when nothing could be done now, 'stopped' when the stop request was seen
- * between steps, 'tripped' when the circuit breaker has tripped (nothing is counted against an issue then).
+ * can make progress, else the next pick. 'idle' when nothing could be done now (also while a saved back-off runs), 'stopped'
+ * when the stop request was seen between steps, 'tripped' when the circuit breaker has tripped (nothing is counted against
+ * an issue then), 'halted' when the worker must stop itself (the reason is in `state.env.halted`).
  */
 export async function runCycle(d: WorkerDeps): Promise<CycleResult> {
   if (d.stopRequested()) return 'stopped';
   if (d.breaker.tripped) return 'tripped';
+  // After an environment fault nothing is tried before its wait is over, whatever restarts in between.
+  if (backoffLeftMs(d.state, d.now()) > 0) return 'idle';
   const inFlight = current(d.state);
   if (inFlight) return workIssue(d, inFlight.key);
   // Proof before a pick, so merged issues are not starved by a long backlog; it only acts when it can move something.
@@ -326,6 +533,7 @@ async function pickNext(d: WorkerDeps): Promise<CycleResult> {
   } catch (e) {
     if (e instanceof StageNotRunError) return 'idle';
     if (d.breaker.tripped) return 'tripped';
+    if (e instanceof StageOutageError) return outage(d, e);
     log(d, `pick failed: ${errText(e)}`);
     return 'idle';
   }
@@ -372,7 +580,9 @@ async function workIssue(d: WorkerDeps, key: string): Promise<CycleResult> {
     if (pending) return park(d, key, pending.reason, pending.labels);
     let next: Step;
     try {
-      switch (r.stage) {
+      if (saved(r).retried) {
+        next = await resumeRetried(d, key);
+      } else switch (r.stage) {
         case 'picked':
           next = await reviewStep(d, key);
           break;
@@ -718,6 +928,11 @@ async function mergeWaitStep(d: WorkerDeps, key: string): Promise<Step> {
     if (closed.length) {
       return park(d, key, `the pull request ${closed.map((p) => p.url).join(', ')} was closed without being merged; the worker merges nothing and does not reopen it.`, ['worker-parked']);
     }
+    // Only after a `--retry` of an issue whose pull request was closed: with no pull request there is nothing to wait for.
+    const lacking = (saved(r).result?.repos ?? []).filter((repo) => !prs.some((p) => p.repo === repo));
+    if (lacking.length) {
+      return park(d, key, `no pull request is recorded any more for ${lacking.join(' and ')} (it was closed without being merged), so there is nothing to wait for. Use --forget ${key} to start the issue over.`, ['worker-parked']);
+    }
     // Merged counts only with its merge commit; one GitHub has not reported yet is asked again on the next look.
     if (prs.every((p) => p.merged && p.mergeCommit)) {
       put(d, key, 'merged');
@@ -750,7 +965,20 @@ async function proofPass(d: WorkerDeps): Promise<CycleResult | 'nothing'> {
     if (out === 'tripped') return out;
     if (out === 'worked') did = true;
   }
-  const waiting = awaitingProof(d.state).filter((x) => !saved(x).pendingPark);
+  // An issue the owner put back with --retry gets its worktrees and its comment before anything else is done with it.
+  for (const r of awaitingProof(d.state).filter((x) => saved(x).retried && !saved(x).pendingPark)) {
+    let out: Step;
+    try {
+      out = await resumeRetried(d, r.key);
+    } catch (e) {
+      out = await failure(d, r.key, e, 'retry');
+    }
+    if (out === 'stopped' || out === 'tripped' || out === 'halted') return out;
+    if (out !== 'idle') did = true;
+  }
+  // One whose park is due, or whose retry step could not run yet, is left alone in this pass.
+  const held = (x: IssueRecord): boolean => Boolean(saved(x).pendingPark || saved(x).retried);
+  const waiting = awaitingProof(d.state).filter((x) => !held(x));
   const merged = waiting.filter((r) => r.stage === 'merged');
   if (merged.length && (await windowOpen(d))) {
     const ready: IssueRecord[] = [];
@@ -771,7 +999,12 @@ async function proofPass(d: WorkerDeps): Promise<CycleResult | 'nothing'> {
         // Nothing that runs changed (tests, docs only): no rebuild, and no proof window used up.
         if (rebuildTargets(files).length) deployed = (await d.deploy.deployLocal(files)).deployed;
       } catch (e) {
-        // Bounded: one attempt for every issue of the pass (the third parks it), and the loop moves on to picks.
+        const keys = ready.map((r) => r.key).join(', ');
+        // The rebuilt stack does not work (the earlier images are back, or it is down): the worker stops, the owner looks.
+        if (e instanceof DeployStopError) return halt(d, `${errText(e)} The rebuild was for ${keys}; no attempt was counted against them.`);
+        // Nothing was rebuilt, for a reason that is the machine's: no attempt for any issue, a wait, a stop if it goes on.
+        if (e instanceof EnvironmentFault) return environmentFault(d, `the local Sand Bench rebuild for the proof of ${keys} was refused: ${errText(e)}`);
+        // Bounded: one proof attempt for every issue of the pass (the third parks it), and the loop moves on to picks.
         const reason = `the local Sand Bench rebuild for the proof failed: ${errText(e)}`;
         log(d, reason);
         for (const r of ready) {
@@ -780,6 +1013,7 @@ async function proofPass(d: WorkerDeps): Promise<CycleResult | 'nothing'> {
         }
         return 'worked';
       }
+      if (deployed.length) environmentWorked(d);
       const sha = deployedSha(d, ready);
       for (const r of ready) {
         const mine = rebuildTargets(r.changedFiles ?? []);
@@ -790,7 +1024,7 @@ async function proofPass(d: WorkerDeps): Promise<CycleResult | 'nothing'> {
       did = true;
     }
   }
-  for (const r of awaitingProof(d.state).filter((x) => (x.stage === 'deployed' || x.stage === 'proved') && !saved(x).pendingPark)) {
+  for (const r of awaitingProof(d.state).filter((x) => (x.stage === 'deployed' || x.stage === 'proved') && !held(x))) {
     if (d.stopRequested()) return 'stopped';
     if (d.breaker.tripped) return 'tripped';
     let out: CycleResult;
@@ -799,7 +1033,9 @@ async function proofPass(d: WorkerDeps): Promise<CycleResult | 'nothing'> {
     } catch (e) {
       out = await failure(d, r.key, e, `proof (${recOf(d, r.key).stage})`);
     }
-    if (out === 'stopped' || out === 'tripped') return out;
+    if (out === 'stopped' || out === 'tripped' || out === 'halted') return out;
+    // An environment fault (or Claude saying nothing) ends the cycle: nothing else is tried before the wait is over.
+    if (out === 'idle' && backoffLeftMs(d.state, d.now()) > 0) return 'idle';
     if (out === 'idle') break; // the queue is busy or a run was refused: the others would meet the same
     did = true;
   }
@@ -864,6 +1100,16 @@ async function proveOne(d: WorkerDeps, key: string): Promise<CycleResult> {
 async function rerun(d: WorkerDeps, key: string): Promise<Step> {
   let r = recOf(d, key);
   const s = saved(r);
+  // Asked once, before the first thing this step needs the engine or the local Sand Bench for (a roll-in, a run).
+  let asked = false;
+  const notReady = async (): Promise<CycleResult | null> => {
+    if (asked) return null;
+    if (!(await environmentOk(d))) {
+      return environmentFault(d, `the engine or the local Sand Bench did not answer its health check, so nothing was rerun for ${key} (the log line before this one names which)`);
+    }
+    asked = true;
+    return null;
+  };
   if (!s.registered) {
     const files = (r.catalogueFiles ?? []).filter((f) => f.trim() !== '');
     if (files.length) {
@@ -873,11 +1119,15 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
       // the same file since the branch was cut): never copy when that cannot be shown.
       const notMain = bringToMain(d, src, files);
       if (notMain) return proofFailed(d, key, [notMain]);
+      const down = await notReady();
+      if (down) return down;
       // registerCatalogue pauses the workers and restarts the engine: only on a quiet queue (checked right before).
       if (!(await quiet(d))) return 'idle';
       try {
         await d.deploy.registerCatalogue(files, [...(r.newCaseKeys ?? [])], src);
       } catch (e) {
+        // Refused before anything was copied because the engine image is behind main: the machine's fault, not the issue's.
+        if (e instanceof EnvironmentFault) return environmentFault(d, `rolling the new cases of ${key} into the engine was refused: ${errText(e)}`);
         return proofFailed(d, key, [`rolling the new cases into the engine failed: ${errText(e)}`]);
       }
     }
@@ -898,6 +1148,8 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
   const status = new Map<string, CaseStatus>();
   const runWait = d.runWaitMin ?? DEFAULT_RUN_WAIT_MIN;
   if (keys.length) {
+    const down = await notReady();
+    if (down) return down;
     let run = saved(r).run;
     if (!run) {
       run = { id: await d.engine.queueRun(keys), keys };
@@ -907,7 +1159,14 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
     for (const k of run.keys) status.set(k, 'inconclusive');
     // An empty or partial answer leaves the missing cases inconclusive: never a pass.
     for (const res of await d.engine.waitRun(run.id, runWait, [...run.keys])) if (status.has(res.key)) status.set(res.key, res.status);
-    const failing = run.keys.filter((k) => status.get(k) !== 'passed');
+    // A case with no result while the engine or the local Sand Bench is down says nothing about the issue: the run stays
+    // saved, no attempt is counted, and the same run is read again after the wait.
+    if (run.keys.some((k) => status.get(k) === 'inconclusive') && !(await environmentOk(d))) {
+      return environmentFault(d, `the engine or the local Sand Bench stopped answering during the run ${run.id} for ${key}, so its cases have no result`);
+    }
+    // Only a case that ran and failed goes to the fixer: one that was skipped or has no result is not a wrong test, and
+    // the fixer must never be asked to repair cases that fail only because something is down.
+    const failing = run.keys.filter((k) => status.get(k) === 'failed');
     if (failing.length) {
       // Stale or wrong cases go through the engine's existing case-fix path; the re-read result is what counts.
       try {
@@ -951,6 +1210,8 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
   const fixedCases = unique([...passedWaiting, ...(saved(r).result?.kind === 'test-fix' ? newKeys.filter((k) => of(k) === 'passed') : [])]);
   // The gated outcome is saved first: a stop or restart during the linked run never repeats it.
   put(d, key, 'proved', { tests, fixedCases, followUpPrs }, { linked: undefined, linkedPending: linked.length ? linked : undefined, linkedRun: undefined, followUpNote });
+  // The proof environment carried a whole rerun: a run of faults before it is over.
+  if (asked) environmentWorked(d);
   return 'continue';
 }
 
@@ -974,7 +1235,8 @@ async function rerunLinked(d: WorkerDeps, key: string, linked: string[], runWait
     const results = await d.engine.waitRun(run.id, runWait, [...run.keys]);
     for (const k of linked) out[k] = 'inconclusive';
     for (const res of results) if (linked.includes(res.key)) out[res.key] = res.status;
-    const failing = linked.filter((k) => out[k] !== 'passed');
+    // As in the gated run: only a case that ran and failed goes to the fixer.
+    const failing = linked.filter((k) => out[k] === 'failed');
     if (failing.length) {
       if (d.stopRequested()) return 'stopped';
       const fixRun = await d.queueCaseFix(failing);

@@ -259,6 +259,16 @@ export class RunBudget {
 }
 
 /**
+ * An empty failure: the run was started, did not time out, ended with a non-zero exit and said nothing. The one sign this
+ * code has that Claude itself is not working (a stale path, a logged-out connector, a usage limit), as opposed to a run
+ * that worked on the issue and failed. The breaker counts these; the stages report one as an outage, not as the issue's
+ * failed attempt.
+ */
+export function isEmptyFailure(r: RunResult): boolean {
+  return !r.notRun && r.exitCode !== TIMEOUT_EXIT_CODE && r.exitCode !== 0 && r.text.trim() === '';
+}
+
+/**
  * Trips after three consecutive empty failures: a non-zero exit and nothing said. That pattern means Claude itself is not
  * working (a stale path, a logged-out connector), so the whole worker stops instead of burning every issue's attempts.
  * A run that succeeded, or failed but said something, ends the streak. A run that was never started and a timeout are
@@ -271,7 +281,7 @@ export class CircuitBreaker {
 
   record(r: RunResult): void {
     if (r.notRun || r.exitCode === TIMEOUT_EXIT_CODE) return;
-    if (r.exitCode !== 0 && r.text.trim() === '') this.empty++;
+    if (isEmptyFailure(r)) this.empty++;
     else this.empty = 0;
   }
 

@@ -3,9 +3,18 @@
  *
  * Policy (enforced by tests/jira-worker-deploy.test.ts, which records every command and every request made here):
  * - Only the local Sand Bench (compose project `sand-bench-enterprise`) and this engine are touched. Every `docker compose` call
- *   carries `-p sand-bench-enterprise`; the only docker subcommands are `compose up`, `compose exec`, `ps`, `pause`, `unpause`,
- *   `cp` and `restart`; git runs only `fetch` and `checkout --detach` in the clean worktree. Nothing here ever runs `down`, `rm`,
- *   `stop`, `kill`, `volume` or any `prune`, and nothing names the other stack (`gavriq-sfs-platform`, ports 8787, 8080, 5432).
+ *   carries `-p sand-bench-enterprise`; the only docker subcommands are `compose up`, `compose exec`, `compose ps -q`, `ps`,
+ *   `inspect`, `tag`, `pause`, `unpause`, `cp` and `restart`; git runs only `fetch` and `checkout --detach` in the clean
+ *   worktree. Nothing here ever runs `down`, `rm`, `stop`, `kill`, `volume` or any `prune`, and nothing names the other stack
+ *   (`gavriq-sfs-platform`, ports 8787, 8080, 5432): a health request goes only to a port `.env` gives the local Sand Bench.
+ * - A rebuild can be taken back. Before `up --build` the image each rebuilt service runs now is tagged
+ *   `sand-bench-enterprise-<service>:jira-worker-previous`. After it the api (`/health`) and the web (`/`) must answer within a
+ *   bounded wait, and the migration must pass; otherwise the tagged images are put back under the names compose uses, the
+ *   services recreated from them without a build, the stack waited for again, and a `DeployStopError` thrown: the worker
+ *   stops and the owner looks. A service with no running container is not rebuilt at all (there would be no way back).
+ * - Two kinds of failure are told apart for the caller. `EnvironmentFault`: nothing was rebuilt and no issue is to blame (a
+ *   port setting, the lock, a busy queue, git or docker not answering, an engine image older than main at a roll-in).
+ *   `DeployStopError`: see above. Anything else (the build itself failing) is an ordinary error.
  * - The rebuild takes the Sand Bench source from the clean worktree (`origin/main`), never from the operator's real checkout,
  *   which is only named as the place secrets and state live (`--env-file`, `SBE_HOST_STATE_DIR`). The clean worktree may not be
  *   the real checkout, the engine checkout or inside either. Catalogue files are copied from a checkout the caller names, never
@@ -30,7 +39,8 @@
  *   copied. When the engine does not answer or the seed fails after the copy, the saved files are copied back, the engine
  *   is restarted and waited for again, and only then are the workers released and the reason thrown.
  * - Rebuilds are serialised by an exclusive lock file (taken over atomically when stale, refreshed while held) and spaced by a
- *   gap that counts from the END of the last attempt, so a failing rebuild does not fire again on the next cycle.
+ *   gap that counts from the END of the last attempt, so a failing rebuild does not fire again on the next cycle. The end
+ *   is written for every attempt that had something to rebuild, also one refused before the lock (a port setting).
  *
  * Everything external is injected (exec, fetch, clock, sleep, file system, file existence), so tests run without docker, git or
  * a network.
@@ -75,6 +85,29 @@ export function makeDeployExec(defaultTimeoutMs = 30 * 60_000): DeployExec {
 
 type Target = 'api' | 'web';
 
+/**
+ * Nothing was rebuilt or rolled in, and no issue is to blame: the machine was not ready (a port setting, the deploy lock, a
+ * busy queue, git or docker not answering, no running container to go back to, an engine image older than main). The
+ * caller counts no attempt against an issue for it.
+ */
+export class EnvironmentFault extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'EnvironmentFault';
+  }
+}
+
+/**
+ * A rebuild left the local Sand Bench not answering, or its migration failed. The previous images were put back when that
+ * was possible (the message says how it ended). The worker must stop: the owner looks before anything else is built.
+ */
+export class DeployStopError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DeployStopError';
+  }
+}
+
 const MIN = 60_000;
 const COMPOSE_PROJECT = 'sand-bench-enterprise';
 const PORTS_OVERLAY = 'deploy/sandbench-local/compose.ports.yaml';
@@ -98,6 +131,15 @@ const GIT_MS = 5 * MIN;
 const DOCKER_QUICK_MS = 2 * MIN;
 const BUILD_MS = 30 * MIN;
 const MIGRATE_MS = 10 * MIN;
+const RECREATE_MS = 10 * MIN;
+/** One health request to the local Sand Bench. */
+const STACK_REQUEST_MS = 10_000;
+/** The tag that keeps the image a service ran before the rebuild. */
+const PREVIOUS_TAG = 'jira-worker-previous';
+const CONTAINER_ID = /^[0-9a-f]{12,64}$/;
+const IMAGE_ID = /^sha256:[0-9a-f]{64}$/;
+/** An image name as compose gives a built service (`sand-bench-enterprise-api`, with or without a tag); never an option. */
+const IMAGE_NAME = /^[a-z0-9][a-z0-9._/-]{0,199}(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$/;
 const CHECK_MS = 10 * MIN;
 
 // ---------------------------------------------------------------------------------------------------- rebuildTargets
@@ -301,6 +343,9 @@ export interface DeployerOptions {
   /** Give up waiting for the restarted engine after this many minutes. Default 10. */
   healthWaitMin?: number;
   healthPollMs?: number;
+  /** Give up waiting for the rebuilt local Sand Bench (api and web) after this many minutes. Default 10. */
+  stackWaitMin?: number;
+  stackPollMs?: number;
   /** Pause between two seed tries after a failed one. Default 10 000. */
   seedBackoffMs?: number;
   /** Sent as `x-seed-token` when the engine has a SEED_TOKEN. */
@@ -330,11 +375,19 @@ export interface Deployer {
   /** True when `minGapMin` minutes have passed since the last deploy attempt ended and the queue is quiet. */
   windowOpen(): Promise<boolean>;
   /**
-   * Brings the local Sand Bench to origin/main: waits for the lock and a quiet queue, fetches, checks out, rebuilds what
-   * `rebuildTargets(changedFiles)` names (and migrates after an api rebuild), writes the end time and releases the lock.
-   * With nothing deployable it does nothing at all. The result lists the files that cannot be deployed here.
+   * Brings the local Sand Bench to origin/main: waits for the lock and a quiet queue, fetches, checks out, tags the images
+   * the services run now, rebuilds what `rebuildTargets(changedFiles)` names, waits for the api and the web to answer (and
+   * migrates after an api rebuild), writes the end time and releases the lock. With nothing deployable it does nothing at
+   * all. The result lists the files that cannot be deployed here. Throws `EnvironmentFault` when nothing was rebuilt for a
+   * reason that is not an issue's, `DeployStopError` when the rebuilt stack did not work (the earlier images are brought
+   * back first), and an ordinary error when the build itself failed.
    */
   deployLocal(changedFiles: string[]): Promise<DeployResult>;
+  /**
+   * One look at the local Sand Bench: a sentence for the api (`/health`) and for the web (`/`) when it does not answer or
+   * its port is not set to one of its own; empty when both answer. Never asks a port of the other stack.
+   */
+  localStackDown(): Promise<string[]>;
   /**
    * Rolls catalogue files into the running engine: repairs an earlier crash (`recoverPaused`), saves the container's own
    * catalogue files and checks the imports of the files to copy (refusing before anything is paused or copied), pauses the
@@ -393,6 +446,8 @@ export function makeDeployer(o: DeployerOptions): Deployer {
   const quietPollMs = o.quietPollMs ?? 30_000;
   const healthWaitMs = (o.healthWaitMin ?? 10) * MIN;
   const healthPollMs = o.healthPollMs ?? 5000;
+  const stackWaitMs = (o.stackWaitMin ?? 10) * MIN;
+  const stackPollMs = o.stackPollMs ?? 5000;
   const seedBackoffMs = o.seedBackoffMs ?? 10_000;
   const dotEnvPath = path.join(engineRoot, '.env');
   const dockerEnv = { MSYS_NO_PATHCONV: '1' };
@@ -403,6 +458,8 @@ export function makeDeployer(o: DeployerOptions): Deployer {
   finiteAtLeast0('staleLockMin', staleLockMs / MIN);
   finiteAtLeast0('maxQuietWaitMin', maxQuietWaitMs / MIN);
   finiteAtLeast0('healthWaitMin', healthWaitMs / MIN);
+  finiteAtLeast0('stackWaitMin', stackWaitMs / MIN);
+  finiteAbove0('stackPollMs', stackPollMs);
   finiteAtLeast0('seedBackoffMs', seedBackoffMs);
   finiteAbove0('lockPollMs', lockPollMs);
   finiteAbove0('quietPollMs', quietPollMs);
@@ -525,7 +582,7 @@ export function makeDeployer(o: DeployerOptions): Deployer {
       }
       if (clearStaleLock() && ++quickRetries <= 5) continue;
       if (now().getTime() - startedAt >= maxLockWaitMs) {
-        throw new Error(`the deploy lock ${lockFile} was still held after ${maxLockWaitMs / MIN} minutes; nothing was rebuilt`);
+        throw new EnvironmentFault(`the deploy lock ${lockFile} was still held after ${maxLockWaitMs / MIN} minutes; nothing was rebuilt`);
       }
       await sleep(lockPollMs);
     }
@@ -587,7 +644,7 @@ export function makeDeployer(o: DeployerOptions): Deployer {
     for (;;) {
       if (await isQuiet()) return;
       if (now().getTime() - startedAt >= maxQuietWaitMs) {
-        throw new Error(`the engine queue was not quiet after ${maxQuietWaitMs / MIN} minutes; nothing was rebuilt`);
+        throw new EnvironmentFault(`the engine queue was not quiet after ${maxQuietWaitMs / MIN} minutes; nothing was rebuilt`);
       }
       await sleep(quietPollMs);
     }
@@ -612,13 +669,119 @@ export function makeDeployer(o: DeployerOptions): Deployer {
       const name = PORT_SETTING[target];
       const value = (env[name] ?? '').trim();
       if (value === '') {
-        throw new Error(`${name} is not set in ${dotEnvPath}: the ${target} service would be published on the other stack's default port, so it is not rebuilt`);
+        throw new EnvironmentFault(`${name} is not set in ${dotEnvPath}: the ${target} service would be published on the other stack's default port, so it is not rebuilt`);
       }
       if (!/^\d{1,5}$/.test(value) || Number(value) < 1 || Number(value) > 65535) {
-        throw new Error(`${name} is not a port number: the ${target} service is not rebuilt`);
+        throw new EnvironmentFault(`${name} is not a port number: the ${target} service is not rebuilt`);
       }
-      if (OTHER_STACK_PORTS.has(Number(value))) throw new Error(`${name} is set to a port the other stack holds: the ${target} service is not rebuilt`);
+      if (OTHER_STACK_PORTS.has(Number(value))) throw new EnvironmentFault(`${name} is set to a port the other stack holds: the ${target} service is not rebuilt`);
     }
+  };
+
+  /** The host port `.env` gives a service of the local Sand Bench, or null when it is not set to a port of its own. */
+  const ownPort = (target: Target, env: Record<string, string | undefined>): number | null => {
+    const value = (env[PORT_SETTING[target]] ?? '').trim();
+    if (!/^\d{1,5}$/.test(value)) return null;
+    const port = Number(value);
+    return port >= 1 && port <= 65535 && !OTHER_STACK_PORTS.has(port) ? port : null;
+  };
+
+  /**
+   * One look at the api (`/health` must answer 2xx) and the web (`/` must answer below 500). Returns a sentence per service
+   * that is not fine. A service whose port is not set to one of its own is never asked: it is reported, or left out when
+   * `skipUnset` says so (the wait after a rebuild of the other service).
+   */
+  const lookAtStack = async (env: Record<string, string | undefined>, skipUnset: boolean): Promise<string[]> => {
+    const down: string[] = [];
+    for (const target of ['api', 'web'] as const) {
+      const port = ownPort(target, env);
+      if (port === null) {
+        if (!skipUnset) down.push(`${PORT_SETTING[target]} is not set to a port of its own in ${dotEnvPath}, so the local Sand Bench ${target} cannot be asked`);
+        continue;
+      }
+      const url = `http://127.0.0.1:${port}${target === 'api' ? '/health' : '/'}`;
+      try {
+        const res = await fetchFn(url, { signal: AbortSignal.timeout(STACK_REQUEST_MS) });
+        await readText(res);
+        if (!(target === 'api' ? res.ok : res.status < 500)) down.push(`the local Sand Bench ${target} at ${url} answered HTTP ${res.status}`);
+      } catch {
+        down.push(`the local Sand Bench ${target} at ${url} did not answer`);
+      }
+    }
+    return down;
+  };
+
+  /** Waits (bounded by stackWaitMin) until the api and the web answer. Returns what still did not at the end; empty is good. */
+  const waitForStack = async (env: Record<string, string | undefined>): Promise<string[]> => {
+    const startedAt = now().getTime();
+    for (;;) {
+      const down = await lookAtStack(env, true);
+      if (down.length === 0 || now().getTime() - startedAt >= stackWaitMs) return down;
+      await sleep(stackPollMs);
+    }
+  };
+
+  const localStackDown = (): Promise<string[]> => lookAtStack({ ...baseEnv, ...readDotEnv() }, false);
+
+  interface Previous {
+    target: Target;
+    /** The name compose gives the service's image: what the tagged image is put back under. */
+    name: string;
+    /** `sand-bench-enterprise-<service>:jira-worker-previous`. */
+    tag: string;
+  }
+
+  /**
+   * Tags the image each service to rebuild runs now, so the rebuild can be taken back. Any failure here means nothing is
+   * built: without the earlier image there is no way back. A service with no running container is such a failure.
+   */
+  const tagPrevious = (targets: Target[], compose: string[], env: Record<string, string>): Previous[] => {
+    const out: Previous[] = [];
+    for (const target of targets) {
+      const tag = `${COMPOSE_PROJECT}-${target}:${PREVIOUS_TAG}`;
+      let id = '';
+      let image = '';
+      let name = '';
+      try {
+        id = run('docker compose ps', 'docker', [...compose, 'ps', '-q', target], engineRoot, DOCKER_QUICK_MS, env).split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0] ?? '';
+        if (CONTAINER_ID.test(id)) {
+          [image = '', name = ''] = run('docker inspect', 'docker', ['inspect', '--format', '{{.Image}} {{.Config.Image}}', id], engineRoot, DOCKER_QUICK_MS, dockerEnv).trim().split(/\s+/);
+          if (IMAGE_ID.test(image) && IMAGE_NAME.test(name) && name !== tag) run('docker tag', 'docker', ['tag', image, tag], engineRoot, DOCKER_QUICK_MS, dockerEnv);
+        }
+      } catch (err) {
+        throw new EnvironmentFault(`the image the local Sand Bench ${target} runs now could not be kept for a way back (${errorText(err)}), so nothing was rebuilt`);
+      }
+      if (!CONTAINER_ID.test(id)) {
+        throw new EnvironmentFault(
+          `the local Sand Bench ${target} has no running container, so there is no earlier image to go back to and nothing was rebuilt: bring the stack up first (deploy/sandbench-local/README.md)`,
+        );
+      }
+      if (!IMAGE_ID.test(image) || !IMAGE_NAME.test(name) || name === tag) {
+        throw new EnvironmentFault(`docker did not name the image the local Sand Bench ${target} runs now, so there is no way back and nothing was rebuilt`);
+      }
+      out.push({ target, name, tag });
+    }
+    return out;
+  };
+
+  /**
+   * After a rebuild that left the stack broken: the tagged images back under the names compose uses, the services recreated
+   * from them without a build, and the wait for the stack. Never throws; returns the whole reason for the DeployStopError.
+   */
+  const takeBack = async (previous: Previous[], compose: string[], env: Record<string, string>, settings: Record<string, string | undefined>, broken: string): Promise<string> => {
+    const services = previous.map((p) => p.target).join(' and ');
+    const kept = previous.map((p) => p.tag).join(' and ');
+    const start = `the rebuild of the local Sand Bench (${services}) did not leave it working: ${broken}.`;
+    try {
+      for (const p of previous) run('docker tag (the previous image back)', 'docker', ['tag', p.tag, p.name], engineRoot, DOCKER_QUICK_MS, dockerEnv);
+      run('docker compose up (the previous images, no build)', 'docker', [...compose, 'up', '-d', '--no-deps', '--no-build', '--force-recreate', ...previous.map((p) => p.target)], engineRoot, RECREATE_MS, env);
+    } catch (err) {
+      return `${start} The images it ran before (${kept}) could not be brought back (${errorText(err)}), so the local Sand Bench may be down: see deploy/sandbench-local/README.md.`;
+    }
+    const still = await waitForStack(settings);
+    if (still.length) return `${start} The images it ran before (${kept}) were brought back, but ${still.join(' and ')}: the local Sand Bench is down.`;
+    log(`deploy: the rebuild was taken back; the local Sand Bench runs ${kept} again and answers`);
+    return `${start} The images it ran before (${kept}) were brought back and the local Sand Bench answers again. Sand Bench main holds a change that does not run here: look at it before the worker is started again.`;
   };
 
   async function deployLocal(changedFiles: string[]): Promise<DeployResult> {
@@ -628,29 +791,47 @@ export function makeDeployer(o: DeployerOptions): Deployer {
       log(notDeployable.length ? `deploy: nothing to rebuild; ${notDeployable.length} changed files belong to apps this procedure does not build` : 'deploy: no changed file needs a rebuild');
       return { deployed: [], undeployable: notDeployable };
     }
-    const dotEnv = readDotEnv();
-    assertOwnPorts(targets, { ...baseEnv, ...dotEnv });
-    const env = { ...dotEnv, SBE_HOST_STATE_DIR: forwardSlashes(path.resolve(sandBenchReal)), ...dockerEnv };
-    const compose = composeProjectArgs(engineRoot, cleanWorktree, sandBenchReal);
-
-    let lock = await takeLock();
+    // From here on every way out writes the end time: an attempt refused early (a port setting, the lock) is spaced too.
     try {
-      await waitForQuietQueue();
-      lock = refreshLock(lock);
+      const dotEnv = readDotEnv();
+      const settings = { ...baseEnv, ...dotEnv };
+      assertOwnPorts(targets, settings);
+      const env = { ...dotEnv, SBE_HOST_STATE_DIR: forwardSlashes(path.resolve(sandBenchReal)), ...dockerEnv };
+      const compose = composeProjectArgs(engineRoot, cleanWorktree, sandBenchReal);
+
+      let lock = await takeLock();
       try {
+        await waitForQuietQueue();
+        lock = refreshLock(lock);
         log(`deploy: rebuilding ${targets.join(' and ')}`);
-        run('git fetch', 'git', ['-C', cleanWorktree, 'fetch', 'origin', 'main'], engineRoot, GIT_MS);
-        run('git checkout', 'git', ['-C', cleanWorktree, 'checkout', '--detach', 'origin/main'], engineRoot, GIT_MS);
+        try {
+          run('git fetch', 'git', ['-C', cleanWorktree, 'fetch', 'origin', 'main'], engineRoot, GIT_MS);
+          run('git checkout', 'git', ['-C', cleanWorktree, 'checkout', '--detach', 'origin/main'], engineRoot, GIT_MS);
+        } catch (err) {
+          throw new EnvironmentFault(`the clean Sand Bench worktree could not be brought to origin/main, so nothing was rebuilt: ${errorText(err)}`);
+        }
+        const previous = tagPrevious(targets, compose, env);
         run('docker compose up', 'docker', [...compose, 'up', '-d', '--build', '--no-deps', ...targets], engineRoot, BUILD_MS, env);
         lock = refreshLock(lock);
-        if (targets.includes('api')) {
-          run('the database migration', 'docker', [...compose, 'exec', '-T', 'api', 'npx', 'tsx', 'apps/api/src/db/migrate.ts'], engineRoot, MIGRATE_MS, env);
+        let broken = '';
+        const down = await waitForStack(settings);
+        if (down.length) broken = `${down.join(' and ')} within ${stackWaitMs / MIN} minutes of the rebuild`;
+        else if (targets.includes('api')) {
+          try {
+            run('the database migration', 'docker', [...compose, 'exec', '-T', 'api', 'npx', 'tsx', 'apps/api/src/db/migrate.ts'], engineRoot, MIGRATE_MS, env);
+          } catch (err) {
+            broken = `${errorText(err)} (the database may hold a part of that migration)`;
+          }
+        }
+        if (broken) {
+          lock = refreshLock(lock);
+          throw new DeployStopError(await takeBack(previous, compose, env, settings, broken));
         }
       } finally {
-        writeLast();
+        releaseLock(lock);
       }
     } finally {
-      releaseLock(lock);
+      writeLast();
     }
     return { deployed: targets, undeployable: notDeployable };
   }
@@ -877,7 +1058,8 @@ export function makeDeployer(o: DeployerOptions): Deployer {
     }
     if (problems.length) {
       const listed = problems.slice(0, 10).join('; ') + (problems.length > 10 ? `; and ${problems.length - 10} more` : '');
-      throw new Error(
+      // Not the issue's doing as a rule: main's registry names case files of other merged work that this image never got.
+      throw new EnvironmentFault(
         `the engine would not start with these catalogue files, so nothing was copied: each imports a file that is neither in the engine container nor among the files being rolled in: ${listed}. The engine image may be older than main (rebuild it from main).`,
       );
     }
@@ -988,5 +1170,5 @@ export function makeDeployer(o: DeployerOptions): Deployer {
     if (problems.length) throw new Error(`the catalogue checks failed in ${engineWt}:\n${problems.join('\n')}`);
   }
 
-  return { windowOpen, deployLocal, registerCatalogue, recoverPaused, checkCatalogue };
+  return { windowOpen, deployLocal, localStackDown, registerCatalogue, recoverPaused, checkCatalogue };
 }

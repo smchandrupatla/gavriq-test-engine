@@ -4,7 +4,8 @@
  * docs/JIRA-WORKER.md for what it does and how to run it.
  *
  * Start-up order (tests/jira-worker-entry.test.ts): options checked; `--status` prints the saved state and ends;
- * `--forget KEY` (under the lock) drops one issue from the saved progress and ends; a stop file that is already there means
+ * `--forget KEY` (under the lock) drops one issue from the saved progress and ends; `--retry KEY` (under the lock) puts one
+ * parked issue back at the stage it was parked at and ends; a stop file that is already there means
  * nothing starts; the three checkouts (engine, real Sand Bench, clean Sand Bench) must be git checkouts; the single-instance
  * lock is taken BEFORE anything touches the state, docker or Jira, and its heartbeat is refreshed while the worker runs; the
  * real dependencies are built (wire.ts); warnings for a stale merge-agent log, an engine that does not answer and a missing
@@ -17,7 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checklistFor, assess } from './completeness.js';
-import { runCycle, type CycleResult, type WorkerDeps } from './cycle.js';
+import { backoffLeftMs, retryParked, runCycle, type CycleResult, type WorkerDeps } from './cycle.js';
 import { isEligible, needsGoAhead, rank } from './pick.js';
 import { mergerFresh } from './repos.js';
 import { loadState, saveState, type Stage, type WorkerState } from './state.js';
@@ -49,6 +50,8 @@ export interface Args {
   stopFile: string;
   /** `--forget KEY`: drop this issue from the saved progress, then end. */
   forget?: string;
+  /** `--retry KEY`: put this parked issue back at the stage it was parked at, with fresh attempts, then end. */
+  retry?: string;
   /** Explicit checkouts; by default the engine is this code's own checkout and the Sand Bench ones sit beside it. */
   engineRoot?: string;
   sandBenchReal?: string;
@@ -75,6 +78,7 @@ export const USAGE = [
   '  --state-file PATH      default logs/jira-worker.state.json',
   '  --stop-file PATH       default logs/jira-worker.stop',
   '  --forget KAN-N         drop one issue from the saved progress (the worker must be stopped), then stop',
+  '  --retry KAN-N          put one parked issue back where it was parked, attempts at zero (the worker must be stopped), then stop',
   '  --engine-root PATH     the engine checkout (default: the checkout this code is in)',
   '  --sand-bench-real PATH the real Sand Bench checkout (default: sand-bench-enterprise beside the engine)',
   '  --sand-bench-clean PATH the clean Sand Bench worktree (default: sbe-local-stack beside the engine)',
@@ -156,19 +160,24 @@ export function parseArgs(argv: string[]): Args {
       a[pathKey] = path.resolve(v.replace(/\\/g, '/'));
       continue;
     }
-    if (name === '--forget') {
+    if (name === '--forget' || name === '--retry') {
       const v = value();
-      if (!/^KAN-\d{1,9}$/.test(v)) throw new UsageError(`--forget needs an issue key like KAN-123, not ${JSON.stringify(v.slice(0, 40))}`);
-      if (a.forget !== undefined) throw new UsageError('--forget takes one issue at a time');
-      a.forget = v;
+      if (!/^KAN-\d{1,9}$/.test(v)) throw new UsageError(`${name} needs an issue key like KAN-123, not ${JSON.stringify(v.slice(0, 40))}`);
+      const field = name === '--forget' ? 'forget' : 'retry';
+      if (a[field] !== undefined) throw new UsageError(`${name} takes one issue at a time`);
+      a[field] = v;
       continue;
     }
     throw new UsageError(`unknown option ${JSON.stringify(raw)}`);
   }
-  if (a.forget !== undefined) {
-    // --forget is its own mode: a dry run writes nothing, --status only reads, --once would be ignored.
-    const other = ([['--status', a.status], ['--dry-run', a.dryRun], ['--once', a.once]] as const).filter(([, on]) => on).map(([n]) => n);
-    if (other.length) throw new UsageError(`--forget cannot be combined with ${other.join(', ')}`);
+  for (const mode of ['--forget', '--retry'] as const) {
+    if (a[mode === '--forget' ? 'forget' : 'retry'] === undefined) continue;
+    // Each is its own mode: a dry run writes nothing, --status only reads, --once would be ignored, and one issue is
+    // either forgotten or put back, never both in one call.
+    const other = ([['--status', a.status], ['--dry-run', a.dryRun], ['--once', a.once], ['--retry', mode === '--forget' && a.retry !== undefined]] as const)
+      .filter(([, on]) => on)
+      .map(([n]) => n);
+    if (other.length) throw new UsageError(`${mode} cannot be combined with ${other.join(', ')}`);
   }
   return a;
 }
@@ -181,8 +190,12 @@ const oneLine = (text: string, max: number): string => {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 };
 
-/** Counts by stage (every stage, in order), each parked issue with its reason, and the planned issues waiting for worker-go. */
-export function formatStatus(s: WorkerState): string {
+/**
+ * Counts by stage (every stage, in order), each parked issue with its reason, the planned issues waiting for worker-go, and
+ * what the machine's trouble left behind: the last stop the worker made itself, the environment faults in a row and a wait
+ * that still runs at `now`.
+ */
+export function formatStatus(s: WorkerState, now: Date = new Date()): string {
   const issues = Object.values(s.issues);
   const count = (stage: Stage): number => issues.filter((r) => r.stage === stage).length;
   const lines = [`Jira worker: ${issues.length} issues`];
@@ -197,6 +210,14 @@ export function formatStatus(s: WorkerState): string {
   }
   const planned = issues.filter((r) => r.stage === 'planned').map((r) => r.key);
   if (planned.length) lines.push(`Waiting for worker-go: ${planned.join(', ')}`);
+  // Trouble that is the machine's, not an issue's: the run of faults, the wait, and the last stop the worker made itself.
+  const env = s.env;
+  if (env?.halted) lines.push(`The worker stopped itself at ${oneLine(String(env.halted.at), 40)}: ${oneLine(String(env.halted.reason), 600)}`);
+  // A wait that is over (or that the cycle would not obey) is not shown as one; the faults in a row still are.
+  const waiting = backoffLeftMs(s, now) > 0;
+  if (env && (env.faults > 0 || waiting)) {
+    lines.push(`Environment: ${env.faults} fault(s) in a row${waiting ? `; nothing is tried before ${oneLine(String(env.backoffUntil), 40)}` : ''}${env.reason ? `: ${oneLine(String(env.reason), 400)}` : ''}`);
+  }
   return lines.join('\n');
 }
 
@@ -220,9 +241,9 @@ export interface LoopOptions {
 }
 
 /**
- * runCycle again and again: at once after 'worked', after `idleMin` (interruptible) after 'idle', until 'stopped', the stop
- * request, or 'tripped' (exit code 1, the reason printed). `--once` ends after one cycle (exit code 1 when it threw). A
- * cycle that throws is logged and counted as idle.
+ * runCycle again and again: at once after 'worked', after `idleMin` (interruptible; sooner when a saved back-off ends
+ * sooner) after 'idle', until 'stopped', the stop request, or 'tripped' or 'halted' (exit code 1, the reason printed).
+ * `--once` ends after one cycle (exit code 1 when it threw). A cycle that throws is logged and counted as idle.
  */
 export async function runLoop(d: WorkerDeps, o: LoopOptions): Promise<{ code: number; reason: string }> {
   const stop = (): boolean => (o.stopRequested ?? d.stopRequested)();
@@ -250,12 +271,23 @@ export async function runLoop(d: WorkerDeps, o: LoopOptions): Promise<{ code: nu
       o.log(`stopping: ${TRIPPED}`);
       return { code: 1, reason: TRIPPED };
     }
+    if (r === 'halted') {
+      // The cycle saved why (a rebuild that left the local Sand Bench not working, or five environment faults in a row).
+      const reason = d.state.env?.halted?.reason ?? 'the cycle asked the worker to stop and gave no reason';
+      o.log(`stopping: ${oneLine(reason, 1500)}`);
+      return { code: 1, reason };
+    }
     if (r === 'stopped') {
       o.log('stopped: a stop was requested');
       return { code: 0, reason: 'a stop was requested' };
     }
     if (o.once) return threw ? { code: 1, reason: '--once: the cycle failed' } : { code: 0, reason: `--once: the cycle ended ${r}` };
-    if (r === 'idle') await sleepUnlessStopped(o.idleMin * 60_000, { sleep, stopRequested: stop, ...(o.sliceMs ? { sliceMs: o.sliceMs } : {}) });
+    if (r === 'idle') {
+      // A saved back-off shorter than the idle sleep ends the sleep: the step that failed is taken again when it is over.
+      const left = backoffLeftMs(d.state, d.now());
+      const ms = left > 0 ? Math.min(o.idleMin * 60_000, left) : o.idleMin * 60_000;
+      await sleepUnlessStopped(ms, { sleep, stopRequested: stop, ...(o.sliceMs ? { sliceMs: o.sliceMs } : {}) });
+    }
   }
 }
 
@@ -334,12 +366,49 @@ function forgetIssue(key: string, stateFile: string, lockFile: string, io: Worke
     saveState(stateFile, s);
     io.print(`${key}: forgotten; the worker may take it again`);
     if (r) {
-      io.print(`  it was at stage ${r.stage} after ${r.attempts} attempt(s)${r.branch ? `, branch ${r.branch}` : ''}`);
+      io.print(`  it was at stage ${r.stage} after ${r.attempts} attempt(s) and ${r.proofAttempts ?? 0} proof attempt(s)${r.branch ? `, branch ${r.branch}` : ''}`);
       for (const pr of [...r.prs, ...(r.followUpPrs ?? [])]) io.print(`  pull request ${pr.url}${pr.merged ? ' (merged)' : ' (open: close it by hand if it is not wanted)'}`);
       for (const [repo, dir] of Object.entries(r.worktrees)) if (dir) io.print(`  worktree ${dir} (${repo}): remove it by hand with git worktree remove if it is still there`);
     }
     if (skippedFor !== undefined) io.print(`  it was skipped: ${oneLine(skippedFor, 200)}`);
     io.print('  Nothing was written to Jira: remove the worker-parked or needs-owner label there yourself if it is still on.');
+    return 0;
+  } finally {
+    lock.release();
+  }
+}
+
+/**
+ * `--retry KEY`: under the single-instance lock (refused while a worker runs), puts one parked issue back at the stage it
+ * was parked at with both attempt counters at zero (`retryParked` in cycle.ts). An issue that is not parked is refused and
+ * nothing is saved. Writes nothing to Jira: the owner removes the park label there, before this.
+ */
+function retryIssue(key: string, stateFile: string, lockFile: string, io: WorkerIo): number {
+  let lock: { release(): void };
+  try {
+    lock = takeInstanceLock(lockFile, { pid: io.pid, isAlive: (pid) => io.isAlive(pid), now: () => io.now() });
+  } catch (e) {
+    if (!(e instanceof InstanceLockError)) throw e;
+    io.printErr(`${e.message}\nStop the worker before --retry.`);
+    return 2;
+  }
+  try {
+    let s: WorkerState;
+    try {
+      s = loadState(stateFile);
+    } catch (e) {
+      io.printErr(`the saved progress could not be read: ${(e as Error).message}`);
+      return 1;
+    }
+    const out = retryParked(s, key, io.now());
+    if (!out.ok) {
+      io.printErr(`${out.message}; nothing changed`);
+      return 1;
+    }
+    saveState(stateFile, s);
+    io.print(out.message);
+    io.print('  Nothing was written to Jira. The worker does not remove worker-parked or needs-owner: take the label off the issue in Jira before the worker is started, or the issue is parked again at its first step.');
+    io.print('  When the worker next runs it brings the worktrees back, posts one comment that it carries on, and goes on from there.');
     return 0;
   } finally {
     lock.release();
@@ -374,7 +443,7 @@ export async function run(argv: string[], io: WorkerIo, defaultEngineRoot: strin
 
   if (args.status) {
     try {
-      io.print(formatStatus(loadState(paths.stateFile)));
+      io.print(formatStatus(loadState(paths.stateFile), io.now()));
       return 0;
     } catch (e) {
       io.printErr(`the saved progress could not be read: ${(e as Error).message}`);
@@ -382,6 +451,7 @@ export async function run(argv: string[], io: WorkerIo, defaultEngineRoot: strin
     }
   }
   if (args.forget) return forgetIssue(args.forget, paths.stateFile, paths.lockFile, io);
+  if (args.retry) return retryIssue(args.retry, paths.stateFile, paths.lockFile, io);
   if (!args.dryRun && fs.existsSync(paths.stopFile)) {
     io.print(`the stop file ${paths.stopFile} exists, so the worker does not start; remove it to start`);
     return 0;

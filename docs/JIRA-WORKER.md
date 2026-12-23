@@ -88,7 +88,9 @@ log files are then the named engine root's.
   130 as soon as the worker gets control back (progress is saved after every step, so a restart resumes). **Remove the stop
   file before starting again:** while it exists the worker does not start.
 - **Status:** `node --import tsx apps/jira-worker/src/worker.ts --status` prints the number of issues in each stage, every
-  parked issue with its reason, and the planned issues waiting for `worker-go`. It reads the state file only.
+  parked issue with its reason, and the planned issues waiting for `worker-go`. While the worker waits after an
+  environment fault it also prints how many faults in a row there were, until when nothing is tried and why; and after the
+  worker stopped itself, when and why. It reads the state file only.
 - **One cycle:** `--once` runs one cycle and stops.
 - **Preview:** `--dry-run` lists the issues the worker would take, and for the first one reads its description and prints
   what the review would add (checklist names only, never the Jira text) and whether it would wait for `worker-go`. It runs
@@ -112,8 +114,27 @@ log files are then the named engine root's.
   while a worker runs) removes that issue's saved progress and its skip entry, and leaves every other issue as it was. It
   prints what it removed: the stage, the branch, each pull request (close an open one by hand if it is not wanted) and each
   worktree (remove it by hand with `git worktree remove` if it is still there). It writes nothing to Jira. Exit code 1 when
-  nothing was recorded for the key. It takes one key and cannot be combined with `--status`, `--dry-run` or `--once`
-  (refused, exit code 2).
+  nothing was recorded for the key. It takes one key and cannot be combined with `--status`, `--dry-run`, `--once` or
+  `--retry` (refused, exit code 2).
+- **Try a parked issue again:** `--retry KAN-123` (with the worker stopped; the same lock, exit code 2 while a worker
+  runs) puts a parked issue back at the stage it was parked at, with both attempt counts at zero, and keeps its branch,
+  its pull requests and its results. Use it when the cause of the park is gone and the work so far is still good: an
+  issue parked before any code was written gets a fresh review; one parked while implementing gets a new implement round
+  on its branch; one parked in the merge wait waits again from now (a pull request merged in the meantime is seen at the
+  first look); one parked in its proof gets three new proof attempts. It changes the saved progress only and writes
+  nothing to Jira. **Remove `worker-parked` (or `needs-owner`) from the issue in Jira first:** the worker never removes
+  `worker-parked` itself. When the worker next runs it makes the issue's worktrees again (on the branches it already
+  has), posts one comment that it carries on, and goes on from there. If a park label is still on the issue then, the
+  issue is parked again at once with that reason and no attempt is counted: remove the label and run `--retry` again.
+  Refused with exit code 1 and nothing changed: an issue that is not parked, a key with nothing recorded, and an issue
+  parked before this option existed (the stage it stood at was not recorded; use `--forget`). An issue whose pull request
+  was closed without being merged is parked again with that reason: use `--forget` to start it over. One key at a time;
+  not together with `--status`, `--dry-run`, `--once` or `--forget` (exit code 2).
+- **When the worker stops itself (exit code 1).** Three things make it stop, each with the reason printed and written to
+  the log: three Claude runs in a row that say nothing (see "Bounded" below); a rebuild that left the local Sand Bench
+  not working (see "The proof window"); and five environment faults in a row. `--status` shows the last two, with the
+  time. `.tmp/start-loop.sh` does not start the worker again. Read the reason, put right what it names, then start the
+  worker: nothing was counted against an issue, so every issue carries on where it stood.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -125,13 +146,15 @@ log files are then the named engine root's.
 | `--state-file PATH` | `logs/jira-worker.state.json` | Saved progress per issue; a restart resumes from it. |
 | `--stop-file PATH` | `logs/jira-worker.stop` | See Stop. |
 | `--forget KAN-N` | | See Forget an issue. |
+| `--retry KAN-N` | | See Try a parked issue again. |
 | `--engine-root PATH` | the checkout the code is in | The engine checkout (logs, state, `.env`, catalogue). Either slash. |
 | `--sand-bench-real PATH` | `sand-bench-enterprise` beside the engine | The real Sand Bench checkout (its repository makes the issue worktrees). |
 | `--sand-bench-clean PATH` | `sbe-local-stack` beside the engine | The clean Sand Bench worktree the local stack is rebuilt from. |
 
 Numbers must be plain whole numbers in range; anything else is refused before the worker starts (exit code 2). Exit codes:
-0 stopped or finished, 1 stopped by the breaker, a start-up failure, a `--once` cycle that failed, a lost lock, or
-`--forget` with nothing to forget, 2 refused (bad option or combination, another worker running, a checkout missing or
+0 stopped or finished, 1 stopped by the breaker, the worker stopped itself (a rebuild that left the local Sand Bench not
+working, or five environment faults in a row), a start-up failure, a `--once` cycle that failed, a lost lock, `--forget`
+with nothing to forget, or a `--retry` that was refused, 2 refused (bad option or combination, another worker running, a checkout missing or
 confused with another, or `TEST_ENGINE_API` pointing at the other stack's ports), 130 a second Ctrl+C. Environment: `TEST_ENGINE_API` (default `http://127.0.0.1:8797`),
 `JIRA_WORKER_ACCOUNT_ID`, `SEED_TOKEN` (sent with the engine seed when the engine has one), `CLAUDE_BIN` (optional; the
 claude binary is otherwise found again on every run by `apps/fixer-agent/src/claude-bin.ts`).
@@ -160,8 +183,11 @@ question or says why it will not do the work. Parked issues (`worker-parked`) ar
 | `worker-done` | worker | The closing check passed and the worker moved the issue to Done. |
 
 **To let the worker take a parked or `needs-owner` issue again:** answer the question in the issue, remove the label in
-Jira, then run `node --import tsx apps/jira-worker/src/worker.ts --forget KAN-123` (with the worker stopped). Removing the
-label alone is not enough: the worker never takes again an issue its saved progress already holds.
+Jira, then, with the worker stopped, run one of two commands. `--retry KAN-123` carries on from where the issue was
+parked, with fresh attempts, and keeps its branch and pull requests: the one to use when code is already written or
+merged. `--forget KAN-123` drops everything the worker saved, so the issue starts again from the review: the one to use
+when the work so far is not wanted. Removing the label alone is not enough: the worker never takes again an issue its
+saved progress already holds.
 
 ## What each comment means
 
@@ -173,6 +199,9 @@ All start with `Jira worker:` and appear under your account.
 - **"started on branch …"**: claimed, In Progress; the branch is `fix/kan-<n>-<slug>` in Sand Bench and
   `claude/jira-kan-<n>-<slug>` in this repository.
 - **"attempt N of 3 … did not succeed"** with what went wrong: the worker will try again (the issue stays In Progress).
+  After the merge it reads **"proof attempt N of 3"**: the proof has three attempts of its own, whatever was used before.
+- **"the owner asked the worker to try … again (--retry)"**: the first comment after a `--retry`, with the step it
+  carries on from.
 - **"the worker has stopped working on … and labelled it …"** with the reason: parked or `needs-owner`.
 - **The closing record:** problem or request, root cause or design, what changed and the files, every test with its
   status and how it was run, each PR with its link and merge commit, and what it was verified on. The code builds this text
@@ -187,14 +216,45 @@ is queued, preparing or running: one count in the engine database (`docker exec 
 the way `scripts/fix-case-loop.mjs` reads it); a query that fails counts as not quiet. Then one pass, for every merged issue
 together: the clean Sand Bench worktree `D:\smchandrupatla\sbe-local-stack` is brought to Sand Bench `origin/main`, only `api`
 and `web` are rebuilt (`docker compose -p sand-bench-enterprise … up -d --build --no-deps`, ports 28787 and 28080 from the
-engine's `.env`), and the database migration runs after an api rebuild. New catalogue cases are then rolled into the engine:
+engine's `.env`), the worker waits until the api and the web answer, and the database migration runs after an api rebuild.
+New catalogue cases are then rolled into the engine:
 the engine's own catalogue files are saved and the imports of the new files checked, the engine workers are paused, the
 files copied, the engine restarted and seeded (retried on deadlocks), and the workers unpaused whatever happened. Then the
 cases are rerun and the closing check runs.
 
 - Rebuilds are serialised by the lock `logs/jira-worker.deploy.lock`. A lock older than **150 minutes** is stale and taken
   over; a live rebuild refreshes it after each long step. The end time of the last rebuild is in
-  `logs/jira-worker.deploy.last`.
+  `logs/jira-worker.deploy.last`; it is written for every attempt that had something to rebuild, also one refused before
+  anything was built, so a refused rebuild is not tried again before the proof gap has passed.
+- **A rebuild that leaves the local Sand Bench not working is taken back, and the worker stops.** Before the build the
+  image each service runs now is tagged `sand-bench-enterprise-api:jira-worker-previous` (and `-web`); a service with no
+  running container, or an image docker cannot name, means nothing is built. After the build the worker asks the api
+  (`/health` on 28787, which must answer with success) and the web (`/` on 28080, any answer that is not a server error),
+  every 5 seconds for up to 10 minutes. When they do not answer in that time, or the migration fails, the tagged images
+  are put back under the names compose uses, the services are started from them without a build
+  (`up -d --no-deps --no-build --force-recreate`), and the stack is waited for again. Then the worker stops (exit code 1).
+  The reason says which of three things is true: the earlier images are back and the stack answers; they are back and it
+  still does not answer; or they could not be brought back. No attempt is counted against the issues of that pass, and
+  they stay at `merged`. Sand Bench `main` then holds a change that does not run here: look at it before starting the
+  worker again, because the next proof window rebuilds the same `main`. To bring the earlier image back by hand:
+  `docker tag sand-bench-enterprise-api:jira-worker-previous sand-bench-enterprise-api`, then the `up` command above for
+  `api` (see `deploy/sandbench-local/README.md` for the compose files). The clean worktree stays at `origin/main`, and a
+  migration that ran in part is not undone. On this machine the way back often cannot work: the space reclaim deletes
+  the earlier image within minutes of the rebuild (residual risk 19), and the worker then stops saying it could not
+  bring the image back.
+- **Trouble that is the machine's is not an issue's failed attempt.** A rebuild that is refused before anything was built
+  (a port setting missing from `.env`, the rebuild lock held for 60 minutes, the engine queue not quiet within 45 minutes,
+  the clean worktree not brought to `origin/main`, the running image not kept), an engine or a local Sand Bench that does
+  not answer when the reruns are due, and a roll-in refused because the engine image is behind `main` are environment
+  faults. Nothing is counted against an issue and nothing is posted on it. The worker does nothing at all for 5 minutes,
+  then takes the same step again; each further fault in a row doubles the wait (10, 20, 40 minutes, at most 60), and the
+  **fifth fault in a row stops the worker** with the last reason. The wait is saved, so a restart does not shorten it.
+  The count starts again when a rebuild works or an issue's reruns get through. A build that itself fails (`docker
+  compose up --build`) is not an environment fault: it costs every issue of that pass one proof attempt, as before.
+- **Before anything is rerun the worker asks whether the engine and the local Sand Bench answer** (the engine's
+  `/health`, the local api's `/health` and the local web's `/`; what does not answer is named in the log). It asks once
+  per issue, before the roll-in or the run, and again when a case comes back with no result. An issue with nothing to
+  roll in or rerun is not held up by it.
 - Before pausing engine workers the names are written to `logs/jira-worker.deploy.lock.paused`. If the worker dies between
   pause and unpause, the next start (`recoverPaused`, before the first cycle) and the next roll-out unpause them. If that
   unpause fails the worker stops at start-up and says so: unpause them by hand (`docker unpause <names>`) and start again.
@@ -216,7 +276,9 @@ cases are rerun and the closing check runs.
   applies to the local Sand Bench and this engine only.
 - A case that fails after the rebuild goes through the engine's own case-fix path: a run with the engine's auto-fix loop on
   (the host fixer agents must be running for it to patch anything), then, once that loop has ended, a fresh run of the same
-  cases with the fixer off. That fresh run's result is what counts.
+  cases with the fixer off. That fresh run's result is what counts. **Only a case that ran and failed is sent there.** A
+  case that was skipped or came back with no result is never sent to the fixer (it is not a wrong test); it still does
+  not count as passed, so the proof fails for that attempt unless the environment was down (see above).
 
 ## What it changes outside this repository, and what it never does
 
@@ -236,7 +298,8 @@ It changes:
   `origin/main` before each review. It is the only copy of the engine code a review run may read; nothing is built or
   committed there, and the worker never removes it.
 - **The local Sand Bench stack** (28787/28080, compose project `sand-bench-enterprise`): rebuilt from the clean worktree
-  `sbe-local-stack` during a proof window.
+  `sbe-local-stack` during a proof window. Two image tags, `sand-bench-enterprise-api:jira-worker-previous` and
+  `sand-bench-enterprise-web:jira-worker-previous`, hold what ran before the last rebuild; each rebuild moves them.
 - **This engine:** runs queued at priority tier 3 with `trigger_source: 'jira-worker'`; catalogue files copied into the
   running engine container (after its own copies were saved, see "The proof window"), the engine restarted and seeded, its
   workers paused and unpaused; the triage of a case that waited on a fixed issue cleared.
@@ -290,14 +353,18 @@ It never:
   the live engine checkout (which holds `.env` and `logs/`), and it is refused `.env*` files, `logs/` folders, `*.pem`
   files and `.git/` folders wherever they are. These limits are permission rules of Claude Code itself; see residual
   risk 17 for what that means.
-- **Bounded.** Three attempts per issue, then `worker-parked`. A PR that is not merged within `--merge-wait-min`, or is
-  closed, parks the issue; the worker never reopens or merges it. At most `--run-ceiling` Claude runs an hour. **Three Claude
-  runs in a row that fail with no output stop the whole worker** (exit code 1, the reason printed): that pattern means
-  Claude itself is not working (a stale binary path, a logged-out connector, a usage limit). Timeouts and refused runs do
-  not count. Check `echo "Reply with exactly the word ok" | claude -p` by hand, then start again.
+- **Bounded.** Three attempts per issue for the work up to the merge and three more for the proof after it, then
+  `worker-parked`. A PR that is not merged within `--merge-wait-min`, or is closed, parks the issue; the worker never
+  reopens or merges it. At most `--run-ceiling` Claude runs an hour. A Claude run that fails and says nothing is not the
+  issue's failed attempt: the worker waits 5 minutes and takes the same step again. **Three such runs in a row stop the
+  whole worker** (exit code 1, the reason printed): that pattern means Claude itself is not working (a stale binary path,
+  a logged-out connector, a usage limit). Timeouts and refused runs do not count toward that stop; a run cut off at its
+  time limit still costs the issue an attempt. Check `echo "Reply with exactly the word ok" | claude -p` by hand, then
+  start again. Environment faults are bounded too: five in a row stop the worker (see "The proof window").
 - **Spend.** Each Claude run has a cap (`claude -p --max-budget-usd`): $1 for pick, read-back, claim, note, record and
-  close, $5 for review, $3 for the diff review, $15 for implement. A run that reaches its cap ends without a result; when
-  it prints nothing it counts toward the breaker like any empty failure, so three overruns in a row stop the worker. The
+  close, $5 for review, $3 for the diff review, $15 for implement. A run that reaches its cap ends without a result. When
+  it says so, that is the issue's failed attempt. When it prints nothing it is taken for a Claude outage: no attempt is
+  counted, the same step is run again after 5 minutes (at the same cap), and three such runs in a row stop the worker. The
   worst case is about $15 × `--run-ceiling` (20) = $300 an hour if every run were an implement run at its cap.
 - **Resumable.** Progress is saved after every step; a restart resumes the same issue with the same worktrees, branch, PRs
   and engine run, and never opens a second PR.
@@ -333,8 +400,10 @@ Stated honestly; none of them is hidden by the tests.
    included. Mitigated by the diff review and by the case having to run green in the engine.
 8. **A squash-merged engine PR cannot fast-forward** the engine worktree to `origin/main`, so its new cases are never rolled
    in and the issue parks after 3 attempts. `poll.mjs` merges with a merge commit, so this needs a hand merge to happen.
-9. **The three attempts of a failing rebuild are not spaced** beyond the proof gap; a rebuild that fails three windows in a
-   row parks every issue of those passes.
+9. **A build that fails three proof windows in a row parks every issue of those passes** (three proof attempts each;
+   the windows are a proof gap apart). The worker cannot tell whose change broke the build, so all of them pay. A rebuild
+   that is refused before anything was built, or taken back afterwards, costs no attempt; `--retry` gives a parked issue
+   three new proof attempts once the build works again.
 10. **Sand Bench unit tests run as `node --import tsx --test <file>`** in the worktree. That this matches Sand Bench's own
     test runner is a first-run live check.
 11. **File names with non-ASCII characters** (git's `core.quotePath` quoting) are not recognised by the deleted-test check
@@ -363,6 +432,35 @@ Stated honestly; none of them is hidden by the tests.
     an import is checked as if it were one (so a doubtful file is refused, not passed). The check cannot tell a file that
     merely exists from one that loads: a case file with a mistake inside it still gets copied, fails the restart, and is
     undone by the put-back. That `docker cp` accepts the Windows path of the backup folder is a first-run live check.
+19. **What taking a rebuild back does not undo, and what it rests on.** The earlier image is brought back; the database
+    is not, so a migration that ran in part stays, and the earlier api then runs against a newer schema. The clean
+    worktree stays at `origin/main`. Only `api` and `web` are asked for their health: a service that starts and answers
+    but is broken in another way passes the wait, and the reruns then fail as proof attempts. The `:jira-worker-previous`
+    tags are moved at every rebuild, so they hold the image of one rebuild ago only; a stack that was already broken
+    before the rebuild is tagged as it is. That docker reports the compose image name the way the code reads it
+    (`{{.Config.Image}}`), and that retagging plus `--force-recreate` really brings the earlier image back, are first-run
+    live checks. **The space reclaim on this machine can delete the earlier image before it is needed:** it runs every
+    5 minutes and removes every image no container uses that is older than 10 minutes (`docker image prune -a`), tagged
+    or not, and once the rebuild has replaced the container nothing uses the earlier image. The wait for the stack is up
+    to 10 minutes, so the way back can find the image gone; the worker then stops with "could not be brought back" and
+    the stack has to be rebuilt by hand from a commit that works. Keeping that tag out of the reclaim is not built.
+20. **The environment check is a look at three addresses**, not a test of the stack: the engine's `/health`, the local
+    api's `/health` and the local web's `/`. It is asked before the reruns, not before the rebuild, and not on every
+    cycle; the spec's "check everything each cycle and back off under load" is not built. A fault that comes and goes
+    (four refusals, one good rebuild, four more) never reaches five in a row.
+21. **`--retry` trusts the saved progress.** It changes the state file only. The labels in Jira are the owner's to put
+    right first; the worker checks them with its first comment and parks the issue again when they differ. The issue's
+    worktrees are made again on the local branches it already has (parking removes a worktree, not its branch; work that
+    was not committed when the issue was parked is gone). When a local branch was deleted by hand, the worktree is made
+    on a new branch of the same name off `origin/main`: right for a merged issue, whose change `main` holds, but an issue
+    parked while implementing then writes its code again. An issue parked before `--retry` existed has no recorded stage
+    and can only be forgotten.
+22. **A silent failure that is the issue's own cannot be told from a Claude outage.** A run that ends with an error and
+    prints nothing is never counted against the issue. If one issue makes a run fail that way every time, the worker
+    stops after the third run in a row, and stops again on the same issue after each start: the log line "Claude did not
+    answer" names the stage and what the run wrote to its error output. Put right what the error names, or take the
+    issue out by hand: put `needs-owner` on it in Jira (the pick leaves such issues alone) and run `--forget` for it. The hourly run ceiling is not an environment
+    fault either: the worker just waits its idle time, with nothing saved and nothing counted.
 
 ## First supervised run (checklist)
 
@@ -382,12 +480,15 @@ fails and every `[IMP-…]` issue is passed over).
    tool at all; and the Atlassian tools still answer from that empty folder.
 3. `--once` on one small, well-described Bug while watching: the worktree, the PR, the merge by Sand Bench's merge agent,
    the rebuild, the reruns and the closing record, and that the Jira closes only after the closing check passes. Also check
-   that the Sand Bench unit test ran under `node --import tsx --test` (limit 10).
+   that the Sand Bench unit test ran under `node --import tsx --test` (limit 10). After the rebuild, check that
+   `docker image ls` shows `sand-bench-enterprise-api:jira-worker-previous` (and `-web` when the web was rebuilt) and that
+   the log has no "environment check" line while everything is up.
 4. Only then, and once the code is merged, start the loop with `.tmp/start-loop.sh` and leave it running; write down what the first hours looked like.
 
 ## Files
 
-- `logs/jira-worker.state.json` saved progress; `.lock` beside it is the single-instance lock (pid, start, heartbeat).
+- `logs/jira-worker.state.json` saved progress (per issue, and the environment faults, the wait and the last stop the
+  worker made itself); `.lock` beside it is the single-instance lock (pid, start, heartbeat).
 - `logs/jira-worker.log` the worker's own log (no `.env` values; no Jira bodies). It grows without limit; rotate it by hand.
 - `logs/jira-worker.stop` the stop file.
 - `logs/jira-worker.scratch` the empty folder the Jira runs start in (beside the state file; keep it empty).

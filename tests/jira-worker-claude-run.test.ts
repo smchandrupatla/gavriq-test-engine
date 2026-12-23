@@ -6,6 +6,7 @@ import {
   StageResultError,
   defaultSpawn,
   disallowedFor,
+  isEmptyFailure,
   makeRunner,
   parseStageResult,
   readRuleFor,
@@ -122,6 +123,27 @@ test('a failure that still produced text, and a run that was never started, do n
   c.record(failed('Error: max budget reached', 1));
   c.record(failed());
   assert.equal(c.tripped, false, 'Claude did answer once, so the run of empty failures was broken');
+});
+
+test('isEmptyFailure is true for a non-zero exit that said nothing, and for nothing else; the breaker counts exactly those (R81)', () => {
+  const table: Array<[RunResult, boolean, string]> = [
+    [failed(), true, 'exit 1, no text'],
+    [failed(' \n\t'), true, 'exit 1, white space only'],
+    [{ ok: false, text: '', exitCode: 2, stderr: 'Not logged in' }, true, 'what it wrote to stderr does not make it an answer'],
+    [failed('Error: max budget reached'), false, 'it said something'],
+    [{ ok: false, text: '', exitCode: 124 }, false, 'a timeout'],
+    [{ ok: false, text: '', exitCode: -1, notRun: true }, false, 'not started'],
+    [passed(), false, 'a success'],
+    [{ ok: true, text: '', exitCode: 0 }, false, 'exit 0 with no text is not a failure'],
+  ];
+  for (const [r, want, why] of table) {
+    assert.equal(isEmptyFailure(r), want, why);
+    const b = new CircuitBreaker();
+    b.record(r);
+    b.record(r);
+    b.record(r);
+    assert.equal(b.tripped, want, `three in a row: ${why}`);
+  }
 });
 
 test('the breaker ignores timeouts: three exit-124 results in a row do not trip it', () => {

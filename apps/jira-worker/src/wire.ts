@@ -858,7 +858,7 @@ const refuseAsync = (what: string) => async (): Promise<never> => refuse(what)()
 /**
  * Everything `runCycle` needs, wired to this machine through `io`. In a dry run every writer is replaced by one that throws
  * before it touches anything (Jira-writing stages, worktrees, PRs, engine runs and triage, the case-fix path, rebuilds,
- * catalogue roll-outs, the known-defect follow-up, the cycle's exec and saving the state), and the runner itself refuses
+ * catalogue roll-outs, the environment check, the known-defect follow-up, the cycle's exec and saving the state), and the runner itself refuses
  * every stage but pick and read-back.
  */
 export function buildDeps(config: WireConfig, io: WorkerIo): Built {
@@ -954,6 +954,31 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
     return out.description;
   };
 
+  const engineReachable = async (): Promise<boolean> => {
+    try {
+      const res = await io.fetch(`${engineBase}/health`, { signal: AbortSignal.timeout(10_000) });
+      await res.text().catch(() => '');
+      return res.ok;
+    } catch {
+      return false;
+    }
+  };
+  /**
+   * The engine (`/health`) and the local Sand Bench (its api and web, on the ports of the engine's `.env`) answer. The
+   * cycle asks before it reruns anything; what does not answer goes to the log, since the answer itself is yes or no.
+   */
+  const environmentOk = async (): Promise<boolean> => {
+    const down: string[] = [];
+    if (!(await engineReachable())) down.push(`the engine at ${engineBase} does not answer /health`);
+    try {
+      down.push(...(await deployer.localStackDown()));
+    } catch (e) {
+      down.push(`the local Sand Bench could not be asked: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (down.length) log(`environment check: ${down.join('; ')}`);
+    return down.length === 0;
+  };
+
   const dry = config.dryRun;
   const deps: WorkerDeps = {
     state,
@@ -986,6 +1011,7 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
       ? { windowOpen: refuseAsync('windowOpen'), deployLocal: refuseAsync('deployLocal'), registerCatalogue: refuseAsync('registerCatalogue'), checkCatalogue: refuse('checkCatalogue') }
       : deployer,
     quietQueue: dry ? refuseAsync('quietQueue') : quietQueue,
+    environmentOk: dry ? refuseAsync('environmentOk') : environmentOk,
     queueCaseFix: dry ? refuseAsync('queueCaseFix') : queueCaseFix,
     knownDefects: dry ? { read: knownDefects.read, releaseAndOpenPr: refuseAsync('releaseAndOpenPr') } : knownDefects,
     impStatus,
@@ -1005,15 +1031,7 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
     deps,
     recoverPaused: dry ? refuseAsync('recoverPaused') : () => deployer.recoverPaused(),
     readDescription,
-    async engineReachable(): Promise<boolean> {
-      try {
-        const res = await io.fetch(`${engineBase}/health`, { signal: AbortSignal.timeout(10_000) });
-        await res.text().catch(() => '');
-        return res.ok;
-      } catch {
-        return false;
-      }
-    },
+    engineReachable,
     log,
     scratchDir,
   };

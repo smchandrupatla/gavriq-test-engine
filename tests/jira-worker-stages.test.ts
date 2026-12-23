@@ -13,6 +13,7 @@ import {
   RecordTooLargeError,
   STAGE_TIMEOUT_MS,
   StageNotRunError,
+  StageOutageError,
   appendOnly,
   buildPrText,
   buildRecordText,
@@ -666,6 +667,32 @@ test('a run that was not started throws StageNotRunError; a failed run throws wi
     return true;
   });
   assert.equal(failed.calls.length, 1);
+});
+
+test('a failed run that said nothing throws StageOutageError with its stage, exit code and stderr; one that said something, a timeout and a run not started do not (R81)', async () => {
+  const kind = async (reply: RunResult): Promise<unknown> => stages(fake({ note: reply }).run).note(BUG, { comment: 'x', addLabels: [] }).then(() => null, (e: unknown) => e);
+
+  const silent = await kind({ ok: false, text: '  \n', exitCode: 1, stderr: 'usage limit reached' });
+  assert.ok(silent instanceof StageOutageError, String(silent));
+  assert.equal(silent.name, 'StageOutageError');
+  assert.equal(silent.stage, 'note');
+  assert.equal(silent.exitCode, 1);
+  assert.equal(silent.stderr, 'usage limit reached');
+  assert.equal(silent.message, 'The note run failed with exit code 1 and said nothing: usage limit reached');
+  const bare = await kind({ ok: false, text: '', exitCode: 3 });
+  assert.ok(bare instanceof StageOutageError);
+  assert.equal(bare.message, 'The note run failed with exit code 3 and said nothing');
+
+  // Claude answered, so this is the step's own failure: an ordinary error, counted by the cycle as an attempt.
+  const spoke = await kind({ ok: false, text: 'I could not find the issue.', exitCode: 1 });
+  assert.ok(spoke instanceof Error && !(spoke instanceof StageOutageError), String(spoke));
+  assert.match(spoke.message, /The note run failed with exit code 1$/);
+  // A run cut off at its time limit is not an outage either (the breaker does not count it, and the step's attempt is spent).
+  const timeout = await kind({ ok: false, text: '', exitCode: 124, stderr: 'timed out after 300000 ms' });
+  assert.ok(timeout instanceof Error && !(timeout instanceof StageOutageError), String(timeout));
+  // The hourly ceiling keeps its own kind.
+  const notRun = await kind({ ok: false, text: '', exitCode: -1, notRun: true });
+  assert.ok(notRun instanceof StageNotRunError);
 });
 
 // ---------------------------------------------------------------- claim, close, note

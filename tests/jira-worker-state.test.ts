@@ -46,6 +46,31 @@ test('state round-trips through a file', () => {
   });
 });
 
+test('the environment state and the proof counters survive a save and a load; a damaged environment entry is dropped (R80, R81)', () => {
+  inTempDir((dir) => {
+    const file = path.join(dir, 'state.json');
+    const s = empty();
+    startIssue(s, 'KAN-1', 'Bug');
+    advance(s, 'KAN-1', 'parked', { parkedReason: '3 proof attempts failed', parkedFrom: 'deployed', proofAttempts: 3, attempts: 1 });
+    s.env = { faults: 2, backoffUntil: '2026-12-24T10:10:00.000Z', reason: 'the rebuild was refused', halted: { at: '2026-12-24T09:00:00.000Z', reason: 'five in a row' } };
+    saveState(file, s);
+    const back = loadState(file);
+    assert.deepEqual(back, s);
+    assert.equal(back.issues['KAN-1']!.parkedFrom, 'deployed');
+    assert.equal(back.issues['KAN-1']!.proofAttempts, 3);
+    assert.equal(back.issues['KAN-1']!.attempts, 1);
+
+    // No environment entry: none is made up.
+    saveState(file, empty());
+    assert.equal('env' in loadState(file), false);
+    // An entry that is not an object with a count is dropped, so a hand-edited file cannot make the cycle wait or stop.
+    for (const bad of ['"soon"', '7', 'null', '[]', '{}', '{"faults":"many"}', '{"faults":null,"backoffUntil":"2999-01-01T00:00:00.000Z"}']) {
+      writeFileSync(file, `{"version":1,"issues":{},"skipped":{},"env":${bad}}`);
+      assert.deepEqual(loadState(file), empty(), bad);
+    }
+  });
+});
+
 test('a missing file loads as empty state', () => {
   inTempDir((dir) => {
     assert.deepEqual(loadState(path.join(dir, 'nope.json')), { version: 1, issues: {}, skipped: {} });

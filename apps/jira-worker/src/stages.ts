@@ -1,4 +1,4 @@
-import { StageResultError, parseStageResult, type Runner, type StageName } from './claude-run.js';
+import { StageResultError, isEmptyFailure, parseStageResult, type Runner, type StageName } from './claude-run.js';
 import { assess } from './completeness.js';
 import { MAX_TAG_LENGTH, RECORD_HEADINGS, charCount, isTagNamePrefix, recordName, stripTags, validateRecord } from './close-gate.js';
 import { buildPickJql, type Candidate } from './pick.js';
@@ -58,6 +58,18 @@ export class StageNotRunError extends Error {
   constructor(readonly stage: StageName) {
     super(`The ${stage} stage was not run: the hourly limit on Claude runs is reached.`);
     this.name = 'StageNotRunError';
+  }
+}
+
+/**
+ * The run started and ended with an error without saying anything: Claude itself did not work (a stale path, a logged-out
+ * connector, a usage limit, the spend cap). Not the issue's failed attempt: the cycle waits and tries the step again, and
+ * three of these in a row stop the worker (the circuit breaker).
+ */
+export class StageOutageError extends Error {
+  constructor(readonly stage: StageName, readonly exitCode: number, readonly stderr?: string) {
+    super(`The ${stage} run failed with exit code ${exitCode} and said nothing${stderr ? `: ${stderr}` : ''}`);
+    this.name = 'StageOutageError';
   }
 }
 
@@ -371,6 +383,7 @@ export function makeStages(run: Runner, o: StageOptions) {
       timeoutMs: o.timeouts?.[stage] ?? STAGE_TIMEOUT_MS[stage],
     });
     if (r.notRun) throw new StageNotRunError(stage);
+    if (isEmptyFailure(r)) throw new StageOutageError(stage, r.exitCode, r.stderr);
     if (!r.ok) {
       const e = new Error(`The ${stage} run failed with exit code ${r.exitCode}${r.stderr ? `: ${r.stderr}` : ''}`);
       throw Object.assign(e, { exitCode: r.exitCode, ...(r.stderr ? { stderr: r.stderr } : {}) });

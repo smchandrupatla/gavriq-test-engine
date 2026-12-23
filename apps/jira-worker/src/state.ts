@@ -6,7 +6,9 @@ import path from 'node:path';
  *
  * After a crash or restart the worker reads this file and carries on from the saved stage, reusing the worktrees and the
  * pull requests already opened, so it never starts an issue twice or opens a second PR. The file holds facts the worker
- * observed (branch names, PR numbers, test results), never text taken from Jira.
+ * observed (branch names, PR numbers, test results) and its own bookkeeping. Of Jira's text it holds only what the stages
+ * need again: the issue's type, priority, summary and labels, and what the review run returned (its plan, its question,
+ * the parts it added). It never holds the description or a comment.
  */
 
 export type Stage =
@@ -44,7 +46,12 @@ export interface IssueRecord {
   key: string;
   type: string;
   stage: Stage;
+  /** Failed attempts before the merge (review, claim, implement, the checks before the PR): three park the issue. */
   attempts: number;
+  /** Failed attempts of the proof (merged onward: rebuild, roll-in, reruns, the closing check), counted on their own: three park the issue. */
+  proofAttempts?: number;
+  /** The stage the issue was at when it was parked: where `--retry` puts it back. */
+  parkedFrom?: Stage;
   branch?: string;
   worktrees: Partial<Record<RepoName, string>>;
   prs: PrRecord[];
@@ -61,11 +68,27 @@ export interface IssueRecord {
   followUpPrs?: PrRecord[];
 }
 
+/**
+ * Trouble that is the machine's and not an issue's (the engine or the local Sand Bench down, a rebuild refused, Claude not
+ * answering): no attempt is counted for it. The cycle waits instead, and stops the worker when it goes on.
+ */
+export interface EnvironmentState {
+  /** Proof-environment faults in a row; the first proof step that works again sets it back to 0. */
+  faults: number;
+  /** The cycle does nothing before this time (ISO). */
+  backoffUntil?: string;
+  /** Why the last fault was counted, or why the worker is waiting. */
+  reason?: string;
+  /** Set when the worker stopped itself: when and why. Cleared by the first proof step that works again. */
+  halted?: { at: string; reason: string };
+}
+
 export interface WorkerState {
   version: 1;
   issues: Record<string, IssueRecord>;
   /** Issues the worker looked at and left alone, with the reason, so it does not pick them again. */
   skipped: Record<string, string>;
+  env?: EnvironmentState;
 }
 
 /** Stages in which an issue needs nothing from the main loop right now. */
@@ -78,7 +101,8 @@ export function loadState(file: string): WorkerState {
   if (!existsSync(file)) return { version: 1, issues: {}, skipped: {} };
   const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<WorkerState> | null;
   if (!parsed || parsed.version !== 1) throw new Error(`${file}: unsupported state version ${String(parsed?.version)}`);
-  return { version: 1, issues: parsed.issues ?? {}, skipped: parsed.skipped ?? {} };
+  const env = parsed.env && typeof parsed.env === 'object' && Number.isFinite(parsed.env.faults) ? { env: parsed.env } : {};
+  return { version: 1, issues: parsed.issues ?? {}, skipped: parsed.skipped ?? {}, ...env };
 }
 
 /** Saves by writing a temp file and renaming it over the real one, so a crash mid-save cannot leave half a file. */

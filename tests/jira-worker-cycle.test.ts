@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runCycle, type Stages, type WorkerDeps } from '../apps/jira-worker/src/cycle.js';
+import { backoffLeftMs, retryParked, runCycle, type Stages, type WorkerDeps } from '../apps/jira-worker/src/cycle.js';
+import { StageResultError } from '../apps/jira-worker/src/claude-run.js';
+import { DeployStopError, EnvironmentFault } from '../apps/jira-worker/src/deploy.js';
 import type { CaseResult, CaseStatus } from '../apps/jira-worker/src/engine.js';
 import type { Candidate, ImpStatus } from '../apps/jira-worker/src/pick.js';
 import { sanitizeSlug } from '../apps/jira-worker/src/repos.js';
@@ -9,6 +11,7 @@ import {
   DescriptionChangedError,
   RecordTooLargeError,
   StageNotRunError,
+  StageOutageError,
   buildRecordText,
   checkLabels,
   type RecordFacts,
@@ -86,6 +89,9 @@ interface Config {
   ffFails: boolean;
   /** The fast-forward "succeeds" but leaves the files as they were (a worktree that still differs from main). */
   ffNoop: boolean;
+  /** What the environment check answers (the engine and the local Sand Bench are up), by the number of the ask. */
+  envOk: (n: number) => boolean;
+  registerError?: () => Error | undefined;
 }
 
 const sha = (n: number): string => n.toString(16).padStart(40, 'c');
@@ -163,6 +169,7 @@ class World {
     mainSha: 'abc1234',
     ffFails: false,
     ffNoop: false,
+    envOk: () => true,
   };
   calls: string[] = new CallLog();
   jira = new Map<string, Issue>();
@@ -538,6 +545,8 @@ class World {
         registerCatalogue: async (...args: [string[], string[], string]) => {
           const [files, keys, src] = args;
           this.calls.push('registerCatalogue');
+          const err = this.cfg.registerError?.();
+          if (err) throw err;
           this.registerCalls.push({ files: [...files], keys: [...keys], src, argc: args.length });
           this.copied.push(Object.fromEntries(files.map((f) => [f, [...(this.files(src).get(f) ?? [])]])));
         },
@@ -547,6 +556,10 @@ class World {
         },
       },
       quietQueue: async () => this.cfg.quiet(),
+      environmentOk: async () => {
+        this.calls.push('environmentOk');
+        return this.cfg.envOk(this.count('environmentOk'));
+      },
       queueCaseFix: async (keys) => {
         this.calls.push(`queueCaseFix ${keys.join(',')}`);
         this.caseFixes.push([...keys]);
@@ -769,7 +782,7 @@ test('a model result that claims tests passed while the engine reports a failure
   const rec = w.rec('KAN-12');
   assert.notEqual(rec.stage, 'closed');
   assert.equal(w.times('close'), 0);
-  assert.equal(rec.attempts, 1);
+  assert.equal(rec.proofAttempts, 1);
   assert.equal(rec.tests.find((t) => t.kind === 'catalogue')?.status, 'failed');
   assert.ok(w.notes.some((n) => /KAN-12-CASE-1/.test(n.comment) && /did not pass/.test(n.comment)));
   assert.deepEqual(w.caseFixes, [['KAN-12-CASE-1']], 'the failing case goes to the case-fix path');
@@ -783,7 +796,7 @@ test('a failed test keeps the issue In Progress, counts an attempt and parks aft
   await w.runUntil(d, () => ['parked', 'closed'].includes(w.state.issues['KAN-13']?.stage ?? ''));
   const rec = w.rec('KAN-13');
   assert.equal(rec.stage, 'parked');
-  assert.equal(rec.attempts, 3);
+  assert.equal(rec.proofAttempts, 3);
   assert.equal(w.times('close'), 0);
   assert.equal(w.issue('KAN-13').status, 'In Progress');
   assert.ok(w.issue('KAN-13').labels.includes('worker-parked'));
@@ -1067,7 +1080,7 @@ test('carry-in 7: a damaged known-defects list fails the proof with a reason and
   const d = w.deps();
   await runCycle(d);
   assert.equal(await runCycle(d), 'worked');
-  assert.equal(w.rec('KAN-34').attempts, 1);
+  assert.equal(w.rec('KAN-34').proofAttempts, 1);
   assert.notEqual(stageOf(w, 'KAN-34'), 'closed');
   assert.ok(w.notes.some((n) => /known-defect/.test(n.comment) && /never closed/.test(n.comment)));
 });
@@ -1355,7 +1368,7 @@ test('R59: a worktree that cannot be fast-forwarded to main is never copied; it 
   const d = w.deps();
   await w.runUntil(d, () => ['parked', 'closed'].includes(stageOf(w, 'KAN-61')));
   assert.equal(stageOf(w, 'KAN-61'), 'parked');
-  assert.equal(w.rec('KAN-61').attempts, 3);
+  assert.equal(w.rec('KAN-61').proofAttempts, 3);
   assert.equal(w.registerCalls.length, 0);
   assert.match(w.rec('KAN-61').parkedReason ?? '', /could not be brought to origin\/main/);
   assert.equal(w.times('close'), 0);
@@ -1370,7 +1383,7 @@ test('R59: catalogue files that still differ from main after the update are neve
   w.files('main').get(CAT)!.push("  { key: 'OTHER-PR-CASE' },");
   await runCycle(d);
   assert.equal(w.registerCalls.length, 0);
-  assert.equal(w.rec('KAN-62').attempts, 1);
+  assert.equal(w.rec('KAN-62').proofAttempts, 1);
   assert.ok(w.notes.some((n) => /still differ from origin\/main/.test(n.comment)));
 });
 
@@ -1433,18 +1446,21 @@ test('R60: a change that deletes a test file fails the checks before the PR, and
   assert.equal(w.times('unit tests/old-reports.test.ts'), 0);
 });
 
+// Since R81 a refusal for a port setting or the lock is an environment fault (not counted, see the R81 tests below); what
+// still counts against the issues of a pass is a build that fails.
 test('R61: a failing rebuild three passes in a row parks the issues with that reason and picks go on', async () => {
-  const w = new World({ deployError: () => new Error('SB_LOCAL_API_PORT is not set in .env: the api service is not rebuilt') });
+  const w = new World({ deployError: () => new Error('docker compose up failed: ERROR: failed to solve: build step 4 failed') });
   w.addIssue({ key: 'KAN-66' });
   w.addIssue({ key: 'KAN-67', type: 'Task', summary: 'Rename the export button' });
   const d = w.deps();
   await runCycle(d); // KAN-66 (the Bug) to merged
   await runCycle(d); // KAN-67 is not touched while a proof pass has work: KAN-66 attempt 1
-  assert.equal(w.rec('KAN-66').attempts, 1);
+  assert.equal(w.rec('KAN-66').proofAttempts, 1);
   assert.notEqual(await runCycle(d), 'idle');
   assert.notEqual(await runCycle(d), 'idle');
   assert.equal(stageOf(w, 'KAN-66'), 'parked');
-  assert.match(w.rec('KAN-66').parkedReason ?? '', /rebuild for the proof failed: SB_LOCAL_API_PORT is not set/);
+  assert.match(w.rec('KAN-66').parkedReason ?? '', /3 proof attempts failed; the last one: the local Sand Bench rebuild for the proof failed: docker compose up failed/);
+  assert.equal(w.rec('KAN-66').attempts, 0, 'the proof has its own counter');
   assert.equal(w.times('deployLocal'), 3);
   assert.equal(w.issue('KAN-66').status, 'In Progress');
   // The loop moves on: the next cycle picks the Task.
@@ -1453,7 +1469,7 @@ test('R61: a failing rebuild three passes in a row parks the issues with that re
 });
 
 test('R61: two merged issues in one failing pass each count an attempt', async () => {
-  const w = new World({ window: () => false, deployError: () => new Error('the deploy lock was still held after 60 minutes') });
+  const w = new World({ window: () => false, deployError: () => new Error('docker compose up failed: ERROR: failed to solve') });
   w.addIssue({ key: 'KAN-68' });
   w.addIssue({ key: 'KAN-69' });
   const d = w.deps();
@@ -1461,8 +1477,8 @@ test('R61: two merged issues in one failing pass each count an attempt', async (
   await runCycle(d);
   w.cfg.window = () => true;
   assert.equal(await runCycle(d), 'worked');
-  assert.equal(w.rec('KAN-68').attempts, 1);
-  assert.equal(w.rec('KAN-69').attempts, 1);
+  assert.equal(w.rec('KAN-68').proofAttempts, 1);
+  assert.equal(w.rec('KAN-69').proofAttempts, 1);
 });
 
 test('R62: linked cases run on their own after the gated run; one that cannot be run is "not run" and does not block the close', async () => {
@@ -1477,6 +1493,7 @@ test('R62: linked cases run on their own after the gated run; one that cannot be
   assert.deepEqual(w.queueRuns.map((q) => q.keys), [['KAN-70-CASE-1']]);
   assert.match(w.records[0]!.text, /UNKNOWN-LINKED-7 not run/);
   assert.equal(w.rec('KAN-70').attempts, 0);
+  assert.equal(w.rec('KAN-70').proofAttempts ?? 0, 0);
 });
 
 test('R62: a linked case that fails is reported and does not block the close', async () => {
@@ -1526,14 +1543,14 @@ test('R63.3: after a failed close the attempt is counted and its note carries wo
   await runCycle(d);
   await runCycle(d);
   assert.equal(stageOf(w, 'KAN-74'), 'proved');
-  assert.equal(w.rec('KAN-74').attempts, 1);
+  assert.equal(w.rec('KAN-74').proofAttempts, 1);
   const note = w.stageLabels.filter((s) => s.stage === 'note').pop();
   assert.deepEqual(note?.labels, ['customer-x', 'worker-reviewed', 'jira-worker', 'worker-done']);
   assert.ok(!w.logs.some((l) => /could not be posted/.test(l)), 'the attempt note was accepted');
   assert.ok(w.notes.some((n) => /attempt 1 of 3/.test(n.comment) && /transition to Done was refused/.test(n.comment)));
   await runCycle(d);
   assert.equal(stageOf(w, 'KAN-74'), 'closed');
-  assert.equal(w.rec('KAN-74').attempts, 1);
+  assert.equal(w.rec('KAN-74').proofAttempts, 1);
   assert.deepEqual(w.issue('KAN-74').labels, ['customer-x', 'worker-reviewed', 'jira-worker', 'worker-done']);
 });
 
@@ -1680,11 +1697,12 @@ test('R65 M2: a refused close run carries no worker-done, so the next note is ac
   assert.equal(w.times('close'), 1);
   assert.equal(stageOf(w, 'KAN-85'), 'proved');
   assert.equal(w.rec('KAN-85').attempts, 0);
+  assert.equal(w.rec('KAN-85').proofAttempts ?? 0, 0, 'no proof attempt either');
   assert.ok(!w.issue('KAN-85').labels.includes('worker-done'));
   // The next pass meets a failing gate: its note's label list must match Jira, which has no worker-done.
   w.cfg.descriptionComplete = false;
   await runCycle(d);
-  assert.equal(w.rec('KAN-85').attempts, 1);
+  assert.equal(w.rec('KAN-85').proofAttempts, 1);
   const note = w.stageLabels.filter((s) => s.stage === 'note').pop();
   assert.deepEqual(note?.labels, ['customer-x', 'worker-reviewed', 'jira-worker']);
   assert.ok(!w.logs.some((l) => /could not be posted/.test(l)), 'the attempt note was accepted');
@@ -1847,6 +1865,7 @@ test('R75: an issue that is already Done before the worker\'s own close is parke
   assert.equal(w.times('readBack'), 1);
   assert.deepEqual(w.issue('KAN-101').labels, ['customer-x', 'worker-reviewed', 'jira-worker', 'needs-owner']);
   assert.equal(rec.attempts, 0, 'not the issue\'s failed attempt');
+  assert.equal(rec.proofAttempts ?? 0, 0, 'nor a failed proof attempt');
   assert.ok(w.notes.some((n) => n.add.includes('needs-owner') && /already Done/.test(n.comment)));
   // It stays parked: later cycles do nothing with it.
   assert.equal(await runCycle(d), 'idle');
@@ -2075,4 +2094,485 @@ test('R74: a file that reaches the engine branch after the round was checked sti
   assert.equal(w.times('reviewDiff'), 2);
   assert.match(w.plans[1] ?? '', /Undo the changes to those files/);
   assert.equal(stageOf(w, 'KAN-115'), 'merged');
+});
+
+// ---------------------------------------------------------------- R80, R81: the machine's faults are not the issue's
+
+const MIN = 60_000;
+const PORT_REFUSAL = 'SB_LOCAL_API_PORT is not set in .env: the api service would be published on the other stack\'s default port, so it is not rebuilt';
+const proofAttempts = (w: World, key: string): number => w.rec(key).proofAttempts ?? 0;
+/** The owner takes the park labels off the issue in Jira (the worker never does). */
+const ownerUnparks = (w: World, key: string): void => {
+  w.issue(key).labels = w.issue(key).labels.filter((l) => l !== 'worker-parked' && l !== 'needs-owner');
+};
+
+test('R81: a rebuild refused for the machine\'s reasons counts no attempt; the cycle waits, and the wait is saved', async () => {
+  const w = new World({ deployError: () => new EnvironmentFault(PORT_REFUSAL) });
+  w.addIssue({ key: 'KAN-120' });
+  w.addIssue({ key: 'KAN-121', type: 'Task' });
+  const d = w.deps();
+  await runCycle(d); // KAN-120 to merged
+  const notesBefore = w.notes.length;
+  assert.equal(await runCycle(d), 'idle');
+  assert.equal(w.times('deployLocal'), 1);
+  assert.equal(proofAttempts(w, 'KAN-120'), 0, 'no proof attempt');
+  assert.equal(w.rec('KAN-120').attempts, 0);
+  assert.equal(stageOf(w, 'KAN-120'), 'merged');
+  assert.equal(w.notes.length, notesBefore, 'nothing is said on the issue: it did nothing wrong');
+  assert.equal(w.state.env?.faults, 1);
+  assert.equal(w.state.env?.backoffUntil, new Date(w.clock + 5 * MIN).toISOString());
+  assert.match(w.state.env?.reason ?? '', /rebuild for the proof of KAN-120 was refused: SB_LOCAL_API_PORT is not set/);
+  assert.equal(JSON.parse(w.saves[w.saves.length - 1]!).env.faults, 1, 'the wait is in the saved file');
+  assert.ok(w.logs.some((l) => /environment fault 1 of 5 \(no attempt is counted against an issue\).*Waiting 5 minutes/.test(l)));
+
+  // While the wait runs nothing at all is tried: no window check, no pick of the other issue.
+  const calls = w.calls.length;
+  w.clock += 4 * MIN;
+  assert.equal(await runCycle(d), 'idle');
+  assert.equal(w.calls.length, calls);
+  assert.equal(stageOf(w, 'KAN-121'), 'not picked');
+  // ... and a restart does not shorten it.
+  assert.equal(await runCycle(w.restart()), 'idle');
+  assert.equal(w.calls.length, calls);
+  // When it is over the same step is taken again.
+  w.clock += 2 * MIN;
+  assert.equal(await runCycle(w.deps()), 'idle');
+  assert.equal(w.times('deployLocal'), 2);
+  assert.equal(w.state.env?.faults, 2);
+});
+
+test('R81: the waits double from 5 minutes, and the fifth environment fault in a row stops the worker with the reason', async () => {
+  const w = new World({ deployError: () => new EnvironmentFault('the deploy lock logs/jira-worker.deploy.lock was still held after 60 minutes; nothing was rebuilt') });
+  w.addIssue({ key: 'KAN-122' });
+  const d = w.deps();
+  await runCycle(d);
+  const waits: number[] = [];
+  let last = '';
+  for (let i = 0; i < 5; i++) {
+    last = await runCycle(d);
+    if (last !== 'idle') break;
+    const left = backoffLeftMs(w.state, new Date(w.clock));
+    waits.push(left / MIN);
+    w.clock += left;
+  }
+  assert.deepEqual(waits, [5, 10, 20, 40]);
+  assert.equal(last, 'halted');
+  assert.equal(w.times('deployLocal'), 5);
+  const halted = w.state.env?.halted;
+  assert.match(halted?.reason ?? '', /^5 environment faults in a row, so the worker stops until the owner has looked\. No attempt was counted against an issue\. The last fault: .*deploy lock .* was still held after 60 minutes/);
+  assert.equal(halted?.at, new Date(w.clock).toISOString());
+  assert.equal(w.state.env?.faults, 0, 'the next start counts afresh');
+  assert.equal(w.state.env?.backoffUntil, undefined);
+  assert.equal(stageOf(w, 'KAN-122'), 'merged', 'the issue is not parked');
+  assert.equal(proofAttempts(w, 'KAN-122'), 0);
+});
+
+test('R81: a back-off that cannot be real is not obeyed, and a rebuild that works ends the run of faults', async () => {
+  let refuse = true;
+  const w = new World({ deployError: () => (refuse ? new EnvironmentFault(PORT_REFUSAL) : undefined) });
+  w.addIssue({ key: 'KAN-123' });
+  const d = w.deps();
+  await runCycle(d);
+  assert.equal(await runCycle(d), 'idle');
+  // A clock that jumped, or a damaged file: a wait longer than the longest back-off is ignored.
+  w.state.env = { faults: 1, backoffUntil: new Date(w.clock + 10 * 60 * MIN).toISOString() };
+  assert.equal(backoffLeftMs(w.state, new Date(w.clock)), 0);
+  for (const odd of ['', 'soon', new Date(w.clock - MIN).toISOString()]) assert.equal(backoffLeftMs({ ...w.state, env: { faults: 1, backoffUntil: odd } }, new Date(w.clock)), 0, odd);
+  refuse = false;
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-123'), 'closed');
+  assert.equal(w.state.env, undefined, 'the run of faults is over');
+});
+
+test('R80: a rebuild that left the local Sand Bench not working stops the worker at once, and counts no attempt', async () => {
+  const why = 'the rebuild of the local Sand Bench (api) did not leave it working: the local Sand Bench api at http://127.0.0.1:28787/health did not answer within 10 minutes of the rebuild. The images it ran before (sand-bench-enterprise-api:jira-worker-previous) were brought back and the local Sand Bench answers again.';
+  const w = new World({ deployError: () => new DeployStopError(why) });
+  w.addIssue({ key: 'KAN-124' });
+  w.addIssue({ key: 'KAN-125', type: 'Task' });
+  const d = w.deps();
+  await runCycle(d); // KAN-124 to merged
+  assert.equal(await runCycle(d), 'halted');
+  assert.equal(w.times('deployLocal'), 1);
+  assert.equal(stageOf(w, 'KAN-125'), 'not picked', 'nothing else is started');
+  assert.match(w.state.env?.halted?.reason ?? '', /did not leave it working.*answers again\. The rebuild was for KAN-124; no attempt was counted against them\./);
+  assert.equal(proofAttempts(w, 'KAN-124'), 0);
+  assert.equal(stageOf(w, 'KAN-124'), 'merged');
+  assert.equal(w.times('queueRun'), 0, 'nothing is rerun on a stack that was just taken back');
+  assert.ok(w.logs.some((l) => /the worker stops itself/.test(l)));
+});
+
+test('R80: before anything is rerun the environment is asked; when it is down nothing is rolled in or queued and no attempt is counted', async () => {
+  let up = false;
+  const w = new World({ envOk: () => up });
+  w.addIssue({ key: 'KAN-126' });
+  const d = w.deps();
+  await runCycle(d);
+  assert.equal(await runCycle(d), 'idle');
+  assert.equal(stageOf(w, 'KAN-126'), 'deployed', 'the rebuild itself went through');
+  assert.equal(w.times('environmentOk'), 1);
+  assert.equal(w.times('registerCatalogue'), 0);
+  assert.equal(w.times('queueRun'), 0);
+  assert.equal(w.times('queueCaseFix'), 0);
+  assert.equal(proofAttempts(w, 'KAN-126'), 0);
+  assert.equal(w.state.env?.faults, 1);
+  assert.match(w.state.env?.reason ?? '', /did not answer its health check, so nothing was rerun for KAN-126/);
+  // Up again after the wait: the same issue goes through, and the fault is forgotten.
+  up = true;
+  w.clock += 5 * MIN;
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-126'), 'closed');
+  assert.equal(w.state.env, undefined);
+  // Asked once per rerun step: before the roll-in, not again before the run.
+  assert.equal(w.times('environmentOk'), 2);
+});
+
+test('R80: an issue with nothing to roll in or rerun does not ask for the environment', async () => {
+  const w = new World({ review: (c) => ({ ...defaultReview(c), repos: ['sand-bench'] }), envOk: () => false });
+  w.addIssue({ key: 'KAN-127' });
+  const d = w.deps();
+  await runCycle(d);
+  await runCycle(d);
+  assert.equal(stageOf(w, 'KAN-127'), 'closed');
+  assert.equal(w.times('environmentOk'), 0);
+});
+
+test('R80: cases left without a result while the environment is down are an environment fault; the same run is read again', async () => {
+  let up = true;
+  const w = new World({ waitRunEmpty: true, envOk: (n) => n === 1 || up });
+  w.addIssue({ key: 'KAN-128' });
+  const d = w.deps();
+  await runCycle(d);
+  up = false; // the engine dies during the run: the first ask (before the run) was fine, the one after it is not
+  assert.equal(await runCycle(d), 'idle');
+  assert.equal(w.times('queueRun'), 1);
+  assert.equal(w.times('queueCaseFix'), 0, 'nothing goes to the fixer');
+  assert.equal(proofAttempts(w, 'KAN-128'), 0);
+  assert.equal(stageOf(w, 'KAN-128'), 'deployed');
+  assert.match(w.state.env?.reason ?? '', /stopped answering during the run run-1 for KAN-128/);
+  up = true;
+  w.cfg.waitRunEmpty = false;
+  w.clock += 5 * MIN;
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(w.times('queueRun'), 1, 'the saved run is read again, not queued a second time');
+  assert.deepEqual(w.waitRuns.map((x) => x.id), ['run-1', 'run-1']);
+  assert.equal(stageOf(w, 'KAN-128'), 'closed');
+});
+
+test('R80: only a case that ran and failed goes to the fixer; a skipped one and one without a result never do', async () => {
+  const w = new World({
+    knownDefects: KD_WAITING,
+    caseStatus: (k) => (k === 'OLD-CASE-1' ? 'skipped' : 'failed'),
+  });
+  w.addIssue({ key: 'KAN-1' });
+  const d = w.deps();
+  await runCycle(d);
+  await runCycle(d);
+  assert.deepEqual(w.caseFixes, [['KAN-1-CASE-1']], 'the skipped waiting case is not sent');
+  assert.equal(proofAttempts(w, 'KAN-1'), 1, 'the issue still fails its proof');
+
+  const none = new World({ waitRunEmpty: true });
+  none.addIssue({ key: 'KAN-129' });
+  await runCycle(none.deps());
+  await runCycle(none.deps());
+  assert.deepEqual(none.caseFixes, [], 'a case with no result is never sent to the fixer');
+  assert.equal(proofAttempts(none, 'KAN-129'), 1, 'with the environment up, no result is the proof\'s failure');
+  assert.equal(none.times('environmentOk'), 2, 'asked before the run, and again when a case has no result');
+});
+
+test('R81: a roll-in refused because the engine image is behind main is an environment fault, not a proof attempt', async () => {
+  const w = new World({ registerError: () => new EnvironmentFault('the engine would not start with these catalogue files, so nothing was copied: apps/api/src/catalog/sandbench-catalog.ts imports "./other-cases.js". The engine image may be older than main (rebuild it from main).') });
+  w.addIssue({ key: 'KAN-130' });
+  const d = w.deps();
+  await runCycle(d);
+  assert.equal(await runCycle(d), 'idle');
+  assert.equal(stageOf(w, 'KAN-130'), 'deployed');
+  assert.equal(proofAttempts(w, 'KAN-130'), 0);
+  assert.equal(w.state.env?.faults, 1);
+  assert.match(w.state.env?.reason ?? '', /rolling the new cases of KAN-130 into the engine was refused: .*rebuild it from main/);
+  assert.equal(w.times('queueRun'), 0);
+  // It goes on: the fifth in a row stops the worker (the rebuild before it is not repeated).
+  let out = 'idle';
+  for (let i = 0; i < 4 && out === 'idle'; i++) {
+    w.clock += backoffLeftMs(w.state, new Date(w.clock));
+    out = await runCycle(d);
+  }
+  assert.equal(out, 'halted');
+  assert.equal(w.times('deployLocal'), 1);
+  assert.match(w.state.env?.halted?.reason ?? '', /5 environment faults in a row.*rebuild it from main/);
+  // Any other roll-in failure is still the proof's.
+  const other = new World({ registerError: () => new Error('the engine did not answer /health within 10 minutes after the restart. The engine\'s earlier catalogue files were put back') });
+  other.addIssue({ key: 'KAN-131' });
+  await runCycle(other.deps());
+  await runCycle(other.deps());
+  assert.equal(proofAttempts(other, 'KAN-131'), 1);
+  assert.equal(other.state.env, undefined);
+});
+
+test('R81: the proof has three attempts of its own, whatever the issue used before its merge', async () => {
+  let unitFails = 2;
+  const w = new World({ unit: () => (unitFails-- > 0 ? 'fail' : 'pass'), caseStatus: () => 'failed', fixStatus: () => 'failed' });
+  w.addIssue({ key: 'KAN-132' });
+  const d = w.deps();
+  await w.runUntil(d, () => stageOf(w, 'KAN-132') === 'merged');
+  assert.equal(w.rec('KAN-132').attempts, 2, 'two failed attempts before the merge');
+  await runCycle(d);
+  await runCycle(d);
+  assert.equal(proofAttempts(w, 'KAN-132'), 2);
+  assert.equal(stageOf(w, 'KAN-132'), 'merged', 'four failures in all, and still not parked: the proof counts on its own');
+  assert.ok(w.notes.some((n) => /^proof attempt 2 of 3 on KAN-132 did not succeed/.test(n.comment)));
+  await runCycle(d);
+  assert.equal(stageOf(w, 'KAN-132'), 'parked');
+  assert.match(w.rec('KAN-132').parkedReason ?? '', /^3 proof attempts failed; the last one: the closing check did not pass/);
+  assert.equal(w.rec('KAN-132').attempts, 2);
+  assert.equal(w.rec('KAN-132').parkedFrom, 'merged');
+});
+
+test('R81: a Claude run that says nothing is not the issue\'s failed attempt: the cycle waits five minutes and takes the step again', async () => {
+  const w = new World({ review: (c, n) => (n === 1 ? new StageOutageError('review', 1, 'Not logged in') : defaultReview(c)) });
+  w.addIssue({ key: 'KAN-133' });
+  const d = w.deps();
+  assert.equal(await runCycle(d), 'idle');
+  assert.equal(w.rec('KAN-133').attempts, 0);
+  assert.equal(stageOf(w, 'KAN-133'), 'picked');
+  assert.equal(w.notes.length, 0);
+  assert.equal(w.state.env?.backoffUntil, new Date(w.clock + 5 * MIN).toISOString());
+  assert.equal(w.state.env?.faults, 0, 'the five-fault stop is for the proof environment; Claude has the circuit breaker');
+  assert.equal(await runCycle(d), 'idle');
+  assert.equal(w.times('review'), 1, 'nothing is tried during the wait');
+  w.clock += 5 * MIN;
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(w.times('review'), 2);
+  assert.equal(stageOf(w, 'KAN-133'), 'merged');
+
+  // In the proof too: the record run says nothing, no proof attempt is counted.
+  const p = new World({ postRecordError: () => new StageOutageError('record', 1) });
+  p.addIssue({ key: 'KAN-134' });
+  await runCycle(p.deps());
+  assert.equal(await runCycle(p.deps()), 'idle');
+  assert.equal(proofAttempts(p, 'KAN-134'), 0);
+  assert.equal(stageOf(p, 'KAN-134'), 'proved');
+  // ... and once the breaker has tripped the answer is 'tripped', as before.
+  const t = new World({ review: () => new StageOutageError('review', 1) });
+  t.addIssue({ key: 'KAN-135' });
+  t.breaker.tripped = false;
+  const td = t.deps();
+  t.cfg.review = () => { t.breaker.tripped = true; return new StageOutageError('review', 1); };
+  assert.equal(await runCycle(td), 'tripped');
+  assert.equal(t.state.env, undefined);
+});
+
+test('R81: a park whose comment run says nothing stays due and is made after the wait', async () => {
+  let silent = true;
+  const w = new World({ prFate: () => 'close', noteError: () => (silent ? new StageOutageError('note', 1) : undefined) });
+  w.addIssue({ key: 'KAN-136' });
+  const d = w.deps();
+  assert.equal(await runCycle(d), 'idle');
+  assert.equal(stageOf(w, 'KAN-136'), 'pr-open', 'not parked without its comment');
+  silent = false;
+  w.clock += 5 * MIN;
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-136'), 'parked');
+  assert.ok(w.issue('KAN-136').labels.includes('worker-parked'));
+});
+
+// ---------------------------------------------------------------- R81: --retry
+
+test('R81: --retry puts an issue parked in the merge wait back there; a pull request merged since then is seen at the first look', async () => {
+  const w = new World({ prFate: () => 'never', mergeWaitMin: 10 });
+  w.addIssue({ key: 'KAN-140' });
+  await runCycle(w.deps());
+  assert.equal(stageOf(w, 'KAN-140'), 'parked');
+  assert.equal(w.rec('KAN-140').parkedFrom, 'pr-open');
+  assert.deepEqual(w.rec('KAN-140').worktrees, {}, 'parking removed the worktrees');
+  w.rec('KAN-140').attempts = 2;
+  // The merge agent merges both pull requests an hour later; the owner takes the label off and runs --retry.
+  w.cfg.prFate = () => 'merge';
+  w.clock += 60 * MIN;
+  ownerUnparks(w, 'KAN-140');
+  const prsBefore = w.gh.length;
+  const out = retryParked(w.state, 'KAN-140', new Date(w.clock));
+  assert.deepEqual({ ok: out.ok, from: out.from, to: out.to }, { ok: true, from: 'pr-open', to: 'pr-open' });
+  assert.match(out.message, /KAN-140: put back to the wait for its pull request to be merged \(it was parked at stage pr-open\); both attempt counters are at zero/);
+  const r = w.rec('KAN-140');
+  assert.equal(r.stage, 'pr-open');
+  assert.equal(r.attempts, 0);
+  assert.equal(r.proofAttempts, 0);
+  assert.equal(r.parkedReason, undefined);
+  assert.ok(!(r.review as { labels: string[] }).labels.includes('worker-parked'), 'the saved label list follows what the owner did in Jira');
+  assert.equal(w.notes.filter((n) => /--retry/.test(n.comment)).length, 0, '--retry itself writes nothing to Jira');
+
+  const d = w.deps();
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-140'), 'merged', 'the pull requests merged after the wait are noticed');
+  assert.equal(w.gh.length, prsBefore, 'no second pull request');
+  const carried = w.notes.filter((n) => /the owner asked the worker to try KAN-140 again \(--retry\)\. It carries on from the wait for its pull request to be merged, with a fresh count of attempts\./.test(n.comment));
+  assert.equal(carried.length, 1);
+  assert.deepEqual(carried[0]!.add, [], 'the comment changes no label');
+  assert.deepEqual(carried[0]!.remove, [], 'and the worker does not remove worker-parked');
+  assert.deepEqual(Object.keys(w.rec('KAN-140').worktrees).sort(), ['engine', 'sand-bench'], 'the worktrees are back');
+  assert.equal(w.created.filter((c) => c.key === 'KAN-140').length, 4, 'made again on the same branches');
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-140'), 'closed');
+  w.noWorkerGoAdded();
+});
+
+test('R81: --retry of an issue parked in its proof gives it three new proof attempts, with its worktrees back', async () => {
+  let status: CaseStatus = 'failed';
+  const w = new World({ caseStatus: () => status, fixStatus: () => 'failed' });
+  w.addIssue({ key: 'KAN-141' });
+  const d = w.deps();
+  await w.runUntil(d, () => stageOf(w, 'KAN-141') === 'parked');
+  assert.equal(w.rec('KAN-141').parkedFrom, 'merged');
+  assert.equal(proofAttempts(w, 'KAN-141'), 3);
+  // Without --retry the worker never touches it again.
+  assert.equal(await runCycle(d), 'idle');
+  status = 'passed';
+  ownerUnparks(w, 'KAN-141');
+  assert.equal(retryParked(w.state, 'KAN-141', new Date(w.clock)).ok, true);
+  assert.equal(stageOf(w, 'KAN-141'), 'merged');
+  assert.equal(proofAttempts(w, 'KAN-141'), 0);
+  const onMainBefore = w.onMainCalls.length;
+  await w.runUntil(w.deps(), () => stageOf(w, 'KAN-141') === 'closed', 4);
+  assert.equal(stageOf(w, 'KAN-141'), 'closed');
+  assert.ok(w.onMainCalls.length > onMainBefore && w.onMainCalls.slice(onMainBefore).every((c) => c.path.length > 0), 'the merge commits were checked in the worktrees that came back');
+  assert.equal(w.issue('KAN-141').status, 'Done');
+});
+
+test('R81: --retry refuses an issue that is not parked, an unknown one, and one parked without its stage; nothing changes', async () => {
+  const w = new World({ prFate: () => 'never', mergeWaitMin: 10 });
+  w.addIssue({ key: 'KAN-142' });
+  w.addIssue({ key: 'KAN-143', type: 'Story', summary: 'A new report' });
+  const d = w.deps();
+  await runCycle(d); // KAN-142 parked
+  await runCycle(d); // KAN-143 planned
+  assert.equal(stageOf(w, 'KAN-143'), 'planned');
+  const snapshot = JSON.stringify(w.state);
+  const notParked = retryParked(w.state, 'KAN-143', new Date(w.clock));
+  assert.equal(notParked.ok, false);
+  assert.match(notParked.message, /KAN-143 is not parked \(it is at stage planned\)/);
+  const unknown = retryParked(w.state, 'KAN-999', new Date(w.clock));
+  assert.equal(unknown.ok, false);
+  assert.match(unknown.message, /nothing is recorded/);
+  assert.equal(JSON.stringify(w.state), snapshot);
+  // Parked by an earlier version, which kept no stage.
+  delete w.rec('KAN-142').parkedFrom;
+  const before = JSON.stringify(w.state);
+  const noStage = retryParked(w.state, 'KAN-142', new Date(w.clock));
+  assert.equal(noStage.ok, false);
+  assert.match(noStage.message, /use --forget KAN-142/);
+  assert.equal(JSON.stringify(w.state), before);
+});
+
+test('R81: when the park label is still on the issue after --retry, the issue is parked again at once, not at the close', async () => {
+  const w = new World({ caseStatus: () => 'failed', fixStatus: () => 'failed' });
+  w.addIssue({ key: 'KAN-144' });
+  await w.runUntil(w.deps(), () => stageOf(w, 'KAN-144') === 'parked');
+  w.cfg.caseStatus = () => 'passed';
+  // The owner runs --retry but forgets the label in Jira.
+  assert.equal(retryParked(w.state, 'KAN-144', new Date(w.clock)).ok, true);
+  const d = w.deps();
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-144'), 'parked');
+  assert.match(w.rec('KAN-144').parkedReason ?? '', /put back to work with --retry, but its labels in Jira are not what the worker expects.*remove it in Jira first, then run --retry KAN-144 again/);
+  assert.equal(w.rec('KAN-144').parkedFrom, 'merged', 'a second --retry still knows where to put it');
+  assert.equal(proofAttempts(w, 'KAN-144'), 0, 'not a failed attempt');
+  assert.equal(w.times('close'), 0);
+  assert.equal(w.times('deployLocal'), 3, 'nothing was rebuilt for it again');
+  assert.equal(w.issue('KAN-144').status, 'In Progress');
+  // Label off, --retry again: now it goes through.
+  ownerUnparks(w, 'KAN-144');
+  assert.equal(retryParked(w.state, 'KAN-144', new Date(w.clock)).ok, true);
+  await w.runUntil(w.deps(), () => stageOf(w, 'KAN-144') === 'closed', 4);
+  assert.equal(stageOf(w, 'KAN-144'), 'closed');
+});
+
+test('R81: --retry of an issue parked before any code was written starts with a fresh review', async () => {
+  let question: string | null = 'Which of the two reports is meant?';
+  const w = new World({ review: (c) => ({ ...defaultReview(c), ...(question ? { question } : {}) }) });
+  w.addIssue({ key: 'KAN-145' });
+  await runCycle(w.deps());
+  assert.equal(stageOf(w, 'KAN-145'), 'parked');
+  assert.equal(w.rec('KAN-145').parkedFrom, 'reviewed');
+  question = null; // the owner answered in the description
+  ownerUnparks(w, 'KAN-145');
+  const out = retryParked(w.state, 'KAN-145', new Date(w.clock));
+  assert.deepEqual({ ok: out.ok, to: out.to }, { ok: true, to: 'picked' });
+  assert.equal(await runCycle(w.deps()), 'worked');
+  assert.equal(w.times('review'), 2, 'reviewed again, not decided from the old result');
+  assert.equal(w.reviewAsks[1], null, 'a first round, not a second one');
+  assert.equal(stageOf(w, 'KAN-145'), 'merged');
+  assert.equal(w.created.filter((c) => c.key === 'KAN-145').length, 2, 'worktrees are made at the claim, not by the retry step');
+});
+
+test('R81: after --retry an issue whose pull request was closed is parked again with the reason, and waits for nothing', async () => {
+  const w = new World({ prFate: () => 'close' });
+  w.addIssue({ key: 'KAN-146' });
+  await runCycle(w.deps());
+  assert.equal(stageOf(w, 'KAN-146'), 'parked');
+  ownerUnparks(w, 'KAN-146');
+  assert.equal(retryParked(w.state, 'KAN-146', new Date(w.clock)).ok, true);
+  assert.equal(await runCycle(w.deps()), 'worked');
+  assert.equal(stageOf(w, 'KAN-146'), 'parked');
+  assert.match(w.rec('KAN-146').parkedReason ?? '', /no pull request is recorded any more for sand-bench and engine .*Use --forget KAN-146/);
+  assert.equal(w.times('deployLocal'), 0);
+  assert.equal(w.times('wait'), 0);
+});
+
+test('R81: the retry step waits when its comment run is refused, and nothing is done with the issue until it has run', async () => {
+  const w = new World({ caseStatus: () => 'failed', fixStatus: () => 'failed' });
+  w.addIssue({ key: 'KAN-147' });
+  await w.runUntil(w.deps(), () => stageOf(w, 'KAN-147') === 'parked');
+  w.cfg.caseStatus = () => 'passed';
+  ownerUnparks(w, 'KAN-147');
+  retryParked(w.state, 'KAN-147', new Date(w.clock));
+  const notesSoFar = w.counts.get('note KAN-147') ?? 0;
+  w.cfg.noteError = (n) => (n === notesSoFar + 1 ? new StageNotRunError('note') : undefined);
+  const deploys = w.times('deployLocal');
+  const d = w.deps();
+  await runCycle(d);
+  assert.equal(stageOf(w, 'KAN-147'), 'merged');
+  assert.equal(w.times('deployLocal'), deploys, 'no rebuild before the retry step has run');
+  assert.equal(proofAttempts(w, 'KAN-147'), 0);
+  await w.runUntil(d, () => stageOf(w, 'KAN-147') === 'closed', 4);
+  assert.equal(stageOf(w, 'KAN-147'), 'closed');
+  assert.equal(w.created.filter((c) => c.key === 'KAN-147').length, 4, 'the worktrees were brought back once');
+});
+
+test('R81: a rebuild that works ends the run of faults by itself: a fault in the rerun after it is the first of a new run', async () => {
+  let refuse = true;
+  const w = new World({ deployError: () => (refuse ? new EnvironmentFault(PORT_REFUSAL) : undefined) });
+  w.addIssue({ key: 'KAN-148' });
+  const d = w.deps();
+  await runCycle(d);
+  assert.equal(await runCycle(d), 'idle');
+  w.clock += backoffLeftMs(w.state, new Date(w.clock));
+  assert.equal(await runCycle(d), 'idle');
+  assert.equal(w.state.env?.faults, 2, 'two refused rebuilds in a row');
+  w.clock += backoffLeftMs(w.state, new Date(w.clock));
+  // The rebuild goes through now, and the engine is down for the rerun after it.
+  refuse = false;
+  w.cfg.envOk = () => false;
+  assert.equal(await runCycle(d), 'idle');
+  assert.equal(stageOf(w, 'KAN-148'), 'deployed');
+  assert.equal(w.state.env?.faults, 1, 'the count started again with the rebuild that worked');
+  assert.equal(backoffLeftMs(w.state, new Date(w.clock)), 5 * MIN, 'and so did the wait');
+  assert.equal(proofAttempts(w, 'KAN-148'), 0);
+});
+
+test('R80: a linked case that was skipped or has no result is not sent to the fixer either; one that failed is', async () => {
+  const status: Record<string, CaseStatus> = { 'LINKED-SKIP-1': 'skipped', 'LINKED-NONE-1': 'inconclusive', 'LINKED-RED-3': 'failed' };
+  const w = new World({
+    review: (c) => ({ ...defaultReview(c), linkedCases: ['LINKED-SKIP-1', 'LINKED-NONE-1', 'LINKED-RED-3'] }),
+    caseStatus: (k) => status[k] ?? 'passed',
+    fixStatus: () => 'failed',
+  });
+  w.addIssue({ key: 'KAN-149' });
+  await w.runUntil(w.deps(), () => stageOf(w, 'KAN-149') === 'closed');
+  assert.equal(stageOf(w, 'KAN-149'), 'closed', 'linked cases never block the close');
+  assert.deepEqual(w.caseFixes, [['LINKED-RED-3']]);
+});
+
+// StageResultError is what the label check throws; the retry step reads it by its words.
+test('R81: the label check\'s error is the one the retry step looks for', () => {
+  assert.throws(() => checkLabels([], [], [], ['worker-parked']), (e: unknown) => e instanceof StageResultError && /label list lost/.test((e as Error).message));
 });

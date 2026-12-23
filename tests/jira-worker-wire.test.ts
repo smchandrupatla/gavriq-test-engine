@@ -595,7 +595,13 @@ function buildWorld(dryRun: boolean) {
     return '';
   };
   const quickExec: Exec = (cmd, args) => { touched.push(`quick ${cmd} ${args[0]}`); return cmd === 'docker' ? 'SET\n0\n' : ''; };
-  const dexec = deployExec((cmd, args) => { touched.push(`docker ${args.join(' ')}`); return ''; });
+  // The faked local Sand Bench runs: docker names a container for a service and the image that container runs (R80).
+  const dexec = deployExec((cmd, args) => {
+    touched.push(`docker ${args.join(' ')}`);
+    if (args[0] === 'compose' && args.includes('ps')) return `${'ab'.repeat(32)}\n`;
+    if (args[0] === 'inspect') return `sha256:${'cd'.repeat(32)} sand-bench-enterprise-${touched.some((t) => / ps -q api$/.test(t)) ? 'api' : 'web'}\n`;
+    return '';
+  });
   const spawns: string[][] = [];
   /** The folder each claude run was started in. */
   const cwds: Array<string | undefined> = [];
@@ -672,6 +678,7 @@ test('buildDeps in a dry run refuses every writer before it touches anything', a
     ['deployLocal', () => d.deploy.deployLocal(['apps/web/x.js'])],
     ['registerCatalogue', () => d.deploy.registerCatalogue(['apps/api/src/catalog/x.ts'], [], 'x')],
     ['checkCatalogue', () => d.deploy.checkCatalogue('x')],
+    ['environmentOk', () => d.environmentOk()],
     ['releaseAndOpenPr', () => d.knownDefects.releaseAndOpenPr('KAN-12')],
     ['recoverPaused', () => w.built.recoverPaused()],
     ['exec', () => d.exec('git', ['diff'], path.join(w.root, 'sbe-wt-kan-12'))],
@@ -682,6 +689,30 @@ test('buildDeps in a dry run refuses every writer before it touches anything', a
   assert.deepEqual(w.touched, [], 'nothing reached claude, git, gh, docker or the engine');
   d.save();
   assert.ok(!fs.existsSync(w.config.paths.stateFile), 'a dry run saves nothing');
+});
+
+test('buildDeps: the environment check asks the engine and the local Sand Bench api and web, and says what is down in the log (R80)', async () => {
+  const w = buildWorld(false);
+  const asked: string[] = [];
+  let down = '';
+  const fetchFn = (async (input: string | URL | Request) => {
+    const url = String(input);
+    asked.push(url);
+    if (down && url.includes(down)) throw new TypeError('connect ECONNREFUSED');
+    return new Response('ok', { status: 200 });
+  }) as typeof fetch;
+  const printed: string[] = [];
+  const built = buildDeps(w.config, { ...w.io, fetch: fetchFn, print: (l) => printed.push(l) });
+  assert.equal(await built.deps.environmentOk(), true);
+  assert.deepEqual(asked, ['http://127.0.0.1:8797/health', 'http://127.0.0.1:28787/health', 'http://127.0.0.1:28080/'], 'the engine, then the api and the web on the ports of the engine\'s .env');
+  assert.equal(printed.some((l) => /environment check/.test(l)), false, 'nothing is said when all is well');
+  for (const [part, words] of [[':8797', /the engine at http:\/\/127\.0\.0\.1:8797 does not answer \/health/], [':28787', /the local Sand Bench api at .* did not answer/], [':28080', /the local Sand Bench web at .* did not answer/]] as const) {
+    down = part;
+    printed.length = 0;
+    assert.equal(await built.deps.environmentOk(), false, part);
+    assert.ok(printed.some((l) => /environment check: /.test(l) && words.test(l)), `${part}: ${printed.join(' | ')}`);
+  }
+  assert.equal(w.touched.some((t) => /^docker /.test(t)), false, 'a look, no command');
 });
 
 test('buildDeps feeds every stage run into the one breaker the cycle reads', async () => {

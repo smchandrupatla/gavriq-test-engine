@@ -83,7 +83,11 @@ test('parseArgs refuses unknown options, missing values, a value given to a swit
   for (const argv of [['--bogus'], ['--idle-min'], ['--state-file'], ['--stories', 'sometimes'], ['--stories'], ['run'], ['--once=yes'], ['-once'], ['--state-file', ''],
     ['--forget'], ['--forget', 'kan-1'], ['--forget', 'KAN-'], ['--forget', 'KAN-1/../x'], ['--forget', 'ABC-1'], ['--forget', 'KAN-1234567890'],
     ['--engine-root'], ['--engine-root', ''], ['--sand-bench-real', ' '], ['--sand-bench-clean'],
-    ['--forget', 'KAN-1', '--dry-run'], ['--status', '--forget', 'KAN-1'], ['--once', '--forget', 'KAN-1'], ['--forget', 'KAN-1', '--forget', 'KAN-2']]) {
+    ['--forget', 'KAN-1', '--dry-run'], ['--status', '--forget', 'KAN-1'], ['--once', '--forget', 'KAN-1'], ['--forget', 'KAN-1', '--forget', 'KAN-2'],
+    // --retry is a mode of its own too (R81, R73)
+    ['--retry'], ['--retry', 'kan-1'], ['--retry', 'KAN-'], ['--retry', 'KAN-1/../x'], ['--retry', 'ABC-1'], ['--retry=KAN-1234567890'],
+    ['--retry', 'KAN-1', '--dry-run'], ['--status', '--retry', 'KAN-1'], ['--once', '--retry', 'KAN-1'], ['--retry', 'KAN-1', '--retry', 'KAN-2'],
+    ['--retry', 'KAN-1', '--forget', 'KAN-1'], ['--forget', 'KAN-2', '--retry', 'KAN-1']]) {
     assert.throws(() => parseArgs(argv), UsageError, JSON.stringify(argv));
   }
 });
@@ -132,8 +136,8 @@ test('formatStatus on an empty state says so', () => {
 
 // ---------------------------------------------------------------- runLoop
 
-function loopDeps(stop: () => boolean): WorkerDeps {
-  return { stopRequested: stop, breaker: { tripped: false } } as unknown as WorkerDeps;
+function loopDeps(stop: () => boolean, state: WorkerState = { version: 1, issues: {}, skipped: {} }, now: () => Date = () => new Date('2026-12-24T10:00:00.000Z')): WorkerDeps {
+  return { stopRequested: stop, breaker: { tripped: false }, state, now } as unknown as WorkerDeps;
 }
 
 test('runLoop sleeps idle-min on an idle cycle, in short slices, and loops again at once after a worked one', async () => {
@@ -645,8 +649,7 @@ test('run(): --forget KEY removes that issue\'s record and skip entry only, prin
   assert.deepEqual(after.skipped, { 'KAN-9': 'its spec is completed' });
   const out = w.printed.join('\n');
   assert.match(out, /KAN-4: forgotten/);
-  assert.match(out, /stage parked/);
-  assert.match(out, /fix\/kan-4-x/);
+  assert.match(out, /stage parked after 2 attempt\(s\) and 0 proof attempt\(s\), branch fix\/kan-4-x/);
   assert.match(out, /pull\/7.*close it by hand/);
   assert.match(out, /sbe-wt-kan-4/);
   assert.match(out, /Nothing was written to Jira/);
@@ -669,6 +672,138 @@ test('run(): --forget refuses while a worker runs (its live lock), and changes n
   assert.equal(fs.readFileSync(w.paths.stateFile, 'utf8'), text);
   assert.match(w.printed.join('\n'), /777[\s\S]*Stop the worker/);
   assert.equal(JSON.parse(fs.readFileSync(w.paths.lockFile, 'utf8')).pid, 777);
+});
+
+// ---------------------------------------------------------------- --retry (R81)
+
+test('parseArgs reads --retry KEY, alone or with the path and number options', () => {
+  assert.equal(parseArgs(['--retry', 'KAN-12']).retry, 'KAN-12');
+  assert.equal(parseArgs(['--retry=KAN-7', '--state-file', 'x.json', '--idle-min', '5']).retry, 'KAN-7');
+  assert.equal(parseArgs([]).retry, undefined);
+});
+
+test('run(): --retry KEY puts a parked issue back at the stage it was parked at with both counters at zero, and writes nothing to Jira', async () => {
+  const w = world();
+  const s = stateWith(w);
+  s.issues['KAN-4'] = { ...s.issues['KAN-4']!, parkedFrom: 'pr-open', proofAttempts: 3, worktrees: {}, review: { labels: ['customer-x', 'worker-reviewed', 'jira-worker', 'worker-parked'], slug: 'x' } };
+  fs.writeFileSync(w.paths.stateFile, JSON.stringify(s));
+  assert.equal(await run(['--retry', 'KAN-4'], w.io, w.engineRoot), 0, w.printed.join('\n'));
+  const after = JSON.parse(fs.readFileSync(w.paths.stateFile, 'utf8')) as WorkerState;
+  const r = after.issues['KAN-4']!;
+  assert.equal(r.stage, 'pr-open');
+  assert.equal(r.attempts, 0);
+  assert.equal(r.proofAttempts, 0);
+  assert.equal(r.parkedReason, undefined);
+  assert.deepEqual(r.prs, s.issues['KAN-4']!.prs, 'its pull requests are kept: no second one is opened');
+  assert.deepEqual((r.review as { labels: string[] }).labels, ['customer-x', 'worker-reviewed', 'jira-worker'], 'the saved list no longer holds the park label the owner removes');
+  assert.equal((r.review as { retried?: { to: string } }).retried?.to, 'pr-open');
+  assert.equal((r.review as { prWaitFrom?: string }).prWaitFrom, '2026-12-24T10:00:00.000Z', 'the merge wait starts over');
+  assert.deepEqual(after.issues['KAN-5'], s.issues['KAN-5'], 'the other records are untouched');
+  assert.deepEqual(after.issues['KAN-6'], s.issues['KAN-6']);
+  assert.deepEqual(after.skipped, s.skipped);
+  const out = w.printed.join('\n');
+  assert.match(out, /KAN-4: put back to the wait for its pull request to be merged \(it was parked at stage pr-open\)/);
+  assert.match(out, /Nothing was written to Jira\. The worker does not remove worker-parked or needs-owner: take the label off the issue in Jira/);
+  assert.equal(w.spawns.length + w.docker.length + w.execs.length + w.quick.length + w.requests.length, 0, 'no claude, git, docker or engine');
+  assert.ok(!fs.existsSync(w.paths.lockFile), 'the lock is released');
+
+  // Again: it is no longer parked, so it is refused and nothing changes.
+  const text = fs.readFileSync(w.paths.stateFile, 'utf8');
+  w.printed.length = 0;
+  assert.equal(await run(['--retry', 'KAN-4'], w.io, w.engineRoot), 1);
+  assert.match(w.printed.join('\n'), /KAN-4 is not parked \(it is at stage pr-open\).*nothing changed/);
+  assert.equal(fs.readFileSync(w.paths.stateFile, 'utf8'), text);
+});
+
+test('run(): --retry refuses an issue that is not parked, an unknown one and one parked without its stage (code 1), and a running worker (code 2)', async () => {
+  const w = world();
+  stateWith(w);
+  const text = fs.readFileSync(w.paths.stateFile, 'utf8');
+  for (const [key, words] of [['KAN-5', /KAN-5 is not parked \(it is at stage closed\)/], ['KAN-6', /KAN-6 is not parked \(it is at stage planned\)/], ['KAN-77', /nothing is recorded/], ['KAN-4', /parked without a note of the stage.*--forget KAN-4/]] as const) {
+    w.printed.length = 0;
+    assert.equal(await run(['--retry', key], w.io, w.engineRoot), 1, key);
+    assert.match(w.printed.join('\n'), words);
+    assert.equal(fs.readFileSync(w.paths.stateFile, 'utf8'), text, `${key}: the saved progress is untouched`);
+    assert.ok(!fs.existsSync(w.paths.lockFile));
+  }
+  fs.writeFileSync(w.paths.lockFile, JSON.stringify({ pid: 777, since: '2026-12-24T09:00:00.000Z', at: '2026-12-24T09:59:00.000Z' }));
+  w.alive.add(777);
+  w.printed.length = 0;
+  assert.equal(await run(['--retry', 'KAN-4'], w.io, w.engineRoot), 2);
+  assert.match(w.printed.join('\n'), /777[\s\S]*Stop the worker before --retry/);
+  assert.equal(fs.readFileSync(w.paths.stateFile, 'utf8'), text);
+  assert.equal(JSON.parse(fs.readFileSync(w.paths.lockFile, 'utf8')).pid, 777);
+  assert.equal(w.spawns.length + w.docker.length + w.execs.length + w.quick.length + w.requests.length, 0);
+});
+
+// ---------------------------------------------------------------- the worker stops itself; back-off (R80, R81)
+
+test('runLoop: a halted cycle ends with exit code 1 and the reason the cycle saved, also with --once', async () => {
+  const reason = 'the rebuild of the local Sand Bench (api) did not leave it working: the api did not answer. The images it ran before were brought back.';
+  for (const once of [false, true]) {
+    const lines: string[] = [];
+    const state: WorkerState = { version: 1, issues: {}, skipped: {}, env: { faults: 0, halted: { at: '2026-12-24T10:00:00.000Z', reason } } };
+    let cycles = 0;
+    const out = await runLoop(loopDeps(() => false, state), {
+      once, idleMin: 1, stopRequested: () => false, sleep: async () => { throw new Error('a halted worker does not sleep'); }, log: (l) => lines.push(l),
+      // (the fourth call ends a loop that did not stop: without the change this test fails instead of running for ever)
+      cycle: async () => (++cycles > 3 ? 'stopped' : 'halted'),
+    });
+    assert.equal(out.code, 1, `once=${once}`);
+    assert.equal(out.reason, reason);
+    assert.equal(cycles, 1, 'no further cycle');
+    assert.ok(lines.some((l) => l.startsWith('stopping: ') && l.includes('did not leave it working')), lines.join(' | '));
+  }
+  // A halt with no saved reason still stops, and says so.
+  let n = 0;
+  const bare = await runLoop(loopDeps(() => false), { once: false, idleMin: 1, stopRequested: () => false, sleep: async () => {}, log: () => {}, cycle: async () => (++n > 3 ? 'stopped' : 'halted') });
+  assert.equal(bare.code, 1);
+  assert.match(bare.reason, /gave no reason/);
+});
+
+test('runLoop: an idle sleep ends when a saved back-off ends, when that is sooner than idle-min', async () => {
+  let clock = Date.parse('2026-12-24T10:00:00.000Z');
+  const state: WorkerState = { version: 1, issues: {}, skipped: {}, env: { faults: 1, backoffUntil: new Date(clock + 5 * 60_000).toISOString() } };
+  const script: CycleResult[] = ['idle', 'idle', 'stopped'];
+  const slept: number[] = [];
+  let total = 0;
+  await runLoop(loopDeps(() => false, state, () => new Date(clock)), {
+    once: false, idleMin: 20, stopRequested: () => false, sliceMs: 60_000, log: () => {},
+    sleep: async (ms) => { total += ms; clock += ms; },
+    cycle: async () => {
+      slept.push(total);
+      total = 0;
+      // after the first sleep the back-off is over and nothing new is saved: the next idle sleeps the whole idle-min
+      return script.shift()!;
+    },
+  });
+  assert.deepEqual(slept, [0, 5 * 60_000, 20 * 60_000], 'five minutes for the back-off, then the usual twenty');
+});
+
+test('formatStatus shows the environment faults, the wait and the last stop the worker made itself', () => {
+  const s: WorkerState = {
+    version: 1,
+    issues: { 'KAN-1': rec('KAN-1', 'merged') },
+    skipped: {},
+    env: { faults: 2, backoffUntil: '2026-12-24T10:10:00.000Z', reason: 'the engine or the local Sand Bench did not answer its health check' },
+  };
+  const at = (iso: string): Date => new Date(iso);
+  assert.match(formatStatus(s, at('2026-12-24T10:01:00.000Z')), /Environment: 2 fault\(s\) in a row; nothing is tried before 2026-12-24T10:10:00\.000Z: the engine or the local Sand Bench did not answer/);
+  // Once the wait is over it is not shown as a wait any more; the faults in a row still are.
+  const after = formatStatus(s, at('2026-12-24T10:10:01.000Z'));
+  assert.match(after, /Environment: 2 fault\(s\) in a row: the engine or the local Sand Bench did not answer/);
+  assert.doesNotMatch(after, /nothing is tried before/);
+  // A wait the cycle would not obey (further ahead than the longest back-off) is not shown either.
+  assert.doesNotMatch(formatStatus({ ...s, env: { faults: 0, backoffUntil: '2026-12-25T10:10:00.000Z' } }, at('2026-12-24T10:01:00.000Z')), /Environment/);
+  // A Claude run that said nothing: a wait with no fault counted, shown while it runs and gone afterwards.
+  const outage: WorkerState = { ...s, env: { faults: 0, backoffUntil: '2026-12-24T10:05:00.000Z', reason: 'The note run failed with exit code 1 and said nothing' } };
+  assert.match(formatStatus(outage, at('2026-12-24T10:01:00.000Z')), /Environment: 0 fault\(s\) in a row; nothing is tried before 2026-12-24T10:05:00\.000Z: The note run failed/);
+  assert.doesNotMatch(formatStatus(outage, at('2026-12-24T10:06:00.000Z')), /Environment/);
+  const halted: WorkerState = { ...s, env: { faults: 0, halted: { at: '2026-12-24T11:00:00.000Z', reason: '5 environment faults in a row, so the worker stops until the owner has looked.' } } };
+  const out = formatStatus(halted);
+  assert.match(out, /The worker stopped itself at 2026-12-24T11:00:00\.000Z: 5 environment faults in a row/);
+  assert.doesNotMatch(out, /Environment: 0 fault/);
+  assert.doesNotMatch(formatStatus({ version: 1, issues: {}, skipped: {} }), /Environment|stopped itself/);
 });
 
 // ---------------------------------------------------------------- the three checkouts

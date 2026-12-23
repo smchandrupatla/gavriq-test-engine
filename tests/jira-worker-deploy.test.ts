@@ -98,6 +98,25 @@ interface Call {
 /** Every command any test below ran, kept for the last test, which checks them all against the safety rules. */
 const EVERY_CALL: Call[] = [];
 
+/** The container and the image each service of the faked local Sand Bench runs before a rebuild. */
+const STACK = {
+  api: { container: 'a1'.repeat(32), image: `sha256:${'c3'.repeat(32)}`, name: 'sand-bench-enterprise-api' },
+  web: { container: 'b2'.repeat(32), image: `sha256:${'d4'.repeat(32)}`, name: 'sand-bench-enterprise-web' },
+} as const;
+const PREVIOUS = { api: 'sand-bench-enterprise-api:jira-worker-previous', web: 'sand-bench-enterprise-web:jira-worker-previous' } as const;
+
+/** What docker says about the running stack: `compose ps -q <service>` and `inspect` of that container. */
+function dockerAnswer(c: Call): string {
+  if (c.cmd !== 'docker') return '';
+  const last = c.args[c.args.length - 1] ?? '';
+  if (c.args[0] === 'compose' && c.args.includes('ps')) return last === 'api' || last === 'web' ? `${STACK[last].container}\n` : '';
+  if (c.args[0] === 'inspect') {
+    const svc = last === STACK.api.container ? STACK.api : last === STACK.web.container ? STACK.web : null;
+    return svc ? `${svc.image} ${svc.name}\n` : '';
+  }
+  return '';
+}
+
 /** A recording fake exec. `handler` may return the command's output or throw to make it fail. */
 function recorder(handler: (c: Call) => string | void = () => '', events?: string[]) {
   const calls: Call[] = [];
@@ -106,7 +125,8 @@ function recorder(handler: (c: Call) => string | void = () => '', events?: strin
     calls.push(call);
     EVERY_CALL.push(call);
     events?.push(`exec ${call.line}`);
-    return handler(call) ?? '';
+    // A handler that says nothing (or '') leaves docker's own answers about the running stack in place.
+    return handler(call) || dockerAnswer(call);
   });
   return { exec, calls, lines: () => calls.map((c) => c.line) };
 }
@@ -138,6 +158,8 @@ function server(table: Table, events?: string[]) {
     events?.push(`fetch ${method} ${p}`);
     const key = `${method} ${p}`;
     const entry = table[key];
+    // The local Sand Bench answers unless a test says otherwise (its api and web, on the ports of the fixture's .env).
+    if (!entry && (url === API_HEALTH || url === WEB_ROOT)) return new Response('ok');
     if (!entry) return new Response(`unexpected request ${key}`, { status: 404 });
     const n = hits.get(key) ?? 0;
     hits.set(key, n + 1);
@@ -145,6 +167,15 @@ function server(table: Table, events?: string[]) {
   }) as unknown as typeof fetch;
   return { fetchFn, calls, count: (key: string) => hits.get(key) ?? 0 };
 }
+
+const API_HEALTH = 'http://127.0.0.1:28787/health';
+const WEB_ROOT = 'http://127.0.0.1:28080/';
+/** The default network of a test: only the local Sand Bench, which answers. Anything else is a mistake in the test. */
+const stackUp = (async (input: string | URL | Request): Promise<Response> => {
+  const url = String(input);
+  if (url === API_HEALTH || url === WEB_ROOT) return new Response('ok');
+  throw new TypeError(`this test gave no fake for ${url}`);
+}) as unknown as typeof fetch;
 
 const SEED = 'POST /api/v1/ops/seed-sandbench';
 const caseLookup = (key: string) => `GET /api/v1/test-cases?q=${encodeURIComponent(key)}&limit=5`;
@@ -174,6 +205,7 @@ function make(f: Fixture, clk: Clock, exec: DeployExec, extra: Partial<DeployerO
     baseEnv: {},
     exists: () => true,
     fsImpl: fsWithAssumedSources,
+    fetchFn: stackUp,
     ...extra,
   });
 }
@@ -308,13 +340,20 @@ test('deployLocal fetches main, builds both targets, migrates, and passes the en
   assert.deepEqual(rec.calls.map((c) => [c.cmd, ...c.args]), [
     ['git', '-C', f.cleanWorktree, 'fetch', 'origin', 'main'],
     ['git', '-C', f.cleanWorktree, 'checkout', '--detach', 'origin/main'],
+    // R80: the image each service runs now is tagged before the build, so the rebuild can be taken back
+    ['docker', ...compose, 'ps', '-q', 'api'],
+    ['docker', 'inspect', '--format', '{{.Image}} {{.Config.Image}}', STACK.api.container],
+    ['docker', 'tag', STACK.api.image, PREVIOUS.api],
+    ['docker', ...compose, 'ps', '-q', 'web'],
+    ['docker', 'inspect', '--format', '{{.Image}} {{.Config.Image}}', STACK.web.container],
+    ['docker', 'tag', STACK.web.image, PREVIOUS.web],
     ['docker', ...compose, 'up', '-d', '--build', '--no-deps', 'api', 'web'],
     ['docker', ...compose, 'exec', '-T', 'api', 'npx', 'tsx', 'apps/api/src/db/migrate.ts'],
   ]);
   for (const c of rec.calls) assert.equal(c.cwd, f.engineRoot);
   for (const c of rec.calls.slice(0, 2)) assert.equal(c.env, undefined, 'git gets no engine settings');
 
-  for (const c of rec.calls.slice(2)) {
+  for (const c of rec.calls.filter(isCompose)) {
     assert.equal(c.env?.SBE_HOST_STATE_DIR, f.real.replace(/\\/g, '/'), 'the real checkout, with forward slashes');
     assert.equal(c.env?.MSYS_NO_PATHCONV, '1');
     assert.equal(c.env?.SB_LOCAL_API_PORT, '28787');
@@ -344,15 +383,15 @@ test('the migration runs after an api rebuild and not for a web-only rebuild', a
   const apiRun = recorder();
   await make(f, clock(), apiRun.exec).deployLocal(['db/migrations/0042.sql']);
   const apiCompose = apiRun.calls.filter(isCompose);
-  assert.deepEqual(apiCompose.map(composeVerb), ['up', 'exec']);
-  assert.ok(apiCompose[0]!.args.join(' ').endsWith('up -d --build --no-deps api'));
-  assert.ok(apiCompose[1]!.args.join(' ').endsWith('exec -T api npx tsx apps/api/src/db/migrate.ts'));
+  assert.deepEqual(apiCompose.map(composeVerb), ['ps', 'up', 'exec']);
+  assert.ok(apiCompose[1]!.args.join(' ').endsWith('up -d --build --no-deps api'));
+  assert.ok(apiCompose[2]!.args.join(' ').endsWith('exec -T api npx tsx apps/api/src/db/migrate.ts'));
 
   const webRun = recorder();
   await make(f, clock(), webRun.exec).deployLocal(['apps/web/public/index.html']);
   const webCompose = webRun.calls.filter(isCompose);
-  assert.deepEqual(webCompose.map(composeVerb), ['up']);
-  assert.ok(webCompose[0]!.args.join(' ').endsWith('up -d --build --no-deps web'));
+  assert.deepEqual(webCompose.map(composeVerb), ['ps', 'up']);
+  assert.ok(webCompose[1]!.args.join(' ').endsWith('up -d --build --no-deps web'));
   assert.equal(webRun.lines().some((l) => l.includes('migrate')), false);
 });
 
@@ -535,7 +574,8 @@ test('maxLockWaitMin ends the wait with an error and leaves the other lock alone
   assert.equal(rec.calls.length, 0);
   assert.equal(clk.sleeps.length, 12 * 60, '60 minutes of 5 second polls');
   assert.deepEqual(JSON.parse(fs.readFileSync(f.lockFile, 'utf8')), { pid: 7, at: new Date(NOW0).toISOString() });
-  assert.equal(fs.existsSync(f.lastFile), false);
+  // R81: an attempt that ended this early is spaced like any other, so it does not fire again on the next cycle
+  assert.equal(fs.readFileSync(f.lastFile, 'utf8').trim(), clk.now().toISOString());
 });
 
 test('a lock that another process took over during our build is not deleted on release', async (t) => {
@@ -565,7 +605,7 @@ test('deploy waits for a quiet queue before building', async (t) => {
   assert.ok(rec.calls.length > 0);
 });
 
-test('maxQuietWaitMin ends the wait with an error: nothing built, lock released, no time written', async (t) => {
+test('maxQuietWaitMin ends the wait with an error: nothing built, lock released, the end time written', async (t) => {
   const f = fixture(t);
   const clk = clock();
   const rec = recorder();
@@ -574,7 +614,8 @@ test('maxQuietWaitMin ends the wait with an error: nothing built, lock released,
   assert.equal(rec.calls.length, 0);
   assert.equal(clk.sleeps.length, 90);
   assert.equal(fs.existsSync(f.lockFile), false);
-  assert.equal(fs.existsSync(f.lastFile), false);
+  // R81: the gap counts from this refused attempt too
+  assert.equal(fs.readFileSync(f.lastFile, 'utf8').trim(), clk.now().toISOString());
 });
 
 test('a quietQueue that throws counts as not quiet', async (t) => {
@@ -716,7 +757,7 @@ test('a clean worktree that is the real checkout, the engine or inside either is
 });
 
 const OTHER_STACK = /gavriq-sfs-platform|(?<![0-9])(?:8787|8080|5432)(?![0-9])/;
-const ALLOWED_DOCKER = new Set(['ps', 'pause', 'unpause', 'cp', 'restart']);
+const ALLOWED_DOCKER = new Set(['ps', 'pause', 'unpause', 'cp', 'restart', 'inspect', 'tag']);
 const FORBIDDEN_WORDS = new Set(['down', 'rm', 'volume', 'prune', 'stop', 'kill', 'rmi', 'system', 'network', 'run', 'create', '--force']);
 
 /** Every rule over a set of recorded commands that must hold for ANY procedure in deploy.ts. */
@@ -740,8 +781,26 @@ function assertSafe(calls: Call[]): void {
         assert.equal(c.args[p + 1], 'sand-bench-enterprise', 'compose runs only in the sand-bench-enterprise project');
         assert.equal(c.args.filter((a) => a === '-p').length, 1);
         const verb = composeVerb(c);
-        assert.ok(verb === 'up' || verb === 'exec', `docker compose ${verb}`);
+        assert.ok(verb === 'up' || verb === 'exec' || verb === 'ps', `docker compose ${verb}`);
         assert.ok(!c.args.includes('--profile'), 'no extra profiles');
+        const rest = c.args.slice(c.args.indexOf(verb) + 1);
+        // compose ps only ever asks for one service's container id
+        if (verb === 'ps') assert.ok(rest.length === 2 && rest[0] === '-q' && (rest[1] === 'api' || rest[1] === 'web'), `docker compose ps ${rest.join(' ')}`);
+        // compose up only ever names api and web, never their dependencies, and builds or takes back, nothing else
+        if (verb === 'up') {
+          assert.match(rest.join(' '), /^-d (?:--build --no-deps|--no-deps --no-build --force-recreate) (?:api|web)(?: web)?$/, `docker compose up ${rest.join(' ')}`);
+        }
+      } else if (sub === 'inspect') {
+        assert.deepEqual(c.args.slice(1, 3), ['--format', '{{.Image}} {{.Config.Image}}']);
+        assert.match(c.args[3] ?? '', /^[0-9a-f]{12,64}$/, 'inspect is given a container id, nothing else');
+        assert.equal(c.args.length, 4);
+      } else if (sub === 'tag') {
+        // only ever between a service's image and its own jira-worker-previous tag, in the local Sand Bench project
+        assert.equal(c.args.length, 3);
+        const keep = /^sand-bench-enterprise-(?:api|web):jira-worker-previous$/;
+        const taggedForLater = /^sha256:[0-9a-f]{64}$/.test(c.args[1] ?? '') && keep.test(c.args[2] ?? '');
+        const takenBack = keep.test(c.args[1] ?? '') && /^sand-bench-enterprise-(?:api|web)(?::latest)?$/.test(c.args[2] ?? '');
+        assert.ok(taggedForLater || takenBack, `docker tag ${c.args.slice(1).join(' ')}`);
       } else {
         assert.ok(ALLOWED_DOCKER.has(sub), `docker ${sub} is not on the allowed list`);
       }
@@ -1482,8 +1541,9 @@ test('a deploy refreshes its own lock after the quiet wait and after the build, 
   let looks = 0;
   await make(f, clk, rec.exec, { quietQueue: async () => ++looks >= 3 }).deployLocal(['apps/api/src/a.ts']);
   const iso = (ms: number): string => new Date(NOW0 + ms).toISOString();
-  // git fetch, git checkout, compose up: after the 60 s wait; the migration: after the 40 minute build too
-  assert.deepEqual(seen, [iso(60_000), iso(60_000), iso(60_000), iso(60_000 + 40 * MIN)]);
+  // git fetch, git checkout, the three commands that tag the running image, compose up: after the 60 s wait; the
+  // migration: after the 40 minute build too
+  assert.deepEqual(seen, [...Array.from({ length: 6 }, () => iso(60_000)), iso(60_000 + 40 * MIN)]);
 });
 
 test('a lock that is not ours is not refreshed', async (t) => {
@@ -1552,7 +1612,8 @@ test('a lock replaced between the look and the rename is put back, not taken', a
   await assert.rejects(() => make(f, clk, rec.exec, { fsImpl: racing, maxLockWaitMin: 1 }).deployLocal(['apps/api/src/a.ts']), /lock/);
   assert.equal(rec.calls.length, 0, 'we did not take a live lock');
   assert.equal(fs.readFileSync(f.lockFile, 'utf8'), live, 'the live lock is back where it was');
-  assert.deepEqual(fs.readdirSync(path.dirname(f.lockFile)), ['deploy.lock']);
+  // nothing of the take-over is left; deploy.last is the end of this refused attempt (R81)
+  assert.deepEqual(fs.readdirSync(path.dirname(f.lockFile)).sort(), ['deploy.last', 'deploy.lock']);
 });
 
 test('two deployers that both find a stale lock still run one after the other', async (t) => {
@@ -1787,6 +1848,217 @@ test('recoverPaused is run for an empty file list too, and refused paths still t
   fs.writeFileSync(pausedFileOf(f), JSON.stringify(WORKERS));
   await assert.rejects(() => d.registerCatalogue(['sit/cases/x.sit.ts']), /SIT/);
   assert.equal(events.length, 1, 'a refused path ran nothing, not even the repair');
+});
+
+// ------------------------------------------------------------- a rebuild that can be taken back (R80), fault kinds (R81)
+
+/** The rejection of `f()`, for a look at its kind and its words. */
+async function thrown(f: () => Promise<unknown>): Promise<Error> {
+  try {
+    await f();
+  } catch (e) {
+    return e as Error;
+  }
+  throw new assert.AssertionError({ message: 'expected the call to throw' });
+}
+
+/** A deployLocal fixture: a recording exec, a fake network whose stack answers unless `table` says otherwise, one clock. */
+function stackSetup(t: TestContext, table: Table = {}, handler?: (c: Call) => string | void, extra: Partial<DeployerOptions> = {}) {
+  const f = fixture(t);
+  const clk = clock();
+  const events: string[] = [];
+  const logs: string[] = [];
+  const rec = recorder(handler, events);
+  const srv = server(table, events);
+  const d = make(f, clk, rec.exec, { engineBase: BASE, fetchFn: srv.fetchFn, log: (l) => logs.push(l), ...extra });
+  return { f, clk, events, logs, rec, srv, d };
+}
+const HEALTH = `GET ${API_HEALTH}`;
+const WEB = `GET ${WEB_ROOT}`;
+const upBuild = (e: string): boolean => e.includes(' up -d --build ');
+const takeBackUp = (e: string): boolean => e.includes(' up -d --no-deps --no-build --force-recreate ');
+const refused: Make = () => { throw new TypeError('connect ECONNREFUSED'); };
+
+test('deployLocal tags the image each rebuilt service runs now before it builds, and only for the services it rebuilds (R80)', async (t) => {
+  const { events, d } = stackSetup(t);
+  await d.deployLocal(['apps/api/src/a.ts']);
+  const tag = events.findIndex((e) => e === `exec docker tag ${STACK.api.image} ${PREVIOUS.api}`);
+  const up = events.findIndex(upBuild);
+  assert.ok(tag > 0 && tag < up, `the tag comes before the build: ${events.join(' | ')}`);
+  assert.ok(events.findIndex((e) => e.includes(' checkout --detach origin/main')) < tag, 'and after the source is at main');
+  assert.equal(events.some((e) => e.includes(PREVIOUS.web) || e.includes(STACK.web.container)), false, 'the web was not rebuilt, so it is not tagged');
+});
+
+test('deployLocal waits for the api and the web to answer after the rebuild, and migrates only then (R80)', async (t) => {
+  const { events, clk, d } = stackSetup(t, { [HEALTH]: [refused, text('starting', 503), text('ok')], [WEB]: [text('bad gateway', 502), text('<html>')] });
+  assert.deepEqual(await d.deployLocal(['apps/api/src/a.ts', 'apps/web/public/a.html']), { deployed: ['api', 'web'], undeployable: [] });
+  const up = events.findIndex(upBuild);
+  const migrate = events.findIndex((e) => e.includes('migrate.ts'));
+  const asked = events.slice(up + 1, migrate).filter((e) => e.startsWith('fetch'));
+  assert.deepEqual(asked, [`fetch ${HEALTH}`, `fetch ${WEB}`, `fetch ${HEALTH}`, `fetch ${WEB}`, `fetch ${HEALTH}`, `fetch ${WEB}`], 'both are asked on every look until both answer');
+  assert.equal(events.slice(0, up).some((e) => e.startsWith('fetch')), false, 'nothing is asked before the build');
+  assert.deepEqual(clk.sleeps, [5000, 5000], 'two looks failed, 5 seconds apart');
+  assert.equal(events.some(takeBackUp), false, 'nothing is taken back when the stack answers');
+});
+
+test('a web that answers a sign-in redirect or a 404 counts as answering; an api health that is not 2xx does not (R80)', async (t) => {
+  const fine = stackSetup(t, { [WEB]: text('not found', 404) });
+  await fine.d.deployLocal(['apps/web/public/a.html']);
+  assert.equal(fine.events.some(takeBackUp), false);
+  const bad = stackSetup(t, { [HEALTH]: text('not found', 404) }, undefined, { stackWaitMin: 1 });
+  const err = await thrown(() => bad.d.deployLocal(['apps/web/public/a.html']));
+  assert.equal(err.name, 'DeployStopError');
+  assert.match(err.message, /api at http:\/\/127\.0\.0\.1:28787\/health answered HTTP 404/);
+});
+
+test('when the api does not answer after the rebuild, the previous image is brought back, waited for, and a DeployStopError says so (R80)', async (t) => {
+  let rebuilt = false;
+  let back = false;
+  // The new build never answers; the image from before does.
+  const { f, events, clk, logs, d } = stackSetup(
+    t,
+    { [HEALTH]: () => (rebuilt && !back ? new Response('boom', { status: 500 }) : new Response('ok')) },
+    (c) => {
+      if (isCompose(c) && c.args.includes('--build')) rebuilt = true;
+      if (isCompose(c) && c.args.includes('--no-build')) back = true;
+    },
+  );
+  const err = await thrown(() => d.deployLocal(['apps/api/src/a.ts']));
+  assert.equal(err.name, 'DeployStopError', err.message);
+  assert.match(err.message, /api at http:\/\/127\.0\.0\.1:28787\/health answered HTTP 500 within 10 minutes of the rebuild/);
+  assert.match(err.message, /sand-bench-enterprise-api:jira-worker-previous\) were brought back and the local Sand Bench answers again/);
+  const up = events.findIndex(upBuild);
+  const retag = events.findIndex((e) => e === `exec docker tag ${PREVIOUS.api} ${STACK.api.name}`);
+  const again = events.findIndex(takeBackUp);
+  assert.ok(up < retag && retag < again, `tag back, then recreate: ${events.slice(up).join(' | ')}`);
+  assert.ok(events[again]!.endsWith('up -d --no-deps --no-build --force-recreate api'), 'only the rebuilt service, no build, no dependencies');
+  assert.ok(events.slice(again + 1).includes(`fetch ${HEALTH}`), 'the stack is waited for again after the way back');
+  assert.equal(events.some((e) => e.includes('migrate.ts')), false, 'no migration on a build that does not answer');
+  // the first wait is bounded: 10 minutes of looks 5 seconds apart, then the way back
+  assert.equal(clk.sleeps.length, 120);
+  assert.equal(fs.existsSync(f.lockFile), false, 'the lock is released');
+  assert.equal(fs.readFileSync(f.lastFile, 'utf8').trim(), clk.now().toISOString(), 'the end time is written');
+  assert.ok(logs.some((l) => /taken back/.test(l)));
+});
+
+test('when the stack still does not answer with the previous image back, the error says it is down (R80)', async (t) => {
+  const { events, clk, d } = stackSetup(t, { [WEB]: refused }, undefined, { stackWaitMin: 2 });
+  const err = await thrown(() => d.deployLocal(['apps/web/public/a.html']));
+  assert.equal(err.name, 'DeployStopError');
+  assert.match(err.message, /were brought back, but the local Sand Bench web at http:\/\/127\.0\.0\.1:28080\/ did not answer: the local Sand Bench is down/);
+  assert.equal(events.filter(takeBackUp).length, 1, 'one way back, not a loop');
+  assert.equal(clk.sleeps.length, 2 * 24, 'two bounded waits of 2 minutes');
+});
+
+test('when the previous image cannot be brought back, the error says so and names the tag that holds it (R80)', async (t) => {
+  const { events, d } = stackSetup(t, { [HEALTH]: refused }, (c) => {
+    if (c.cmd === 'docker' && c.args[0] === 'tag' && c.args[1] === PREVIOUS.api) throw failure('Command failed: docker tag', 'Error response from daemon: No such image');
+  }, { stackWaitMin: 1 });
+  const err = await thrown(() => d.deployLocal(['apps/api/src/a.ts']));
+  assert.equal(err.name, 'DeployStopError');
+  assert.match(err.message, /sand-bench-enterprise-api:jira-worker-previous\) could not be brought back \(.*No such image.*\), so the local Sand Bench may be down/);
+  assert.equal(events.some(takeBackUp), false);
+});
+
+test('a failed migration takes the rebuild back and stops the worker too; the earlier images answer again (R80)', async (t) => {
+  const { f, events, d } = stackSetup(t, {}, (c) => { if (c.args.includes('exec')) throw failure('Command failed', 'migrate: relation "x" already exists'); });
+  const err = await thrown(() => d.deployLocal(['apps/api/src/a.ts', 'apps/web/public/a.html']));
+  assert.equal(err.name, 'DeployStopError');
+  assert.match(err.message, /the database migration failed: migrate: relation "x" already exists \(the database may hold a part of that migration\)/);
+  assert.match(err.message, /answers again/);
+  assert.ok(events.includes(`exec docker tag ${PREVIOUS.api} ${STACK.api.name}`) && events.includes(`exec docker tag ${PREVIOUS.web} ${STACK.web.name}`), 'both rebuilt services go back');
+  assert.ok(events.find(takeBackUp)!.endsWith('--force-recreate api web'));
+  assert.equal(fs.existsSync(f.lockFile), false);
+});
+
+test('a service with no running container, or whose image docker does not name, is not rebuilt: an EnvironmentFault (R80, R81)', async (t) => {
+  const none = stackSetup(t, {}, (c) => (isCompose(c) && c.args.includes('ps') ? '\n' : undefined));
+  const e1 = await thrown(() => none.d.deployLocal(['apps/api/src/a.ts']));
+  assert.equal(e1.name, 'EnvironmentFault');
+  assert.match(e1.message, /api has no running container.*nothing was rebuilt/);
+  assert.equal(none.events.some((e) => e.includes(' up ') || e.includes('docker tag')), false, 'nothing was built or tagged');
+
+  for (const answer of ['', 'not-an-image-id sand-bench-enterprise-api', `${STACK.api.image} --all`, `${STACK.api.image} ${PREVIOUS.api}`]) {
+    const odd = stackSetup(t, {}, (c) => (c.cmd === 'docker' && c.args[0] === 'inspect' ? `${answer}\n` : undefined));
+    const e2 = await thrown(() => odd.d.deployLocal(['apps/api/src/a.ts']));
+    assert.equal(e2.name, 'EnvironmentFault', answer);
+    assert.match(e2.message, /did not name the image/);
+    assert.equal(odd.events.some((e) => e.includes(' up ') || e.includes('docker tag')), false, answer);
+  }
+
+  const dead = stackSetup(t, {}, (c) => { if (isCompose(c) && c.args.includes('ps')) throw failure('Command failed: docker compose ps', 'error during connect: the docker daemon is not running'); });
+  const e3 = await thrown(() => dead.d.deployLocal(['apps/web/public/a.html']));
+  assert.equal(e3.name, 'EnvironmentFault');
+  assert.match(e3.message, /could not be kept for a way back \(.*daemon is not running.*\), so nothing was rebuilt/);
+});
+
+test('a refusal for a port setting, the lock, a busy queue or git is an EnvironmentFault; a build that fails is an ordinary error (R81)', async (t) => {
+  const kinds: Record<string, string> = {};
+  const noPort = fixture(t, 'SB_LOCAL_WEB_PORT=28080\r\n');
+  kinds.port = (await thrown(() => make(noPort, clock(), recorder().exec).deployLocal(['apps/api/src/a.ts']))).name;
+  const held = fixture(t);
+  fs.writeFileSync(held.lockFile, JSON.stringify({ pid: 7, at: new Date(NOW0).toISOString() }));
+  kinds.lock = (await thrown(() => make(held, clock(), recorder().exec, { maxLockWaitMin: 1 }).deployLocal(['apps/api/src/a.ts']))).name;
+  kinds.queue = (await thrown(() => make(fixture(t), clock(), recorder().exec, { quietQueue: async () => false, maxQuietWaitMin: 1 }).deployLocal(['apps/api/src/a.ts']))).name;
+  const noGit = recorder((c) => { if (c.cmd === 'git') throw failure('Command failed: git fetch', 'fatal: unable to access remote'); });
+  const gitErr = await thrown(() => make(fixture(t), clock(), noGit.exec).deployLocal(['apps/api/src/a.ts']));
+  kinds.git = gitErr.name;
+  assert.match(gitErr.message, /could not be brought to origin\/main, so nothing was rebuilt: git fetch failed: fatal: unable to access remote/);
+  const noBuild = recorder((c) => { if (isCompose(c) && c.args.includes('--build')) throw failure('Command failed: docker compose up', 'ERROR: failed to solve'); });
+  kinds.build = (await thrown(() => make(fixture(t), clock(), noBuild.exec).deployLocal(['apps/api/src/a.ts']))).name;
+  assert.deepEqual(kinds, { port: 'EnvironmentFault', lock: 'EnvironmentFault', queue: 'EnvironmentFault', git: 'EnvironmentFault', build: 'Error' });
+  assert.equal(noBuild.lines().some((l) => l.includes('--no-build')), false, 'a build that failed changed nothing, so nothing is taken back');
+});
+
+test('every attempt that had something to rebuild writes the end time, also one refused before the lock; nothing to rebuild writes none (R81)', async (t) => {
+  const noPort = fixture(t, 'SB_LOCAL_WEB_PORT=28080\r\n');
+  const clk = clock();
+  await assert.rejects(() => make(noPort, clk, recorder().exec).deployLocal(['apps/api/src/a.ts']), /SB_LOCAL_API_PORT/);
+  assert.equal(fs.readFileSync(noPort.lastFile, 'utf8').trim(), clk.now().toISOString());
+  assert.equal(await make(noPort, clk, recorder().exec, { minGapMin: 180 }).windowOpen(), false, 'the refused attempt closes the window for the gap');
+  const nothing = fixture(t);
+  await make(nothing, clock(), recorder().exec).deployLocal(['docs/x.md']);
+  assert.equal(fs.existsSync(nothing.lastFile), false);
+});
+
+test('localStackDown is one look at the api and the web: it names what does not answer and never asks a port that is not the stack\'s own (R80)', async (t) => {
+  const up = stackSetup(t);
+  assert.deepEqual(await up.d.localStackDown(), []);
+  assert.deepEqual(up.events, [`fetch ${HEALTH}`, `fetch ${WEB}`], 'one request each, no command');
+
+  const down = stackSetup(t, { [HEALTH]: refused, [WEB]: text('bad gateway', 502) });
+  assert.deepEqual(await down.d.localStackDown(), [
+    'the local Sand Bench api at http://127.0.0.1:28787/health did not answer',
+    'the local Sand Bench web at http://127.0.0.1:28080/ answered HTTP 502',
+  ]);
+  assert.deepEqual(down.clk.sleeps, [], 'a look, not a wait');
+
+  // a port that is missing, or is the other stack's, is reported and never asked
+  for (const envText of ['SB_LOCAL_API_PORT=28787\r\n', 'SB_LOCAL_API_PORT=28787\r\nSB_LOCAL_WEB_PORT=8080\r\n', 'SB_LOCAL_API_PORT=28787\r\nSB_LOCAL_WEB_PORT=http://x\r\n']) {
+    const f = fixture(t, envText);
+    const asked: string[] = [];
+    const fetchFn = (async (input: string | URL | Request) => { asked.push(String(input)); return new Response('ok'); }) as unknown as typeof fetch;
+    const problems = await make(f, clock(), recorder().exec, { fetchFn }).localStackDown();
+    assert.equal(problems.length, 1, envText);
+    assert.match(problems[0]!, /SB_LOCAL_WEB_PORT is not set to a port of its own/);
+    assert.deepEqual(asked, [API_HEALTH], envText);
+  }
+});
+
+test('the wait after a rebuild leaves out a service that was not rebuilt and has no port of its own, and never asks the other stack (R80)', async (t) => {
+  const f = fixture(t, 'SB_LOCAL_WEB_PORT=28080\r\n');
+  const asked: string[] = [];
+  const fetchFn = (async (input: string | URL | Request) => { asked.push(String(input)); return new Response('ok'); }) as unknown as typeof fetch;
+  await make(f, clock(), recorder().exec, { fetchFn }).deployLocal(['apps/web/public/a.html']);
+  assert.deepEqual(asked, [WEB_ROOT]);
+  for (const url of asked) assert.doesNotMatch(url, OTHER_STACK);
+});
+
+test('an import the engine container lacks is an EnvironmentFault: the image is behind main, not the issue (R81)', async (t) => {
+  const { roll } = rollSetup(t, { sources: { [FILE_B]: "import { x } from './not-there.js';\n" }, container: RUNNING });
+  const err = await thrown(() => roll([FILE_B]));
+  assert.equal(err.name, 'EnvironmentFault');
+  assert.match(err.message, /rebuild it from main/);
 });
 
 // ----------------------------------------------------------------------------------- the safety rules over every flow
