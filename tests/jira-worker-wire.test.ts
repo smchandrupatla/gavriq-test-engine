@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,11 +6,14 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CircuitBreaker, type RunResult, type Runner, type SpawnLike } from '../apps/jira-worker/src/claude-run.js';
 import { deployExec } from '../apps/jira-worker/src/deploy.js';
+import { makeEngine } from '../apps/jira-worker/src/engine.js';
 import type { Candidate } from '../apps/jira-worker/src/pick.js';
 import { makeDefaultExec, type Exec } from '../apps/jira-worker/src/repos.js';
 import {
   InstanceLockError,
+  LOCK_STALE_MS,
   buildDeps,
+  checkoutProblems,
   feedBreaker,
   issueWorktreeExec,
   makeImpStatus,
@@ -32,11 +35,19 @@ import {
  * is used.
  */
 
-const tmp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'jw-wire-'));
+const made: string[] = [];
+const tmp = (): string => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'jw-wire-'));
+  made.push(d);
+  return d;
+};
+after(() => {
+  for (const d of made) fs.rmSync(d, { recursive: true, force: true });
+});
 
 // ---------------------------------------------------------------- the instance lock
 
-test('the instance lock: taken when free, refused while its pid lives, taken over from a dead pid or after a day', () => {
+test('the instance lock: taken when free, refused while its pid lives, taken over from a dead pid or a heartbeat 3 hours old', () => {
   const dir = tmp();
   const file = path.join(dir, 'logs', 'jira-worker.state.json.lock');
   const alive = new Set<number>();
@@ -54,15 +65,46 @@ test('the instance lock: taken when free, refused while its pid lives, taken ove
   a.release(); // the old holder's release must not remove the new holder's lock
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).pid, 200);
 
-  // A lock older than a day is taken over even when its pid is in use again (the pid was reused).
+  // A heartbeat older than LOCK_STALE_MS is taken over even when its pid is in use again (hung, or the pid was reused).
+  assert.equal(LOCK_STALE_MS, 3 * 3_600_000);
   alive.add(200);
-  const c = takeInstanceLock(file, { pid: 300, isAlive: (p) => alive.has(p), now: at('2026-12-25T11:00:01.000Z') });
+  assert.throws(() => takeInstanceLock(file, { pid: 300, isAlive: (p) => alive.has(p), now: at('2026-12-24T14:00:00.000Z') }), InstanceLockError, 'exactly 3 hours: still fresh');
+  const c = takeInstanceLock(file, { pid: 300, isAlive: (p) => alive.has(p), now: at('2026-12-24T14:00:01.000Z') });
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).pid, 300);
   b.release();
   assert.ok(fs.existsSync(file));
   c.release();
   assert.ok(!fs.existsSync(file), 'the holder removes its own lock');
   c.release(); // twice is harmless
+});
+
+test('the instance lock: a live worker that refreshes its heartbeat keeps the lock however long ago it started', () => {
+  const file = path.join(tmp(), 'x.lock');
+  let clock = Date.parse('2026-12-24T10:00:00.000Z');
+  const now = () => new Date(clock);
+  const a = takeInstanceLock(file, { pid: 100, isAlive: (p) => p === 100, now });
+  // Two days of running, refreshed every hour.
+  for (let h = 0; h < 48; h++) {
+    clock += 3_600_000;
+    assert.equal(a.refresh(), true);
+  }
+  const held = JSON.parse(fs.readFileSync(file, 'utf8')) as { pid: number; since: string; at: string };
+  assert.equal(held.since, '2026-12-24T10:00:00.000Z', 'the start time stays');
+  assert.equal(held.at, '2026-12-26T10:00:00.000Z', 'the heartbeat moved');
+  clock += 60_000;
+  assert.throws(() => takeInstanceLock(file, { pid: 200, isAlive: () => true, now }), (e: unknown) => e instanceof InstanceLockError && /pid 100/.test((e as Error).message));
+  // Without refreshing, the same lock goes stale 3 hours after the last heartbeat.
+  clock += 3 * 3_600_000;
+  const b = takeInstanceLock(file, { pid: 200, isAlive: () => true, now });
+  assert.equal(a.refresh(), false, 'a lock taken over is no longer refreshed by its old holder');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).pid, 200, 'and the old holder wrote nothing');
+  a.release();
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).pid, 200);
+  assert.equal(b.refresh(), true);
+  b.release();
+  assert.ok(!fs.existsSync(file));
+  assert.equal(b.refresh(), false, 'a released lock is not written again');
+  assert.ok(!fs.existsSync(file));
 });
 
 test('the instance lock: a damaged lock is taken over only when it is not fresh; a lock dated in the future is not trusted', () => {
@@ -173,7 +215,7 @@ test('queueCaseFix queues the cases with the engine\'s auto-fix on, waits for th
     return { status: 404, body: {} };
   });
   let clock = Date.parse('2026-12-24T10:00:00.000Z');
-  const queue = makeQueueCaseFix({ base: 'http://127.0.0.1:8797', fetchFn, now: () => new Date(clock), sleep: async (ms) => { clock += ms; }, stopRequested: () => false, waitMin: 90, pollMs: 30_000 });
+  const queue = makeQueueCaseFix({ base: 'http://127.0.0.1:8797', fetchFn, now: () => new Date(clock), sleep: async (ms) => { clock += ms; }, queueRun: makeEngine('http://127.0.0.1:8797', fetchFn).queueRun, waitMin: 90, pollMs: 30_000 });
   const id = await queue(['CASE-A', 'CASE-B', 'CASE-A']);
   assert.equal(id, 'run-2', 'the verifying run, whose results show the cases as they are after the fixer');
   const posts = seen.filter((s) => s.method === 'POST');
@@ -189,17 +231,44 @@ test('queueCaseFix queues the cases with the engine\'s auto-fix on, waits for th
   assert.equal(polls, 3);
 });
 
-test('queueCaseFix: a fix loop that never ends in time, or a stop, throws (the cycle keeps the cases failing)', async () => {
-  const { fetchFn } = engineFake((url, method) =>
-    method === 'POST' ? { status: 202, body: { data: { run_id: 'run-1' } } } : url.includes('run-fix-loops') ? { status: 200, body: { data: { state: 'running' } } } : { status: 404, body: {} },
-  );
+test('queueCaseFix: a fix loop that never ends in time is asked to stop, then the call throws (the cycle keeps the cases failing)', async () => {
+  let stopAnswer = 200;
+  const { seen, fetchFn } = engineFake((url, method) => {
+    if (method === 'POST' && url.endsWith('/stop')) return { status: stopAnswer, body: { data: {} } };
+    if (method === 'POST') return { status: 202, body: { data: { run_id: 'run-1' } } };
+    return url.includes('run-fix-loops') ? { status: 200, body: { data: { state: 'running' } } } : { status: 404, body: {} };
+  });
   let clock = 0;
-  const slow = makeQueueCaseFix({ base: 'http://e', fetchFn, now: () => new Date(clock), sleep: async (ms) => { clock += ms; }, stopRequested: () => false, waitMin: 10, pollMs: 30_000 });
+  const logs: string[] = [];
+  const queueRun = async (): Promise<string> => { throw new Error('no verifying run after a timeout'); };
+  const slow = makeQueueCaseFix({ base: 'http://e', fetchFn, now: () => new Date(clock), sleep: async (ms) => { clock += ms; }, queueRun, waitMin: 10, pollMs: 30_000, log: (l) => logs.push(l) });
+  await assert.rejects(slow(['A']), /10 minutes.*asked to stop/);
+  assert.equal(clock, 10 * 60_000, 'bounded by waitMin');
+  const stops = seen.filter((s) => s.method === 'POST' && s.url === 'http://e/api/v1/run-fix-loops/run-1/stop');
+  assert.equal(stops.length, 1, 'the engine fix loop is asked to stop so its reruns do not keep the queue busy');
+  assert.deepEqual(logs, []);
+  // A failed stop call is logged, and the call still throws its own error.
+  stopAnswer = 500;
+  clock = 0;
   await assert.rejects(slow(['A']), /10 minutes/);
-  let stop = false;
-  const stopped = makeQueueCaseFix({ base: 'http://e', fetchFn, now: () => new Date(0), sleep: async () => { stop = true; }, stopRequested: () => stop, waitMin: 10, pollMs: 30_000 });
-  await assert.rejects(stopped(['A']), /stop/i);
+  assert.match(logs.join('\n'), /could not be stopped: HTTP 500/);
   await assert.rejects(slow([]), /at least one/);
+});
+
+test('queueCaseFix: a stop request does not end the wait: the fix loop runs to its end and the cases are verified', async () => {
+  let polls = 0;
+  let runs = 0;
+  const { seen, fetchFn } = engineFake((url, method) => {
+    if (method === 'POST' && url.endsWith('/api/v1/runs')) return { status: 202, body: { data: { run_id: `run-${++runs}` } } };
+    if (url.includes('/api/v1/run-fix-loops/run-1')) return { status: 200, body: { data: { state: ++polls < 5 ? 'running' : 'converged' } } };
+    return { status: 404, body: {} };
+  });
+  let clock = 0;
+  // The wiring passes the stop-aware waits nothing here: the stop file appearing mid-wait changes nothing.
+  const q = makeQueueCaseFix({ base: 'http://e', fetchFn, now: () => new Date(clock), sleep: async (ms) => { clock += ms; }, queueRun: makeEngine('http://e', fetchFn).queueRun, waitMin: 90, pollMs: 30_000 });
+  assert.equal(await q(['A']), 'run-2');
+  assert.equal(polls, 5);
+  assert.equal(seen.filter((s) => s.url.endsWith('/stop')).length, 0);
 });
 
 test('queueCaseFix: no fix loop two minutes after the run ended means the engine opened none: verify at once', async () => {
@@ -211,7 +280,7 @@ test('queueCaseFix: no fix loop two minutes after the run ended means the engine
     if (url.endsWith('/api/v1/runs/run-1')) return { status: 200, body: { data: { state: 'completed' } } };
     return { status: 404, body: {} };
   });
-  const q = makeQueueCaseFix({ base: 'http://e', fetchFn, now: () => new Date(clock), sleep: async (ms) => { clock += ms; }, stopRequested: () => false, waitMin: 90, pollMs: 30_000 });
+  const q = makeQueueCaseFix({ base: 'http://e', fetchFn, now: () => new Date(clock), sleep: async (ms) => { clock += ms; }, queueRun: makeEngine('http://e', fetchFn).queueRun, waitMin: 90, pollMs: 30_000 });
   assert.equal(await q(['A']), 'run-2');
   assert.ok(clock >= 120_000 && clock < 10 * 60_000, `waited ${clock} ms`);
   assert.equal(seen.filter((s) => s.method === 'POST').length, 2);
@@ -219,7 +288,7 @@ test('queueCaseFix: no fix loop two minutes after the run ended means the engine
 
 // ---------------------------------------------------------------- the spec status
 
-test('impStatus maps the Sand Bench improvement folders on origin/main; a failed listing is unknown; the listing is cached', () => {
+test('impStatus maps the Sand Bench improvement folders on origin/main; a failed listing is in progress (fails closed); the listing is cached', () => {
   const calls: string[][] = [];
   let listing = [
     'improvements/IMP-001.md',
@@ -260,7 +329,12 @@ test('impStatus maps the Sand Bench improvement folders on origin/main; a failed
   assert.equal(status('IMP-BUC034'), 'completed', 'read again after the cache time');
   fail = true;
   clock += 11 * 60_000;
-  assert.equal(status('IMP-BUC034'), 'unknown');
+  assert.equal(status('IMP-BUC034'), 'in-progress', 'a failed listing passes the issue over for now (never eligible on a guess)');
+  assert.equal(status('IMP-ANYTHING'), 'in-progress');
+  assert.equal(status('IMP-../x'), 'unknown', 'an invalid ref is still not a spec');
+  fail = false;
+  clock += 11 * 60_000;
+  assert.equal(status('IMP-BUC034'), 'completed', 'a failed listing is not remembered past the cache time');
   // A dry run never fetches.
   const dryCalls: string[] = [];
   makeImpStatus({ exec: (_c, a) => { dryCalls.push(a[0]!); return ''; }, cleanWorktree: 'D:/x/c', now: () => new Date(0), fetch: false, log: () => {} })('IMP-1');
@@ -409,6 +483,30 @@ test('pathsFor resolves every file against the engine root, with either slash', 
   assert.equal(path.dirname(p.deployLockFile), path.join(root, 'logs'));
   const abs = path.join(os.tmpdir(), 'elsewhere', 'state.json');
   assert.equal(pathsFor(root, { stateFile: abs, stopFile: abs.replace(/\\/g, '/') }).stopFile, abs);
+  assert.equal(p.engineRoot, root);
+});
+
+test('pathsFor takes explicit Sand Bench checkouts; checkoutProblems names each of the three that is not a git checkout', () => {
+  const base = tmp();
+  const engine = path.join(base, '.worktrees', 'jira-worker');
+  const real = path.join(base, 'sand-bench-enterprise');
+  const clean = path.join(base, 'sbe-local-stack');
+  const p = pathsFor(engine.replace(/\\/g, '/'), { stateFile: 'logs/s.json', stopFile: 'logs/s.stop', sandBenchReal: real.replace(/\\/g, '/'), sandBenchClean: clean });
+  assert.equal(p.engineRoot, engine);
+  assert.equal(p.sandBenchReal, real);
+  assert.equal(p.sandBenchClean, clean);
+  const fromWorktree = pathsFor(engine, { stateFile: 'logs/s.json', stopFile: 'logs/s.stop' });
+  assert.equal(fromWorktree.sandBenchReal, path.join(base, '.worktrees', 'sand-bench-enterprise'), 'the default sits beside the engine root');
+  const problems = checkoutProblems(fromWorktree);
+  assert.equal(problems.length, 3);
+  assert.ok(problems.every((x) => /is not a git checkout/.test(x)));
+  assert.ok(problems.some((x) => x.includes(path.join(base, '.worktrees', 'sbe-local-stack'))));
+  fs.mkdirSync(path.join(engine, '.git'), { recursive: true });
+  fs.mkdirSync(path.join(real, '.git'), { recursive: true });
+  fs.mkdirSync(clean, { recursive: true });
+  assert.deepEqual(checkoutProblems(p), [`the clean Sand Bench worktree ${clean} is not a git checkout (no .git in it)`]);
+  fs.writeFileSync(path.join(clean, '.git'), 'gitdir: D:/x/.git/worktrees/sbe-local-stack\n');
+  assert.deepEqual(checkoutProblems(p), [], 'a worktree\'s .git file counts');
 });
 
 // ---------------------------------------------------------------- buildDeps: writers wired, or refused in a dry run
@@ -536,6 +634,40 @@ test('buildDeps refuses an exec for the deployer that drops env and the time lim
   assert.throws(() => buildDeps(w.config, io), /makeDeployExec/);
 });
 
+test('buildDeps: every wait sleeps through the heartbeat hook (waitMs and the case-fix wait), so a long wait keeps the lock fresh', async () => {
+  const w = buildWorld(false);
+  let beats = 0;
+  let polls = 0;
+  const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('run-fix-loops')) return new Response(JSON.stringify({ data: { state: ++polls < 4 ? 'running' : 'converged' } }), { status: 200 });
+    void init;
+    return new Response('{"data":{"run_id":"r1"}}', { status: 202 });
+  }) as typeof fetch;
+  const built = buildDeps({ ...w.config, heartbeat: () => { beats++; } }, { ...w.io, fetch: fetchFn });
+  await built.deps.waitMs(60_000);
+  assert.ok(beats >= 1, 'waitMs');
+  const before = beats;
+  assert.equal(await built.deps.queueCaseFix(['CASE-ONE']), 'r1');
+  assert.ok(beats - before >= 3, `the case-fix polls (${beats - before})`);
+});
+
+test('buildDeps: a stop requested during the case-fix wait does not end it (R68): the fix loop is waited for and the cases verified', async () => {
+  const w = buildWorld(false);
+  let polls = 0;
+  const posts: string[] = [];
+  const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if ((init?.method ?? 'GET') === 'POST') posts.push(url);
+    if (url.includes('run-fix-loops')) return new Response(JSON.stringify({ data: { state: ++polls < 4 ? 'running' : 'converged' } }), { status: 200 });
+    return new Response(`{"data":{"run_id":"r${posts.length}"}}`, { status: 202 });
+  }) as typeof fetch;
+  const built = buildDeps({ ...w.config, stopRequested: () => true }, { ...w.io, fetch: fetchFn });
+  assert.equal(await built.deps.queueCaseFix(['CASE-ONE']), 'r2', 'the verifying run, not an error');
+  assert.equal(polls, 4);
+  assert.equal(posts.filter((u) => u.endsWith('/stop')).length, 0);
+});
+
 test('buildDeps: the run ceiling counts the hour; past it a run is not started', async () => {
   const w = buildWorld(false);
   const built = buildDeps({ ...w.config, runCeiling: 2 }, w.io);
@@ -564,4 +696,14 @@ test('importing worker.ts starts nothing; isEntryPoint matches only the module i
   }
   assert.equal(mod.isEntryPoint(path.resolve('tests/jira-worker-wire.test.ts'), url), false);
   assert.equal(mod.isEntryPoint(undefined, url), false);
+  // Started through a junction (Windows) or symbolic link to the source folder: still this module.
+  const link = path.join(tmp(), 'src-link');
+  fs.symlinkSync(path.dirname(file), link, process.platform === 'win32' ? 'junction' : 'dir');
+  try {
+    assert.equal(mod.isEntryPoint(path.join(link, 'worker.ts'), url), true, 'compared as real paths');
+    assert.equal(mod.isEntryPoint(path.join(link, 'wire.ts'), url), false);
+  } finally {
+    fs.unlinkSync(link); // the link only, never the source folder it points at
+  }
+  assert.ok(fs.existsSync(file));
 });

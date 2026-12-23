@@ -26,30 +26,52 @@ under the owner's own Jira account.** The worker's comments always start with `J
   posts what it found and labels them `needs-owner`.
 - Issues assigned to someone else are left alone. The worker knows your Atlassian account id only from the environment
   variable `JIRA_WORKER_ACCOUNT_ID` (put it in the engine's `.env`); without it, every assigned issue counts as someone
-  else's, including your own.
+  else's, including your own (the worker warns at start-up when it is not set).
 - Issues whose title starts with `[IMP-…]` mirror a spec of Sand Bench's own improvement loop. The worker reads where that
   spec sits on Sand Bench `origin/main` (`improvements/new/`, `in-progress/`, `completed/` or `done/`, as
   `scripts/improvement-loop.mjs` in the Sand Bench repository moves them) and skips the issue while the spec is in progress,
-  and for good once it is completed. A spec in `incomplete/`, outside these folders, or a listing that fails counts as
-  unknown, and the issue may be taken.
+  and for good once it is completed. A spec in `incomplete/` or outside these folders counts as unknown, and the issue may
+  be taken. When the listing itself fails (no fetch, a broken clean worktree) every `[IMP-…]` issue is passed over for now,
+  as if its spec were in progress; it is not remembered as skipped, so the next cycle after a listing works can take it.
 - Order: Bugs, then Tasks, then the rest; High before Low; oldest first.
 
 ## Start, stop, status
 
-From the engine checkout (`D:\smchandrupatla\gavriq-test-engine`), in Git Bash:
+Once this code is merged, from the engine checkout (`D:\smchandrupatla\gavriq-test-engine`), in Git Bash:
 
 ```
 .tmp/start-loop.sh jira-worker --import tsx apps/jira-worker/src/worker.ts
 ```
 
-That loads `.env` (CR-safe) and appends the output to `logs/jira-worker.out` and `logs/jira-worker.err`. The worker also
-writes its own timestamped log to `logs/jira-worker.log`. `npm run start:jira-worker` starts it in the foreground.
+`.tmp/start-loop.sh` always changes to the main checkout `/d/smchandrupatla/gavriq-test-engine` first, loads its `.env`
+(carriage returns stripped) and appends the output to `logs/jira-worker.out` and `logs/jira-worker.err` there. The worker
+also writes its own timestamped log to `logs/jira-worker.log`; no log is rotated, so trimming them is the operator's.
+`npm run start:jira-worker` starts it in the foreground but does **not** load `.env`: `JIRA_WORKER_ACCOUNT_ID` and
+`SEED_TOKEN` are then missing unless exported in the shell.
+
+**The three checkouts.** The worker needs the engine checkout, the real Sand Bench checkout and the clean Sand Bench worktree,
+each a git checkout (a `.git` folder or file). By default the engine is the checkout the code itself is in, and the two
+Sand Bench ones are `sand-bench-enterprise` and `sbe-local-stack` beside it. Every mode that works (not `--status`,
+`--forget` or `--dry-run`) refuses to start, exit code 2, naming the missing path, unless all three exist. **Until this
+code is merged it lives only in the worktree `.worktrees\jira-worker`**, where the defaults point at folders that do not
+exist; start it from there with the paths given:
+
+```
+node --import tsx apps/jira-worker/src/worker.ts --once --engine-root D:/smchandrupatla/gavriq-test-engine \
+  --sand-bench-real D:/smchandrupatla/sand-bench-enterprise --sand-bench-clean D:/smchandrupatla/sbe-local-stack
+```
+
+(`.tmp/start-loop.sh` cannot start the worktree's code: it always runs from the main checkout.) The state, stop, lock and
+log files are then the named engine root's.
 
 - **Stop:** create the stop file `logs/jira-worker.stop`. The worker finishes the step it is in and exits 0. The idle
-  sleep, the merge wait and the wait for the engine's fix loop end within seconds; a step can still be long: an engine run
-  is waited for up to 90 minutes, a Claude run up to its stage limit (45 minutes for implement), and a rebuild up to about
-  two hours. Ctrl+C does the same; a second Ctrl+C exits at once (progress is saved after every step, so a restart
-  resumes). **Remove the stop file before starting again:** while it exists the worker does not start.
+  sleep and the merge wait end within seconds; a step can still be long: an engine run is waited for up to 90 minutes, the
+  engine's fix loop for failing cases also up to 90 minutes (on purpose: a stop there would be recorded as a failed proof,
+  costing an attempt and posting a misleading comment), a Claude run up to its stage limit (45 minutes for implement), and
+  a rebuild up to about two hours. Ctrl+C does the same; a second Ctrl+C exits at once with exit code 130 (progress is
+  saved after every step, so a restart resumes), except during a synchronous git, test or build command (up to 30
+  minutes), which no signal interrupts until it returns. **Remove the stop file before starting again:** while it exists
+  the worker does not start.
 - **Status:** `node --import tsx apps/jira-worker/src/worker.ts --status` prints the number of issues in each stage, every
   parked issue with its reason, and the planned issues waiting for `worker-go`. It reads the state file only.
 - **One cycle:** `--once` runs one cycle and stops.
@@ -57,13 +79,20 @@ writes its own timestamped log to `logs/jira-worker.log`. `npm run start:jira-wo
   what the review would add (checklist names only, never the Jira text) and whether it would wait for `worker-go`. It runs
   only the read-only pick and read-back stages and writes nothing to Jira, git, GitHub, the engine or docker. It takes no
   lock, so it can run beside a running worker.
-- **One worker at a time.** The worker takes the lock `logs/jira-worker.state.json.lock` (its pid and start time) before it
-  touches anything. A second worker refuses with exit code 2 while the first one's pid lives. A lock whose pid is gone, or
-  that is older than a day, is taken over. Two workers would undo each other (one's start-up unpause could release engine
+- **One worker at a time.** The worker takes the lock `logs/jira-worker.state.json.lock` (its pid, start time and a
+  heartbeat) before it touches anything, and rewrites the heartbeat at most every 30 seconds while it loops and waits. A
+  second worker refuses with exit code 2 while the first one's pid lives and its heartbeat is less than **3 hours** old,
+  however long ago it started. A lock whose pid is gone, or whose heartbeat is older than 3 hours (a hung worker, or the pid
+  reused by another program), is taken over. Two workers would undo each other (one's start-up unpause could release engine
   workers the other paused mid-seed).
 - At start-up the worker warns when `logs/pr-merger/poll.log` was not written in the last 10 minutes (the PR merge agent
-  may not be running, so this repository's PRs would wait and park) and when the engine does not answer `/health`. Neither
-  stops it.
+  may not be running, so this repository's PRs would wait and park), when the engine does not answer `/health`, and when
+  `JIRA_WORKER_ACCOUNT_ID` is not set. None of them stops it.
+- **Forget an issue:** `--forget KAN-123` (with the worker stopped; it takes the same lock and refuses with exit code 2
+  while a worker runs) removes that issue's saved progress and its skip entry, and leaves every other issue as it was. It
+  prints what it removed: the stage, the branch, each pull request (close an open one by hand if it is not wanted) and each
+  worktree (remove it by hand with `git worktree remove` if it is still there). It writes nothing to Jira. Exit code 1 when
+  nothing was recorded for the key.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -74,10 +103,15 @@ writes its own timestamped log to `logs/jira-worker.log`. `npm run start:jira-wo
 | `--proof-gap-min N` | 180 | Minutes between two rebuilds of the local Sand Bench (0 to 10080; 0: whenever the queue is quiet). |
 | `--state-file PATH` | `logs/jira-worker.state.json` | Saved progress per issue; a restart resumes from it. |
 | `--stop-file PATH` | `logs/jira-worker.stop` | See Stop. |
+| `--forget KAN-N` | | See Forget an issue. |
+| `--engine-root PATH` | the checkout the code is in | The engine checkout (logs, state, `.env`, catalogue). Either slash. |
+| `--sand-bench-real PATH` | `sand-bench-enterprise` beside the engine | The real Sand Bench checkout (its repository makes the issue worktrees). |
+| `--sand-bench-clean PATH` | `sbe-local-stack` beside the engine | The clean Sand Bench worktree the local stack is rebuilt from. |
 
 Numbers must be plain whole numbers in range; anything else is refused before the worker starts (exit code 2). Exit codes:
-0 stopped or finished, 1 stopped by the breaker or a start-up failure, 2 refused (bad option, another worker running, or
-`TEST_ENGINE_API` pointing at the other stack's ports). Environment: `TEST_ENGINE_API` (default `http://127.0.0.1:8797`),
+0 stopped or finished, 1 stopped by the breaker, a start-up failure, a `--once` cycle that failed, or `--forget` with
+nothing to forget, 2 refused (bad option, another worker running, a checkout missing, or `TEST_ENGINE_API` pointing at the
+other stack's ports), 130 a second Ctrl+C. Environment: `TEST_ENGINE_API` (default `http://127.0.0.1:8797`),
 `JIRA_WORKER_ACCOUNT_ID`, `SEED_TOKEN` (sent with the engine seed when the engine has one), `CLAUDE_BIN` (optional; the
 claude binary is otherwise found again on every run by `apps/fixer-agent/src/claude-bin.ts`).
 
@@ -104,7 +138,9 @@ question or says why it will not do the work. Parked issues (`worker-parked`) ar
 | `worker-parked` | worker | The worker gave up after 3 attempts or a bounded wait; the reason is in the last comment and in `--status`. |
 | `worker-done` | worker | The closing check passed and the worker moved the issue to Done. |
 
-Remove `needs-owner` or `worker-parked` (and answer the question in the issue) to let the worker take it again.
+**To let the worker take a parked or `needs-owner` issue again:** answer the question in the issue, remove the label in
+Jira, then run `node --import tsx apps/jira-worker/src/worker.ts --forget KAN-123` (with the worker stopped). Removing the
+label alone is not enough: the worker never takes again an issue its saved progress already holds.
 
 ## What each comment means
 
@@ -188,6 +224,10 @@ It never:
   runs in a row that fail with no output stop the whole worker** (exit code 1, the reason printed): that pattern means
   Claude itself is not working (a stale binary path, a logged-out connector, a usage limit). Timeouts and refused runs do
   not count. Check `echo "Reply with exactly the word ok" | claude -p` by hand, then start again.
+- **Spend.** Each Claude run has a cap (`claude -p --max-budget-usd`): $1 for pick, read-back, claim, note, record and
+  close, $5 for review, $3 for the diff review, $15 for implement. A run that reaches its cap ends without a result; when
+  it prints nothing it counts toward the breaker like any empty failure, so three overruns in a row stop the worker. The
+  worst case is about $15 × `--run-ceiling` (20) = $300 an hour if every run were an implement run at its cap.
 - **Resumable.** Progress is saved after every step; a restart resumes the same issue with the same worktrees, branch, PRs
   and engine run, and never opens a second PR.
 
@@ -229,7 +269,9 @@ Stated honestly; none of them is hidden by the tests.
 
 ## First supervised run (checklist)
 
-Do these in order, watching; the owner decides when to go past step 2.
+Do these in order, watching; the owner decides when to go past step 2. Until the code is merged, add the three path
+options of "The three checkouts" to steps 1 and 3 (the dry run does not refuse without them, but its spec listing then
+fails and every `[IMP-…]` issue is passed over).
 
 1. `node --import tsx apps/jira-worker/src/worker.ts --once --dry-run`: the next KAN Bug is printed with its completeness
    result, and nothing changes in Jira.
@@ -238,12 +280,12 @@ Do these in order, watching; the owner decides when to go past step 2.
 3. `--once` on one small, well-described Bug while watching: the worktree, the PR, the merge by Sand Bench's merge agent,
    the rebuild, the reruns and the closing record, and that the Jira closes only after the closing check passes. Also check
    that the Sand Bench unit test ran under `node --import tsx --test` (limit 10).
-4. Only then start the loop with `.tmp/start-loop.sh` and leave it running; write down what the first hours looked like.
+4. Only then, and once the code is merged, start the loop with `.tmp/start-loop.sh` and leave it running; write down what the first hours looked like.
 
 ## Files
 
-- `logs/jira-worker.state.json` saved progress; `.lock` beside it is the single-instance lock.
-- `logs/jira-worker.log` the worker's own log (no `.env` values; no Jira bodies).
+- `logs/jira-worker.state.json` saved progress; `.lock` beside it is the single-instance lock (pid, start, heartbeat).
+- `logs/jira-worker.log` the worker's own log (no `.env` values; no Jira bodies). It grows without limit; rotate it by hand.
 - `logs/jira-worker.stop` the stop file.
 - `logs/jira-worker.deploy.lock`, `.paused`, `logs/jira-worker.deploy.last` the rebuild lock, the paused engine workers, the
   end of the last rebuild.

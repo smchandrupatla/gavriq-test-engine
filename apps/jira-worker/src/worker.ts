@@ -3,11 +3,13 @@
  * `.tmp/start-loop.sh jira-worker --import tsx apps/jira-worker/src/worker.ts` from the engine checkout. See
  * docs/JIRA-WORKER.md for what it does and how to run it.
  *
- * Start-up order (tests/jira-worker-entry.test.ts): options checked; `--status` prints the saved state and ends; a stop
- * file that is already there means nothing starts; the single-instance lock is taken BEFORE anything touches the state,
- * docker or Jira; the real dependencies are built (wire.ts); warnings for a stale merge-agent log and an engine that does
- * not answer; workers an earlier crash left paused are unpaused (a failure stops here); then the loop. `--dry-run` takes no
- * lock and unpauses nothing: it runs pick and a read-only review and writes nothing.
+ * Start-up order (tests/jira-worker-entry.test.ts): options checked; `--status` prints the saved state and ends;
+ * `--forget KEY` (under the lock) drops one issue from the saved progress and ends; a stop file that is already there means
+ * nothing starts; the three checkouts (engine, real Sand Bench, clean Sand Bench) must be git checkouts; the single-instance
+ * lock is taken BEFORE anything touches the state, docker or Jira, and its heartbeat is refreshed while the worker runs; the
+ * real dependencies are built (wire.ts); warnings for a stale merge-agent log, an engine that does not answer and a missing
+ * JIRA_WORKER_ACCOUNT_ID; workers an earlier crash left paused are unpaused (a failure stops here); then the loop.
+ * `--dry-run` takes no lock and unpauses nothing: it runs pick and a read-only review and writes nothing.
  *
  * Nothing runs when this module is imported: `main()` starts only when this file is the process's entry point.
  */
@@ -18,8 +20,19 @@ import { checklistFor, assess } from './completeness.js';
 import { runCycle, type CycleResult, type WorkerDeps } from './cycle.js';
 import { isEligible, needsGoAhead, rank } from './pick.js';
 import { mergerFresh } from './repos.js';
-import { loadState, type Stage, type WorkerState } from './state.js';
-import { InstanceLockError, buildDeps, dotEnvValues, pathsFor, realIo, sleepUnlessStopped, takeInstanceLock, type Built, type WorkerIo } from './wire.js';
+import { loadState, saveState, type Stage, type WorkerState } from './state.js';
+import {
+  InstanceLockError,
+  buildDeps,
+  checkoutProblems,
+  dotEnvValues,
+  pathsFor,
+  realIo,
+  sleepUnlessStopped,
+  takeInstanceLock,
+  type Built,
+  type WorkerIo,
+} from './wire.js';
 
 export interface Args {
   once: boolean;
@@ -32,6 +45,12 @@ export interface Args {
   proofGapMin: number;
   stateFile: string;
   stopFile: string;
+  /** `--forget KEY`: drop this issue from the saved progress, then end. */
+  forget?: string;
+  /** Explicit checkouts; by default the engine is this code's own checkout and the Sand Bench ones sit beside it. */
+  engineRoot?: string;
+  sandBenchReal?: string;
+  sandBenchClean?: string;
 }
 
 export class UsageError extends Error {
@@ -53,7 +72,16 @@ export const USAGE = [
   '  --proof-gap-min N      minutes between two local Sand Bench rebuilds (default 180, 0 to 10080)',
   '  --state-file PATH      default logs/jira-worker.state.json',
   '  --stop-file PATH       default logs/jira-worker.stop',
+  '  --forget KAN-N         drop one issue from the saved progress (the worker must be stopped), then stop',
+  '  --engine-root PATH     the engine checkout (default: the checkout this code is in)',
+  '  --sand-bench-real PATH the real Sand Bench checkout (default: sand-bench-enterprise beside the engine)',
+  '  --sand-bench-clean PATH the clean Sand Bench worktree (default: sbe-local-stack beside the engine)',
 ].join('\n');
+const PATH_OPTIONS: Record<string, 'engineRoot' | 'sandBenchReal' | 'sandBenchClean'> = {
+  '--engine-root': 'engineRoot',
+  '--sand-bench-real': 'sandBenchReal',
+  '--sand-bench-clean': 'sandBenchClean',
+};
 
 const NUMBERS: Record<string, { key: 'idleMin' | 'mergeWaitMin' | 'runCeiling' | 'proofGapMin'; min: number; max: number }> = {
   '--idle-min': { key: 'idleMin', min: 1, max: 1440 },
@@ -119,6 +147,19 @@ export function parseArgs(argv: string[]): Args {
       a[name === '--state-file' ? 'stateFile' : 'stopFile'] = v;
       continue;
     }
+    const pathKey = PATH_OPTIONS[name];
+    if (pathKey) {
+      const v = value();
+      if (v.trim() === '') throw new UsageError(`${name} needs a path`);
+      a[pathKey] = path.resolve(v.replace(/\\/g, '/'));
+      continue;
+    }
+    if (name === '--forget') {
+      const v = value();
+      if (!/^KAN-\d{1,9}$/.test(v)) throw new UsageError(`--forget needs an issue key like KAN-123, not ${JSON.stringify(v.slice(0, 40))}`);
+      a.forget = v;
+      continue;
+    }
     throw new UsageError(`unknown option ${JSON.stringify(raw)}`);
   }
   return a;
@@ -166,27 +207,36 @@ export interface LoopOptions {
   sliceMs?: number;
   /** Default runCycle; tests script it. */
   cycle?(d: WorkerDeps): Promise<CycleResult>;
+  /** Refreshes the single-instance lock (the caller throttles it); called every iteration and before every idle slice. */
+  heartbeat?(): void;
 }
 
 /**
  * runCycle again and again: at once after 'worked', after `idleMin` (interruptible) after 'idle', until 'stopped', the stop
- * request, or 'tripped' (exit code 1, the reason printed). `--once` ends after one cycle. A cycle that throws is logged
- * and counted as idle.
+ * request, or 'tripped' (exit code 1, the reason printed). `--once` ends after one cycle (exit code 1 when it threw). A
+ * cycle that throws is logged and counted as idle.
  */
 export async function runLoop(d: WorkerDeps, o: LoopOptions): Promise<{ code: number; reason: string }> {
   const stop = (): boolean => (o.stopRequested ?? d.stopRequested)();
   const cycle = o.cycle ?? runCycle;
+  const sleep = (ms: number): Promise<void> => {
+    o.heartbeat?.();
+    return o.sleep(ms);
+  };
   for (;;) {
+    o.heartbeat?.();
     if (stop()) {
       o.log('stopped: a stop was requested');
       return { code: 0, reason: 'a stop was requested' };
     }
     let r: CycleResult;
+    let threw = false;
     try {
       r = await cycle(d);
     } catch (e) {
       o.log(`the cycle failed: ${oneLine(e instanceof Error ? e.message : String(e), 800)}`);
       r = 'idle';
+      threw = true;
     }
     if (r === 'tripped') {
       o.log(`stopping: ${TRIPPED}`);
@@ -196,8 +246,8 @@ export async function runLoop(d: WorkerDeps, o: LoopOptions): Promise<{ code: nu
       o.log('stopped: a stop was requested');
       return { code: 0, reason: 'a stop was requested' };
     }
-    if (o.once) return { code: 0, reason: `--once: the cycle ended ${r}` };
-    if (r === 'idle') await sleepUnlessStopped(o.idleMin * 60_000, { sleep: o.sleep, stopRequested: stop, ...(o.sliceMs ? { sliceMs: o.sliceMs } : {}) });
+    if (o.once) return threw ? { code: 1, reason: '--once: the cycle failed' } : { code: 0, reason: `--once: the cycle ended ${r}` };
+    if (r === 'idle') await sleepUnlessStopped(o.idleMin * 60_000, { sleep, stopRequested: stop, ...(o.sliceMs ? { sliceMs: o.sliceMs } : {}) });
   }
 }
 
@@ -239,8 +289,55 @@ export async function dryRunPass(b: Built, print: (line: string) => void, storie
 
 const OTHER_STACK_PORTS = new Set(['8787', '8080', '5432']);
 
-/** Everything main() does, against `io`; returns the exit code. */
-export async function run(argv: string[], io: WorkerIo, engineRoot: string): Promise<number> {
+/** How often, at most, the running worker rewrites its lock's heartbeat. */
+const HEARTBEAT_MS = 30_000;
+
+/**
+ * `--forget KEY`: under the single-instance lock (refused while a worker runs), removes the issue's record and its
+ * `skipped` entry, so the worker can take the issue again; every other record is left as it was. Writes nothing to Jira.
+ */
+function forgetIssue(key: string, stateFile: string, lockFile: string, io: WorkerIo): number {
+  let lock: { release(): void };
+  try {
+    lock = takeInstanceLock(lockFile, { pid: io.pid, isAlive: (pid) => io.isAlive(pid), now: () => io.now() });
+  } catch (e) {
+    if (!(e instanceof InstanceLockError)) throw e;
+    io.printErr(`${e.message}\nStop the worker before --forget.`);
+    return 2;
+  }
+  try {
+    let s: WorkerState;
+    try {
+      s = loadState(stateFile);
+    } catch (e) {
+      io.printErr(`the saved progress could not be read: ${(e as Error).message}`);
+      return 1;
+    }
+    const r = s.issues[key];
+    const skippedFor = s.skipped[key];
+    if (!r && skippedFor === undefined) {
+      io.print(`${key}: nothing is recorded for it in ${stateFile}; nothing changed`);
+      return 1;
+    }
+    delete s.issues[key];
+    delete s.skipped[key];
+    saveState(stateFile, s);
+    io.print(`${key}: forgotten; the worker may take it again`);
+    if (r) {
+      io.print(`  it was at stage ${r.stage} after ${r.attempts} attempt(s)${r.branch ? `, branch ${r.branch}` : ''}`);
+      for (const pr of [...r.prs, ...(r.followUpPrs ?? [])]) io.print(`  pull request ${pr.url}${pr.merged ? ' (merged)' : ' (open: close it by hand if it is not wanted)'}`);
+      for (const [repo, dir] of Object.entries(r.worktrees)) if (dir) io.print(`  worktree ${dir} (${repo}): remove it by hand with git worktree remove if it is still there`);
+    }
+    if (skippedFor !== undefined) io.print(`  it was skipped: ${oneLine(skippedFor, 200)}`);
+    io.print('  Nothing was written to Jira: remove the worker-parked or needs-owner label there yourself if it is still on.');
+    return 0;
+  } finally {
+    lock.release();
+  }
+}
+
+/** Everything main() does, against `io`; returns the exit code. `engineRoot` is the default for `--engine-root`. */
+export async function run(argv: string[], io: WorkerIo, defaultEngineRoot: string): Promise<number> {
   let args: Args;
   try {
     args = parseArgs(argv);
@@ -249,7 +346,8 @@ export async function run(argv: string[], io: WorkerIo, engineRoot: string): Pro
     io.printErr(`${e.message}\n${USAGE}`);
     return 2;
   }
-  const paths = pathsFor(engineRoot, args);
+  const paths = pathsFor(args.engineRoot ?? defaultEngineRoot, args);
+  const engineRoot = paths.engineRoot;
   const engineBase = (io.env.TEST_ENGINE_API ?? 'http://127.0.0.1:8797').replace(/\/+$/, '');
   let port = '';
   try {
@@ -273,12 +371,20 @@ export async function run(argv: string[], io: WorkerIo, engineRoot: string): Pro
       return 1;
     }
   }
+  if (args.forget) return forgetIssue(args.forget, paths.stateFile, paths.lockFile, io);
   if (!args.dryRun && fs.existsSync(paths.stopFile)) {
     io.print(`the stop file ${paths.stopFile} exists, so the worker does not start; remove it to start`);
     return 0;
   }
+  if (!args.dryRun) {
+    const problems = checkoutProblems(paths);
+    if (problems.length) {
+      io.printErr(`the worker does not start: ${problems.join('; ')}. Pass --engine-root, --sand-bench-real or --sand-bench-clean (see docs/JIRA-WORKER.md).`);
+      return 2;
+    }
+  }
 
-  let lock: { release(): void } | undefined;
+  let lock: { release(): void; refresh(): boolean } | undefined;
   if (!args.dryRun) {
     try {
       lock = takeInstanceLock(paths.lockFile, { pid: io.pid, isAlive: (pid) => io.isAlive(pid), now: () => io.now() });
@@ -292,6 +398,7 @@ export async function run(argv: string[], io: WorkerIo, engineRoot: string): Pro
     let stopFlag = false;
     let signals = 0;
     let log: (line: string) => void = io.print;
+    let heartbeat: (() => void) | undefined;
     if (lock) {
       const held = lock;
       io.onExit(() => held.release());
@@ -305,6 +412,17 @@ export async function run(argv: string[], io: WorkerIo, engineRoot: string): Pro
         stopFlag = true;
         log(`${sig}: stopping after the current step (send it again to stop at once)`);
       });
+      let last = io.now().getTime();
+      let lost = false;
+      heartbeat = () => {
+        const t = io.now().getTime();
+        if (t - last < HEARTBEAT_MS) return;
+        last = t;
+        if (!held.refresh() && !lost) {
+          lost = true;
+          log(`warning: the lock ${paths.lockFile} is no longer this worker's (removed or taken over); another worker may be running`);
+        }
+      };
     }
     const stopRequested = (): boolean => stopFlag || fs.existsSync(paths.stopFile);
     let built: Built;
@@ -323,6 +441,7 @@ export async function run(argv: string[], io: WorkerIo, engineRoot: string): Pro
           ...(io.env.SEED_TOKEN ? { seedToken: io.env.SEED_TOKEN } : {}),
           secrets: [...dotEnvValues(path.join(engineRoot, '.env')), ...(io.env.SEED_TOKEN ? [io.env.SEED_TOKEN] : [])],
           stopRequested,
+          ...(heartbeat ? { heartbeat } : {}),
         },
         io,
       );
@@ -335,6 +454,9 @@ export async function run(argv: string[], io: WorkerIo, engineRoot: string): Pro
       log(`warning: the PR merge agent's log ${paths.mergerLog} was not written in the last 10 minutes; the merge agent (scripts/pr-merger/poll.mjs) may not be running, so engine PRs may wait and park`);
     }
     if (!(await built.engineReachable())) log(`warning: the engine at ${engineBase} does not answer /health; runs and proofs will wait until it does`);
+    if (!io.env.JIRA_WORKER_ACCOUNT_ID) {
+      log('warning: JIRA_WORKER_ACCOUNT_ID is not set, so every assigned issue counts as held by another person and only unassigned issues are taken; set it in .env and start through .tmp/start-loop.sh, which loads .env');
+    }
 
     if (args.dryRun) {
       try {
@@ -350,8 +472,8 @@ export async function run(argv: string[], io: WorkerIo, engineRoot: string): Pro
       log(`stopping before the first cycle: engine workers an earlier run paused could not be unpaused: ${oneLine((e as Error).message, 800)}`);
       return 1;
     }
-    log(`started (pid ${io.pid}${args.once ? ', one cycle' : ''}; idle ${args.idleMin} min, merge wait ${args.mergeWaitMin} min, run ceiling ${args.runCeiling}/h, proof gap ${args.proofGapMin} min, stories ${args.storiesAuto ? 'auto' : 'wait'})`);
-    const out = await runLoop(built.deps, { once: args.once, idleMin: args.idleMin, stopRequested, sleep: (ms) => io.sleep(ms), log });
+    log(`started (pid ${io.pid}${args.once ? ', one cycle' : ''}; engine ${engineRoot}; idle ${args.idleMin} min, merge wait ${args.mergeWaitMin} min, run ceiling ${args.runCeiling}/h, proof gap ${args.proofGapMin} min, stories ${args.storiesAuto ? 'auto' : 'wait'})`);
+    const out = await runLoop(built.deps, { once: args.once, idleMin: args.idleMin, stopRequested, sleep: (ms) => io.sleep(ms), log, ...(heartbeat ? { heartbeat } : {}) });
     return out.code;
   } finally {
     lock?.release();
@@ -360,11 +482,22 @@ export async function run(argv: string[], io: WorkerIo, engineRoot: string): Pro
 
 // ---------------------------------------------------------------- main
 
-/** True when `argv1` (process.argv[1]) is this module's own file: `node --import tsx worker.ts` and `tsx worker.ts`. */
+/**
+ * True when `argv1` (process.argv[1]) is this module's own file: `node --import tsx worker.ts` and `tsx worker.ts`, also
+ * through a junction or symbolic link (both sides are compared as real paths).
+ */
 export function isEntryPoint(argv1: string | undefined, moduleUrl: string): boolean {
   if (!argv1) return false;
-  const norm = (p: string): string => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
-  return norm(argv1) === norm(fileURLToPath(moduleUrl));
+  const real = (p: string): string => {
+    let r = path.resolve(p);
+    try {
+      r = fs.realpathSync.native(r);
+    } catch {
+      // not there: compare the resolved path
+    }
+    return process.platform === 'win32' ? r.toLowerCase() : r;
+  };
+  return real(argv1) === real(fileURLToPath(moduleUrl));
 }
 
 let started = false;

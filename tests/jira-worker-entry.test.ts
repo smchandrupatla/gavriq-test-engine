@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,7 +8,7 @@ import { deployExec } from '../apps/jira-worker/src/deploy.js';
 import type { Exec } from '../apps/jira-worker/src/repos.js';
 import type { SpawnLike } from '../apps/jira-worker/src/claude-run.js';
 import type { IssueRecord, WorkerState } from '../apps/jira-worker/src/state.js';
-import { pathsFor, type WorkerIo } from '../apps/jira-worker/src/wire.js';
+import { InstanceLockError, pathsFor, takeInstanceLock, type WorkerIo } from '../apps/jira-worker/src/wire.js';
 import { UsageError, formatStatus, parseArgs, run, runLoop } from '../apps/jira-worker/src/worker.js';
 
 /**
@@ -55,6 +55,11 @@ test('parseArgs reads every option, as "--name value" and as "--name=value"', ()
   );
   assert.equal(parseArgs(['--stories', 'wait']).storiesAuto, false);
   assert.equal(parseArgs(['--stories=auto']).storiesAuto, true);
+  assert.equal(parseArgs(['--forget', 'KAN-123']).forget, 'KAN-123');
+  const a = parseArgs(['--engine-root', 'D:\\x\\engine', '--sand-bench-real=D:/x/sbe', '--sand-bench-clean', 'D:/x/clean']);
+  assert.equal(a.engineRoot, path.resolve('D:/x/engine'), 'resolved, either slash');
+  assert.equal(a.sandBenchReal, path.resolve('D:/x/sbe'));
+  assert.equal(a.sandBenchClean, path.resolve('D:/x/clean'));
 });
 
 test('parseArgs refuses every number that is not a plain whole number in range, before anything uses it', () => {
@@ -75,7 +80,9 @@ test('parseArgs refuses every number that is not a plain whole number in range, 
 });
 
 test('parseArgs refuses unknown options, missing values, a value given to a switch and stray words', () => {
-  for (const argv of [['--bogus'], ['--idle-min'], ['--state-file'], ['--stories', 'sometimes'], ['--stories'], ['run'], ['--once=yes'], ['-once'], ['--state-file', '']]) {
+  for (const argv of [['--bogus'], ['--idle-min'], ['--state-file'], ['--stories', 'sometimes'], ['--stories'], ['run'], ['--once=yes'], ['-once'], ['--state-file', ''],
+    ['--forget'], ['--forget', 'kan-1'], ['--forget', 'KAN-'], ['--forget', 'KAN-1/../x'], ['--forget', 'ABC-1'], ['--forget', 'KAN-1234567890'],
+    ['--engine-root'], ['--engine-root', ''], ['--sand-bench-real', ' '], ['--sand-bench-clean']]) {
     assert.throws(() => parseArgs(argv), UsageError, JSON.stringify(argv));
   }
 });
@@ -189,6 +196,25 @@ test('runLoop: a tripped breaker ends with exit code 1 and the reason; stopped e
     once: true, idleMin: 1, stopRequested: () => false, sleep: async () => {}, log: () => {}, cycle: async () => 'tripped',
   });
   assert.equal(onceTripped.code, 1);
+
+  const onceThrew = await runLoop(loopDeps(() => false), {
+    once: true, idleMin: 1, stopRequested: () => false, sleep: async () => {}, log: () => {}, cycle: async () => { throw new Error('disk full'); },
+  });
+  assert.equal(onceThrew.code, 1, '--once with a cycle that threw is not a success');
+  assert.match(onceThrew.reason, /failed/);
+});
+
+test('runLoop: the heartbeat is called every iteration and before every idle slice', async () => {
+  const script: CycleResult[] = ['worked', 'idle', 'stopped'];
+  let beats = 0;
+  let sleeps = 0;
+  await runLoop(loopDeps(() => false), {
+    once: false, idleMin: 1, sliceMs: 5000, stopRequested: () => false, sleep: async () => { sleeps++; }, log: () => {},
+    heartbeat: () => { beats++; },
+    cycle: async () => script.shift()!,
+  });
+  assert.equal(sleeps, 12);
+  assert.equal(beats, 3 + 12, 'three iterations, twelve slices');
 });
 
 test('runLoop: a cycle that throws is logged and treated as idle, and the loop carries on', async () => {
@@ -213,6 +239,11 @@ test('runLoop: a stop requested before the first cycle runs none', async () => {
 
 // ---------------------------------------------------------------- run(): the fake machine
 
+const roots: string[] = [];
+after(() => {
+  for (const d of roots) fs.rmSync(d, { recursive: true, force: true });
+});
+
 interface Call { cmd: string; args: string[]; cwd: string }
 interface SpawnCall { args: string[]; input: string; tools: string[] }
 
@@ -226,10 +257,13 @@ function toolsOf(args: string[]): string[] {
 
 const bugDescription = 'Steps to reproduce:\n1. open the page\nExpected: it loads\n';
 
-function world(o: { spawn?: (input: string, n: number) => { exitCode: number; stdout: string }; unpauseFails?: boolean } = {}) {
+function world(o: { spawn?: (input: string, n: number) => { exitCode: number; stdout: string }; unpauseFails?: boolean; sleep?: (ms: number) => void } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jw-entry-'));
+  roots.push(root);
   const engineRoot = path.join(root, 'engine');
-  for (const d of [engineRoot, path.join(root, 'sand-bench-enterprise'), path.join(root, 'sbe-local-stack'), path.join(engineRoot, 'logs'), path.join(engineRoot, 'scripts')]) fs.mkdirSync(d, { recursive: true });
+  // The three checkouts are git checkouts (a .git folder each), as the worker requires.
+  for (const d of [engineRoot, path.join(root, 'sand-bench-enterprise'), path.join(root, 'sbe-local-stack')]) fs.mkdirSync(path.join(d, '.git'), { recursive: true });
+  for (const d of [path.join(engineRoot, 'logs'), path.join(engineRoot, 'scripts')]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(engineRoot, 'scripts', 'link-known-defects.mjs'), 'const LISTS = {\n};\n');
   const events: string[] = [];
   const execs: Call[] = [];
@@ -259,6 +293,7 @@ function world(o: { spawn?: (input: string, n: number) => { exitCode: number; st
     if (args[0] === 'unpause' && o.unpauseFails) throw Object.assign(new Error('Error response from daemon: cannot unpause'), { status: 1 });
     return '';
   });
+  const clock = { ms: Date.parse('2026-12-24T10:00:00.000Z') };
   let n = 0;
   const spawn: SpawnLike = async (_cmd, args, opts) => {
     n++;
@@ -282,9 +317,12 @@ function world(o: { spawn?: (input: string, n: number) => { exitCode: number; st
     fetch: fetchFn,
     spawn,
     lookupClaude: () => 'claude-for-tests',
-    now: () => new Date('2026-12-24T10:00:00.000Z'),
+    now: () => new Date(clock.ms),
     // Yields to the event loop, so a loop that never stops fails by the test timeout instead of starving it.
-    sleep: () => new Promise((resolve) => setImmediate(resolve)),
+    sleep: (ms) => {
+      o.sleep?.(ms);
+      return new Promise((resolve) => setImmediate(resolve));
+    },
     print: (l) => printed.push(l),
     printErr: (l) => printed.push(`ERR ${l}`),
     env: {},
@@ -295,7 +333,7 @@ function world(o: { spawn?: (input: string, n: number) => { exitCode: number; st
     exit: (code) => { throw new Error(`exit ${code}`); },
   };
   const paths = pathsFor(engineRoot, parseArgs([]));
-  return { root, engineRoot, io, events, execs, quick, docker, spawns, requests, printed, signals, exitHooks, alive, paths };
+  return { root, engineRoot, io, events, execs, quick, docker, spawns, requests, printed, signals, exitHooks, alive, paths, clock };
 }
 
 const pickOne = (type = 'Bug'): string =>
@@ -431,5 +469,138 @@ test('run(): a stale merge-agent log and an unreachable engine are warnings, nev
   const out = w.printed.join('\n');
   assert.match(out, /warning.*merge agent/i);
   assert.match(out, /warning.*engine/i);
+  assert.match(out, /warning: JIRA_WORKER_ACCOUNT_ID is not set/);
   assert.ok(w.spawns.length >= 1, 'the cycle still ran');
+
+  const set = world();
+  set.io.env = { JIRA_WORKER_ACCOUNT_ID: '5f0000000000000000000001' };
+  assert.equal(await run(['--once'], set.io, set.engineRoot), 0);
+  assert.doesNotMatch(set.printed.join('\n'), /JIRA_WORKER_ACCOUNT_ID/);
+});
+
+// ---------------------------------------------------------------- the lock's heartbeat
+
+test('run(): the running worker keeps refreshing its lock, so a second start a day later is still refused', async () => {
+  const seen: string[] = [];
+  let sleeps = 0;
+  let refusals = 0;
+  let secondStarted = false;
+  let w!: ReturnType<typeof world>;
+  w = world({
+    sleep: (ms) => {
+      w.clock.ms += ms * 300; // each 5 s idle slice stands for 25 minutes: the 20-minute idle sleep spans about 4 days
+      sleeps++;
+      seen.push(fs.readFileSync(w.paths.lockFile, 'utf8'));
+      if (sleeps === 230) {
+        // About four days after the start: a second worker is refused, as the first one's heartbeat is fresh.
+        try {
+          takeInstanceLock(w.paths.lockFile, { pid: 5555, isAlive: (pid) => pid === 4242, now: () => new Date(w.clock.ms) }).release();
+          secondStarted = true;
+        } catch (e) {
+          if (!(e instanceof InstanceLockError)) throw e;
+          refusals++;
+        }
+      }
+      if (sleeps === 240) fs.writeFileSync(w.paths.stopFile, '');
+    },
+  });
+  w.alive.add(4242);
+  const start = w.clock.ms;
+  assert.equal(await run([], w.io, w.engineRoot), 0, w.printed.join('\n'));
+  assert.equal(secondStarted, false, 'a second worker could not take the lock of a live, refreshing one');
+  assert.equal(refusals, 1);
+  assert.equal(sleeps, 240);
+  const last = JSON.parse(seen[seen.length - 1]!) as { pid: number; since: string; at: string };
+  assert.equal(last.pid, 4242);
+  assert.equal(Date.parse(last.since), start, 'the start time stays');
+  assert.ok(Date.parse(last.at) - start > 3 * 24 * 3_600_000, `the heartbeat moved on: ${last.at}`);
+  assert.ok(!fs.existsSync(w.paths.lockFile), 'the lock is released on the way out');
+});
+
+// ---------------------------------------------------------------- --forget
+
+function stateWith(w: ReturnType<typeof world>): WorkerState {
+  const s: WorkerState = {
+    version: 1,
+    issues: {
+      'KAN-4': rec('KAN-4', 'parked', {
+        parkedReason: 'needs the owner',
+        branch: 'fix/kan-4-x',
+        attempts: 2,
+        prs: [{ repo: 'sand-bench', number: 7, url: 'https://github.com/o/r/pull/7', merged: false }],
+        worktrees: { 'sand-bench': path.join(w.root, 'sbe-wt-kan-4') },
+      }),
+      'KAN-5': rec('KAN-5', 'closed'),
+      'KAN-6': rec('KAN-6', 'planned'),
+    },
+    skipped: { 'KAN-4': 'held earlier', 'KAN-9': 'its spec is completed' },
+  };
+  fs.writeFileSync(w.paths.stateFile, JSON.stringify(s));
+  return s;
+}
+
+test('run(): --forget KEY removes that issue\'s record and skip entry only, prints what it held, and writes nothing to Jira', async () => {
+  const w = world();
+  const before = stateWith(w);
+  assert.equal(await run(['--forget', 'KAN-4'], w.io, w.engineRoot), 0, w.printed.join('\n'));
+  const after = JSON.parse(fs.readFileSync(w.paths.stateFile, 'utf8')) as WorkerState;
+  assert.deepEqual(Object.keys(after.issues).sort(), ['KAN-5', 'KAN-6']);
+  assert.deepEqual(after.issues['KAN-5'], before.issues['KAN-5'], 'the other records are untouched');
+  assert.deepEqual(after.issues['KAN-6'], before.issues['KAN-6']);
+  assert.deepEqual(after.skipped, { 'KAN-9': 'its spec is completed' });
+  const out = w.printed.join('\n');
+  assert.match(out, /KAN-4: forgotten/);
+  assert.match(out, /stage parked/);
+  assert.match(out, /fix\/kan-4-x/);
+  assert.match(out, /pull\/7.*close it by hand/);
+  assert.match(out, /sbe-wt-kan-4/);
+  assert.match(out, /Nothing was written to Jira/);
+  assert.equal(w.spawns.length + w.docker.length + w.execs.length + w.quick.length + w.requests.length, 0, 'no claude, git, docker or engine');
+  assert.ok(!fs.existsSync(w.paths.lockFile), 'the lock is released');
+
+  // Again: nothing is recorded any more; nothing changes and the code says so.
+  const text = fs.readFileSync(w.paths.stateFile, 'utf8');
+  assert.equal(await run(['--forget', 'KAN-4'], w.io, w.engineRoot), 1);
+  assert.equal(fs.readFileSync(w.paths.stateFile, 'utf8'), text);
+});
+
+test('run(): --forget refuses while a worker runs (its live lock), and changes nothing', async () => {
+  const w = world();
+  stateWith(w);
+  const text = fs.readFileSync(w.paths.stateFile, 'utf8');
+  fs.writeFileSync(w.paths.lockFile, JSON.stringify({ pid: 777, since: '2026-12-24T09:00:00.000Z', at: '2026-12-24T09:59:00.000Z' }));
+  w.alive.add(777);
+  assert.equal(await run(['--forget', 'KAN-4'], w.io, w.engineRoot), 2);
+  assert.equal(fs.readFileSync(w.paths.stateFile, 'utf8'), text);
+  assert.match(w.printed.join('\n'), /777[\s\S]*Stop the worker/);
+  assert.equal(JSON.parse(fs.readFileSync(w.paths.lockFile, 'utf8')).pid, 777);
+});
+
+// ---------------------------------------------------------------- the three checkouts
+
+test('run(): a working mode refuses to start (code 2) unless the three checkouts are git checkouts; the path options fix it', async () => {
+  for (const missing of ['engine', 'sand-bench-enterprise', 'sbe-local-stack']) {
+    const w = world();
+    fs.rmSync(path.join(w.root, missing, '.git'), { recursive: true });
+    for (const argv of [[], ['--once']]) {
+      w.printed.length = 0;
+      assert.equal(await run(argv, w.io, w.engineRoot), 2, `${missing} ${argv.join(' ')}`);
+      assert.ok(w.printed.join('\n').includes(path.join(w.root, missing)), `names the missing path: ${w.printed.join('\n')}`);
+    }
+    assert.equal(w.spawns.length + w.docker.length + w.execs.length + w.requests.length, 0, 'nothing ran');
+    assert.ok(!fs.existsSync(w.paths.lockFile) && !fs.existsSync(w.paths.stateFile));
+    // --status and --dry-run are not refused.
+    assert.equal(await run(['--status'], w.io, w.engineRoot), 0);
+  }
+  // Started from somewhere else (a worktree of the engine), with the checkouts named explicitly.
+  const w = world();
+  const elsewhere = path.join(w.root, '.worktrees', 'jira-worker');
+  fs.mkdirSync(elsewhere, { recursive: true });
+  assert.equal(await run(['--once'], w.io, elsewhere), 2, 'the defaults beside the worktree do not exist');
+  assert.match(w.printed.join('\n'), /\.worktrees.*sand-bench-enterprise/);
+  w.printed.length = 0;
+  const code = await run(['--once', '--engine-root', w.engineRoot, '--sand-bench-real', path.join(w.root, 'sand-bench-enterprise'), '--sand-bench-clean', path.join(w.root, 'sbe-local-stack')], w.io, elsewhere);
+  assert.equal(code, 0, w.printed.join('\n'));
+  assert.ok(fs.existsSync(w.paths.logFile), 'the log is the named engine root\'s');
+  assert.ok(!fs.existsSync(path.join(elsewhere, 'logs')), 'nothing written in the checkout the code came from');
 });

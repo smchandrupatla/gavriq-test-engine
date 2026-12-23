@@ -47,7 +47,8 @@ export const STAGE_BUDGETS_USD: Readonly<Record<StageName, number>> = {
 };
 
 const MIN = 60_000;
-const DAY_MS = 24 * 60 * MIN;
+/** A live worker's lock that has not been refreshed for this long is stale: longer than its longest synchronous step (a 30-minute build or test run). */
+export const LOCK_STALE_MS = 3 * 60 * MIN;
 const FRESH_DAMAGED_LOCK_MS = MIN;
 const JIRA_KEY = /^[A-Z][A-Z0-9]*-\d+$/;
 
@@ -111,6 +112,8 @@ export function realIo(): WorkerIo {
 // ---------------------------------------------------------------- paths
 
 export interface WorkerPaths {
+  /** This engine's checkout: logs, state, `.env`, the catalogue and the compose overlay live here. */
+  engineRoot: string;
   stateFile: string;
   stopFile: string;
   /** The single-instance lock: `<stateFile>.lock`. */
@@ -130,10 +133,19 @@ function resolveIn(root: string, p: string): string {
   return path.resolve(root, p.replace(/\\/g, '/'));
 }
 
-export function pathsFor(engineRoot: string, files: { stateFile: string; stopFile: string }): WorkerPaths {
-  const root = path.resolve(engineRoot);
+/**
+ * Every file and checkout the worker uses. State and stop files are taken against the engine root; the two Sand Bench
+ * checkouts default to the folders beside it (`sand-bench-enterprise`, `sbe-local-stack`) unless given. Either slash.
+ */
+export function pathsFor(
+  engineRoot: string,
+  files: { stateFile: string; stopFile: string; sandBenchReal?: string; sandBenchClean?: string },
+): WorkerPaths {
+  const root = path.resolve(engineRoot.replace(/\\/g, '/'));
   const stateFile = resolveIn(root, files.stateFile);
+  const beside = (given: string | undefined, name: string): string => (given ? path.resolve(given.replace(/\\/g, '/')) : path.join(path.dirname(root), name));
   return {
+    engineRoot: root,
     stateFile,
     stopFile: resolveIn(root, files.stopFile),
     lockFile: `${stateFile}.lock`,
@@ -141,9 +153,21 @@ export function pathsFor(engineRoot: string, files: { stateFile: string; stopFil
     deployLockFile: path.join(root, 'logs', 'jira-worker.deploy.lock'),
     deployLastFile: path.join(root, 'logs', 'jira-worker.deploy.last'),
     mergerLog: path.join(root, 'logs', 'pr-merger', 'poll.log'),
-    sandBenchReal: path.join(path.dirname(root), 'sand-bench-enterprise'),
-    sandBenchClean: path.join(path.dirname(root), 'sbe-local-stack'),
+    sandBenchReal: beside(files.sandBenchReal, 'sand-bench-enterprise'),
+    sandBenchClean: beside(files.sandBenchClean, 'sbe-local-stack'),
   };
+}
+
+/**
+ * Why the worker cannot work on this machine as configured: each of the engine checkout, the real Sand Bench checkout and
+ * the clean Sand Bench worktree must be a git checkout (a `.git` folder or file). Empty when all three are.
+ */
+export function checkoutProblems(p: Pick<WorkerPaths, 'engineRoot' | 'sandBenchReal' | 'sandBenchClean'>): string[] {
+  const out: string[] = [];
+  for (const [what, dir] of [['the engine checkout', p.engineRoot], ['the real Sand Bench checkout', p.sandBenchReal], ['the clean Sand Bench worktree', p.sandBenchClean]] as const) {
+    if (!fs.existsSync(path.join(dir, '.git'))) out.push(`${what} ${dir} is not a git checkout (no .git in it)`);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- the single-instance lock
@@ -158,15 +182,21 @@ export class InstanceLockError extends Error {
 const errCode = (e: unknown): string | undefined => (e as NodeJS.ErrnoException | null)?.code;
 
 /**
- * Takes the pid lock `file`, or throws InstanceLockError when another live worker holds it. A lock is taken over when its
- * pid is not alive, is this process's own pid (a reused pid after a crash), it is older than a day, or it is dated in the
- * future; a damaged lock only when it is more than a minute old (it may be one being written right now). The takeover moves
- * the old lock aside with one rename, so only one of two starting workers can win it. `release()` removes the lock only
- * while it is still this process's own.
+ * Takes the pid lock `file`, or throws InstanceLockError when another live worker holds it. The lock holds the pid, the
+ * start time (`since`) and a heartbeat (`at`) that `refresh()` rewrites while the worker runs. A lock is taken over when
+ * its pid is not alive, is this process's own pid (a reused pid after a crash), its heartbeat is older than LOCK_STALE_MS
+ * (three hours: the worker hung or the pid was reused by another program), or it is dated in the future; a damaged lock only
+ * when it is more than a minute old (it may be one being written right now). A live pid with a fresh heartbeat is always
+ * refused, however long ago it started. The takeover moves the old lock aside with one rename, so only one of two starting
+ * workers can win it. `refresh()` and `release()` act only while the lock is still this process's own.
  */
-export function takeInstanceLock(file: string, o: { pid: number; isAlive(pid: number): boolean; now(): Date }): { release(): void } {
+export function takeInstanceLock(
+  file: string,
+  o: { pid: number; isAlive(pid: number): boolean; now(): Date },
+): { release(): void; refresh(): boolean } {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const mine = JSON.stringify({ pid: o.pid, at: o.now().toISOString() });
+  const since = o.now().toISOString();
+  let mine = JSON.stringify({ pid: o.pid, since, at: since });
   const release = (): void => {
     try {
       if (fs.readFileSync(file, 'utf8') === mine) fs.rmSync(file, { force: true });
@@ -174,10 +204,22 @@ export function takeInstanceLock(file: string, o: { pid: number; isAlive(pid: nu
       // gone already
     }
   };
+  /** Rewrites the heartbeat; false (and nothing written) when the lock is no longer this process's. */
+  const refresh = (): boolean => {
+    try {
+      if (fs.readFileSync(file, 'utf8') !== mine) return false;
+      const next = JSON.stringify({ pid: o.pid, since, at: o.now().toISOString() });
+      fs.writeFileSync(file, next);
+      mine = next;
+      return true;
+    } catch {
+      return false;
+    }
+  };
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       fs.writeFileSync(file, mine, { flag: 'wx' });
-      return { release };
+      return { release, refresh };
     } catch (e) {
       if (errCode(e) !== 'EEXIST') throw e;
     }
@@ -205,8 +247,8 @@ export function takeInstanceLock(file: string, o: { pid: number; isAlive(pid: nu
         continue;
       }
       if (age < FRESH_DAMAGED_LOCK_MS) throw new InstanceLockError(`the lock ${file} is unreadable and new; another Jira worker may be starting. Try again in a minute.`);
-    } else if (pid !== o.pid && o.isAlive(pid) && now - at <= DAY_MS && at <= now + 5 * MIN) {
-      throw new InstanceLockError(`another Jira worker is running (pid ${pid}, since ${new Date(at).toISOString()}); stop it first (its stop file), or remove ${file} if that pid is not a Jira worker.`);
+    } else if (pid !== o.pid && o.isAlive(pid) && now - at <= LOCK_STALE_MS && at <= now + 5 * MIN) {
+      throw new InstanceLockError(`another Jira worker is running (pid ${pid}, last heartbeat ${new Date(at).toISOString()}); stop it first (its stop file), or remove ${file} if that pid is not a Jira worker.`);
     }
     // Stale: move it aside atomically, check it is the lock that was read, then take the lock again.
     const aside = `${file}.stale-${o.pid}-${now}`;
@@ -299,7 +341,8 @@ interface EngineCall {
   requestTimeoutMs?: number;
 }
 
-async function postRun(e: EngineCall, keys: string[], autoFix: boolean): Promise<string> {
+/** Queues the cases with the engine's auto-fix loop on (as scripts/fix-case-loop.mjs does), at priority tier 3. */
+async function postFixRun(e: EngineCall, keys: string[]): Promise<string> {
   const res = await e.fetchFn(`${e.base}/api/v1/runs`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-actor-id': 'jira-worker' },
@@ -309,7 +352,7 @@ async function postRun(e: EngineCall, keys: string[], autoFix: boolean): Promise
       scope: { case_keys: keys },
       trigger_source: 'jira-worker',
       requested_by: 'jira-worker',
-      metadata: { priority_tier: 3, auto_fix: autoFix ? { enabled: true, max_attempts: 3 } : { enabled: false } },
+      metadata: { priority_tier: 3, auto_fix: { enabled: true, max_attempts: 3 } },
     }),
     signal: AbortSignal.timeout(e.requestTimeoutMs ?? 90_000),
   });
@@ -345,29 +388,34 @@ async function getData(e: EngineCall, route: string): Promise<{ status: number; 
  * The cases through the engine's case-fix path: a run with `metadata.auto_fix` on (the engine opens its fix loop, the
  * fixer agents patch wrong cases, the loop reruns them), then, once that loop has ended, a fresh run of the same cases
  * with the fixer off. Its id is returned: the fix loop's reruns are runs of their own, so the first run's results never
- * show a fix, and the fresh run shows the cases as they are now. A loop still running after `waitMin`, or a stop request,
- * throws (the cycle then keeps the cases as they were). No fix loop two minutes after the first run ended means the engine
- * opened none: the fresh run is queued at once.
+ * show a fix, and the fresh run (`queueRun`: engine.ts, fixer off) shows the cases as they are now. No fix loop two minutes
+ * after the first run ended means the engine opened none: the fresh run is queued at once.
+ *
+ * The wait is bounded by `waitMin` and is NOT ended by a stop request (as the other engine waits): a stop here would make
+ * the cycle record the cases as failing and count a failed proof. A loop still running after `waitMin` is asked to stop
+ * (`POST /api/v1/run-fix-loops/:id/stop`, best effort, so its reruns do not keep the queue busy) and this throws; the
+ * cycle then keeps the cases as they were.
  */
 export function makeQueueCaseFix(o: {
   base: string;
   fetchFn: typeof fetch;
+  /** The verifying run: engine.queueRun (auto-fix off, tier 3, trigger_source jira-worker). */
+  queueRun(keys: string[]): Promise<string>;
   now(): Date;
   sleep(ms: number): Promise<void>;
-  stopRequested(): boolean;
   waitMin: number;
   pollMs?: number;
+  log?(line: string): void;
 }): (caseKeys: string[]) => Promise<string> {
   const e: EngineCall = { base: o.base.replace(/\/+$/, ''), fetchFn: o.fetchFn };
   const pollMs = o.pollMs ?? 30_000;
   return async (caseKeys) => {
     const keys = [...new Set(caseKeys)];
     if (!keys.length) throw new Error('queueCaseFix needs at least one case key');
-    const runId = await postRun(e, keys, true);
+    const runId = await postFixRun(e, keys);
     const deadline = o.now().getTime() + o.waitMin * MIN;
     let endedAt: number | null = null;
     for (;;) {
-      if (o.stopRequested()) throw new Error(`a stop was requested while the engine's fix loop for run ${runId} was still going`);
       const loop = await getData(e, `/api/v1/run-fix-loops/${encodeURIComponent(runId)}`);
       const state = loop.status === 200 ? loop.data?.state : undefined;
       if (typeof state === 'string' && state !== 'running') break;
@@ -379,10 +427,24 @@ export function makeQueueCaseFix(o: {
           if (o.now().getTime() - endedAt > 2 * MIN) break;
         }
       }
-      if (o.now().getTime() >= deadline) throw new Error(`the engine's fix loop for run ${runId} had not ended after ${o.waitMin} minutes`);
+      if (o.now().getTime() >= deadline) {
+        try {
+          const res = await e.fetchFn(`${e.base}/api/v1/run-fix-loops/${encodeURIComponent(runId)}/stop`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-actor-id': 'jira-worker' },
+            body: '{}',
+            signal: AbortSignal.timeout(e.requestTimeoutMs ?? 90_000),
+          });
+          await res.text().catch(() => '');
+          if (!res.ok) o.log?.(`the engine's fix loop for run ${runId} could not be stopped: HTTP ${res.status}`);
+        } catch (err) {
+          o.log?.(`the engine's fix loop for run ${runId} could not be stopped: ${(err as Error).message}`);
+        }
+        throw new Error(`the engine's fix loop for run ${runId} had not ended after ${o.waitMin} minutes; it was asked to stop`);
+      }
       await o.sleep(Math.min(pollMs, Math.max(1, deadline - o.now().getTime())));
     }
-    return postRun(e, keys, false);
+    return o.queueRun(keys);
   };
 }
 
@@ -406,7 +468,8 @@ const STATUS_RANK: Record<ImpStatus, number> = { unknown: 0, new: 1, 'in-progres
  * is finished. `incomplete/` (the loop gave up), a spec outside these folders and one that is not there are 'unknown'.
  * Read with `git ls-tree` in the clean Sand Bench worktree (it shares the repository's refs; its files are not touched),
  * after a `git fetch` unless `fetch` is false (a dry run); one listing serves for ten minutes. A failed listing is
- * 'unknown' for everything.
+ * 'in-progress' for every valid ref: those issues are passed over until a listing works (only 'completed' is remembered as
+ * skipped, so nothing is set aside for good).
  */
 export function makeImpStatus(o: { exec: Exec; cleanWorktree: string; now(): Date; fetch: boolean; log(line: string): void; ttlMs?: number }): (ref: string) => ImpStatus {
   const ttl = o.ttlMs ?? 10 * MIN;
@@ -425,7 +488,7 @@ export function makeImpStatus(o: { exec: Exec; cleanWorktree: string; now(): Dat
     try {
       files = o.exec('git', ['ls-tree', '-r', '--name-only', 'origin/main', '--', 'improvements/'], o.cleanWorktree).split(/\r?\n/).filter((l) => l.trim() !== '');
     } catch (e) {
-      o.log(`spec status: the improvement specs on Sand Bench main could not be listed (${(e as Error).message.split('\n')[0]}); every [IMP-…] spec counts as unknown`);
+      o.log(`spec status: the improvement specs on Sand Bench main could not be listed (${(e as Error).message.split('\n')[0]}); every [IMP-…] spec counts as in progress (skipped for now) until a listing works`);
       files = null;
     }
     cache = { at: now, files };
@@ -434,7 +497,7 @@ export function makeImpStatus(o: { exec: Exec; cleanWorktree: string; now(): Dat
   return (ref) => {
     if (typeof ref !== 'string' || !IMP_REF.test(ref)) return 'unknown';
     const files = listing();
-    if (!files) return 'unknown';
+    if (!files) return 'in-progress';
     let best: ImpStatus = 'unknown';
     for (const file of files) {
       const parts = file.trim().split('/');
@@ -632,6 +695,8 @@ export interface WireConfig {
   secrets: string[];
   /** The stop file exists, or a signal was received. */
   stopRequested(): boolean;
+  /** Refreshes the single-instance lock's heartbeat (throttled by the caller); called before every sleep of every wait. */
+  heartbeat?(): void;
 }
 
 export interface Built {
@@ -673,6 +738,11 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
   });
   const repoPaths: RepoPaths = { sandBenchReal: p.sandBenchReal, sandBenchClean: p.sandBenchClean, engineRoot };
   const quietQueue = makeQuietQueue(io.quickExec, engineRoot, DB_CONTAINER);
+  /** Every wait sleeps through this, so the lock's heartbeat stays fresh during long engine runs and rebuild waits. */
+  const sleep = (ms: number): Promise<void> => {
+    config.heartbeat?.();
+    return io.sleep(ms);
+  };
   const deployer = makeDeployer({
     engineRoot,
     cleanWorktree: p.sandBenchClean,
@@ -685,14 +755,15 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
     exec: io.deployExec,
     fetchFn: io.fetch,
     now: () => io.now(),
-    sleep: (ms) => io.sleep(ms),
+    sleep,
     log,
     ...(config.seedToken ? { seedToken: config.seedToken } : {}),
   });
-  const engine = makeEngine(engineBase, io.fetch, { sleep: (ms) => io.sleep(ms), now: () => io.now().getTime() });
+  const engine = makeEngine(engineBase, io.fetch, { sleep, now: () => io.now().getTime() });
   const runWaitMin = config.runWaitMin ?? 90;
-  const waitMs = (ms: number): Promise<void> => sleepUnlessStopped(ms, { sleep: (x) => io.sleep(x), stopRequested: config.stopRequested });
-  const queueCaseFix = makeQueueCaseFix({ base: engineBase, fetchFn: io.fetch, now: () => io.now(), sleep: waitMs, stopRequested: config.stopRequested, waitMin: runWaitMin });
+  const waitMs = (ms: number): Promise<void> => sleepUnlessStopped(ms, { sleep, stopRequested: config.stopRequested });
+  // Not stop-aware (R68): a stop during the fix loop would be recorded as a failed proof. Bounded by runWaitMin.
+  const queueCaseFix = makeQueueCaseFix({ base: engineBase, fetchFn: io.fetch, queueRun: (keys) => engine.queueRun(keys), now: () => io.now(), sleep, waitMin: runWaitMin, log });
   const knownDefects = makeKnownDefects({ exec: io.exec, engineRoot, log });
   const impStatus = makeImpStatus({ exec: io.quickExec, cleanWorktree: p.sandBenchClean, now: () => io.now(), fetch: !config.dryRun, log });
 
