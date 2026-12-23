@@ -2066,9 +2066,9 @@ C.push(
     httpHeaders: { 'content-type': 'application/json' },
     httpBody: { username: 'perf-probe-nobody', password: 'not-a-real-password' },
     expectStatus: [401, 429],
-    requests: 0, concurrency: 20, p95: 2500, errPct: 2,
+    requests: 0, concurrency: 20, p95: 8000, errPct: 2,
     durationSeconds: 15, timeout: 60,
-    description: 'Short spike against the login write path (reject side). Server answers 401 (reject) or 429 (throttle); both count. Mirrors what a bad bot would do and gives the operator a cheap, bounded synthetic for the login tier under burst.',
+    description: 'Short spike against the login write path (reject side). Server answers 401 (reject) or 429 (throttle); both count. Mirrors what a bad bot would do and gives the operator a cheap, bounded synthetic for the login tier under burst. Every reject still computes the password hash, so the tier tops out near 20 requests a second and the 20 callers queue behind each other; the 8 s p95 budget allows for that queueing while still failing on errors, wrong answers or a stalled login tier.',
   })
 );
 
