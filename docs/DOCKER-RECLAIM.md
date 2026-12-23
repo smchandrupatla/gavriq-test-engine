@@ -9,7 +9,7 @@ keeps itself tidy when the Sand Bench checkout is not there, or its scheduled ta
 ## What a run does
 
 1. Stops quietly if Docker is not running, or if another reclaim (this repo's or Sand Bench's) is already working. Two prunes at once would fight over the same files.
-2. Prunes nothing while a build, a deploy or a gate run is in flight, and removes nothing created less than 10 minutes ago (so an image just built or about to be started again is safe).
+2. Prunes nothing while a build, a deploy or a gate run is in flight, or while the Jira worker is rebuilding the local Sand Bench (see "The Jira worker's rebuild" below), and removes nothing created less than 10 minutes ago (so an image just built or about to be started again is safe).
 3. Removes the browser profile folders in each worker's temp directory that are older than 10 minutes and that no live browser is using. This is not a prune, so it runs even while a build is in flight.
 4. Prunes stopped containers, unused images, unused networks and build cache. Stopped containers of the long-lived stacks are left alone (see the next section).
 5. **Never removes volumes** (the database and the evidence live there). `tests/docker-reclaim.test.ts` fails if a volume flag is ever added.
@@ -41,14 +41,34 @@ counts as using its image.
 - **What is not covered.** Sand Bench's own copy of the routine (scheduled task `SandBench-DockerReclaim`) is a separate file. Until it has the same rule,
   it still removes the stopped containers and images of every stack on this machine.
 
+## The Jira worker's rebuild
+
+Before the Jira worker (`apps/jira-worker/`, `docs/JIRA-WORKER.md`) rebuilds the local Sand Bench it tags the image each service runs now
+(`sand-bench-enterprise-api:jira-worker-previous`, and `-web`), so a rebuild that does not work can be taken back. Once the rebuild has replaced the
+container, no container uses the tagged image, and the worker then waits up to 10 minutes for the new stack to answer. A prune in that time would delete
+the only way back.
+
+So a run is skipped while the worker holds its rebuild lock: the file `logs/jira-worker.deploy.lock` in this checkout, which the worker takes before the
+build and releases when the stack has answered or the earlier images are back. The run's line in `reclaim.log` then reads
+`skipped: the Jira worker is rebuilding the local Sand Bench`, and `--check-busy` answers the same with exit code 3.
+
+- **A lock left behind never switches the routine off.** The lock counts only when the process it names is alive and its time is at most 150 minutes
+  old (the age at which the worker itself takes a lock over; a live rebuild renews the time after each long step). A lock that is missing, damaged or dated in the future is not
+  held. The routine only reads the file.
+- **The lock of this checkout only.** The routine looks in the checkout its own script is in. The worker writes its lock under its engine root, which
+  is the checkout its code is in unless `--engine-root` says otherwise.
+- **`--force` prunes anyway.**
+- **What is not covered.** Sand Bench's own copy of the routine (`SandBench-DockerReclaim`) does not know this lock. While it runs on the machine it can
+  still delete the tagged image during a rebuild.
+
 ## Running it
 
 ```
 npm run ops:docker-reclaim          # one run
 npm run ops:docker-reclaim:dry      # say what a run would do, remove nothing
-node scripts/ops/docker-reclaim.mjs --force          # run even while a build is in flight
+node scripts/ops/docker-reclaim.mjs --force          # run even while a build, a gate or the Jira worker's rebuild is in flight
 node scripts/ops/docker-reclaim.mjs --min-age=0      # no grace period
-node scripts/ops/docker-reclaim.mjs --check-busy     # exit 3 when a build or gate is in flight, 0 when idle
+node scripts/ops/docker-reclaim.mjs --check-busy     # exit 3 when a build, a gate or the Jira worker's rebuild is in flight, 0 when idle
 ```
 
 ## On a schedule

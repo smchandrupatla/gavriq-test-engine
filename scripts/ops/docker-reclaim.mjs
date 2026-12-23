@@ -8,9 +8,9 @@
 //
 //   node scripts/ops/docker-reclaim.mjs              one run
 //   node scripts/ops/docker-reclaim.mjs --dry-run    report what a run would do; removes nothing
-//   node scripts/ops/docker-reclaim.mjs --force      run even while a gate or a build is in flight
+//   node scripts/ops/docker-reclaim.mjs --force      run even while a gate, a build or the Jira worker's rebuild is in flight
 //   node scripts/ops/docker-reclaim.mjs --min-age=0  no grace period (default 10m; also DOCKER_RECLAIM_MIN_AGE)
-//   node scripts/ops/docker-reclaim.mjs --check-busy exit 3 when a gate or build is in flight, 0 when idle; prunes nothing
+//   node scripts/ops/docker-reclaim.mjs --check-busy exit 3 when a gate, a build or the Jira worker's rebuild is in flight, 0 when idle; prunes nothing
 //
 // Stopped containers of the long-lived compose projects (DEFAULT_KEEP_PROJECTS below) are never removed, however old they are. The
 // grace period counts from when a container was CREATED, not from when it stopped, so before this rule a Windows restart, a Docker
@@ -23,8 +23,11 @@
 // would use in last.json.
 //
 // A run is skipped, not failed, when Docker is not running, when a gate holds its lock (the daily gates, the release
-// gate) or when a build or deploy command started in the last hour is still running: pruning then would delete images
-// that were just built or are about to be started again. Result: logs/docker-reclaim/reclaim.log (one line per run)
+// gate), when the Jira worker holds its rebuild lock (logs/jira-worker.deploy.lock of this checkout, with a live process
+// and a time at most 150 minutes old) or when a build or deploy command started in the last hour is still running: pruning
+// then would delete images that were just built or are about to be started again. The worker's lock matters after its
+// `compose up` has ended: until the rebuilt stack has answered, the images it tagged to go back to are used by no
+// container. Result: logs/docker-reclaim/reclaim.log (one line per run)
 // and last.json. A run frees space inside Docker's virtual disk; on Docker Desktop the disk file on Windows only
 // shrinks when it is compacted with Docker stopped, which this routine never does (it reports the gap instead).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -41,6 +44,16 @@ export const BUSY_WINDOW_MS = 60 * 60_000;
 /** The same limits the gates apply to their own locks (scripts/gate/daily-gates.mjs, scripts/deploy/release-gate.sh). */
 export const DAILY_LOCK_STALE_MS = 6 * 3600_000;
 export const GATE_LOCK_STALE_MS = 120 * 60_000;
+/**
+ * The Jira worker's rebuild lock, relative to the checkout, with forward slashes: `deployLockFile` of pathsFor() in
+ * apps/jira-worker/src/wire.ts. tests/docker-reclaim.test.ts compares the two, so they cannot drift.
+ */
+export const WORKER_DEPLOY_LOCK = "logs/jira-worker.deploy.lock";
+/**
+ * The age at which the Jira worker itself takes that lock over as stale: `staleLockMin` in apps/jira-worker/src/deploy.ts,
+ * default 150 minutes, and the worker passes no other value. A live rebuild rewrites the lock's time after each long step.
+ */
+export const WORKER_DEPLOY_LOCK_STALE_MS = 150 * 60_000;
 /** reclaim.log keeps this many lines: about two months of half-hourly runs. */
 export const MAX_LOG_LINES = 3000;
 /** The long-lived compose projects of this host. Their stopped containers are never removed, so their images never count as unused. */
@@ -250,6 +263,24 @@ export function gateLockReason({ dailyLock, gateLockMtimeMs, nowMs, pidAlive }) 
   return null;
 }
 
+/**
+ * Says that the Jira worker is rebuilding the local Sand Bench, or null. The worker holds its rebuild lock from before the
+ * build until the rebuilt stack has answered (or the earlier images have been brought back), which is longer than its
+ * `compose up` is a running command: the earlier images it tagged `:jira-worker-previous` are used by no container in that
+ * time, and a prune would delete the only way back. Held means all three: the lock reads as the worker writes it
+ * ({ pid, at: ISO time }), its time is not in the future and not older than the worker's own stale limit, and its
+ * process is alive. Anything else is not held, so a lock left by a dead or old worker cannot switch the routine off for
+ * good (the rule of gateLockReason).
+ * Takes the parsed lock (anything), the time now in ms and pidAlive(pid).
+ */
+export function workerDeployLockReason(lock, nowMs, pidAlive) {
+  if (lock === null || typeof lock !== "object" || Array.isArray(lock)) return null;
+  if (!Number.isInteger(lock.pid) || lock.pid <= 0 || typeof lock.at !== "string") return null;
+  const age = nowMs - Date.parse(lock.at);
+  if (!(age >= 0 && age <= WORKER_DEPLOY_LOCK_STALE_MS)) return null;
+  return pidAlive(lock.pid) ? "the Jira worker is rebuilding the local Sand Bench" : null;
+}
+
 const UNIT_BYTES = { B: 1, KB: 1e3, MB: 1e6, GB: 1e9, TB: 1e12 };
 
 /** Turns a size as Docker prints it ("16GB", "88.03kB", "0B") into bytes. Docker's units are decimal. Unreadable text is 0. */
@@ -365,6 +396,14 @@ function readGateLocks(root) {
   return { dailyLock, gateLockMtimeMs };
 }
 
+/**
+ * Reads the Jira worker's rebuild lock of this checkout for workerDeployLockReason. A lock that is missing, unreadable
+ * or not JSON is simply not held (null). Only reads: the lock is the worker's, and nothing here writes or removes it.
+ */
+export function readWorkerDeployLock(root) {
+  try { return JSON.parse(readFileSync(path.join(root, ...WORKER_DEPLOY_LOCK.split("/")), "utf8")); } catch { return null; }
+}
+
 /** Size of Docker Desktop's virtual disk file in bytes, or 0 when there is none (DOCKER_RECLAIM_DISK_FILE names a moved one). */
 function diskFileBytes(env) {
   const file = env.DOCKER_RECLAIM_DISK_FILE || (env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, "Docker", "wsl", "disk", "docker_data.vhdx") : "");
@@ -395,12 +434,15 @@ function record(root, result) {
 }
 
 /**
- * Why the machine is too busy to prune right now (a gate holds its lock, or a build or deploy is in flight), or ""
- * when it is idle. Adds a note to `notes` when the process list could not be read, so a weaker check is visible.
+ * Why the machine is too busy to prune right now (a gate holds its lock, the Jira worker holds its rebuild lock, or a
+ * build or deploy is in flight), or "" when it is idle. Adds a note to `notes` when the process list could not be read,
+ * so a weaker check is visible.
  */
 function busyNow(notes) {
   const gate = gateLockReason({ ...readGateLocks(ROOT), nowMs: Date.now(), pidAlive });
   if (gate) return gate;
+  const worker = workerDeployLockReason(readWorkerDeployLock(ROOT), Date.now(), pidAlive);
+  if (worker) return worker;
   const processes = listProcesses();
   if (processes === null && process.platform === "win32") notes.push("the process list could not be read: only the gate locks and the grace period protected a build in flight");
   const busy = findBusyCommand(processes, Date.now());
@@ -453,7 +495,7 @@ function listStopped(notes) {
  */
 function main() {
   const opts = parseArgs(process.argv.slice(2), process.env);
-  // Used by compact-docker-disk.ps1 before it stops Docker: answers only, records nothing.
+  // Used by compact-docker-disk.ps1 before it stops Docker: answers only, records nothing. The same check a run makes.
   if (opts.checkBusy) {
     const reason = busyNow([]);
     console.log(reason || "idle");

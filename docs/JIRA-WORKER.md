@@ -263,9 +263,12 @@ cases are rerun and the closing check runs.
   worker again, because the next proof window rebuilds the same `main`. To bring the earlier image back by hand:
   `docker tag sand-bench-enterprise-api:jira-worker-previous sand-bench-enterprise-api`, then the `up` command above for
   `api` (see `deploy/sandbench-local/README.md` for the compose files). The clean worktree stays at `origin/main`, and a
-  migration that ran in part is not undone. On this machine the way back often cannot work: the space reclaim deletes
-  the earlier image within minutes of the rebuild (residual risk 19), and the worker then stops saying it could not
-  bring the image back.
+  migration that ran in part is not undone. Once the rebuild has replaced the container no container uses the earlier
+  image, and a space reclaim would delete it. This repository's reclaim (`scripts/ops/docker-reclaim.mjs`, every
+  5 minutes) steps aside for as long as the worker holds its rebuild lock, which is from before the build until the
+  stack has answered or the earlier images are back. Sand Bench's own copy of the reclaim has no such rule: where it
+  runs, the way back can still find the image gone, and the worker then stops saying it could not bring the image back
+  (residual risk 19).
 - **Trouble that is the machine's is not an issue's failed attempt.** A rebuild that is refused before anything was built
   (a port setting missing from `.env`, the rebuild lock held for 60 minutes, the engine queue not quiet within 45 minutes,
   the clean worktree not brought to `origin/main`, the running image not kept), an engine or a local Sand Bench that does
@@ -323,7 +326,8 @@ It changes:
   committed there, and the worker never removes it.
 - **The local Sand Bench stack** (28787/28080, compose project `sand-bench-enterprise`): rebuilt from the clean worktree
   `sbe-local-stack` during a proof window. Two image tags, `sand-bench-enterprise-api:jira-worker-previous` and
-  `sand-bench-enterprise-web:jira-worker-previous`, hold what ran before the last rebuild; each rebuild moves them.
+  `sand-bench-enterprise-web:jira-worker-previous`, hold what ran before the rebuild that is under way; each rebuild
+  moves them, and after a rebuild has ended the space reclaim removes an image no container runs any more.
 - **This engine:** runs queued at priority tier 3 with `trigger_source: 'jira-worker'`; catalogue files copied into the
   running engine container (after its own copies were saved, see "The proof window"), the engine restarted and seeded, its
   workers paused and unpaused; the triage of a case that waited on a fixed issue cleared.
@@ -474,11 +478,29 @@ Stated honestly; none of them is hidden by the tests.
     tags are moved at every rebuild, so they hold the image of one rebuild ago only; a stack that was already broken
     before the rebuild is tagged as it is. That docker reports the compose image name the way the code reads it
     (`{{.Config.Image}}`), and that retagging plus `--force-recreate` really brings the earlier image back, are first-run
-    live checks. **The space reclaim on this machine can delete the earlier image before it is needed:** it runs every
-    5 minutes and removes every image no container uses that is older than 10 minutes (`docker image prune -a`), tagged
-    or not, and once the rebuild has replaced the container nothing uses the earlier image. The wait for the stack is up
-    to 10 minutes, so the way back can find the image gone; the worker then stops with "could not be brought back" and
-    the stack has to be rebuilt by hand from a commit that works. Keeping that tag out of the reclaim is not built.
+    live checks. **The earlier image is safe from this repository's space reclaim only.** A reclaim removes every image no
+    container uses that is older than 10 minutes (`docker image prune -a`), tagged or not, and once the rebuild has
+    replaced the container nothing uses the earlier image, while the wait for the stack is up to 10 minutes. This
+    repository's reclaim (`scripts/ops/docker-reclaim.mjs`, run by the scheduled task `GAVRIQ-TestEngine-DockerReclaim`
+    and by the fix loop) now skips its run while the worker's rebuild lock is held: `logs/jira-worker.deploy.lock` of the
+    reclaim's own checkout, with a live process and a time at most 150 minutes old. Its line in
+    `logs/docker-reclaim/reclaim.log` then says "the Jira worker is rebuilding the local Sand Bench". The worker holds
+    the lock from before the build until the stack has answered or the earlier images are back. The way back can still
+    be lost in three ways:
+    - **Sand Bench's own copy of the reclaim** (`scripts/ops/docker-reclaim.mjs` in the Sand Bench checkout, scheduled
+      task `SandBench-DockerReclaim`) is a separate file, outside this repository, without this rule, and it prunes the
+      same Docker. `schtasks /Query /TN SandBench-DockerReclaim` shows whether it runs on this machine; search that
+      file for `jira-worker.deploy.lock` to see whether it has the rule. The remedy there is the same small rule,
+      reading this checkout's lock file, or switching that task off;
+    - the rule is in the script of the checkout the task runs, so it holds only once this code is merged there, and
+      only when the worker's engine root is that same checkout (the default; `--engine-root` otherwise);
+    - a reclaim started by hand with `--force` prunes whatever is held.
+
+    When the image is gone the worker stops with "could not be brought back" and the stack has to be rebuilt by hand
+    from a commit that works. The lock is released when the rebuild ends, however it ends. After a rebuild that worked
+    the next reclaim removes the earlier image: it is not needed any more, and the next rebuild tags the image running
+    then. After a rebuild that could not be taken back the same happens within minutes, because no container runs the
+    tagged image: bring it back by hand at once (the two commands under "The proof window"), or it is gone.
 20. **The environment check is a look at three addresses**, not a test of the stack: the engine's `/health`, the local
     api's `/health` and the local web's `/`. It is asked before the reruns, not before the rebuild, and not on every
     cycle; the spec's "check everything each cycle and back off under load" is not built. A fault that comes and goes
@@ -568,8 +590,12 @@ fails and every `[IMP-…]` issue is passed over).
    the rebuild, the reruns and the closing record, and that the Jira closes only after the closing check passes. These
    are the worker's first real transitions: check in Jira that the claim moved the issue to In Progress and the close
    moved it to Done, each at the first try and with no field asked for. Also check
-   that the Sand Bench unit test ran under `node --import tsx --test` (limit 10). After the rebuild, check that
-   `docker image ls` shows `sand-bench-enterprise-api:jira-worker-previous` (and `-web` when the web was rebuilt) and that
+   that the Sand Bench unit test ran under `node --import tsx --test` (limit 10). While the rebuild and its wait for
+   the stack run, check that `docker image ls` shows `sand-bench-enterprise-api:jira-worker-previous` (and `-web` when
+   the web was rebuilt); some minutes after the rebuild has ended a space reclaim removes it again, which is right.
+   When the reclaim that runs has the rule of residual risk 19 (this code merged into the checkout the task runs),
+   `logs/docker-reclaim/reclaim.log` there shows "skipped: the Jira worker is rebuilding the local Sand Bench" for
+   the time of the rebuild. Check also that
    the log has no "environment check" line while everything is up. Read the closing record in Jira: the review's plan
    stands whole under "Root cause or design" (Jira did not cut or reflow the long line), the notes, if any, come last,
    and "Verified on" says what really ran; the closing check read that same comment back and passed.
