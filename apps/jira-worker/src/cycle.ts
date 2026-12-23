@@ -131,6 +131,8 @@ interface Saved {
   droppedKeys?: string[];
   /** Test or catalogue files the change deletes (a failure of the checks before the PR). */
   deletedTests?: string[];
+  /** Every file the change deletes, per repository: still changed files, but never counted as a test that proves anything. */
+  deleted?: { sandBench: string[]; engine: string[] };
   implemented?: boolean;
   approved?: boolean;
   /** What the next implement round must change (the diff review's notes, the local checks' failures). */
@@ -140,6 +142,10 @@ interface Saved {
   deploy?: { deployed: string[]; undeployable: string[]; sha?: string };
   registered?: boolean;
   run?: { id: string; keys: string[] };
+  /** Linked cases still to rerun at proved (after the gated run is saved, before the record is posted). */
+  linkedPending?: string[];
+  /** The linked cases' own run, saved before it is waited for so a restart waits for it instead of queueing it again. */
+  linkedRun?: { id: string; keys: string[] };
   linked?: Record<string, string>;
   followUpNote?: string;
   recordPosted?: boolean;
@@ -442,9 +448,12 @@ async function decideStep(d: WorkerDeps, key: string): Promise<Step> {
 
 const lines = (out: string): string[] => unique(out.split(/\r?\n/).map((l) => l.trim().replace(/\\/g, '/')).filter((l) => l !== ''));
 
-/** Files the branch added or changed (a deleted file is not a changed file). */
+/**
+ * Every file the branch changed, deletions included: a deleted file is still deployed, listed in the PR and the record, and
+ * checked against what the change may touch. Only where tests are counted as proof are the deleted ones left out.
+ */
 function gitChanged(d: WorkerDeps, wt: string): string[] {
-  return lines(d.exec('git', ['diff', '--name-only', '--diff-filter=d', 'origin/main...HEAD'], wt));
+  return lines(d.exec('git', ['diff', '--name-only', 'origin/main...HEAD'], wt));
 }
 
 /** Files the branch deleted. */
@@ -540,12 +549,21 @@ async function implementOnce(d: WorkerDeps, key: string): Promise<void> {
     caseKeys = unique(out.caseKeys);
     claims.push(...out.tests);
   }
-  const sbFiles = sb && result.repos.includes('sand-bench') ? gitChanged(d, sb) : [];
-  const enFiles = en && result.repos.includes('engine') ? gitChanged(d, en) : [];
+  const inSb = result.repos.includes('sand-bench');
+  const inEn = result.repos.includes('engine');
+  // Every changed file, deletions included (a commit that only deletes files is still a commit).
+  const sbFiles = sb && inSb ? gitChanged(d, sb) : [];
+  const enFiles = en && inEn ? gitChanged(d, en) : [];
   if (result.repos.includes('sand-bench') && !sbFiles.length) throw new Error('the implement run left no commit in the Sand Bench worktree');
   if (result.repos.includes('engine') && !enFiles.length) throw new Error('the implement run left no commit in the engine worktree');
+  const sbGone = sb && inSb ? gitDeleted(d, sb) : [];
+  const enGone = en && inEn ? gitDeleted(d, en) : [];
   if (result.kind === 'test-only') {
-    const production = sbFiles.filter((f) => !TEST_ONLY_ALLOWED.test(f));
+    // An already-fixed Bug changes and deletes nothing outside the test paths, in either repository.
+    const production = [
+      ...sbFiles.filter((f) => !TEST_ONLY_ALLOWED.test(f)).map((f) => (sbGone.includes(f) ? `${f} (deleted)` : f)),
+      ...enGone.filter((f) => !TEST_ONLY_ALLOWED.test(f) && !CATALOGUE_FILE.test(f)).map((f) => `test engine: ${f} (deleted)`),
+    ];
     if (production.length) {
       const why = `the review found ${key} already fixed on main, so only regression tests may change, but these files are production code: ${production.join(', ')}`;
       // The next round is told to take the production change out again.
@@ -554,18 +572,17 @@ async function implementOnce(d: WorkerDeps, key: string): Promise<void> {
     }
   }
   // The worker never deletes a test: a deleted test or catalogue file fails the checks before the PR.
-  const deletedTests = [
-    ...(sb && result.repos.includes('sand-bench') ? gitDeleted(d, sb).filter((f) => SAND_BENCH_TEST.test(f)) : []),
-    ...(en && result.repos.includes('engine') ? gitDeleted(d, en).filter((f) => CATALOGUE_FILE.test(f) || f.startsWith('tests/')) : []),
-  ];
-  const catalogueFiles = enFiles.filter((f) => CATALOGUE_FILE.test(f));
+  const deletedTests = [...sbGone.filter((f) => SAND_BENCH_TEST.test(f)), ...enGone.filter((f) => CATALOGUE_FILE.test(f) || f.startsWith('tests/'))];
+  // Where tests are counted as proof, a deleted file never counts.
+  const sbKept = sbFiles.filter((f) => !sbGone.includes(f));
+  const catalogueFiles = enFiles.filter((f) => !enGone.includes(f) && CATALOGUE_FILE.test(f));
   // A case key counts only when it stands in a line the worker's own diff added to a catalogue file.
   const added = en && catalogueFiles.length && caseKeys.length ? addedLines(d, en, catalogueFiles) : [];
   const verified = caseKeys.filter((k) => added.some((l) => hasKey(l, k)));
   const droppedKeys = caseKeys.filter((k) => !verified.includes(k));
   if (droppedKeys.length) log(d, `${key}: case keys the run reported but its diff does not add were dropped: ${droppedKeys.join(', ')}`);
   // Only tests whose file git shows as changed count; any status the run reported is dropped.
-  const tests: TestRecord[] = claims.filter((t) => (t.kind === 'unit' || t.kind === 'sit') && sbFiles.includes(t.path)).map(asClaim);
+  const tests: TestRecord[] = claims.filter((t) => (t.kind === 'unit' || t.kind === 'sit') && sbKept.includes(t.path)).map(asClaim);
   for (const caseKey of verified) {
     const claimed = claims.find((t) => t.kind === 'catalogue' && t.name.includes(caseKey) && catalogueFiles.includes(t.path));
     tests.push({ name: caseKey, kind: 'catalogue', path: claimed?.path ?? catalogueFiles[0] ?? 'apps/api/src/catalog', how: 'an engine run on the local Sand Bench' });
@@ -575,7 +592,7 @@ async function implementOnce(d: WorkerDeps, key: string): Promise<void> {
     key,
     'implementing',
     { changedFiles: sbFiles, catalogueFiles, newCaseKeys: verified, tests },
-    { engineFiles: enFiles, implemented: true, approved: false, droppedKeys, deletedTests },
+    { engineFiles: enFiles, implemented: true, approved: false, droppedKeys, deletedTests, deleted: { sandBench: sbGone, engine: enGone } },
   );
 }
 
@@ -728,12 +745,15 @@ async function proofPass(d: WorkerDeps): Promise<CycleResult | 'nothing'> {
   return did ? 'worked' : 'nothing';
 }
 
-/** Sand Bench main as it stood right after the rebuild, read in an issue worktree (never the real checkout). */
+/**
+ * The Sand Bench main commit the rebuild used, read in an issue worktree (never the real checkout). No fetch: deployLocal
+ * fetched origin/main before it built, and the worktrees share the refs, so a merge that lands during the build is not
+ * named as built.
+ */
 function deployedSha(d: WorkerDeps, ready: IssueRecord[]): string {
   const wt = ready.map((r) => r.worktrees['sand-bench']).find((p): p is string => typeof p === 'string');
   if (!wt) return '';
   try {
-    d.exec('git', ['fetch', 'origin', 'main'], wt);
     return d.exec('git', ['rev-parse', '--short', 'origin/main'], wt).trim();
   } catch (e) {
     log(d, `could not read the Sand Bench main commit after the rebuild: ${errText(e)}`);
@@ -763,6 +783,8 @@ function proofFailed(d: WorkerDeps, key: string, failures: string[]): Promise<Cy
   return failAttempt(d, key, `the closing check did not pass, so ${key} stays In Progress:\n- ${failures.join('\n- ')}`, 'merged', {
     registered: undefined,
     run: undefined,
+    linkedPending: undefined,
+    linkedRun: undefined,
     recordPosted: undefined,
     deploy: undefined,
   });
@@ -777,7 +799,7 @@ async function proveOne(d: WorkerDeps, key: string): Promise<CycleResult> {
   return closeIfProven(d, key);
 }
 
-/** deployed -> proved: roll the new cases in, rerun waiting, new and linked cases, release what passed. */
+/** deployed -> proved: roll the new cases in, rerun waiting and new cases, release what passed (linked cases run at proved). */
 async function rerun(d: WorkerDeps, key: string): Promise<Step> {
   let r = recOf(d, key);
   const s = saved(r);
@@ -810,7 +832,7 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
   }
   const newKeys = r.newCaseKeys ?? [];
   const linked = (r.linkedCases ?? []).filter((k) => !waitingCases.includes(k) && !newKeys.includes(k));
-  // The gated run: the cases waiting on the issue first, then the new ones. Linked cases get their own run below.
+  // The gated run: the cases waiting on the issue first, then the new ones. Linked cases get their own run at proved.
   const keys = unique([...waitingCases, ...newKeys]);
   const status = new Map<string, CaseStatus>();
   const runWait = d.runWaitMin ?? DEFAULT_RUN_WAIT_MIN;
@@ -866,26 +888,34 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
     }
   }
   const fixedCases = unique([...passedWaiting, ...(saved(r).result?.kind === 'test-fix' ? newKeys.filter((k) => of(k) === 'passed') : [])]);
-  const linkedResults = await rerunLinked(d, key, linked, runWait);
-  put(d, key, 'proved', { tests, fixedCases, followUpPrs }, { linked: linkedResults, followUpNote });
+  // The gated outcome is saved first: a stop or restart during the linked run never repeats it.
+  put(d, key, 'proved', { tests, fixedCases, followUpPrs }, { linked: undefined, linkedPending: linked.length ? linked : undefined, linkedRun: undefined, followUpNote });
   return 'continue';
 }
 
 /**
- * The cases the review linked to the issue: rerun in their own run after the gated one, best effort. Their results go into
+ * The cases the review linked to the issue: rerun at proved in their own run, after the gated one is saved and before the
+ * record is posted; a stop is honoured between the waits. Best effort: their results go into
  * the record; a run that cannot be queued or read is "not run". They never fail the proof or the gate (an unknown key must
  * not make the engine refuse the gated run).
  */
-async function rerunLinked(d: WorkerDeps, key: string, linked: string[], runWait: number): Promise<Record<string, string>> {
+async function rerunLinked(d: WorkerDeps, key: string, linked: string[], runWait: number): Promise<Record<string, string> | 'stopped'> {
   const out: Record<string, string> = Object.fromEntries(linked.map((k) => [k, 'not run']));
   if (!linked.length) return out;
   try {
-    const id = await d.engine.queueRun([...linked]);
-    const results = await d.engine.waitRun(id, runWait, [...linked]);
+    // Saved before it is waited for: a restart waits for the same run instead of queueing a second one.
+    let run = saved(recOf(d, key)).linkedRun;
+    if (!run) {
+      run = { id: await d.engine.queueRun([...linked]), keys: [...linked] };
+      put(d, key, recOf(d, key).stage, {}, { linkedRun: run });
+    }
+    if (d.stopRequested()) return 'stopped';
+    const results = await d.engine.waitRun(run.id, runWait, [...run.keys]);
     for (const k of linked) out[k] = 'inconclusive';
     for (const res of results) if (linked.includes(res.key)) out[res.key] = res.status;
     const failing = linked.filter((k) => out[k] !== 'passed');
     if (failing.length) {
+      if (d.stopRequested()) return 'stopped';
       const fixRun = await d.queueCaseFix(failing);
       for (const res of await d.engine.waitRun(fixRun, runWait, [...failing])) if (failing.includes(res.key)) out[res.key] = res.status;
     }
@@ -943,11 +973,21 @@ function workerRecord(record: string | null): string | null {
 /** proved -> closed: the record from facts, the read-back, the gate, and only then the close. */
 async function closeIfProven(d: WorkerDeps, key: string): Promise<CycleResult> {
   let r = recOf(d, key);
-  const s = saved(r);
+  let s = saved(r);
   const result = s.result;
   const c = candidateOf(r);
   const engineFiles = s.engineFiles ?? [];
-  const changedFiles = [...(r.changedFiles ?? []), ...engineFiles.map((f) => `test engine: ${f}`)];
+  const gone = s.deleted ?? { sandBench: [], engine: [] };
+  const mark = (f: string, deleted: string[]): string => (deleted.includes(f) ? `${f} (deleted)` : f);
+  // The record lists every changed file, a deletion marked as one.
+  const changedFiles = [...(r.changedFiles ?? []).map((f) => mark(f, gone.sandBench)), ...engineFiles.map((f) => `test engine: ${mark(f, gone.engine)}`)];
+  if (!s.recordPosted && s.linkedPending?.length) {
+    const results = await rerunLinked(d, key, s.linkedPending, d.runWaitMin ?? DEFAULT_RUN_WAIT_MIN);
+    if (results === 'stopped') return 'stopped';
+    r = put(d, key, 'proved', {}, { linked: results, linkedPending: undefined, linkedRun: undefined });
+    s = saved(r);
+    if (d.stopRequested()) return 'stopped';
+  }
   if (!s.recordPosted) {
     const linked = Object.entries(s.linked ?? {}).map(([k, v]) => `${k} ${v}`);
     const dropped = s.droppedKeys?.length ? `Case keys the implement run reported but its diff does not add (not counted): ${s.droppedKeys.join(', ')}.` : '';
@@ -974,7 +1014,11 @@ async function closeIfProven(d: WorkerDeps, key: string): Promise<CycleResult> {
       commitsOnMain[commit] = false;
     }
   }
-  const changedTestFiles = [...(r.changedFiles ?? []).filter((f) => SAND_BENCH_TEST.test(f)), ...engineFiles.filter((f) => CATALOGUE_FILE.test(f) || f.startsWith('tests/'))];
+  // A deleted test file proves nothing (the checks before the PR already refuse one; this keeps the gate's input honest).
+  const changedTestFiles = [
+    ...(r.changedFiles ?? []).filter((f) => SAND_BENCH_TEST.test(f) && !gone.sandBench.includes(f)),
+    ...engineFiles.filter((f) => (CATALOGUE_FILE.test(f) || f.startsWith('tests/')) && !gone.engine.includes(f)),
+  ];
   const gate = evaluateCloseGate({
     prs: r.prs,
     requiredRepos: [...(result?.repos ?? [])],
@@ -995,9 +1039,10 @@ async function closeIfProven(d: WorkerDeps, key: string): Promise<CycleResult> {
   try {
     out = await d.stages.close(c);
   } catch (e) {
-    // The close sets the label before it posts and transitions, so a failed close most likely left worker-done on the
-    // issue: the next stage's label list must include it, or its own label check rejects the list.
-    put(d, key, 'proved', {}, { labels: unique([...c.labels, 'worker-done']) });
+    // The close sets the label before it posts and transitions, so a close that ran and failed most likely left
+    // worker-done on the issue: the next stage's label list must include it, or its own label check rejects the list.
+    // A refused close run (the hourly limit) did nothing in Jira, so nothing is carried.
+    if (!(e instanceof StageNotRunError)) put(d, key, 'proved', {}, { labels: unique([...c.labels, 'worker-done']) });
     throw e;
   }
   put(d, key, 'closed', {}, { labels: out.labels });

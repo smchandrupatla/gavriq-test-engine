@@ -60,6 +60,8 @@ interface Config {
   readBackRecord?: (i: Issue) => string | null;
   descriptionComplete: boolean;
   closeFailures: number;
+  /** Close runs the hourly limit refuses (StageNotRunError) before the close fails or succeeds. */
+  closeRefused: number;
   postRecordError?: () => Error;
   claimError?: (n: number) => Error | undefined;
   imp: Record<string, ImpStatus>;
@@ -74,6 +76,8 @@ interface Config {
   /** Polls during which a merged PR is reported without its merge commit. */
   mergeCommitMissingPolls: number;
   mainSha: string;
+  /** Called on every `git fetch origin main` (a merge that lands meanwhile moves main). */
+  onFetch?: (cwd: string) => void;
   ffFails: boolean;
   /** The fast-forward "succeeds" but leaves the files as they were (a worktree that still differs from main). */
   ffNoop: boolean;
@@ -144,6 +148,7 @@ class World {
     knownDefects: '',
     descriptionComplete: true,
     closeFailures: 0,
+    closeRefused: 0,
     imp: {},
     removeResult: true,
     mergeWaitMin: 60,
@@ -328,6 +333,11 @@ class World {
       },
       close: async (c) => {
         this.calls.push(`close ${c.key}`);
+        if (this.cfg.closeRefused > 0) {
+          // The hourly limit refused the close run: nothing at all happened in Jira.
+          this.cfg.closeRefused--;
+          throw new StageNotRunError('close');
+        }
         // Label, then comment, then transition, as the real close prompt does it.
         const labels = this.labelChange(c, 'close', ['worker-done'], []);
         this.issue(c.key).comments.push('Jira worker: the closing check passed');
@@ -414,10 +424,14 @@ class World {
       },
       exec: (cmd, args, cwd) => {
         const a = args.join(' ');
+        if (cmd === 'git' && a === 'diff --name-only origin/main...HEAD') {
+          this.calls.push(`git diff ${cwd}`);
+          // Blank lines on purpose: they must never become file names. A deleted file is a changed file too.
+          return `\n${[...(this.git.get(cwd) ?? []), ...(this.deleted.get(cwd) ?? [])].join('\n')}\n\n`;
+        }
         if (cmd === 'git' && a === 'diff --name-only --diff-filter=d origin/main...HEAD') {
           this.calls.push(`git diff ${cwd}`);
-          // Blank lines on purpose: they must never become file names.
-          return `\n${(this.git.get(cwd) ?? []).join('\n')}\n\n`;
+          return (this.git.get(cwd) ?? []).join('\n');
         }
         if (cmd === 'git' && a === 'diff --name-only --diff-filter=D origin/main...HEAD') return (this.deleted.get(cwd) ?? []).join('\n');
         if (cmd === 'git' && a.startsWith('diff origin/main...HEAD -- ')) {
@@ -433,6 +447,7 @@ class World {
         }
         if (cmd === 'git' && a === 'fetch origin main') {
           this.calls.push(`git fetch ${cwd}`);
+          this.cfg.onFetch?.(cwd);
           return '';
         }
         if (cmd === 'git' && a === 'merge --ff-only origin/main') {
@@ -489,7 +504,7 @@ class World {
           const err = this.cfg.deployError?.();
           if (err) throw err;
           return {
-            deployed: files.some((f) => /^apps\/(api|web)\//.test(f)) ? ['api'] : [],
+            deployed: [...(files.some((f) => f.startsWith('apps/api/')) ? (['api'] as const) : []), ...(files.some((f) => f.startsWith('apps/web/')) ? (['web'] as const) : [])],
             undeployable: files.filter((f) => /^apps\/(?!api\/|web\/)/.test(f)),
           };
         },
@@ -1372,13 +1387,23 @@ test('R60: a key counts only as a whole key on an added line, and a mix keeps on
 });
 
 test('R60: a change that deletes a test file fails the checks before the PR, and the deleted file is no changed test file', async () => {
-  const w = new World({ production: () => ({ ...defaultProduction(), deleted: ['tests/old-reports.test.ts'] }) });
+  const w = new World({
+    production: () => ({
+      ...defaultProduction(),
+      deleted: ['tests/old-reports.test.ts'],
+      // The run claims the deleted file as a test: a deleted file never counts as one.
+      tests: [...defaultProduction().tests, { name: 'old report opens', kind: 'unit', path: 'tests/old-reports.test.ts' }],
+    }),
+  });
   w.addIssue({ key: 'KAN-65' });
   await runCycle(w.deps());
   assert.equal(w.rec('KAN-65').attempts, 1);
   assert.equal(w.times('openPr'), 0);
   assert.ok(w.notes.some((n) => /deletes test files.*tests\/old-reports\.test\.ts/.test(n.comment)));
-  assert.ok(!(w.rec('KAN-65').changedFiles ?? []).includes('tests/old-reports.test.ts'));
+  // R64: the deletion is still a changed file, but no test that counts.
+  assert.ok((w.rec('KAN-65').changedFiles ?? []).includes('tests/old-reports.test.ts'));
+  assert.ok(!w.rec('KAN-65').tests.some((t) => t.path === 'tests/old-reports.test.ts'));
+  assert.equal(w.times('unit tests/old-reports.test.ts'), 0);
 });
 
 test('R61: a failing rebuild three passes in a row parks the issues with that reason and picks go on', async () => {
@@ -1547,4 +1572,154 @@ test('R63.8: an already-fixed Bug may touch docs but not the served docs/api fil
   good.addIssue({ key: 'KAN-79' });
   await runCycle(good.deps());
   assert.equal(stageOf(good, 'KAN-79'), 'merged');
+});
+
+// ---------------------------------------------------------------- fix round 2 (R64, R65)
+
+const onlyFixedTests = (extra: Partial<ProductionSpec>): Partial<Config> => ({
+  review: (c) => ({ ...defaultReview(c), kind: 'test-only', repos: ['sand-bench'] }),
+  production: () => ({ commit: ['tests/reports.test.ts'], tests: [{ name: 'saved report stays fixed', kind: 'unit', path: 'tests/reports.test.ts' }], ...extra }),
+});
+
+test('R64: an already-fixed Bug whose change deletes a production file gets no PR, and the file is named', async () => {
+  const w = new World(onlyFixedTests({ deleted: ['apps/api/src/legacy-export.ts'] }));
+  w.addIssue({ key: 'KAN-80' });
+  await runCycle(w.deps());
+  assert.equal(w.times('openPr'), 0);
+  assert.equal(w.rec('KAN-80').attempts, 1);
+  assert.ok(w.notes.some((n) => /production code: apps\/api\/src\/legacy-export\.ts \(deleted\)/.test(n.comment)));
+  // The same in the engine worktree: an already-fixed Bug deletes nothing outside the test paths there either.
+  const e = new World({
+    review: (c) => ({ ...defaultReview(c), kind: 'test-only' }),
+    production: () => ({ commit: ['tests/reports.test.ts'], tests: [{ name: 'saved report stays fixed', kind: 'unit', path: 'tests/reports.test.ts' }] }),
+    catalogue: (key) => ({ ...defaultCatalogue(key), deleted: ['apps/api/src/routes/old-export.ts'] }),
+  });
+  e.addIssue({ key: 'KAN-81' });
+  await runCycle(e.deps());
+  assert.equal(e.times('openPr'), 0);
+  assert.ok(e.notes.some((n) => /test engine: apps\/api\/src\/routes\/old-export\.ts \(deleted\)/.test(n.comment)));
+});
+
+test('R64: a change that only deletes a web file rebuilds web, and the PR and the record list the deletion', async () => {
+  const w = new World({ production: () => ({ commit: ['tests/banner.test.ts'], deleted: ['apps/web/src/old-banner.tsx'], tests: [{ name: 'the banner is gone', kind: 'unit', path: 'tests/banner.test.ts' }] }) });
+  w.addIssue({ key: 'KAN-82' });
+  const d = w.deps();
+  await w.runUntil(d, () => stageOf(w, 'KAN-82') === 'closed');
+  assert.equal(stageOf(w, 'KAN-82'), 'closed');
+  assert.deepEqual(w.rec('KAN-82').changedFiles, ['tests/banner.test.ts', 'apps/web/src/old-banner.tsx']);
+  assert.equal(w.times('deployLocal'), 1);
+  assert.ok(w.deployCalls[0]!.includes('apps/web/src/old-banner.tsx'), 'the deletion goes to the rebuild');
+  const rec = w.records.find((r) => r.key === 'KAN-82')!;
+  assert.match(rec.facts.verifiedOn, /rebuilt: web/);
+  assert.ok(rec.facts.changedFiles.includes('apps/web/src/old-banner.tsx (deleted)'));
+  assert.match(rec.text, /apps\/web\/src\/old-banner\.tsx \(deleted\)/);
+  const pr = w.openPrCalls.find((p) => p.repo === 'sand-bench')!;
+  assert.match(pr.body, /apps\/web\/src\/old-banner\.tsx/);
+});
+
+test('R64: a commit that only deletes files is a commit', async () => {
+  const w = new World({ production: () => ({ commit: [], deleted: ['apps/api/src/legacy-export.ts'], tests: [] }) });
+  w.addIssue({ key: 'KAN-83' });
+  const d = w.deps();
+  await w.runUntil(d, () => stageOf(w, 'KAN-83') === 'closed');
+  assert.equal(stageOf(w, 'KAN-83'), 'closed');
+  assert.ok(!w.notes.some((n) => /left no commit/.test(n.comment)));
+  assert.deepEqual(w.rec('KAN-83').changedFiles, ['apps/api/src/legacy-export.ts']);
+  assert.deepEqual(w.deployCalls, [['apps/api/src/legacy-export.ts']]);
+  assert.match(w.records[0]!.facts.verifiedOn, /rebuilt: api/);
+});
+
+test('R65 M1: the deployed commit is read without a second fetch, so a merge during the build is not named as built', async () => {
+  const w = new World({ mainSha: 'aaa1111' });
+  // Any fetch after the rebuild would see a merge that landed during it.
+  w.cfg.onFetch = () => {
+    w.cfg.mainSha = 'ccc3333';
+  };
+  w.addIssue({ key: 'KAN-84' });
+  const d = w.deps();
+  await w.runUntil(d, () => stageOf(w, 'KAN-84') === 'closed');
+  assert.equal(stageOf(w, 'KAN-84'), 'closed');
+  assert.match(w.records[0]!.facts.verifiedOn, /main aaa1111/);
+  const sbWt = w.created.find((c) => c.repo === 'sand-bench')!.path;
+  assert.equal(w.times(`git fetch ${sbWt}`), 0, 'no fetch in the Sand Bench worktree');
+});
+
+test('R65 M2: a refused close run carries no worker-done, so the next note is accepted', async () => {
+  const w = new World({ closeRefused: 1 });
+  w.addIssue({ key: 'KAN-85', labels: ['customer-x'] });
+  const d = w.deps();
+  await runCycle(d); // merged
+  await runCycle(d); // deployed and proved; the close run is refused: try later, count nothing
+  assert.equal(w.times('close'), 1);
+  assert.equal(stageOf(w, 'KAN-85'), 'proved');
+  assert.equal(w.rec('KAN-85').attempts, 0);
+  assert.ok(!w.issue('KAN-85').labels.includes('worker-done'));
+  // The next pass meets a failing gate: its note's label list must match Jira, which has no worker-done.
+  w.cfg.descriptionComplete = false;
+  await runCycle(d);
+  assert.equal(w.rec('KAN-85').attempts, 1);
+  const note = w.stageLabels.filter((s) => s.stage === 'note').pop();
+  assert.deepEqual(note?.labels, ['customer-x', 'worker-reviewed', 'jira-worker']);
+  assert.ok(!w.logs.some((l) => /could not be posted/.test(l)), 'the attempt note was accepted');
+});
+
+test('R65 M3: the linked run is saved before its wait; a stop there and a restart wait for it, never queue it again', async () => {
+  const w = new World({ review: (c) => ({ ...defaultReview(c), linkedCases: ['LINKED-CASE-9'] }) });
+  w.addIssue({ key: 'KAN-86' });
+  w.stopWhen = () => w.queueRuns.length === 2; // the linked run was just queued
+  const d = w.deps();
+  const results = await w.runUntil(d, () => w.queueRuns.length === 2, 6);
+  assert.equal(results[results.length - 1], 'stopped');
+  assert.deepEqual(w.queueRuns.map((q) => q.keys), [['KAN-86-CASE-1'], ['LINKED-CASE-9']]);
+  assert.ok(!w.waitRuns.some((r) => r.id === 'run-2'), 'the stop is honoured before the linked wait');
+  w.stopWhen = () => false;
+  const d2 = w.restart();
+  await w.runUntil(d2, () => stageOf(w, 'KAN-86') === 'closed');
+  assert.equal(stageOf(w, 'KAN-86'), 'closed');
+  assert.equal(w.queueRuns.length, 2, 'the linked run is not queued again');
+  assert.equal(w.waitRuns.filter((r) => r.id === 'run-2').length, 1);
+  assert.equal(w.waitRuns.filter((r) => r.id === 'run-1').length, 1, 'the gated run is not waited for again');
+  assert.match(w.records[0]!.text, /LINKED-CASE-9 passed/);
+});
+
+test('R65 M3: a stop between the linked wait and its case-fix wait is honoured, and the restart reuses the run', async () => {
+  const w = new World({ review: (c) => ({ ...defaultReview(c), linkedCases: ['LINKED-RED-2'] }), caseStatus: (k) => (k === 'LINKED-RED-2' ? 'failed' : 'passed') });
+  w.addIssue({ key: 'KAN-87' });
+  w.stopWhen = () => w.waitRuns.some((r) => r.id === 'run-2');
+  const d = w.deps();
+  const results = await w.runUntil(d, () => w.waitRuns.some((r) => r.id === 'run-2'), 6);
+  assert.equal(results[results.length - 1], 'stopped');
+  assert.equal(w.caseFixes.length, 0, 'no case-fix run after the stop');
+  w.stopWhen = () => false;
+  const d2 = w.restart();
+  await w.runUntil(d2, () => stageOf(w, 'KAN-87') === 'closed');
+  assert.equal(stageOf(w, 'KAN-87'), 'closed');
+  assert.equal(w.queueRuns.length, 2);
+  assert.deepEqual(w.caseFixes, [['LINKED-RED-2']]);
+  assert.match(w.records[0]!.text, /LINKED-RED-2 failed/);
+});
+
+test('R64: a deleted catalogue file is an engine change but never a catalogue file that holds cases', async () => {
+  const w = new World({ catalogue: (key) => ({ ...defaultCatalogue(key), deleted: ['apps/api/src/catalog/old-cases.ts'] }) });
+  w.addIssue({ key: 'KAN-88' });
+  await runCycle(w.deps());
+  const r = w.rec('KAN-88');
+  assert.deepEqual(r.catalogueFiles, ['apps/api/src/catalog/kan-cases.ts']);
+  assert.ok(((r.review as { engineFiles?: string[] }).engineFiles ?? []).includes('apps/api/src/catalog/old-cases.ts'));
+  assert.equal(w.times('openPr'), 0, 'deleting a catalogue file still fails the checks before the PR');
+});
+
+test('R64: at the close a deleted test file is not a changed test file, even in a saved record that lists it', async () => {
+  const w = new World({ review: (c) => ({ ...defaultReview(c), repos: ['sand-bench'] }), closeRefused: 1 });
+  w.addIssue({ key: 'KAN-89' });
+  const d = w.deps();
+  await runCycle(d);
+  await runCycle(d); // proved; the refused close leaves it there
+  assert.equal(stageOf(w, 'KAN-89'), 'proved');
+  // A saved record that says its test files were deleted (an older build, or anything that got past the checks).
+  const bag = w.rec('KAN-89').review as { deleted?: { sandBench: string[]; engine: string[] } };
+  bag.deleted = { sandBench: ['tests/reports.test.ts', 'sit/cases/reports.sit.ts'], engine: [] };
+  await runCycle(d);
+  assert.notEqual(stageOf(w, 'KAN-89'), 'closed');
+  assert.ok(w.notes.some((n) => /No test file was added or fixed/.test(n.comment)));
 });
