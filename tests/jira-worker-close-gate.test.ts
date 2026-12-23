@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateCloseGate, recordName, stripTags, validateRecord, type GateFacts } from '../apps/jira-worker/src/close-gate.js';
+import { NO_PLAN, WHAT_WAS_DONE_MIN, evaluateCloseGate, recordName, stripTags, validateRecord, type GateFacts } from '../apps/jira-worker/src/close-gate.js';
 import { noGithubRefs } from '../apps/jira-worker/src/prompts.js';
 import type { PrRecord, TestRecord } from '../apps/jira-worker/src/state.js';
 
@@ -296,7 +296,7 @@ test('headings are recognised with Jira wiki, markdown bold and HTML markup, in 
 });
 
 test('headings written as HTML on one line are recognised, one heading per block', () => {
-  const html = '<h2>Problem or request</h2><p>x</p><h2>Root cause or design</h2><p>y</p><h2>What changed</h2><p>z</p><h2>Tests</h2><ul>' +
+  const html = '<h2>Problem or request</h2><p>x</p><h2>Root cause or design</h2><p>The export button was disabled for the editor role.</p><h2>What changed</h2><p>z</p><h2>Tests</h2><ul>' +
     TESTS.map((t) => `<li>${t.name}: ${t.status}</li>`).join('') +
     `</ul><h2>Pull requests</h2><ul>${PRS.map((p) => `<li><a href="${p.url}">${p.url}</a> ${p.mergeCommit}</li>`).join('')}</ul><h2>Verified on</h2><p>Local Sand Bench</p>`;
   assert.deepEqual(validateRecord(html, { prs: PRS, tests: TESTS }), []);
@@ -413,7 +413,7 @@ test('stripTags removes only real tags: known lower-case names with valued attri
 test('validateRecord matches a test by recordName, the same normaliser the record builder uses', () => {
   const tests: TestRecord[] = [{ name: '  opens   the\nreport <<<x>>> ', kind: 'unit', path: 't.ts', status: 'passed' }];
   assert.equal(recordName(tests[0]!.name), 'opens the report <<x>>');
-  const body = ['## Problem or request', 'x', '## Root cause or design', 'x', '## What changed', 'x', '## Tests', '- opens the report <<x>> (unit, t.ts): passed', '## Pull requests', 'x', '## Verified on', 'x'].join('\n');
+  const body = ['## Problem or request', 'x', '## Root cause or design', 'The loader read an empty field.', '## What changed', 'x', '## Tests', '- opens the report <<x>> (unit, t.ts): passed', '## Pull requests', 'x', '## Verified on', 'x'].join('\n');
   assert.deepEqual(validateRecord(body, { prs: [], tests }), []);
   assert.equal(recordName('n'.repeat(250)).length, 199);
   assert.match(recordName('n'.repeat(250)), /^n{190}~[0-9a-f]{8}$/);
@@ -431,7 +431,7 @@ test('noGithubRefs breaks mentions, issue references and closing keywords but ke
 
 /** A record with the six headings and the given lines under "Tests". */
 const withTestLines = (...testLines: string[]): string =>
-  ['## Problem or request', 'x', '## Root cause or design', 'x', '## What changed', 'x', '## Tests', ...testLines, '## Pull requests', 'x', '## Verified on', 'x'].join('\n');
+  ['## Problem or request', 'x', '## Root cause or design', 'The loader read an empty field.', '## What changed', 'x', '## Tests', ...testLines, '## Pull requests', 'x', '## Verified on', 'x'].join('\n');
 const unit = (name: string, status: NonNullable<TestRecord['status']> = 'passed'): TestRecord => ({ name, kind: 'unit', path: 't.ts', status });
 const unitNoStatus = (name: string): TestRecord => ({ name, kind: 'unit', path: 't.ts' });
 const problemsFor = (lines: string[], tests: TestRecord[]): string[] => validateRecord(withTestLines(...lines), { prs: [], tests });
@@ -517,4 +517,112 @@ test('a line of many near-matches still validates quickly', () => {
   const started = Date.now();
   assert.equal(problemsFor([line], [unit('export'), unit('export export')]).length, 2);
   assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
+});
+
+// ---------------------------------------------------------------- what was done (final fix wave, R83)
+
+const DESIGN = 'The export button was disabled for the editor role.';
+/** The good record with other text under "Root cause or design" (the lines given, in place of the one sentence). */
+const withDesign = (...lines: string[]): string => withDesignLines(lines);
+function withDesignLines(lines: string[]): string {
+  const out: string[] = [];
+  for (const line of recordFor(PRS, TESTS).split('\n')) {
+    if (line !== DESIGN) out.push(line);
+    else for (const l of lines) out.push(l);
+  }
+  return out.join('\n');
+}
+const designProblems = (...lines: string[]): string[] => validateRecord(withDesign(...lines), { prs: PRS, tests: TESTS });
+
+test('R83: a record that has the placeholder where it should say what was done does not pass', () => {
+  assert.equal(NO_PLAN, 'Not written down by the work');
+  for (const text of [
+    'Not written down by the work; see the pull requests.',
+    'not  written down\tBY THE WORK',
+    '<p><em>Not written down by the work</em>; see the pull requests.</p>',
+    'Not written down by the\u200b work; the pull requests say the rest, in many more than twenty characters.',
+  ]) {
+    const problems = designProblems(text);
+    assert.equal(problems.length, 1, `${text}: ${problems.join(' | ')}`);
+    assert.match(problems[0]!, /does not say what was done/);
+    assert.match(problems[0]!, /"Root cause or design"/);
+    assert.match(problems[0]!, /placeholder/);
+  }
+  // The gate itself fails on it, whatever the facts say.
+  const gate = evaluateCloseGate(goodFacts({ record: withDesign('Not written down by the work; see the pull requests.') }));
+  assert.equal(gate.ok, false);
+  assert.equal(gate.failures.length, 1, gate.failures.join(' | '));
+  assert.match(gate.failures[0]!, /does not say what was done/);
+});
+
+test('R83: fewer than 20 visible characters under "Root cause or design" do not pass; spaces, tags and invisible characters do not count', () => {
+  assert.equal(WHAT_WAS_DONE_MIN, 20);
+  const nineteen = 'abcdefghij klmnopqrs';
+  assert.equal(nineteen.replace(/\s/g, '').length, 19);
+  const short: string[][] = [
+    [],
+    [''],
+    ['x'],
+    ['Fix the loader.'],
+    [nineteen],
+    [`   ${nineteen.split('').join('   ')}   `],
+    [`<p>${nineteen}</p>`, '<p>   </p>', '<br/>'],
+    [`${nineteen}${'\u200b'.repeat(40)}`],
+    [`${nineteen}${'\u0007\u202e\u2028'.repeat(20)}`],
+    ['\u200b'.repeat(60)],
+    ['abcdefghij', '', 'klmnopqrs'],
+  ];
+  for (const lines of short) {
+    const problems = designProblems(...lines);
+    assert.equal(problems.length, 1, `${JSON.stringify(lines)}: ${problems.join(' | ')}`);
+    assert.match(problems[0]!, /does not say what was done/);
+    assert.match(problems[0]!, /fewer than the 20/);
+  }
+  assert.match(designProblems('Fix the loader.')[0]!, /13 visible character/);
+  // Twenty visible characters are enough, on one line or over several, in any script.
+  for (const lines of [[`${nineteen}t`], ['abcdefghij', '', 'klmnopqrst'], [`<p>${nineteen}t</p>`], ['𝐀'.repeat(20)], ['報告書を開くと空の欄を読んで失敗していた。修正した。']]) {
+    assert.deepEqual(designProblems(...lines), [], JSON.stringify(lines));
+  }
+  const gate = evaluateCloseGate(goodFacts({ record: withDesign('Fix the loader.') }));
+  assert.equal(gate.ok, false);
+  assert.match(gate.failures.join(' | '), /does not say what was done/);
+});
+
+test('R83: only the text under "Root cause or design" counts as what was done: no other section stands in for it', () => {
+  const long = 'This long text says a great deal, but it stands under another heading of the record.';
+  // The next required section is long: it is not the plan.
+  assert.equal(designProblems('x').length, 1);
+  const before = withDesign('x').replace('Editors could not export the monthly report.', long);
+  assert.equal(validateRecord(before, { prs: PRS, tests: TESTS }).length, 1, 'the section before it');
+  const after = withDesign('x').replace('The button is now enabled for editors.', long);
+  assert.equal(validateRecord(after, { prs: PRS, tests: TESTS }).length, 1, 'the section after it');
+  // A Notes section is its own section, wherever it stands and however its heading is written.
+  for (const heading of ['## Notes', 'h2. Notes', '**Notes:**', '<h2>Notes</h2>', 'NOTES']) {
+    const direct = withDesign('x', '', heading, `- ${long}`);
+    const problems = validateRecord(direct, { prs: PRS, tests: TESTS });
+    assert.equal(problems.length, 1, `${heading}: ${problems.join(' | ')}`);
+    assert.match(problems[0]!, /does not say what was done/);
+  }
+  assert.deepEqual(validateRecord(`${recordFor(PRS, TESTS)}\n\n## Notes\n- ${long}`, { prs: PRS, tests: TESTS }), [], 'a Notes section is allowed');
+  // HTML on one line: the paragraph after the heading is the section.
+  const html = (design: string): string =>
+    `<h2>Problem or request</h2><p>${long}</p><h2>Root cause or design</h2><p>${design}</p><h2>What changed</h2><p>${long}</p><h2>Tests</h2><ul>` +
+    TESTS.map((t) => `<li>${t.name}: ${t.status}</li>`).join('') +
+    `</ul><h2>Pull requests</h2><ul>${PRS.map((p) => `<li>${p.url} ${p.mergeCommit}</li>`).join('')}</ul><h2>Verified on</h2><p>${long}</p>`;
+  assert.equal(validateRecord(html('y'), { prs: PRS, tests: TESTS }).length, 1);
+  assert.deepEqual(validateRecord(html(DESIGN), { prs: PRS, tests: TESTS }), []);
+  // The heading twice: what stands under either one counts, and nothing else.
+  const twice = withDesign('x', '', '## Root cause or design', 'y');
+  assert.equal(validateRecord(twice, { prs: PRS, tests: TESTS }).length, 1);
+  // A missing heading is reported as the missing heading, once.
+  const none = recordFor(PRS, TESTS).split('\n').filter((l) => l !== '## Root cause or design').join('\n');
+  assert.deepEqual(validateRecord(none, { prs: PRS, tests: TESTS }), ['The closing record is missing the heading "Root cause or design".']);
+});
+
+test('R83: reading what was done stays quick for a very long section', () => {
+  const lines = Array.from({ length: 200_000 }, () => ' \u200b <i></i> ');
+  const started = Date.now();
+  assert.equal(validateRecord(withDesignLines(lines), { prs: PRS, tests: TESTS }).length, 1);
+  assert.deepEqual(validateRecord(withDesignLines([...lines, DESIGN]), { prs: PRS, tests: TESTS }), []);
+  assert.ok(Date.now() - started < 10_000, `took ${Date.now() - started} ms`);
 });

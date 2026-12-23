@@ -30,6 +30,19 @@ export interface GateFacts {
 }
 
 export const RECORD_HEADINGS = ['Problem or request', 'Root cause or design', 'What changed', 'Tests', 'Pull requests', 'Verified on'] as const;
+/**
+ * The heading of the record's optional last section: what the proof found besides the gated results (a follow-up pull
+ * request, the linked cases, case keys that did not count). It ends a section like the six headings do, so a note can
+ * never be read as part of what was done.
+ */
+export const NOTES_HEADING = 'Notes';
+/**
+ * What the record builder writes under "Root cause or design" when no plan was saved. A record that has it says nothing
+ * about what was done, so `validateRecord` refuses it.
+ */
+export const NO_PLAN = 'Not written down by the work';
+/** The fewest visible characters "Root cause or design" must hold to count as saying what was done. */
+export const WHAT_WAS_DONE_MIN = 20;
 
 const AT_LEAST_ONE_PASSED = 'At least one unit or catalogue test must have passed';
 
@@ -266,24 +279,74 @@ function givesStatus(line: string, status: string): boolean {
   return false;
 }
 
+/** The section of the record that says what was done, as `headingKey` reads its heading. */
+const WHAT_WAS_DONE = 'root cause or design';
+/** The headings that start a section of the record: the six required ones and the notes. */
+const SECTION_STARTS: ReadonlySet<string> = new Set([...RECORD_HEADINGS, NOTES_HEADING].map((h) => h.toLowerCase()));
+
 /**
- * Problems with a closing record (empty when it is fine): a required heading missing, a pull request link missing, a
- * merge commit missing, a test not named (as a whole name) together with its result (as a whole word) on one line. It
- * checks what the record says against the facts it is given; it never decides whether the facts are good.
+ * Why `text` does not say what was done ('' when it does): it holds the `NO_PLAN` placeholder, or it has fewer than
+ * `WHAT_WAS_DONE_MIN` visible characters (white space, control characters and zero-width characters are not counted).
+ * `text` is what stands under the heading, tags already taken out. The work grows in step with the length of the text.
+ */
+function whatWasDoneProblem(text: string): string {
+  const said = withoutZeroWidth(text).replace(CONTROL_CHARS, ' ');
+  if (said.replace(/\s+/g, ' ').toLowerCase().includes(NO_PLAN.toLowerCase())) return `it has the placeholder "${NO_PLAN}" where the plan should be`;
+  const visible = charCount(said.replace(/\s+/g, ''));
+  if (visible < WHAT_WAS_DONE_MIN) {
+    return `it has ${visible} visible character${visible === 1 ? '' : 's'}, fewer than the ${WHAT_WAS_DONE_MIN} that saying what was done takes`;
+  }
+  return '';
+}
+
+/**
+ * The headings a record has (as `headingKey` reads its lines, tags taken out) and the lines that stand under "Root cause
+ * or design": from that heading to the next line that starts a section (under each one, should the heading stand twice).
+ */
+function readSections(body: string): { headings: Set<string>; done: string } {
+  const headings = new Set<string>();
+  const done: string[] = [];
+  let section = '';
+  for (const line of stripTags(body).split(LINE_BREAK)) {
+    const key = headingKey(line);
+    if (key !== null) headings.add(key);
+    if (key !== null && SECTION_STARTS.has(key)) section = key;
+    else if (section === WHAT_WAS_DONE) done.push(line);
+  }
+  return { headings, done: done.join('\n') };
+}
+
+/**
+ * Why a plan, written the way the record writes it (one line), would not pass as what was done ('' when it would). It
+ * is read exactly as `validateRecord` reads the record: placed under the heading, tags taken out, up to the next line
+ * that starts a section. The review stage asks this before any work starts, so a plan it accepts is not refused at the
+ * closing check, after the work was built, merged and proved.
+ */
+export function planProblem(written: string): string {
+  return whatWasDoneProblem(readSections(`## ${RECORD_HEADINGS[1]}\n${withoutZeroWidth(written)}`).done);
+}
+
+/**
+ * Problems with a closing record (empty when it is fine): a required heading missing, nothing under "Root cause or
+ * design" that says what was done (see `whatWasDoneProblem`; only the lines between that heading and the next section
+ * heading count), a pull request link missing, a merge commit missing, a test not named (as a whole name) together with
+ * its result (as a whole word) on one line. It checks what the record says against the facts it is given; it never
+ * decides whether the facts are good.
  */
 export function validateRecord(body: string, facts: Pick<GateFacts, 'prs' | 'tests'>): string[] {
   if (typeof body !== 'string') return ['The closing record is missing or is not text.'];
   const problems: string[] = [];
 
-  const headings = new Set<string>();
   // Zero-width characters a copy may have added or dropped are ignored throughout (recordName strips them from names).
   body = withoutZeroWidth(body);
-  for (const line of stripTags(body).split(LINE_BREAK)) {
-    const key = headingKey(line);
-    if (key !== null) headings.add(key);
-  }
+  const { headings, done } = readSections(body);
   for (const heading of RECORD_HEADINGS) {
     if (!headings.has(heading.toLowerCase())) problems.push(`The closing record is missing the heading "${heading}".`);
+  }
+  // A missing heading is reported above; with the heading there, what stands under it must say what was done.
+  if (headings.has(WHAT_WAS_DONE)) {
+    const lacking = whatWasDoneProblem(done);
+    if (lacking) problems.push(`The closing record does not say what was done: under "Root cause or design" ${lacking}.`);
   }
 
   const lowerBody = body.toLowerCase();

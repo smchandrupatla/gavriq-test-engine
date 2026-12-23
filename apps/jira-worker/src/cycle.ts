@@ -1313,9 +1313,24 @@ function bringToMain(d: WorkerDeps, wt: string, files: string[]): string {
   return '';
 }
 
-/** The record text says what was and was not deployed; files `deployLocal` cannot deploy are never claimed as verified. */
+/** What the record says under "Verified on" when no case ran on the deployed build: unit tests alone never name a build as verified. */
+export const NOT_RUN_ON_BUILD = 'Not run on the deployed build: unit tests ran on the branch before the merge';
+
+/** A case with this result ran on the build; one that was skipped, has no result or was never queued did not. */
+const ranOnBuild = (status: unknown): boolean => status === 'passed' || status === 'failed';
+
+/**
+ * The record text says what was and was not deployed; files `deployLocal` cannot deploy are never claimed as verified.
+ * A build is named only when a case ran on it: a new or waiting case of the gated run (passed or failed: the Tests
+ * section says which, and a failed one keeps the issue open), or a linked case that passed (a linked case never holds
+ * the close back, so one that failed is no check). With unit tests alone the record says `NOT_RUN_ON_BUILD` and nothing
+ * else: the rebuild happened, but nothing was run on it.
+ */
 function verifiedOn(r: IssueRecord): string {
   const s = saved(r);
+  const gated = s.run !== undefined && r.tests.some((t) => t.kind === 'catalogue' && ranOnBuild(t.status));
+  const linked = Object.values(s.linked ?? {}).some((v) => v === 'passed');
+  if (!gated && !linked) return NOT_RUN_ON_BUILD;
   const parts: string[] = [];
   if (r.prs.some((p) => p.repo === 'sand-bench')) {
     // The commit read right after the rebuild, not main as it is when the record is written.
@@ -1357,13 +1372,19 @@ async function closeIfProven(d: WorkerDeps, key: string): Promise<CycleResult> {
   if (!s.recordPosted) {
     const linked = Object.entries(s.linked ?? {}).map(([k, v]) => `${k} ${v}`);
     const dropped = s.droppedKeys?.length ? `Case keys the implement run reported but its diff does not add (not counted): ${s.droppedKeys.join(', ')}.` : '';
-    const summary = [
-      s.followUpNote ?? '',
-      linked.length ? `Linked cases, rerun outside the closing check: ${linked.join(', ')}.` : '',
-      dropped,
-      result?.plan ?? '',
-    ].filter(Boolean).join(' ');
-    await d.stages.postRecord(c, { prs: r.prs, tests: r.tests, changedFiles, fixedCases: r.fixedCases, verifiedOn: verifiedOn(r), ...(summary ? { summary } : {}) });
+    // What was done is the review's plan, alone and whole; what the proof found goes into notes of its own, so no note
+    // can push the plan out of the record. Without a plan the record says so and the check below refuses it.
+    const plan = typeof result?.plan === 'string' ? result.plan : '';
+    const notes = [s.followUpNote ?? '', linked.length ? `Linked cases, rerun outside the closing check: ${linked.join(', ')}.` : '', dropped].filter(Boolean);
+    await d.stages.postRecord(c, {
+      prs: r.prs,
+      tests: r.tests,
+      changedFiles,
+      fixedCases: r.fixedCases,
+      verifiedOn: verifiedOn(r),
+      ...(plan.trim() ? { summary: plan } : {}),
+      ...(notes.length ? { notes } : {}),
+    });
     r = put(d, key, 'proved', {}, { recordPosted: true });
     if (d.stopRequested()) return 'stopped';
   }

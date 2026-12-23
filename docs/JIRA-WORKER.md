@@ -214,6 +214,18 @@ All start with `Jira worker:` and appear under your account.
 - **The closing record:** problem or request, root cause or design, what changed and the files, every test with its
   status and how it was run, each PR with its link and merge commit, and what it was verified on. The code builds this text
   from facts; the model only posts it.
+  - **What was done** stands under "Root cause or design": the plan the review wrote, whole, up to 4,000 characters (a
+    longer one ends with "…"), and nothing else. However long the record gets, the plan is never shortened to make room.
+  - **Notes** come last, in a section of their own, only when there are any: the follow-up pull request that releases
+    known-defect lines, what the linked cases did, and case keys the work reported but did not add.
+  - **"Verified on" names the build only when a case ran on it:** a new case or a case waiting on the issue in the gated
+    run (passed or failed; the Tests section says which), or a linked case that passed. Otherwise it says exactly "Not
+    run on the deployed build: unit tests ran on the branch before the merge" and names no commit, also when the local
+    Sand Bench was rebuilt.
+  - The closing check refuses a record that does not say what was done: the words "Not written down by the work" (what
+    the code writes when no plan was saved) or fewer than 20 visible characters under "Root cause or design". So the
+    review must write a plan of at least 20 visible characters before any work starts; a review result without one is a
+    failed attempt of the review. Only a review that found no code work, or one that asks you a question, needs none.
 - **"the closing check passed … moving this issue to Done"**: the last comment, with `worker-done`.
 
 ## The proof window and the rebuild lock
@@ -418,7 +430,9 @@ Stated honestly; none of them is hidden by the tests.
     and the web-rebuild check. Deferred defect.
 12. **A stuck execution row** (queued or running for ever) keeps the queue from ever being quiet, so the proof window never
     opens and merged issues wait without parking. `--status` shows them at `merged`; look for old rows in `executions`.
-13. **Linked cases** (cases the issue names) are rerun after the gated run but do not count for the closing check.
+13. **Linked cases** (cases the issue names) are rerun after the gated run but do not count for the closing check. Their
+    results are in the record's notes. One that passed is enough for "Verified on" to name the build; one that failed is
+    only noted.
 14. **A duplicate closing record** can be posted if the worker dies between posting it and saving that it did.
 15. **Worktrees of an issue** are removed when it closes or parks; a crash at that moment leaves them for the operator.
 16. **A fix the engine's fixer applies** through the case-fix path lives in the engine's catalogue until the fix loop's own
@@ -479,6 +493,17 @@ Stated honestly; none of them is hidden by the tests.
     search with the list fails, the worker asks once more without it, at the price of one more Claude run each time.
     When a group's search fails for good the pick ends for that cycle: a later group never jumps ahead of one that
     could not be read.
+24. **A product fix can close with unit tests alone.** When the work adds no catalogue case and no case waits on the
+    issue, nothing is run on the rebuilt local Sand Bench, and the issue still closes once a unit test passed on the
+    branch. The record says so in plain words ("Not run on the deployed build: unit tests ran on the branch before the
+    merge"), but nothing stops the close. Asking for a case that ran on the build for every product change is your
+    decision; it is not built.
+25. **"What was done" is the plan the review wrote before the work, not a report written after it.** The closing check
+    looks only at whether it is there (20 visible characters, not the placeholder), never at whether it is true or
+    matches what was built: the pull requests and the list of changed files show that. A plan over 4,000 characters is
+    cut there. The review's check reads the plan as the code writes it; if Jira shows the posted record differently (its
+    own markup around the text), the closing check may still refuse it after the proof, and the issue parks with that
+    reason after three proof attempts.
 
 ## First supervised run (checklist)
 
@@ -503,7 +528,9 @@ fails and every `[IMP-…]` issue is passed over).
    the rebuild, the reruns and the closing record, and that the Jira closes only after the closing check passes. Also check
    that the Sand Bench unit test ran under `node --import tsx --test` (limit 10). After the rebuild, check that
    `docker image ls` shows `sand-bench-enterprise-api:jira-worker-previous` (and `-web` when the web was rebuilt) and that
-   the log has no "environment check" line while everything is up.
+   the log has no "environment check" line while everything is up. Read the closing record in Jira: the review's plan
+   stands whole under "Root cause or design" (Jira did not cut or reflow the long line), the notes, if any, come last,
+   and "Verified on" says what really ran; the closing check read that same comment back and passed.
 4. Only then, and once the code is merged, start the loop with `.tmp/start-loop.sh` and leave it running; write down what the first hours looked like.
 
 ## Files

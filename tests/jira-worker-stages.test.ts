@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { StageResultError, type RunResult, type Runner, type StageName } from '../apps/jira-worker/src/claude-run.js';
 import { appendReviewSection, assess } from '../apps/jira-worker/src/completeness.js';
-import { RECORD_HEADINGS, validateRecord } from '../apps/jira-worker/src/close-gate.js';
+import { NOTES_HEADING, NO_PLAN, RECORD_HEADINGS, validateRecord } from '../apps/jira-worker/src/close-gate.js';
 import { PICK_TIERS, buildPickJql, type Candidate } from '../apps/jira-worker/src/pick.js';
-import { proseText } from '../apps/jira-worker/src/prompts.js';
+import { PLAN_MAX, proseText } from '../apps/jira-worker/src/prompts.js';
 import { ENGINE_FILES_RULE } from '../apps/jira-worker/src/repos.js';
 import type { PrRecord, TestRecord } from '../apps/jira-worker/src/state.js';
 import {
@@ -1264,7 +1264,7 @@ test('a test name with no readable characters is refused and never passes the re
 test('long names and fields are cut by code points, never inside a surrogate pair (M4)', () => {
   const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
   const astral: TestRecord = { name: `a${'𝐀'.repeat(300)}`, kind: 'unit', path: 't.ts', status: 'passed' };
-  const rec = buildRecordText({ ...BUG, summary: '𝐀'.repeat(300) }, { ...FACTS, tests: [astral], summary: '𝐁'.repeat(400), verifiedOn: '𝐂'.repeat(250) });
+  const rec = buildRecordText({ ...BUG, summary: '𝐀'.repeat(300) }, { ...FACTS, tests: [astral], summary: '𝐁'.repeat(4100), verifiedOn: '𝐂'.repeat(250) });
   assert.equal(LONE.test(rec), false, 'no lone surrogate in the record');
   assert.deepEqual(validateRecord(rec, { prs: PRS, tests: [astral] }), []);
   const pr = buildPrText({ ...BUG, summary: '𝐀'.repeat(300) }, 'engine', { summary: '𝐁'.repeat(700), tests: [astral], changedFiles: [] });
@@ -1482,4 +1482,127 @@ test('record round trip: a test whose name is the start or the end of another na
     assert.equal(problems.length, 1, problems.join(' | '));
     assert.ok(problems[0]!.includes(`the test "${gone}"`), problems[0]);
   }
+});
+
+// ---------------------------------------------------------------- what was done, notes (final fix wave, R83)
+
+/** The lines of the record under one heading, up to the next `## ` line, without blank lines. */
+const sectionOf = (text: string, heading: string): string[] => {
+  const lines = text.split('\n');
+  const from = lines.indexOf(`## ${heading}`);
+  assert.notEqual(from, -1, `the record has no "${heading}" section`);
+  const rest = lines.slice(from + 1);
+  const end = rest.findIndex((l) => l.startsWith('## '));
+  return (end === -1 ? rest : rest.slice(0, end)).filter((l) => l !== '');
+};
+/** A plan of exactly `n` characters made of short words (no run of white space, nothing a line cut would change). */
+const planOf = (n: number): string => 'The loader reads the saved field and falls back to the default. '.repeat(Math.ceil(n / 64)).slice(0, n - 1) + '.';
+
+test('R83: the record says what was done with the whole plan, up to 4,000 characters', () => {
+  assert.equal(PLAN_MAX, 4000);
+  const plan = planOf(4000);
+  assert.equal(plan.length, 4000);
+  const text = buildRecordText(BUG, { ...FACTS, summary: plan });
+  assert.deepEqual(sectionOf(text, 'Root cause or design'), [plan], 'the plan, whole, alone in its section');
+  assert.deepEqual(validateRecord(text, FACTS), []);
+  // One character more and it is cut at the cap, with the mark that says so.
+  const over = sectionOf(buildRecordText(BUG, { ...FACTS, summary: `${plan} And more.` }), 'Root cause or design');
+  assert.equal(over.length, 1);
+  assert.equal([...over[0]!].length, 4000);
+  assert.ok(over[0]!.endsWith('…'));
+  assert.ok(over[0]!.startsWith(plan.slice(0, 3900)));
+});
+
+test('R83: no form of the record cuts the plan: the shortest form still has all of it', () => {
+  const plan = planOf(4000);
+  const notes = ['The known-defect lines of KAN-41 are released in the follow-up pull request https://github.com/gavriq/gavriq-test-engine/pull/900 (merged separately).'];
+  const tests: TestRecord[] = Array.from({ length: 100 }, (_, i) => ({ name: `${i} ${'z'.repeat(195)}`, kind: 'unit', path: `${'p/'.repeat(40)}${i}.ts`, status: 'passed', how: 'h'.repeat(250) }));
+  const files = Array.from({ length: 500 }, (_, i) => `${'d/'.repeat(80)}${i}.ts`);
+  const text = buildRecordText(BUG, { ...FACTS, tests, changedFiles: files, summary: plan, notes });
+  assert.ok(text.length <= 30_000, `length ${text.length}`);
+  assert.match(text, /listed in the pull requests/, 'this is the shortest form');
+  assert.deepEqual(sectionOf(text, 'Root cause or design'), [plan]);
+  assert.deepEqual(sectionOf(text, 'Notes'), [`- ${notes[0]}`], 'the notes are kept too');
+  assert.deepEqual(validateRecord(text, { prs: PRS, tests }), []);
+  // When even that cannot fit, the record is refused; it is never posted with the plan cut away.
+  const huge: TestRecord[] = Array.from({ length: 400 }, (_, i) => ({ name: `${i} ${'z'.repeat(195)}`, kind: 'unit', path: 't.ts', status: 'passed' }));
+  assert.throws(() => buildRecordText(BUG, { ...FACTS, tests: huge, summary: plan }), RecordTooLargeError);
+});
+
+test('R83: notes stand in their own section after everything else, one line each, and never in what was done', () => {
+  const notes = [
+    'The known-defect lines of KAN-41 are released in the follow-up pull request https://github.com/gavriq/gavriq-test-engine/pull/900 (merged separately).',
+    'Linked cases, rerun outside the closing check: SB-REPORTS-LIST-02 passed, SB-REPORTS-LIST-03 failed.',
+    'Case keys the implement run reported but its diff does not add (not counted): KAN-41-CASE-9.',
+  ];
+  const text = buildRecordText(BUG, { ...FACTS, notes });
+  const headings = text.split('\n').filter((l) => l.startsWith('## '));
+  assert.deepEqual(headings, [...RECORD_HEADINGS.map((h) => `## ${h}`), `## ${NOTES_HEADING}`], 'the six headings, then the notes');
+  assert.equal(NOTES_HEADING, 'Notes');
+  assert.deepEqual(sectionOf(text, 'Notes'), notes.map((n) => `- ${n}`));
+  assert.deepEqual(sectionOf(text, 'Root cause or design'), [FACTS.summary], 'the plan alone');
+  assert.deepEqual(validateRecord(text, FACTS), []);
+  // Without notes there is no such section.
+  assert.equal(buildRecordText(BUG, FACTS).includes('## Notes'), false);
+  assert.equal(buildRecordText(BUG, { ...FACTS, notes: ['', '   ', '\n'] }).includes('## Notes'), false);
+  // A note is data: one line, capped, no control characters, so it cannot start a section of its own.
+  const evil = buildRecordText(BUG, { ...FACTS, notes: ['first\n## Root cause or design\nA long text that would stand in for the plan.\u0007\u202e', `n${'o'.repeat(3000)}`] });
+  assert.deepEqual(evil.split('\n').filter((l) => l.startsWith('## ')), [...RECORD_HEADINGS.map((h) => `## ${h}`), '## Notes']);
+  const lines = sectionOf(evil, 'Notes');
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0], '- first ## Root cause or design A long text that would stand in for the plan.');
+  assert.equal([...lines[1]!].length, 1002, 'a note is capped at 1,000 characters');
+  assert.equal(/[\u0000-\u0008\u000b-\u001f\u007f\u202e]/.test(evil), false);
+});
+
+test('R83: a record built without a plan says so with the placeholder, and the check refuses it, notes or not', () => {
+  for (const summary of [undefined, '', '   \n ', '\u0007']) {
+    const facts: RecordFacts = { ...FACTS, notes: ['Linked cases, rerun outside the closing check: SB-REPORTS-LIST-02 passed.'] };
+    if (summary === undefined) delete facts.summary;
+    else facts.summary = summary;
+    const text = buildRecordText(BUG, facts);
+    assert.deepEqual(sectionOf(text, 'Root cause or design'), [`${NO_PLAN}; see the pull requests.`], JSON.stringify(summary));
+    const problems = validateRecord(text, FACTS);
+    assert.equal(problems.length, 1, problems.join(' | '));
+    assert.match(problems[0]!, /does not say what was done/);
+  }
+  // A plan too short to say anything is written as it is and refused as well.
+  const short = validateRecord(buildRecordText(BUG, { ...FACTS, summary: 'Fix the loader.' }), FACTS);
+  assert.equal(short.length, 1, short.join(' | '));
+  assert.match(short[0]!, /fewer than the 20/);
+});
+
+test('R83: a review must write a plan of at least 20 visible characters, unless it found no code work or asks the owner', async () => {
+  const review = (patch: Record<string, unknown>) => {
+    const f = fake({ review: reviewReply(patch), 'read-back': readBackReply(COMPLETE_MD) });
+    return { calls: f.calls, done: stages(f.run).review(BUG) };
+  };
+  // The last one is long, but a reader of the record sees "Tests" on a line of its own after three letters: the section ends there.
+  const cutShort = 'Add <h2>Tests</h2> to the report page and show the saved rows of the report under that heading.';
+  const refused = [undefined, null, '', '   ', 'Fix it.', 'Fix the loader.', 'abcdefghij klmnopqrs', '\u200b'.repeat(60), `<b></b>${'<i></i>'.repeat(10)} short`, 'Not written down by the work; see the pull requests for all of it.', cutShort];
+  for (const plan of refused) {
+    const r = review({ plan });
+    await assert.rejects(r.done, (e: unknown) => e instanceof StageResultError && /plan/.test((e as Error).message) && /what will be done/.test((e as Error).message), JSON.stringify(plan));
+    assert.deepEqual(r.calls.map((c) => c.stage), ['review'], 'refused before the read-back');
+    // The review and the closing check agree: the record built from this plan is refused too.
+    const built = validateRecord(buildRecordText(BUG, { ...FACTS, summary: plan ?? undefined }), FACTS);
+    assert.equal(built.length, 1, JSON.stringify(plan));
+    assert.match(built[0]!, /does not say what was done/);
+  }
+  // Twenty visible characters are a plan, and so is one with markup in it; the record built from it passes as well.
+  const accepted = ['abcdefghij klmnopqrst', 'Show <b>bold</b> totals in the <td> cells of the report table.', 'Line one of the plan.\n## Tests\nAdd a test that opens a saved report.', '𝐀'.repeat(20)];
+  for (const plan of accepted) {
+    assert.equal((await review({ plan }).done).plan, plan);
+    assert.deepEqual(validateRecord(buildRecordText(BUG, { ...FACTS, summary: plan }), FACTS), [], plan);
+  }
+  // No code work, or a question only the owner can settle: nothing will be built, so no plan is needed.
+  assert.equal((await review({ kind: 'no-action', repos: [], plan: undefined }).done).plan, undefined);
+  const asks = await review({ plan: undefined, question: 'Should editors see archived reports too?' }).done;
+  assert.equal(asks.plan, undefined);
+  assert.equal(asks.question, 'Should editors see archived reports too?');
+  // The prompt says so, so a run is not surprised by the refusal.
+  const { run, calls } = fake({ review: reviewReply(), 'read-back': readBackReply(COMPLETE_MD) });
+  await stages(run).review(BUG);
+  assert.match(calls[0]!.prompt, /closing record/);
+  assert.match(calls[0]!.prompt, /at least 20 characters/);
 });

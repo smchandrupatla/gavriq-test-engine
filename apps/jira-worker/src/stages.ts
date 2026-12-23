@@ -1,6 +1,6 @@
 import { StageResultError, isEmptyFailure, parseStageResult, type Runner, type StageName } from './claude-run.js';
 import { assess } from './completeness.js';
-import { MAX_TAG_LENGTH, RECORD_HEADINGS, charCount, isTagNamePrefix, recordName, stripTags, validateRecord } from './close-gate.js';
+import { MAX_TAG_LENGTH, RECORD_HEADINGS, charCount, isTagNamePrefix, planProblem, recordName, stripTags, validateRecord } from './close-gate.js';
 import { TIER_WORDS, buildPickJql, type Candidate, type PickTier } from './pick.js';
 import {
   COMMENT_MAX,
@@ -21,6 +21,7 @@ import {
   oneLine,
   pickPrompt,
   readBackPrompt,
+  recordPlan,
   recordPrompt,
   reviewPrompt,
   type RecordFacts,
@@ -283,6 +284,14 @@ function validateReview(r: Obj): ReviewResult & { descriptionStart: string; labe
   const plan = optionalText(r, S, 'plan');
   if (scope === 'large' && !plan) throw bad(S, 'plan', 'a large issue needs a written plan');
   const question = optionalText(r, S, 'question');
+  // The plan is what the closing record gives as what was done, and the closing check refuses a record without it. So a
+  // review that will lead to work must have written one, or the work would be built, merged and proved and then never
+  // closed. It is asked of the plan as the record will write it, read as the closing check will read it. No code work,
+  // and a question only the owner can settle, start nothing and need none.
+  if (kind !== 'no-action' && question === undefined) {
+    const lacking = planProblem(recordPlan(plan));
+    if (lacking) throw bad(S, 'plan', `it must say what will be done: written into the closing record ${lacking}`);
+  }
   const addedRaw = r.added;
   if (addedRaw === null || typeof addedRaw !== 'object' || Array.isArray(addedRaw)) throw bad(S, 'added', 'it must be an object of label to text');
   const added: Record<string, string> = {};

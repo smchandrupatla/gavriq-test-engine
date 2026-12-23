@@ -1,5 +1,5 @@
 import { appendReviewSection, checklistFor } from './completeness.js';
-import { CONTROL_CHARS, RECORD_HEADINGS, charCount, firstChars, noMarkers, recordName, withoutZeroWidth } from './close-gate.js';
+import { CONTROL_CHARS, NOTES_HEADING, NO_PLAN, RECORD_HEADINGS, charCount, firstChars, noMarkers, recordName, withoutZeroWidth } from './close-gate.js';
 import type { Candidate } from './pick.js';
 import { ENGINE_FILES_RULE } from './repos.js';
 import type { PrRecord, RepoName, TestRecord } from './state.js';
@@ -43,7 +43,10 @@ export interface RecordFacts {
   changedFiles: string[];
   fixedCases: string[];
   verifiedOn: string;
+  /** What was done: the review's plan, kept whole up to `PLAN_MAX` characters. The closing check refuses a record without it. */
   summary?: string;
+  /** What the proof found besides the gated results (a follow-up pull request, linked cases, keys that did not count): one line each, in a section of their own. */
+  notes?: string[];
 }
 
 export const DATA_NOTICE = [
@@ -272,7 +275,9 @@ export function reviewPrompt(
     '  isolation, audit, data access or uploads, or for work spanning many files or behaviours; otherwise "small".',
     '- plan: always, unless kind is "no-action": in plain words, what to change and where, which tests to add, and the',
     '  acceptance criteria (Story, Task, Feature) or the steps to reproduce (Bug), restated in your own words. The next',
-    '  runs cannot read Jira, so the plan must carry what they need.',
+    '  runs cannot read Jira, so the plan must carry what they need. It is also written into the closing record as what',
+    '  was done, so write whole sentences: the plan must have at least 20 characters, or the result is refused (only',
+    '  "no-action" and a result with a question need none).',
     '- question: only when a gap can be settled by a business decision alone: the one specific question to ask.',
     '- added: each part you wrote into the description, its checklist label to the exact text you wrote ({} if none).',
     '- linkedCases: the keys of engine test cases the issue or its comments name.',
@@ -539,7 +544,11 @@ const RECORD_FILES_MAX = 40;
 const NAME_MAX = 200;
 const FILE_MAX = 200;
 const SHORT_PATH = 60;
-const SUMMARY_MAX = 300;
+/** The most characters of the plan ("what was done") the closing record keeps. No form of the record cuts it further. */
+export const PLAN_MAX = 4000;
+/** A note of the record: one line of at most this many characters, and at most `RECORD_NOTES_MAX` of them. */
+const NOTE_MAX = 1000;
+const RECORD_NOTES_MAX = 10;
 
 /** Untrusted text for a code-built comment or PR: one line, capped, no comment-block marker. Kept as it is otherwise. */
 const field = (value: unknown, max: number): string => noMarkers(oneLine(value, max));
@@ -611,6 +620,9 @@ export function codeSpan(value: unknown, max: number): string {
   return `${fence}${pad}${text}${pad}${fence}`;
 }
 
+/** The plan as the closing record writes it under "Root cause or design": one line, at most `PLAN_MAX` characters; '' when there is none. */
+export const recordPlan = (plan: unknown): string => field(plan, PLAN_MAX);
+
 /** Even the shortest form of the closing record does not fit in one Jira comment. */
 export class RecordTooLargeError extends Error {
   constructor(readonly key: string, readonly length: number) {
@@ -651,9 +663,15 @@ interface RecordForm {
  * The closing record comment, built only from facts (the model composes nothing). It has the six `RECORD_HEADINGS` as
  * `## ` lines, every pull request with its link and full merge commit, every test on one line with its status (its name
  * written by `recordName`, which `validateRecord` also uses), the changed files (at most 40), the fixed cases and the build
- * it was verified on. Every value is one line, capped and free of control characters. To stay within 30,000 characters
- * it drops how the tests were run, then shortens paths, then lists fewer files, then falls back to its shortest form;
- * when even that is too long it throws `RecordTooLargeError` rather than post a cut record that would fail the gate.
+ * it was verified on. Every value is one line, capped and free of control characters.
+ *
+ * What was done stands alone under "Root cause or design": the plan, whole up to `PLAN_MAX` characters (without a plan
+ * the `NO_PLAN` placeholder, which `validateRecord` refuses). The notes (a follow-up pull request, linked cases, keys
+ * that did not count) come last, under `NOTES_HEADING`, one line each, and only when there are any.
+ *
+ * To stay within 30,000 characters it drops how the tests were run, then shortens paths, then lists fewer files, then
+ * falls back to its shortest form; the plan and the notes are the same in every form. When even the shortest form is
+ * too long it throws `RecordTooLargeError` rather than post a cut record that would fail the gate.
  */
 export function buildRecordText(c: Candidate, facts: RecordFacts): string {
   const key = issueKey(c);
@@ -661,6 +679,7 @@ export function buildRecordText(c: Candidate, facts: RecordFacts): string {
   const cases = (facts.fixedCases ?? []).map((k) => field(k, NAME_MAX)).filter(Boolean);
   const tests = facts.tests ?? [];
   const prs = facts.prs ?? [];
+  const notes = (Array.isArray(facts.notes) ? facts.notes : []).map((n) => field(n, NOTE_MAX)).filter(Boolean).slice(0, RECORD_NOTES_MAX);
   const testLine = (t: TestRecord, f: RecordForm): string => {
     if (f.minimal) return `- ${recordName(t.name)} — ${statusOf(t)}`;
     const how = f.how && t.how ? `; run with: ${field(t.how, NAME_MAX)}` : '';
@@ -682,7 +701,7 @@ export function buildRecordText(c: Candidate, facts: RecordFacts): string {
       `${field(c.type, 40) || 'Issue'} ${key}: ${field(c.summary, NAME_MAX)}`,
       '',
       '## Root cause or design',
-      field(facts.summary, SUMMARY_MAX) || 'Not written down by the work; see the pull requests.',
+      recordPlan(facts.summary) || `${NO_PLAN}; see the pull requests.`,
       '',
       '## What changed',
       ...changed(f),
@@ -695,6 +714,7 @@ export function buildRecordText(c: Candidate, facts: RecordFacts): string {
       '',
       '## Verified on',
       field(facts.verifiedOn, NAME_MAX) || 'not recorded',
+      ...(notes.length ? ['', `## ${NOTES_HEADING}`, ...notes.map((n) => `- ${n}`)] : []),
     ].join('\n');
   const most = Math.min(RECORD_FILES_MAX, rawFiles.length);
   const forms: RecordForm[] = [

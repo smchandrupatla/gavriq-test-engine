@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { backoffLeftMs, retryParked, runCycle, type Stages, type WorkerDeps } from '../apps/jira-worker/src/cycle.js';
+import { NOT_RUN_ON_BUILD, backoffLeftMs, retryParked, runCycle, type Stages, type WorkerDeps } from '../apps/jira-worker/src/cycle.js';
 import { StageResultError } from '../apps/jira-worker/src/claude-run.js';
 import { DeployStopError, EnvironmentFault } from '../apps/jira-worker/src/deploy.js';
 import type { CaseResult, CaseStatus } from '../apps/jira-worker/src/engine.js';
@@ -2721,4 +2721,131 @@ test('R82: more known keys than one search may name: the issues in work are name
   assert.equal(withWork.known[0], 'KAN-190', 'the issue in work comes before the skipped ones, so the cap cannot cut it');
   assert.equal(withWork.known.length, MAX_EXCLUDED_KEYS + 21, 'the cycle hands over all it knows; buildPickJql applies the cap');
   assert.notEqual(stageOf(w, 'KAN-191'), 'not picked');
+});
+
+// ---------------------------------------------------------------- what was done, where it was checked (final fix wave, R83)
+
+const closedOrParked = (w: World, key: string) => (): boolean => ['closed', 'parked'].includes(stageOf(w, key));
+/** The lines of a posted record under one heading, up to the next `## ` line, without blank lines. */
+const recordSection = (text: string, heading: string): string[] => {
+  const lines = text.split('\n');
+  const rest = lines.slice(lines.indexOf(`## ${heading}`) + 1);
+  const end = rest.findIndex((l) => l.startsWith('## '));
+  return (end === -1 ? rest : rest.slice(0, end)).filter((l) => l !== '');
+};
+
+test('R83: the closing record gets the review plan alone as what was done, and what the proof found as notes of their own', async () => {
+  const plan = 'Read the saved field with a default and show the rows. '.repeat(40).trim();
+  assert.ok(plan.length > 2000, 'far more than the 300 characters the record used to keep');
+  const w = new World({
+    knownDefects: KD_WAITING.replace(/KAN-1'/g, "KAN-192'"),
+    review: (c) => ({ ...defaultReview(c), plan, linkedCases: ['LINKED-CASE-R83'] }),
+    catalogue: (key) => ({ commit: [CAT], caseKeys: [`${key}-CASE-1`, `${key}-CASE-2`], added: [`  { key: '${key}-CASE-2' },`], tests: [] }),
+  });
+  w.addIssue({ key: 'KAN-192' });
+  await w.runUntil(w.deps(), closedOrParked(w, 'KAN-192'));
+  assert.equal(stageOf(w, 'KAN-192'), 'closed');
+  const rec = w.records[0]!;
+  assert.equal(rec.facts.summary, plan, 'the plan, whole and alone');
+  assert.equal(rec.facts.notes?.length, 3, JSON.stringify(rec.facts.notes));
+  assert.match(rec.facts.notes![0]!, /^The known-defect lines of KAN-192 are released in the follow-up pull request \S+pull\/900 /);
+  assert.equal(rec.facts.notes![1], 'Linked cases, rerun outside the closing check: LINKED-CASE-R83 passed.');
+  assert.match(rec.facts.notes![2]!, /not counted\): KAN-192-CASE-1\.$/);
+  assert.deepEqual(recordSection(rec.text, 'Root cause or design'), [plan]);
+  assert.deepEqual(recordSection(rec.text, 'Notes'), rec.facts.notes!.map((n) => `- ${n}`));
+  assert.ok(rec.text.indexOf('## Notes') > rec.text.indexOf('## Verified on'), 'the notes come after the six sections');
+});
+
+test('R83: a proof with nothing to note sends no notes, and an issue whose review saved no plan is not closed', async () => {
+  const w = new World();
+  w.addIssue({ key: 'KAN-193' });
+  await w.runUntil(w.deps(), closedOrParked(w, 'KAN-193'));
+  assert.equal(stageOf(w, 'KAN-193'), 'closed');
+  assert.equal(w.records[0]!.facts.summary, 'Change the code for KAN-193 and add tests.');
+  assert.equal('notes' in w.records[0]!.facts, false);
+  assert.equal(w.records[0]!.text.includes('## Notes'), false);
+
+  for (const plan of [undefined, '   ', 'Fix it.']) {
+    // The fake review hands the result over as it is (the real review stage refuses such a plan: see the stages tests).
+    // The linked case passes and gives the record a note: a note is not what was done.
+    const none = new World({
+      review: (c) => {
+        const r: ReviewResult = { ...defaultReview(c), linkedCases: ['LINKED-CASE-R83'] };
+        if (plan === undefined) delete r.plan;
+        else r.plan = plan;
+        return r;
+      },
+    });
+    none.addIssue({ key: 'KAN-194' });
+    const d = none.deps();
+    await none.runUntil(d, () => none.times('postRecord') >= 1 && none.times('readBack') >= 1, 8);
+    assert.equal(none.times('postRecord'), 1, JSON.stringify(plan));
+    assert.equal(none.records[0]!.facts.summary, plan === 'Fix it.' ? plan : undefined);
+    assert.equal(none.records[0]!.facts.notes?.length, 1);
+    assert.equal(none.times('close'), 0, 'no close without what was done');
+    assert.notEqual(stageOf(none, 'KAN-194'), 'closed');
+    assert.notEqual(none.issue('KAN-194').status, 'Done');
+    assert.equal(none.rec('KAN-194').proofAttempts, 1, 'the closing check failed: a proof attempt');
+    assert.ok(none.notes.some((n) => /closing check did not pass/.test(n.comment) && /does not say what was done/.test(n.comment)), none.notes.map((n) => n.comment).join(' | '));
+  }
+});
+
+const NOT_RUN = 'Not run on the deployed build: unit tests ran on the branch before the merge';
+
+test('R83: "Verified on" names the build when a case ran on it', async () => {
+  assert.equal(NOT_RUN_ON_BUILD, NOT_RUN);
+  const w = new World();
+  w.addIssue({ key: 'KAN-195' });
+  await w.runUntil(w.deps(), closedOrParked(w, 'KAN-195'));
+  assert.equal(stageOf(w, 'KAN-195'), 'closed');
+  assert.match(w.records[0]!.facts.verifiedOn, /^the local Sand Bench at main abc1234, rebuilt: /);
+  assert.match(w.records[0]!.facts.verifiedOn, /engine run run-1/);
+  // A case that ran and failed did run on the build: the record names the build and its Tests section says "failed".
+  const red = new World({ caseStatus: () => 'failed' });
+  red.addIssue({ key: 'KAN-196' });
+  await red.runUntil(red.deps(), () => red.times('postRecord') >= 1, 8);
+  assert.match(red.records[0]!.facts.verifiedOn, /^the local Sand Bench at main abc1234/);
+  assert.notEqual(stageOf(red, 'KAN-196'), 'closed');
+});
+
+test('R83: with unit tests alone the record says plainly that nothing was run on the deployed build, and names no commit as verified', async () => {
+  // A product fix with no catalogue case and no case waiting on it: the rebuild happens, nothing is run on it.
+  const w = new World({ review: (c) => ({ ...defaultReview(c), repos: ['sand-bench'] }) });
+  w.addIssue({ key: 'KAN-197' });
+  await w.runUntil(w.deps(), closedOrParked(w, 'KAN-197'));
+  assert.equal(stageOf(w, 'KAN-197'), 'closed', 'whether such an issue may close at all is the owner\'s call; the record must be honest about it');
+  assert.equal(w.times('deployLocal'), 1);
+  assert.equal(w.queueRuns.length, 0);
+  assert.equal(w.records[0]!.facts.verifiedOn, NOT_RUN);
+  assert.deepEqual(recordSection(w.records[0]!.text, 'Verified on'), [NOT_RUN]);
+  assert.equal(w.records[0]!.text.includes('abc1234'), false, 'the commit of the rebuild is not written up as verified');
+});
+
+test('R83: cases that were queued but did not run are not a check of the build either', async () => {
+  for (const cfg of [{ caseStatus: (): CaseStatus => 'skipped' }, { caseStatus: (): CaseStatus => 'inconclusive' }, { waitRunEmpty: true }]) {
+    const w = new World(cfg);
+    w.addIssue({ key: 'KAN-198' });
+    await w.runUntil(w.deps(), () => w.times('postRecord') >= 1, 8);
+    assert.equal(w.queueRuns.length, 1, 'the run was queued');
+    assert.equal(w.records[0]!.facts.verifiedOn, NOT_RUN, JSON.stringify(Object.keys(cfg)));
+    assert.equal(w.times('close'), 0);
+  }
+});
+
+test('R83: a linked case counts as a check of the build only when it passed there', async () => {
+  const linkedOnly = (status: CaseStatus): World =>
+    new World({ review: (c) => ({ ...defaultReview(c), repos: ['sand-bench'], linkedCases: ['LINKED-CASE-R83'] }), caseStatus: () => status });
+  const green = linkedOnly('passed');
+  green.addIssue({ key: 'KAN-199' });
+  await green.runUntil(green.deps(), closedOrParked(green, 'KAN-199'));
+  assert.equal(stageOf(green, 'KAN-199'), 'closed');
+  assert.deepEqual(green.queueRuns.map((q) => q.keys), [['LINKED-CASE-R83']]);
+  assert.match(green.records[0]!.facts.verifiedOn, /^the local Sand Bench at main abc1234, rebuilt: /);
+  for (const status of ['failed', 'skipped', 'inconclusive'] as const) {
+    const w = linkedOnly(status);
+    w.addIssue({ key: 'KAN-200' });
+    await w.runUntil(w.deps(), closedOrParked(w, 'KAN-200'));
+    assert.equal(w.records[0]!.facts.verifiedOn, NOT_RUN, status);
+    assert.match(w.records[0]!.text, new RegExp(`LINKED-CASE-R83 ${status}`), 'the note still says what the linked case did');
+  }
 });
