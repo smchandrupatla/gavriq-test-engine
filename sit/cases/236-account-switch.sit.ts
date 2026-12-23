@@ -12,11 +12,13 @@ import { ENV } from "../lib/env.ts";
 
 const T = AbortSignal.timeout.bind(AbortSignal);
 const jar = new Map<string, string>();
+/** The fields of the account-switch responses these cases read. */
+type Body = { data?: unknown; switched?: boolean; signedOut?: number; error?: { details?: { reason?: string } } };
 function remember(res: Response) {
   for (const line of res.headers.getSetCookie()) {
-    const [pair] = line.split(";");
-    const i = pair!.indexOf("=");
-    const name = pair!.slice(0, i), value = pair!.slice(i + 1);
+    const [pair = ""] = line.split(";");
+    const i = pair.indexOf("=");
+    const name = pair.slice(0, i), value = pair.slice(i + 1);
     if (/Max-Age=0/i.test(line) || !value) jar.delete(name); else jar.set(name, value);
   }
 }
@@ -29,7 +31,7 @@ async function browser(path: string, init: RequestInit & { csrf?: boolean } = {}
     signal: T(15000),
   });
   remember(res);
-  return { status: res.status, body: (await res.json().catch(() => ({}))) as Record<string, any> };
+  return { status: res.status, body: (await res.json().catch(() => ({}))) as Body };
 }
 
 test("LIST a browser sign-in puts this account on the list, by slot, with no session id or token", async () => {
@@ -52,7 +54,8 @@ test("LIST a browser sign-in puts this account on the list, by slot, with no ses
 
 test("SELF the current slot is a no-op and an unknown slot is refused", async () => {
   const list = await browser("/api/v1/session/accounts");
-  const current = (list.body.data as Array<{ slot: string; current: boolean }>).find((a) => a.current)!;
+  const current = (list.body.data as Array<{ slot: string; current: boolean }>).find((a) => a.current);
+  assert.ok(current, "the list marks one account as current");
   const same = await browser("/api/v1/session/switch", { method: "POST", body: JSON.stringify({ slot: current.slot }) });
   assert.equal(same.status, 200, JSON.stringify(same.body));
   assert.equal(same.body.switched, false);
@@ -72,7 +75,7 @@ test("OUT sign out of all accounts here ends the session; the old cookie is refu
   const stale = cookieHeader();
   const out = await browser("/api/v1/session/accounts/sign-out-all", { method: "POST" });
   assert.equal(out.status, 200, JSON.stringify(out.body));
-  assert.ok(out.body.signedOut >= 1);
+  assert.ok((out.body.signedOut ?? 0) >= 1);
   const after = await fetch(`${ENV.apiBase}/api/v1/session/accounts`, { headers: { "x-sbe-client": "browser", cookie: stale }, signal: T(15000) });
   assert.equal(after.status, 401, "the revoked session no longer answers");
 });

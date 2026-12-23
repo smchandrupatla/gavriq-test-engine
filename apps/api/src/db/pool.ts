@@ -98,6 +98,11 @@ export function tenantIdOf(scope: TenantScope): string {
   return typeof scope === "string" ? scope : scope.tenantId;
 }
 
+/**
+ * Runs `fn` inside a single tenant/user-scoped transaction on a checked-out pool client.
+ * Rolls back on error without masking the original throw, and destroys the client (`release(true)`)
+ * if ROLLBACK itself fails so an aborted-transaction connection can never be returned to the pool.
+ */
 export async function withTenant<T>(
   pool: pg.Pool,
   scope: TenantScope,
@@ -107,6 +112,7 @@ export async function withTenant<T>(
   const userId = typeof scope === "string" ? "" : String(scope.userId || "");
   const seesAll = typeof scope === "string" || !scope.userId ? "" : scope.seesAll ? "true" : "false";
   const client = await pool.connect();
+  let discard = false;
   try {
     await client.query("BEGIN");
     // All three are transaction-local (the last argument), so a pooled connection never carries
@@ -119,9 +125,12 @@ export async function withTenant<T>(
     await client.query("COMMIT");
     return result;
   } catch (error) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => {
+      discard = true;
+    });
     throw error;
   } finally {
-    client.release();
+    if (discard) client.release(true);
+    else client.release();
   }
 }

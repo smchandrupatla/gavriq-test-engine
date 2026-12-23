@@ -141,11 +141,25 @@ class PatternParser {
   }
 }
 
-function render(alternatives: Piece[][], rng: Rng): string {
+/** Longest string a generated-from-pattern value may be, and the most loop steps one generation may take (KAN-2677). */
+const MAX_PATTERN_OUTPUT = 4096;
+const MAX_PATTERN_STEPS = 50_000;
+/** Largest repeat count a single quantifier may ask for; `{999999999}` is cut to this. */
+const MAX_PATTERN_REPEAT = 256;
+
+/**
+ * Builds one string from the parsed pattern. `budget` is shared by every nested call, so repeats inside repeats
+ * cannot multiply past MAX_PATTERN_OUTPUT characters or MAX_PATTERN_STEPS loop steps, whatever the pattern says.
+ */
+function render(alternatives: Piece[][], rng: Rng, budget = { chars: MAX_PATTERN_OUTPUT, steps: MAX_PATTERN_STEPS }): string {
   let out = "";
   for (const { atom, min, max } of pick(rng, alternatives)) {
-    const times = int(rng, min, max);
-    for (let i = 0; i < times; i++) out += atom.kind === "chars" ? pick(rng, [...atom.chars]) : render(atom.alternatives, rng);
+    const times = int(rng, Math.min(min, MAX_PATTERN_REPEAT), Math.min(max, MAX_PATTERN_REPEAT));
+    for (let i = 0; i < times; i++) {
+      if (budget.chars <= 0 || --budget.steps <= 0) return out;
+      if (atom.kind === "chars") { out += pick(rng, [...atom.chars]); budget.chars--; }
+      else out += render(atom.alternatives, rng, budget);
+    }
   }
   return out;
 }
@@ -166,8 +180,16 @@ function num(value: string | number | undefined): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-/** Anchored test of an XSD/JSON Schema pattern (both mean the whole value). */
+/**
+ * Anchored test of an XSD/JSON Schema pattern (both mean the whole value).
+ * A pattern or value that is very long, or whose shape can backtrack catastrophically (a group that ends in an
+ * unbounded quantifier and is itself repeated without a bound, such as `(a+)+`; a bounded group such as `(\d{3})+` is
+ * run and judged normally), is not run: it is not held against the value, the same as a
+ * pattern JavaScript cannot compile. The shape test is a heuristic that catches the common cases, not a proof (KAN-2677).
+ */
 export function matchesPattern(value: string, pattern: string): boolean {
+  if (pattern.length > 1000 || value.length > 10_000) return true;
+  if (/\((?:[^()\\]|\\.)*[+*]\)(?:[+*]|\{\d+,\})/.test(pattern)) return true;
   try {
     return new RegExp(`^(?:${pattern.replace(/^\^/, "").replace(/\$$/, "")})$`, "u").test(value);
   } catch {

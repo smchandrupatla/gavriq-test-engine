@@ -119,8 +119,10 @@ export const ISO_CATALOG: CatalogTypeSeed[] = [
   },
 ];
 
+/** Seeds system message families, types, and fields in one transaction, discarding the client if ROLLBACK fails. */
 export async function seedCatalogue(adminPool: pg.Pool) {
   const client = await adminPool.connect();
+  let discard = false;
   try {
     await client.query("BEGIN");
     for (const family of FAMILIES) {
@@ -163,10 +165,13 @@ export async function seedCatalogue(adminPool: pg.Pool) {
     }
     await client.query("COMMIT");
   } catch (error) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => {
+      discard = true;
+    });
     throw error;
   } finally {
-    client.release();
+    if (discard) client.release(true);
+    else client.release();
   }
 }
 

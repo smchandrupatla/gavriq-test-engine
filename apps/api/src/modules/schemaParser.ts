@@ -412,19 +412,31 @@ function stripPrefix(qname: string | undefined): string | undefined {
 // nested types, and into <xs:extension base="..."> parents) instead of scanning the whole
 // document — so the result matches the one message this file declares, not the file's
 // entire contents.
-function parseComplexTypes(content: string): Map<string, XsdComplexType> {
+export function parseComplexTypes(content: string): Map<string, XsdComplexType> {
   const types = new Map<string, XsdComplexType>();
   // Non-greedy up to the first closing </complexType>: correct for the standard ISO 20022
   // authoring style (named, schema-root-level complexTypes, never nested inside each
   // other) which is what every official ISO 20022 XSD uses. A hand-authored XSD that nests
   // an anonymous complexType inside another would confuse this — parseXsdScoped() below
   // falls back to the old flat scan whenever that leaves fields looking implausible.
-  const complexTypeRe = /<(?:xs|xsd):complexType\b([^>]*)>([\s\S]*?)<\/(?:xs|xsd):complexType>/gi;
+  // Linear scan (KAN-2677): the opening tags and the closing tags are each found once, then paired by position. The old
+  // single regex with a lazy body re-scanned to the end of the file for every opening tag that had no closing tag, which
+  // is quadratic on a file full of self-closed or unterminated complexType elements. An opening with no closing after it
+  // ends the scan, as the regex's last failed attempt did.
+  const openRe = /<(?:xs|xsd):complexType\b([^>]*)>/gi;
+  const closings = [...content.matchAll(/<\/(?:xs|xsd):complexType>/gi)].map((m) => m.index ?? 0);
+  let closeIdx = 0;
   let match: RegExpExecArray | null;
-  while ((match = complexTypeRe.exec(content))) {
+  while ((match = openRe.exec(content))) {
+    const bodyStart = openRe.lastIndex;
+    while (closeIdx < closings.length && (closings[closeIdx] ?? 0) < bodyStart) closeIdx++;
+    if (closeIdx >= closings.length) break;
+    const bodyEnd = closings[closeIdx] ?? bodyStart;
+    const closeLength = (/<\/(?:xs|xsd):complexType>/i.exec(content.slice(bodyEnd, bodyEnd + 20)) ?? [""])[0].length;
+    openRe.lastIndex = bodyEnd + closeLength;
     const name = xsdAttr(match[1], "name");
     if (!name) continue;
-    const body = defined(match[2], "the complexType body");
+    const body = content.slice(bodyStart, bodyEnd);
     const inheritMatch = /<(?:xs|xsd):(?:extension|restriction)\b([^>]*)>/i.exec(body);
     const extensionBase = inheritMatch ? stripPrefix(xsdAttr(inheritMatch[1], "base")) : undefined;
     const elements: XsdElementDecl[] = [];

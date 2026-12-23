@@ -1,6 +1,8 @@
 import type { EventDefinition } from "./eventCatalog.ts";
+import { def } from "./eventActionDefinitions.ts";
 
-const systemFields = ["eventId", "eventCode", "class", "outcome", "occurredAt", "application", "actor", "action", "entity"];
+// The screen-open events live in eventActionDefinitions.ts; re-exported so callers keep importing every action from here.
+export { guiEventCode, guiActionEvents } from "./eventActionDefinitions.ts";
 
 export const API_ACTIONS: Array<{ method: string; path: string }> = (
   [
@@ -50,22 +52,12 @@ export const API_ACTIONS: Array<{ method: string; path: string }> = (
     ["GET", "/api/v1/user-prefs/lists/:listKey/views"], ["POST", "/api/v1/user-prefs/lists/:listKey/views"], ["GET", "/api/v1/user-prefs/lists/:listKey/views/:viewId"],
     ["PATCH", "/api/v1/user-prefs/lists/:listKey/views/:viewId"], ["DELETE", "/api/v1/user-prefs/lists/:listKey/views/:viewId"],
     ["DELETE", "/api/v1/schemas/:id"], ["PATCH", "/api/v1/datasets/:id/messages/:seq"], ["DELETE", "/api/v1/datasets/:id/messages/:seq"], ["PATCH", "/api/v1/reports/:id"], ["DELETE", "/api/v1/naming/:kind"], ["GET", "/api/v1/admin/branding/profiles"], ["GET", "/api/v1/admin/branding/profiles/:id"], ["PATCH", "/api/v1/admin/branding/profiles/:id"], ["DELETE", "/api/v1/admin/branding/profiles/:id"], ["PATCH", "/api/v1/platform/tenants/:id"],
-    ["GET", "/api/v1/schemas/:id/history"], ["GET", "/api/v1/schemas/:id/versions"], ["POST", "/api/v1/schemas/:id/notes"],
-    ["GET", "/api/v1/admin/branding/profiles/:id/history"], ["GET", "/api/v1/admin/branding/profiles/:id/versions"], ["POST", "/api/v1/admin/branding/profiles/:id/notes"],
-    // The rest of IMP-PLAT001 phase 2's registerAssetActivityRoutes() call sites -- same three
-    // routes per asset type as schemas/branding profiles above, generalized from
-    // registerAssetActivityRoutes' own fixed `${basePath}/:id/...` template.
-    ["GET", "/api/v1/data-feeders/:id/history"], ["GET", "/api/v1/data-feeders/:id/versions"], ["POST", "/api/v1/data-feeders/:id/notes"],
-    ["GET", "/api/v1/datasets/:id/history"], ["GET", "/api/v1/datasets/:id/versions"], ["POST", "/api/v1/datasets/:id/notes"],
-    ["GET", "/api/v1/external-systems/:id/history"], ["GET", "/api/v1/external-systems/:id/versions"], ["POST", "/api/v1/external-systems/:id/notes"],
-    ["GET", "/api/v1/field-rules/:id/history"], ["GET", "/api/v1/field-rules/:id/versions"], ["POST", "/api/v1/field-rules/:id/notes"],
-    ["GET", "/api/v1/message-types/:id/history"], ["GET", "/api/v1/message-types/:id/versions"], ["POST", "/api/v1/message-types/:id/notes"],
-    ["GET", "/api/v1/schedules/:id/history"], ["GET", "/api/v1/schedules/:id/versions"], ["POST", "/api/v1/schedules/:id/notes"],
-    ["GET", "/api/v1/runs/:id/history"], ["GET", "/api/v1/runs/:id/versions"], ["POST", "/api/v1/runs/:id/notes"],
-    ["GET", "/api/v1/reports/:id/history"], ["GET", "/api/v1/reports/:id/versions"], ["POST", "/api/v1/reports/:id/notes"],
-    ["GET", "/api/v1/naming/:id/history"], ["GET", "/api/v1/naming/:id/versions"], ["POST", "/api/v1/naming/:id/notes"],
-    ["GET", "/api/v1/list-boxes/items/:id/history"], ["GET", "/api/v1/list-boxes/items/:id/versions"], ["POST", "/api/v1/list-boxes/items/:id/notes"],
-    ["GET", "/api/v1/definitions/:id/history"], ["GET", "/api/v1/definitions/:id/versions"], ["POST", "/api/v1/definitions/:id/notes"],
+    // IMP-PLAT001 asset-activity route triplets (`history`, `versions`, `notes`) shared across registered asset types.
+    ...[
+      "/api/v1/schemas", "/api/v1/admin/branding/profiles", "/api/v1/data-feeders", "/api/v1/datasets",
+      "/api/v1/external-systems", "/api/v1/field-rules", "/api/v1/message-types", "/api/v1/schedules",
+      "/api/v1/runs", "/api/v1/reports", "/api/v1/naming", "/api/v1/list-boxes/items", "/api/v1/definitions",
+    ].flatMap((base): Array<[string, string]> => [["GET", `${base}/:id/history`], ["GET", `${base}/:id/versions`], ["POST", `${base}/:id/notes`]]),
     ["POST", "/api/v1/drafts"], ["GET", "/api/v1/drafts"], ["GET", "/api/v1/drafts/:id"], ["PUT", "/api/v1/drafts/:id"], ["DELETE", "/api/v1/drafts/:id"],
     ["DELETE", "/api/v1/admin/tenants/:tenantId/users/:userId"],
     ["DELETE", "/api/v1/rules/:id"], ["DELETE", "/api/v1/reports/:id"], ["DELETE", "/api/v1/data-files/:id"],
@@ -544,25 +536,10 @@ export const API_ACTIONS: Array<{ method: string; path: string }> = (
   ] as Array<[string, string]>
 ).map(([method, path]) => ({ method, path }));
 
-const GUI_ACTIONS = [
-  "overview", "ruleBenchExisting", "ruleBenchCreate", "ruleBenchStage", "ruleBenchValidate", "ruleBenchExport", "ruleBenchDetail",
-  "messageDesigner", "msgViewSaved", "msgDataFiles", "msgImportSchema", "msgExportTemplate", "msgImportDefinition",
-  "trActive", "trAll", "trHistory", "trNew",
-  "dsAll", "dsNew", "tcPool", "tcNew", "tsAll", "tsNew",
-  "schUpcoming", "schAll", "schNew",
-  "repAll", "repRuns", "repSuites", "repCoverage", "repCompliance", "repScheduled",
-  "configuration", "configurationAppConfigs", "naming", "externalSystems", "applicationEvents", "help", "about",
-  "aiAuthoringReview",
-];
-
 export function apiEventCode(method: string, path: string) {
   const norm = path.replace(/\{[^}]+\}/g, ":id").replace(/:[A-Za-z0-9_]+/g, ":id");
   const slug = norm.replace(/^\/api\/v1\//, "").replace(/^\//, "").replace(/[^a-zA-Z0-9]+/g, ".").replace(/^\.+|\.+$/g, "");
   return `api.${method.toLowerCase()}.${slug || "root"}`;
-}
-
-export function guiEventCode(page: string) {
-  return `gui.open.${page}`;
 }
 
 export function matchApiEventCode(method: string, url: string) {
@@ -575,31 +552,10 @@ export function matchApiEventCode(method: string, url: string) {
   return hit ? apiEventCode(hit.method, hit.path) : `api.${method.toLowerCase()}.unlisted`;
 }
 
-function def(code: string, klass: "business" | "technical", action: string, entity: string, title: string, when: string): EventDefinition {
-  return {
-    code,
-    class: klass,
-    action,
-    entity,
-    title,
-    description: title,
-    when,
-    precedes: [],
-    follows: [],
-    mandatory: systemFields,
-    optional: ["payload", "custom", "supplementary"],
-    sample: { eventCode: code },
-  };
-}
-
 export function apiActionEvents(): EventDefinition[] {
   return API_ACTIONS.map((row) => {
     const action = row.method === "GET" ? "read" : row.method === "DELETE" ? "delete" : row.method === "POST" ? "submit" : "update";
     const klass = row.method === "GET" ? "business" : "technical";
     return def(apiEventCode(row.method, row.path), klass, action, row.path, `${row.method} ${row.path}`, `${row.method} ${row.path}`);
   });
-}
-
-export function guiActionEvents(): EventDefinition[] {
-  return GUI_ACTIONS.map((page) => def(guiEventCode(page), "business", "open", page, `Open ${page}`, `GUI page ${page}`));
 }

@@ -123,17 +123,18 @@ test("LG-F07 pressing Enter in the password box signs in once, and the button do
 
 test("LG-F11 reloading a signed-in page keeps the person in, and an ended session shows sign-in again", async (t) => {
   await withUsers(t, 1, "f11", async ([user]) => {
+    assert.ok(user, "withUsers hands over the user it created");
     await withPage(async (page) => {
       await openGate(page);
-      await page.fill("#username", user!.username);
-      await page.fill("#password", user!.password);
+      await page.fill("#username", user.username);
+      await page.fill("#password", user.password);
       await page.click("#login");
       await page.waitForSelector("#console-root:not(.hidden)", { timeout: UI_MS });
-      assert.equal(await page.evaluate(() => document.getElementById("gate")!.classList.contains("hidden")), true, "the sign-in page is gone once signed in");
+      assert.equal(await page.evaluate(() => document.getElementById("gate")?.classList.contains("hidden")), true, "the sign-in page is gone once signed in");
 
       // Reload: the sign-in page must not flash up while the console loads again.
       await page.reload({ waitUntil: "domcontentloaded", timeout: UI_MS });
-      assert.equal(await page.evaluate(() => document.getElementById("gate")!.classList.contains("hidden")), true, "no sign-in page flash on reload");
+      assert.equal(await page.evaluate(() => document.getElementById("gate")?.classList.contains("hidden")), true, "no sign-in page flash on reload");
       await page.waitForSelector("#console-root:not(.hidden)", { timeout: UI_MS });
 
       // End the session on the server, the way a sign-out in another tab does, then reload.
@@ -145,7 +146,7 @@ test("LG-F11 reloading a signed-in page keeps the person in, and an ended sessio
       await page.reload({ waitUntil: "domcontentloaded", timeout: UI_MS });
       await page.waitForSelector("#gate:not(.hidden)", { timeout: UI_MS });
       await page.waitForSelector("#signin-card:not(.hidden)", { timeout: UI_MS });
-      assert.equal(await page.evaluate(() => document.getElementById("console-root")!.classList.contains("hidden")), true, "the console is not left open on a dead session");
+      assert.equal(await page.evaluate(() => document.getElementById("console-root")?.classList.contains("hidden")), true, "the console is not left open on a dead session");
     });
   });
 });
@@ -179,7 +180,7 @@ test("LG-S03 the sign-in page works with the keyboard alone, in order, with a vi
     await page.focus("#forgot-password-link");
     await page.keyboard.press("Enter");
     await page.waitForSelector("#reset-card:not(.hidden)", { timeout: UI_MS });
-    assert.equal(await page.evaluate(() => document.getElementById("signin-card")!.classList.contains("hidden")), true, "Forgot password opened its own card");
+    assert.equal(await page.evaluate(() => document.getElementById("signin-card")?.classList.contains("hidden")), true, "Forgot password opened its own card");
     await page.focus("#back-to-signin-link");
     await page.keyboard.press("Enter");
     await page.waitForSelector("#signin-card:not(.hidden)", { timeout: UI_MS });
@@ -242,7 +243,7 @@ test("LG-S05 on a phone the page does not scroll sideways and every control is b
     for (const id of ["username", "password", "password-reveal", "signin-code", "use-backup-code", "login", "forgot-password-link", "signup-link"]) {
       const box = await page.locator(`#${id}`).boundingBox();
       assert.ok(box, `${id} is on the page`);
-      if (box!.width < MIN || box!.height < MIN) small.push(`${id} is ${Math.round(box!.width)} x ${Math.round(box!.height)}`);
+      if (box.width < MIN || box.height < MIN) small.push(`${id} is ${Math.round(box.width)} x ${Math.round(box.height)}`);
     }
     assert.deepEqual(small, [], `controls under ${MIN} x ${MIN} px: ${small.join("; ")}`);
   });
@@ -260,7 +261,7 @@ test("LG-S06 password managers can fill and save: right boxes, right hints, one 
       usernameType: (document.getElementById("username") as HTMLInputElement).type,
       passwordType: (document.getElementById("password") as HTMLInputElement).type,
       codeType: (document.getElementById("signin-code") as HTMLInputElement).type,
-      inOneForm: !!document.getElementById("signin-form") && document.getElementById("signin-form")!.contains(document.getElementById("username")) && document.getElementById("signin-form")!.contains(document.getElementById("password")),
+      inOneForm: document.getElementById("signin-form")?.contains(document.getElementById("username")) === true && document.getElementById("signin-form")?.contains(document.getElementById("password")) === true,
     }));
     const attributes = {
       usernameHint: hints["username"], passwordHint: hints["password"], codeHint: hints["signin-code"], backupHint: hints["signin-backup-code"],
@@ -298,6 +299,7 @@ const blockedByFailedAttempts = (res: { status: number; headers: Headers; text: 
 
 test("LG-P06 the too-many-attempts block counts real client addresses, and a forged address does not get round it", async (t) => {
   await withUsers(t, 1, "p06", async ([user]) => {
+    assert.ok(user, "withUsers hands over the user it created");
     const attacker = publicAddress();
     let blockedAfter = 0;
     let blockedAnswer: { status: number; headers: Headers; text: string } | null = null;
@@ -313,15 +315,15 @@ test("LG-P06 the too-many-attempts block counts real client addresses, and a for
     assert.ok(Number(blockedAnswer.headers.get("retry-after")) > 0, "the answer says how long to wait (Retry-After)");
 
     // Another person, from another address, is not caught by it.
-    const other = await signIn(user!.username, user!.password, publicAddress());
+    const other = await signIn(user.username, user.password, publicAddress());
     assert.equal(other.status, 200, "a different address signs in normally");
 
     // Even the right password is refused from the blocked address.
-    const rightButBlocked = await signIn(user!.username, user!.password, attacker);
+    const rightButBlocked = await signIn(user.username, user.password, attacker);
     assert.ok(blockedByFailedAttempts(rightButBlocked), `the right password from the blocked address answers ${rightButBlocked.status}`);
 
     // Forging an extra address on the left of the chain does not change who the server counts: it reads from the right.
-    const forged = await signIn(user!.username, user!.password, `192.0.2.${1 + Math.floor(Math.random() * 253)}, ${attacker}`);
+    const forged = await signIn(user.username, user.password, `192.0.2.${1 + Math.floor(Math.random() * 253)}, ${attacker}`);
     assert.ok(blockedByFailedAttempts(forged), `a forged leading address answers ${forged.status} instead of staying blocked`);
   });
 });
@@ -330,25 +332,26 @@ test("LG-P06 the too-many-attempts block counts real client addresses, and a for
 
 test("LG-P07 KNOWN BEHAVIOUR: wrong passwords from anywhere lock a named account for its owner too (review finding R2)", async (t) => {
   await withUsers(t, 2, "p07", async ([victim, bystander]) => {
+    assert.ok(victim && bystander, "withUsers hands over both users it created");
     // Escalate 5, then 10, then 20 wrong passwords. A right-password probe in between clears the count, so one probe per round.
     let locked = false;
     let rounds = 0;
     for (const wrong of [5, 10, 20]) {
       rounds = wrong;
       for (let i = 0; i < wrong; i += 1) {
-        const res = await signIn(victim!.username, `Wrong-LG-P07-${i}`, synthetic());
+        const res = await signIn(victim.username, `Wrong-LG-P07-${i}`, synthetic());
         assert.equal(res.status, 401, "every wrong password is the same ordinary refusal");
       }
-      const probe = await signIn(victim!.username, victim!.password, synthetic());
+      const probe = await signIn(victim.username, victim.password, synthetic());
       if (probe.status === 401) { locked = true; assert.equal(probe.text.includes(SIGN_IN_FAILED), true, "a locked account says exactly what a wrong password says"); break; }
       assert.equal(probe.status, 200);
     }
     if (!locked) { t.skip(`the account was not locked after ${rounds} wrong passwords: finding R2 may be fixed, so update this case`); return; }
     // It is the account that is locked, not an address: someone else, from a fresh address, signs in at once.
-    const other = await signIn(bystander!.username, bystander!.password, synthetic());
+    const other = await signIn(bystander.username, bystander.password, synthetic());
     assert.equal(other.status, 200, "another account is untouched");
     // The owner is locked out although they did nothing wrong. This line is the point of the case: when R2 is fixed, change it.
-    const owner = await signIn(victim!.username, victim!.password, synthetic());
+    const owner = await signIn(victim.username, victim.password, synthetic());
     assert.equal(owner.status, 401, "KNOWN BEHAVIOUR: the owner's right password is refused while the lock lasts");
   });
 });
@@ -439,24 +442,25 @@ test("LG-P18 a freshly installed kit does not let anyone in with the default adm
 
 test("LG-W02 a password of 128 characters is accepted, 129 is refused, and a refusal changes nothing", async (t) => {
   await withUsers(t, 1, "w02", async ([user]) => {
+    assert.ok(user, "withUsers hands over the user it created");
     // After the first (forced) change, changing a password again also needs the current one.
-    const change = (newPassword: string, currentPassword: string) => raw({ method: "POST", path: "/api/v1/session/change-password", token: user!.token, headers: { "x-forwarded-for": synthetic() }, body: JSON.stringify({ currentPassword, newPassword }) });
+    const change = (newPassword: string, currentPassword: string) => raw({ method: "POST", path: "/api/v1/session/change-password", token: user.token, headers: { "x-forwarded-for": synthetic() }, body: JSON.stringify({ currentPassword, newPassword }) });
     const exactly128 = crypto.randomBytes(96).toString("base64url"); // 96 bytes -> 128 characters
     assert.equal(exactly128.length, 128);
     const tooLong = `${crypto.randomBytes(96).toString("base64url")}x`;
     assert.equal(tooLong.length, 129);
 
-    const refused = await change(tooLong, user!.password);
+    const refused = await change(tooLong, user.password);
     assert.equal(refused.status, 422, `129 characters: ${refused.status} ${refused.text.slice(0, 120)}`);
     assert.match(refused.text, /at most 128/i, "the answer says the limit in words");
     assert.ok(!refused.text.includes(tooLong), "the refused password is not echoed back");
-    const stillOld = await signIn(user!.username, user!.password);
+    const stillOld = await signIn(user.username, user.password);
     assert.equal(stillOld.status, 200, "after a refusal the old password still works");
 
-    const accepted = await change(exactly128, user!.password);
+    const accepted = await change(exactly128, user.password);
     assert.equal(accepted.status, 200, `128 characters: ${accepted.status} ${accepted.text.slice(0, 120)}`);
-    assert.equal((await signIn(user!.username, exactly128)).status, 200, "the 128-character password signs in");
-    assert.equal((await signIn(user!.username, user!.password)).status, 401, "and the old one no longer does");
+    assert.equal((await signIn(user.username, exactly128)).status, 200, "the 128-character password signs in");
+    assert.equal((await signIn(user.username, user.password)).status, 401, "and the old one no longer does");
   });
 });
 
@@ -464,20 +468,21 @@ test("LG-W02 a password of 128 characters is accepted, 129 is refused, and a ref
 
 test("LG-W06 pass-phrases with spaces, accents and emoji can be set and then signed in with exactly as typed", async (t) => {
   await withUsers(t, 1, "w06", async ([user]) => {
-    const change = (newPassword: string, currentPassword: string) => raw({ method: "POST", path: "/api/v1/session/change-password", token: user!.token, headers: { "x-forwarded-for": synthetic() }, body: JSON.stringify({ currentPassword, newPassword }) });
+    assert.ok(user, "withUsers hands over the user it created");
+    const change = (newPassword: string, currentPassword: string) => raw({ method: "POST", path: "/api/v1/session/change-password", token: user.token, headers: { "x-forwarded-for": synthetic() }, body: JSON.stringify({ currentPassword, newPassword }) });
     const phrases = [
       "correct horse battery staple",
       "Zażółć gęślą jaźń 🔐 w 2026",
       "naïve café déjà vu — ünïcödé",
     ];
-    let current = user!.password;
+    let current = user.password;
     for (const phrase of phrases) {
       const set = await change(phrase, current);
       current = phrase;
       assert.equal(set.status, 200, `"${phrase}" was refused: ${set.status} ${set.text.slice(0, 140)}`);
-      const exact = await signIn(user!.username, phrase);
+      const exact = await signIn(user.username, phrase);
       assert.equal(exact.status, 200, `"${phrase}" does not sign in exactly as typed`);
-      const altered = await signIn(user!.username, `${phrase}!`);
+      const altered = await signIn(user.username, `${phrase}!`);
       assert.equal(altered.status, 401, "one extra character is a different password");
     }
   });
