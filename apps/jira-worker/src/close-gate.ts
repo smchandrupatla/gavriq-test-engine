@@ -38,36 +38,96 @@ const AT_LEAST_ONE_PASSED = 'At least one unit or catalogue test must have passe
 const LINE_BREAK = /\r\n|\r|\n/;
 /** A heading line is short; anything longer is a paragraph and is never tested as a heading. */
 const MAX_HEADING_LINE = 200;
-const MAX_TAG_LENGTH = 500;
+/** A tag longer than this is not a tag. */
+export const MAX_TAG_LENGTH = 500;
 const MARKUP_CHARS: ReadonlySet<string> = new Set(['#', '*', '_', '`']);
 const WIKI_PREFIX = /^h[1-6]\./i;
 /** HTML tags that start a new line of text; every other tag (strong, a, span, ...) is simply dropped. */
 const BLOCK_TAGS: ReadonlySet<string> = new Set([
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'div', 'br', 'hr', 'li', 'ul', 'ol', 'table', 'tr', 'td', 'th', 'blockquote', 'pre', 'section',
 ]);
+/**
+ * The tag names Jira's HTML uses. Anything else in angle brackets (`count<limit`, `List<string>`) is text, so a stray `<`
+ * in markdown cannot hide what follows it.
+ */
+const KNOWN_TAGS: ReadonlySet<string> = new Set([
+  ...BLOCK_TAGS,
+  'thead', 'tbody', 'tfoot', 'caption', 'colgroup', 'col', 'dl', 'dt', 'dd', 'details', 'summary', 'figure', 'figcaption',
+  'center', 'a', 'abbr', 'b', 'i', 'em', 'strong', 'u', 's', 'del', 'ins', 'sub', 'sup', 'small', 'big', 'span', 'code',
+  'kbd', 'samp', 'var', 'tt', 'font', 'img', 'mark', 'cite', 'q', 'strike', 'time', 'media', 'wbr', 'html', 'head',
+  'body', 'script', 'style',
+]);
+/** After the tag name: nothing, a `/`, or attributes that each have a value (a bare word like `<b and c>` is prose). */
+const TAG_REST = /^(?:\s+[a-zA-Z_:][-\w:.]*=(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<>=`]+))*\s*\/?$/;
 
 const isAlnum = (ch: string): boolean => ch !== '' && /[a-z0-9]/i.test(ch);
 const isHex = (ch: string): boolean => ch !== '' && /[a-f0-9]/i.test(ch);
-const isSpace = (ch: string): boolean => ch !== '' && /\s/.test(ch);
 
-/** The lower-case tag name of the `<...>` between `lt` and `gt`, or null when it does not look like an HTML tag. */
-function tagName(text: string, lt: number, gt: number): string | null {
+// ---------------------------------------------------------------------------
+// How a test name is written into the record (shared with the record builder)
+// ---------------------------------------------------------------------------
+
+/** Control characters, line and paragraph separators, and bidirectional overrides. */
+export const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const ZWSP = '\u200b';
+
+/**
+ * For text that is posted as it is (so it cannot be escaped): runs of three or more angle brackets are cut to two, so it
+ * never contains a prompt's comment-block marker, and a literal result tag becomes a look-alike, so a prompt carrying the
+ * text still has exactly one result block.
+ */
+export function noMarkers(text: string): string {
+  return text.replace(/<{3,}/g, '<<').replace(/>{3,}/g, '>>').replace(/<(\/?)(result)>/gi, '‹$1$2›');
+}
+
+/**
+ * Model-written text bound for GitHub (and the record that quotes it): a zero-width space goes after each `@` (no
+ * mention), between `#` and a digit (no issue or PR reference), and after the first letter of a closing keyword (close,
+ * fix, resolve and their forms), so merging a pull request can never ping anyone or close an issue because of what a
+ * model or a Jira author wrote. The text looks the same to a reader.
+ */
+export function noGithubRefs(text: string): string {
+  return text
+    .replace(/@/g, `@${ZWSP}`)
+    .replace(/#(?=\d)/g, `#${ZWSP}`)
+    .replace(/\b(c)(los(?:e[sd]?|ing))\b|\b(f)(ix(?:e[sd]|ing)?)\b|\b(r)(esol(?:ve[sd]?|ving))\b/gi, (_m, a, b, c, d, e, f) => `${a ?? c ?? e}${ZWSP}${b ?? d ?? f}`);
+}
+
+const RECORD_NAME_MAX = 200;
+
+/**
+ * A test name as the closing record writes it and as `validateRecord` looks for it: control characters out, white space
+ * collapsed, markers and GitHub references neutralised, at most 200 characters. One function for both sides.
+ */
+export function recordName(name: unknown): string {
+  const text = noGithubRefs(noMarkers((typeof name === 'string' ? name : '').replace(CONTROL_CHARS, ' ').replace(/\s+/g, ' ').trim()));
+  return text.length > RECORD_NAME_MAX ? `${text.slice(0, RECORD_NAME_MAX - 1).trimEnd()}…` : text;
+}
+
+/**
+ * The tag name of the `<...>` between `lt` and `gt`, or null when it is not a real HTML tag: a known, lower-case name (Jira
+ * writes lower case, so `Option<A>` is text), within MAX_TAG_LENGTH, followed only by valued attributes (a closing tag
+ * by nothing). The caller makes sure no `<` lies between `lt` and `gt`, so each character is examined for one tag at most.
+ */
+export function tagName(text: string, lt: number, gt: number): string | null {
   if (gt - lt > MAX_TAG_LENGTH) return null;
   let i = lt + 1;
-  if (text.charAt(i) === '/') i++;
+  const closing = text.charAt(i) === '/';
+  if (closing) i++;
   let name = '';
-  while (i < gt && name.length < 12 && isAlnum(text.charAt(i))) name += text.charAt(i++).toLowerCase();
-  if (name === '' || !/^[a-z]/.test(name)) return null;
-  const next = text.charAt(i);
-  return i === gt || isSpace(next) || next === '/' ? name : null;
+  while (i < gt && name.length < 12 && /[a-z0-9]/.test(text.charAt(i))) name += text.charAt(i++);
+  if (!KNOWN_TAGS.has(name)) return null;
+  const rest = text.slice(i, gt);
+  return (closing ? rest.trim() === '' : TAG_REST.test(rest)) ? name : null;
 }
 
 /**
  * Removes HTML tags from `text`. A block-level tag (heading, paragraph, list item, ...) becomes a line break so
- * `<h2>Tests</h2><p>text</p>` on one line still gives "Tests" its own line. A `<` that does not start a tag is kept.
- * Each `>` is looked up once, so a body full of `<` characters cannot make this slow.
+ * `<h2>Tests</h2><p>text</p>` on one line still gives "Tests" its own line. A `<` that does not start a real tag (see
+ * `tagName`) is kept as text, and so is everything after a `<` that is never closed. Linear: each `>` is looked up once,
+ * each `<` once, and a candidate tag never spans another `<`.
  */
-function stripTags(text: string): string {
+export function stripTags(text: string): string {
   const out: string[] = [];
   let from = 0;
   let lt = text.indexOf('<');
@@ -75,9 +135,10 @@ function stripTags(text: string): string {
   while (lt !== -1) {
     if (gt <= lt) gt = text.indexOf('>', lt + 1);
     if (gt === -1) break;
-    const name = tagName(text, lt, gt);
+    const next = text.indexOf('<', lt + 1);
+    const name = next !== -1 && next < gt ? null : tagName(text, lt, gt);
     if (name === null) {
-      lt = text.indexOf('<', lt + 1);
+      lt = next;
       continue;
     }
     out.push(text.slice(from, lt), BLOCK_TAGS.has(name) ? '\n' : '');
@@ -169,7 +230,8 @@ export function validateRecord(body: string, facts: Pick<GateFacts, 'prs' | 'tes
 
   const lines = lowerBody.split(LINE_BREAK);
   for (const t of facts.tests) {
-    const name = t.name.trim().toLowerCase();
+    // The record writes each name through recordName, so the match uses it too: the two can never disagree.
+    const name = recordName(t.name).toLowerCase();
     const status = t.status;
     if (lines.some((line) => line.includes(name) && (status === undefined || line.includes(status)))) continue;
     problems.push(

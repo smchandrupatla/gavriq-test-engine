@@ -1,10 +1,12 @@
 import { StageResultError, parseStageResult, type Runner, type StageName } from './claude-run.js';
 import { assess } from './completeness.js';
-import { RECORD_HEADINGS, validateRecord } from './close-gate.js';
+import { RECORD_HEADINGS, stripTags, validateRecord } from './close-gate.js';
 import { buildPickJql, type Candidate } from './pick.js';
 import {
   COMMENT_MAX,
   COMMENT_PREFIX,
+  DESCRIPTION_START,
+  KEY,
   WORKER_LABELS,
   buildRecordText,
   claimPrompt,
@@ -26,7 +28,7 @@ import {
 } from './prompts.js';
 import type { RepoName, TestRecord } from './state.js';
 
-export { DATA_NOTICE, buildPrText, buildRecordText, type RecordFacts, type ReviewResult } from './prompts.js';
+export { DATA_NOTICE, RecordTooLargeError, buildPrText, buildRecordText, type RecordFacts, type ReviewResult } from './prompts.js';
 
 /**
  * The Jira worker's stages: each one is one headless Claude run (two for the review), and the code here checks what the
@@ -79,46 +81,25 @@ export interface StageOptions {
 
 // ---------------------------------------------------------------- pure checks
 
-const WORKER_HEADING = 'addedbyjiraworker';
-const ALNUM = /^[a-z0-9]$/;
-const TAG_START = /[A-Za-z/!?]/;
-const ENTITY = /^&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z][a-z0-9]{1,31}));/i;
+const ENTITY = /&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|[a-z][a-z0-9]{1,31});/gi;
+/** Everything that is not a letter, a mark or a digit in any script. */
+const NOT_TEXT = /[^\p{L}\p{M}\p{N}]/gu;
 
 /**
- * The letters and digits of a description, lower case, with HTML tags and entities taken out: the text a reader sees,
- * whatever the markup. One left-to-right scan; each `>` is looked up once. An unclosed tag at the end (a prefix cut off
- * inside a tag) ends the text there.
+ * The words of a text with the markup taken out, as one stream: real HTML tags removed (close-gate's `stripTags`, so a
+ * `<` that does not start a real tag stays text and cannot hide what follows it), numeric entities decoded and named ones
+ * dropped, NFKC-normalised, lower case, and only letters, marks and digits kept, in any script (so Chinese text, accents
+ * and digits count; spaces, punctuation and emoji do not). Linear in the length of the text.
  */
-function alnumStream(text: string): string {
-  let out = '';
-  let gt = -1;
-  let i = 0;
-  while (i < text.length) {
-    const ch = text.charAt(i);
-    if (ch === '<' && TAG_START.test(text.charAt(i + 1))) {
-      if (gt <= i) gt = text.indexOf('>', i + 1);
-      if (gt === -1) break;
-      i = gt + 1;
-      continue;
-    }
-    if (ch === '&') {
-      const m = ENTITY.exec(text.slice(i, i + 40));
-      if (m) {
-        const code = m[1] !== undefined ? Number.parseInt(m[1], 10) : m[2] !== undefined ? Number.parseInt(m[2], 16) : NaN;
-        if (Number.isFinite(code) && code > 0 && code <= 0x10ffff) {
-          const decoded = String.fromCodePoint(code).toLowerCase();
-          if (ALNUM.test(decoded)) out += decoded;
-        }
-        i += m[0].length;
-        continue;
-      }
-    }
-    const lower = ch.toLowerCase();
-    if (ALNUM.test(lower)) out += lower;
-    i++;
-  }
-  return out;
+function textStream(text: string): string {
+  const plain = stripTags(text).replace(ENTITY, (_m, dec: string | undefined, hex: string | undefined) => {
+    const code = dec !== undefined ? Number.parseInt(dec, 10) : hex !== undefined ? Number.parseInt(hex, 16) : NaN;
+    return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ' ';
+  });
+  return plain.normalize('NFKC').toLowerCase().replace(NOT_TEXT, '');
 }
+
+const WORKER_HEADING = textStream('Added by Jira worker');
 
 /** How many images or media the text holds, in either form (HTML tags or markdown images). */
 function mediaCount(text: string): number {
@@ -130,19 +111,35 @@ function mediaCount(text: string): number {
   return n;
 }
 
+/** A start cut at the cap may end inside a tag or an entity; that broken end is dropped before comparing. */
+function withoutCutEnd(start: string): string {
+  let s = start;
+  const lt = s.lastIndexOf('<');
+  if (lt !== -1 && s.indexOf('>', lt) === -1) s = s.slice(0, lt);
+  return s.replace(/&[#a-z0-9]{0,32}$/i, '');
+}
+
 /**
- * True when `after` keeps `before` as its start: compared on letters and digits only (tags, entities, spacing and case do
- * not matter, so the same text in HTML and in markdown matches), and no image or media of `before` is missing from `after`.
- * An empty `before` passes only when `after` is empty too or begins with the worker's own "Added by Jira worker" heading,
- * that is, when everything in it was added by the review.
+ * True when `after` keeps `before` (the review run's `descriptionStart`) as its start and only adds below it.
+ *
+ * Compared on the text streams (see `textStream`): tags, entities, spacing, punctuation and case do not matter, so the
+ * same paragraphs in HTML and in markdown match. Not every construct matches across the two forms (an ordered list's
+ * numbers, a link's address, a leading image): those fail safe, as a change. No image or media of `before` may be missing.
+ *
+ * A `before` of the full `DESCRIPTION_START` length is a cut start: `after` need only begin with it. A shorter `before` is
+ * the whole description as it was (an empty one means there was none), so everything in `after` past it must be the
+ * worker's own "Added by Jira worker" section: an in-place rewrite or extension of a short description fails.
  */
 export function appendOnly(before: string, after: string): boolean {
   if (typeof before !== 'string' || typeof after !== 'string') return false;
-  const b = alnumStream(before);
-  const a = alnumStream(after);
   if (mediaCount(after) < mediaCount(before)) return false;
-  if (b === '') return a === '' || a.startsWith(WORKER_HEADING);
-  return a.startsWith(b);
+  const whole = before.length < DESCRIPTION_START;
+  const b = textStream(whole ? before : withoutCutEnd(before));
+  const a = textStream(after);
+  if (!a.startsWith(b)) return false;
+  if (!whole) return true;
+  const rest = a.slice(b.length);
+  return rest === '' || rest.startsWith(WORKER_HEADING);
 }
 
 /**
@@ -163,6 +160,10 @@ export function checkLabels(before: readonly string[], add: readonly string[], r
   if (kept.length) problems.push(`the label${kept.length > 1 ? 's' : ''} ${kept.join(', ')} should have been removed but ${kept.length > 1 ? 'are' : 'is'} still on the issue`);
   const lost = (Array.isArray(before) ? before : []).filter((l): l is string => typeof l === 'string' && !removing.has(l) && !have.has(l.trim()));
   if (lost.length) problems.push(`the label${lost.length > 1 ? 's' : ''} ${lost.join(', ')} ${lost.length > 1 ? 'were' : 'was'} on the issue before and ${lost.length > 1 ? 'are' : 'is'} gone (the full list must be sent back when labels change)`);
+  // A worker label nobody asked for is never accepted: worker-go above all is the owner's go-ahead, not the worker's.
+  const had = new Set((Array.isArray(before) ? before : []).filter((l): l is string => typeof l === 'string').map((l) => l.trim()));
+  const extra = WORKER_LABELS.filter((l) => have.has(l) && !had.has(l) && !add.includes(l));
+  if (extra.length) problems.push(`the worker label${extra.length > 1 ? 's' : ''} ${extra.join(', ')} ${extra.length > 1 ? 'were' : 'was'} added although this step did not ask for ${extra.length > 1 ? 'them' : 'it'}`);
   if (problems.length) throw new StageResultError(`label list lost: ${problems.join('; ')}.`);
 }
 
@@ -217,6 +218,7 @@ function validateReview(r: Obj): ReviewResult & { descriptionStart: string; labe
   const added: Record<string, string> = {};
   for (const [k, v] of Object.entries(addedRaw as Obj)) {
     const label = oneLine(k, 100);
+    if (label === '__proto__' || label === 'constructor' || label === 'prototype') continue;
     if (typeof v === 'string' && v.trim() !== '' && label !== '') added[label] = v.trim();
   }
   const linkedCases = unique(stringList(r, S, 'linkedCases').map((k) => oneLine(k, 200)).filter(Boolean));
@@ -317,7 +319,7 @@ export function makeStages(run: Runner, o: StageOptions) {
       for (const raw of r.issues) {
         if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue;
         const i = raw as Obj;
-        if (typeof i.key !== 'string' || !/^KAN-\d+$/.test(i.key) || seen.has(i.key)) continue;
+        if (typeof i.key !== 'string' || !KEY.test(i.key) || seen.has(i.key)) continue;
         if (typeof i.type !== 'string' || typeof i.summary !== 'string') continue;
         if (!Array.isArray(i.labels) || i.labels.some((l) => typeof l !== 'string')) continue;
         seen.add(i.key);
@@ -354,10 +356,10 @@ export function makeStages(run: Runner, o: StageOptions) {
       }
       checkLabels(c.labels, ['worker-reviewed'], [], r.labels);
       checkLabels(c.labels, ['worker-reviewed'], [], back.labels);
-      const now = alnumStream(back.description);
+      const now = textStream(back.description);
       const added: Record<string, string> = {};
       for (const [label, text] of Object.entries(r.added)) {
-        const start = alnumStream(text).slice(0, 30);
+        const start = textStream(text).slice(0, 30);
         if (start !== '' && now.includes(start)) added[label] = text;
       }
       return {
@@ -452,7 +454,7 @@ export function makeStages(run: Runner, o: StageOptions) {
       let record: string | null = null;
       for (let i = back.comments.length - 1; i >= 0 && record === null; i--) {
         const body = back.comments[i]!;
-        if (!alnumStream(body.slice(0, 300)).startsWith('jiraworker')) continue;
+        if (!textStream(body.slice(0, 300)).startsWith('jiraworker')) continue;
         if (!validateRecord(body, { prs: [], tests: [] }).some((p) => p.includes(heading))) record = body;
       }
       return { record, descriptionComplete: assess(back.description, c.type).complete };

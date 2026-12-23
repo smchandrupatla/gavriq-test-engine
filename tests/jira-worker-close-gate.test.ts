@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateCloseGate, validateRecord, type GateFacts } from '../apps/jira-worker/src/close-gate.js';
+import { evaluateCloseGate, noGithubRefs, recordName, stripTags, validateRecord, type GateFacts } from '../apps/jira-worker/src/close-gate.js';
 import type { PrRecord, TestRecord } from '../apps/jira-worker/src/state.js';
 
 const SB_URL = 'https://github.com/gavriq/sand-bench-enterprise/pull/412';
@@ -392,4 +392,35 @@ test('a 200 KB body validates in under a second', () => {
   const took = Date.now() - started;
   assert.ok(problems.length > 0);
   assert.ok(took < 1000, `took ${took} ms`);
+});
+
+// ---------------------------------------------------------------- shared with the record builder and appendOnly
+
+test('stripTags removes only real tags: known lower-case names with valued attributes', () => {
+  assert.equal(stripTags('<p class="x">a</p><br/>b'), '\na\n\nb');
+  assert.equal(stripTags('count<limit the rest'), 'count<limit the rest', 'unclosed');
+  assert.equal(stripTags('count<limit a -> b'), 'count<limit a -> b', 'not a known tag');
+  assert.equal(stripTags('a<b and c>d'), 'a<b and c>d', 'a bare word is not an attribute');
+  assert.equal(stripTags('Option<A> and List<string>'), 'Option<A> and List<string>');
+  assert.equal(stripTags('<b>bold</b> <a href="u">l</a>'), 'bold l');
+  const started = Date.now();
+  stripTags('<x'.repeat(50_000) + '>');
+  stripTags('<p a=b '.repeat(20_000) + '>');
+  assert.ok(Date.now() - started < 1000);
+});
+
+test('validateRecord matches a test by recordName, the same normaliser the record builder uses', () => {
+  const tests: TestRecord[] = [{ name: '  opens   the\nreport <<<x>>> ', kind: 'unit', path: 't.ts', status: 'passed' }];
+  assert.equal(recordName(tests[0]!.name), 'opens the report <<x>>');
+  const body = ['## Problem or request', 'x', '## Root cause or design', 'x', '## What changed', 'x', '## Tests', '- opens the report <<x>> (unit, t.ts): passed', '## Pull requests', 'x', '## Verified on', 'x'].join('\n');
+  assert.deepEqual(validateRecord(body, { prs: [], tests }), []);
+  assert.equal(recordName('n'.repeat(250)).length, 200);
+  assert.equal(recordName(undefined), '');
+});
+
+test('noGithubRefs breaks mentions, issue references and closing keywords but keeps the text readable', () => {
+  const out = noGithubRefs('Fixes #12 and closes #3; resolved by @owner. Prefix fixture stays.');
+  assert.equal(out.replace(/\u200b/g, ''), 'Fixes #12 and closes #3; resolved by @owner. Prefix fixture stays.');
+  assert.equal(/@[a-z]|#\d|\b(fixes|closes|resolved)\b/i.test(out), false);
+  assert.ok(out.includes('fixture'), 'only whole closing keywords are touched');
 });

@@ -189,6 +189,9 @@ const SERVER = 'mcp__claude_ai_Atlassian_MCP';
 const CODE_DENY = ['Bash(git push:*)', 'Bash(gh:*)', 'Bash(docker:*)', 'Bash(curl:*)', 'Bash(wget:*)', 'Bash(ssh:*)', SERVER];
 const NPM_WRITES = [
   'Bash(npm install:*)', 'Bash(npm i:*)', 'Bash(npm ci:*)', 'Bash(npm uninstall:*)', 'Bash(npm update:*)', 'Bash(npm link:*)',
+  'Bash(npm add:*)', 'Bash(npm rm:*)', 'Bash(npm r:*)', 'Bash(npm un:*)', 'Bash(npm remove:*)', 'Bash(npm up:*)',
+  'Bash(npm upgrade:*)', 'Bash(npm prune:*)', 'Bash(npm dedupe:*)', 'Bash(npm rebuild:*)', 'Bash(npm it:*)',
+  'Bash(npm install-test:*)', 'Bash(npm install-ci-test:*)', 'Bash(npm cit:*)', 'Bash(npm ln:*)',
 ];
 
 test('disallowedFor implement includes git push, gh and the Atlassian server', () => {

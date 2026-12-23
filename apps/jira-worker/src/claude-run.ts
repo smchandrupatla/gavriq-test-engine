@@ -94,6 +94,10 @@ const CODE_DENIED = [
  */
 const NPM_WRITES = [
   'Bash(npm install:*)', 'Bash(npm i:*)', 'Bash(npm ci:*)', 'Bash(npm uninstall:*)', 'Bash(npm update:*)', 'Bash(npm link:*)',
+  // npm's aliases for the same commands, and the other commands that write node_modules.
+  'Bash(npm add:*)', 'Bash(npm rm:*)', 'Bash(npm r:*)', 'Bash(npm un:*)', 'Bash(npm remove:*)', 'Bash(npm up:*)',
+  'Bash(npm upgrade:*)', 'Bash(npm prune:*)', 'Bash(npm dedupe:*)', 'Bash(npm rebuild:*)', 'Bash(npm it:*)',
+  'Bash(npm install-test:*)', 'Bash(npm install-ci-test:*)', 'Bash(npm cit:*)', 'Bash(npm ln:*)',
 ];
 const DENIED: Record<StageName, readonly string[]> = {
   implement: [...CODE_DENIED, ...NPM_WRITES],
