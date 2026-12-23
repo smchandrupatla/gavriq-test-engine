@@ -38,8 +38,9 @@ interface Issue {
   comments: string[];
 }
 
-interface ProductionSpec { commit: string[]; claimFiles?: string[]; tests: TestRecord[] }
-interface CatalogueSpec { commit: string[]; caseKeys: string[]; tests: TestRecord[] }
+interface ProductionSpec { commit: string[]; claimFiles?: string[]; deleted?: string[]; tests: TestRecord[] }
+/** `added`: the lines the run adds to each committed catalogue file (default: one line naming each case key). */
+interface CatalogueSpec { commit: string[]; caseKeys: string[]; tests: TestRecord[]; added?: string[]; deleted?: string[] }
 
 interface Config {
   review: (c: Candidate, n: number) => ReviewResult | Error;
@@ -67,9 +68,19 @@ interface Config {
   releaseError?: Error;
   mergeWaitMin: number;
   storiesAuto: boolean;
+  noteError?: (n: number) => Error | undefined;
+  deployError?: () => Error | undefined;
+  queueRunError?: (keys: string[]) => Error | undefined;
+  /** Polls during which a merged PR is reported without its merge commit. */
+  mergeCommitMissingPolls: number;
+  mainSha: string;
+  ffFails: boolean;
+  /** The fast-forward "succeeds" but leaves the files as they were (a worktree that still differs from main). */
+  ffNoop: boolean;
 }
 
 const sha = (n: number): string => n.toString(16).padStart(40, 'c');
+const copyFiles = (m: Map<string, string[]>): Map<string, string[]> => new Map([...m].map(([f, l]) => [f, [...l]]));
 
 function defaultReview(c: Candidate): ReviewResult {
   const large = /story|feature|epic/i.test(c.type);
@@ -99,7 +110,7 @@ const defaultCatalogue = (key: string): CatalogueSpec => ({
   tests: [{ name: `${key}-CASE-1 saved report opens`, kind: 'catalogue', path: 'apps/api/src/catalog/kan-cases.ts', status: 'passed' }],
 });
 
-interface GhPr { repo: RepoName; branch: string; number: number; url: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; mergeCommit: string; polls: number }
+interface GhPr { repo: RepoName; branch: string; cwd: string; number: number; url: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; mergeCommit: string; polls: number }
 
 /**
  * Every fake call is logged here. A cycle that loops for ever on fakes that answer at once never yields to the event loop,
@@ -137,12 +148,23 @@ class World {
     removeResult: true,
     mergeWaitMin: 60,
     storiesAuto: false,
+    mergeCommitMissingPolls: 0,
+    mainSha: 'abc1234',
+    ffFails: false,
+    ffNoop: false,
   };
   calls: string[] = new CallLog();
   jira = new Map<string, Issue>();
   gh: GhPr[] = [];
   prCreates = 0;
   git = new Map<string, string[]>();
+  deleted = new Map<string, string[]>();
+  /** Catalogue file lines per engine worktree, and on main ('main'). */
+  content = new Map<string, Map<string, string[]>>([['main', new Map()]]);
+  /** Main's catalogue content when each engine worktree's branch was cut (the merge base). */
+  cut = new Map<string, Map<string, string[]>>();
+  plans: string[] = [];
+  copied: Array<Record<string, string[]>> = [];
   clock = Date.parse('2026-12-23T08:00:00.000Z');
   state: WorkerState = { version: 1, issues: {}, skipped: {} };
   saves: string[] = [];
@@ -183,6 +205,15 @@ class World {
     };
     this.jira.set(i.key, issue);
     return issue;
+  }
+
+  files(where: string): Map<string, string[]> {
+    let m = this.content.get(where);
+    if (!m) {
+      m = new Map();
+      this.content.set(where, m);
+    }
+    return m;
   }
 
   issue(key: string): Issue {
@@ -246,9 +277,11 @@ class World {
       implementProduction: async (c, wt, plan) => {
         this.calls.push(`implementProduction ${c.key}`);
         assert.ok(plan.kind);
+        this.plans.push(plan.plan ?? '');
         const spec = this.cfg.production(c.key, this.count(`implementProduction ${c.key}`));
         if (spec instanceof Error) throw spec;
         this.git.set(wt.sandBench, [...new Set([...(this.git.get(wt.sandBench) ?? []), ...spec.commit])]);
+        if (spec.deleted) this.deleted.set(wt.sandBench, [...spec.deleted]);
         return { changedFiles: spec.claimFiles ?? spec.commit, tests: spec.tests.map((t) => ({ ...t })) };
       },
       implementCatalogue: async (c, wt) => {
@@ -256,6 +289,11 @@ class World {
         const spec = this.cfg.catalogue(c.key, this.count(`implementCatalogue ${c.key}`));
         if (spec instanceof Error) throw spec;
         this.git.set(wt.engine, [...new Set([...(this.git.get(wt.engine) ?? []), ...spec.commit])]);
+        if (spec.deleted) this.deleted.set(wt.engine, [...spec.deleted]);
+        const added = spec.added ?? spec.caseKeys.map((k) => `  { key: '${k}', title: 'saved report opens' },`);
+        const mine = this.files(wt.engine);
+        const base = this.cut.get(wt.engine) ?? new Map<string, string[]>();
+        for (const f of spec.commit.filter((x) => x.startsWith('apps/api/src/catalog/'))) mine.set(f, [...(base.get(f) ?? []), ...added]);
         return { caseKeys: [...spec.caseKeys], tests: spec.tests.map((t) => ({ ...t })) };
       },
       reviewDiff: async (c) => {
@@ -267,6 +305,8 @@ class World {
         const add = n.addLabels ?? [];
         const remove = n.removeLabels ?? [];
         this.calls.push(`note ${c.key} +${add.join(',')}`);
+        const err = this.cfg.noteError?.(this.count(`note ${c.key}`));
+        if (err) throw err;
         this.notes.push({ key: c.key, comment: n.comment, add: [...add], remove: [...remove] });
         this.issue(c.key).comments.push(`Jira worker: ${n.comment}`);
         return { labels: this.labelChange(c, 'note', add, remove) };
@@ -316,6 +356,10 @@ class World {
           const branch = repo === 'sand-bench' ? `fix/${lk}-${sanitizeSlug(slug)}` : `claude/jira-${lk}-${sanitizeSlug(slug)}`;
           this.created.push({ repo, key, slug, path });
           if (!this.git.has(path)) this.git.set(path, []);
+          if (repo === 'engine' && !this.cut.has(path)) {
+            this.cut.set(path, copyFiles(this.files('main')));
+            this.content.set(path, copyFiles(this.files('main')));
+          }
           return { path, branch };
         },
         remove: (path) => {
@@ -333,7 +377,7 @@ class World {
           this.prCreates++;
           const number = 100 + this.gh.length;
           const url = `https://github.com/gavriq/${o.repo}/pull/${number}`;
-          this.gh.push({ repo: o.repo, branch: o.branch, number, url, state: 'OPEN', mergeCommit: sha(number), polls: 0 });
+          this.gh.push({ repo: o.repo, branch: o.branch, cwd, number, url, state: 'OPEN', mergeCommit: sha(number), polls: 0 });
           this.openedUrls.add(url);
           return { repo: o.repo, number, url, merged: false };
         },
@@ -344,9 +388,23 @@ class World {
           if (!p) throw new Error(`gh: no such pull request ${url}`);
           p.polls++;
           const fate = this.cfg.prFate(p.repo);
-          if (p.state === 'OPEN' && fate === 'merge' && p.polls >= this.cfg.mergeAfterPolls) p.state = 'MERGED';
+          if (p.state === 'OPEN' && fate === 'merge' && p.polls >= this.cfg.mergeAfterPolls) {
+            p.state = 'MERGED';
+            // A merge commit: main gets the branch's catalogue lines on top of whatever main has by now.
+            if (p.repo === 'engine') {
+              const main = this.files('main');
+              for (const [f, l] of this.files(p.cwd)) main.set(f, [...new Set([...(main.get(f) ?? []), ...l])]);
+            }
+          }
           if (p.state === 'OPEN' && fate === 'close') p.state = 'CLOSED';
-          return p.state === 'MERGED' ? { state: 'merged', mergeCommit: p.mergeCommit } : { state: p.state === 'OPEN' ? 'open' : 'closed' };
+          if (p.state === 'MERGED') {
+            if (this.cfg.mergeCommitMissingPolls > 0) {
+              this.cfg.mergeCommitMissingPolls--;
+              return { state: 'merged' };
+            }
+            return { state: 'merged', mergeCommit: p.mergeCommit };
+          }
+          return { state: p.state === 'OPEN' ? 'open' : 'closed' };
         },
         onMain: (path, s) => {
           this.calls.push(`onMain ${path}`);
@@ -355,13 +413,42 @@ class World {
         },
       },
       exec: (cmd, args, cwd) => {
-        if (cmd === 'git' && args[0] === 'diff') {
+        const a = args.join(' ');
+        if (cmd === 'git' && a === 'diff --name-only --diff-filter=d origin/main...HEAD') {
           this.calls.push(`git diff ${cwd}`);
-          assert.deepEqual(args, ['diff', '--name-only', 'origin/main...HEAD']);
           // Blank lines on purpose: they must never become file names.
           return `\n${(this.git.get(cwd) ?? []).join('\n')}\n\n`;
         }
-        if (cmd === 'git' && args[0] === 'rev-parse') return 'abc1234\n';
+        if (cmd === 'git' && a === 'diff --name-only --diff-filter=D origin/main...HEAD') return (this.deleted.get(cwd) ?? []).join('\n');
+        if (cmd === 'git' && a.startsWith('diff origin/main...HEAD -- ')) {
+          // The branch's own diff since the cut: the lines it added to each file.
+          this.calls.push(`git diff-lines ${cwd}`);
+          const base = this.cut.get(cwd) ?? new Map<string, string[]>();
+          const out: string[] = [];
+          for (const f of args.slice(3)) {
+            const before = base.get(f) ?? [];
+            out.push(`--- a/${f}`, `+++ b/${f}`, ...before.map((l) => ` ${l}`), ...(this.files(cwd).get(f) ?? []).filter((l) => !before.includes(l)).map((l) => `+${l}`));
+          }
+          return out.join('\n');
+        }
+        if (cmd === 'git' && a === 'fetch origin main') {
+          this.calls.push(`git fetch ${cwd}`);
+          return '';
+        }
+        if (cmd === 'git' && a === 'merge --ff-only origin/main') {
+          this.calls.push(`git ff-merge ${cwd}`);
+          if (this.cfg.ffFails) throw Object.assign(new Error('fatal: Not possible to fast-forward, aborting.'), { status: 128 });
+          if (!this.cfg.ffNoop) this.content.set(cwd, copyFiles(this.files('main')));
+          return '';
+        }
+        if (cmd === 'git' && a.startsWith('diff --quiet origin/main -- ')) {
+          this.calls.push(`git diff-main ${cwd}`);
+          const main = this.files('main');
+          const differs = args.slice(4).some((f) => (this.files(cwd).get(f) ?? []).join('\n') !== (main.get(f) ?? []).join('\n'));
+          if (differs) throw Object.assign(new Error('files differ'), { status: 1 });
+          return '';
+        }
+        if (cmd === 'git' && a === 'rev-parse --short origin/main') return `${this.cfg.mainSha}\n`;
         if (cmd === 'node' && args.includes('--test')) {
           const p = args[args.length - 1]!;
           this.calls.push(`unit ${p}`);
@@ -372,6 +459,8 @@ class World {
       },
       engine: {
         queueRun: async (keys) => {
+          const err = this.cfg.queueRunError?.(keys);
+          if (err) throw err;
           const id = `run-${this.queueRuns.length + 1}`;
           this.calls.push(`queueRun ${keys.join(',')}`);
           this.queueRuns.push({ id, keys: [...keys] });
@@ -397,6 +486,8 @@ class World {
         deployLocal: async (files) => {
           this.calls.push('deployLocal');
           this.deployCalls.push([...files]);
+          const err = this.cfg.deployError?.();
+          if (err) throw err;
           return {
             deployed: files.some((f) => /^apps\/(api|web)\//.test(f)) ? ['api'] : [],
             undeployable: files.filter((f) => /^apps\/(?!api\/|web\/)/.test(f)),
@@ -406,6 +497,7 @@ class World {
           const [files, keys, src] = args;
           this.calls.push('registerCatalogue');
           this.registerCalls.push({ files: [...files], keys: [...keys], src, argc: args.length });
+          this.copied.push(Object.fromEntries(files.map((f) => [f, [...(this.files(src).get(f) ?? [])]])));
         },
         checkCatalogue: (wt) => {
           this.calls.push(`checkCatalogue ${wt}`);
@@ -871,13 +963,14 @@ test('carry-in 6: the engine wait always gets the case keys, also after a restar
   const d = w.deps();
   await runCycle(d); // to merged (the stop check comes only once a run is queued)
   assert.equal(await runCycle(d), 'stopped');
-  assert.deepEqual(w.queueRuns[0]?.keys, ['OLD-CASE-1', 'KAN-29-CASE-1', 'LINKED-CASE-9'], 'waiting cases first');
+  assert.deepEqual(w.queueRuns[0]?.keys, ['OLD-CASE-1', 'KAN-29-CASE-1'], 'waiting cases first; linked cases are not in the gated run');
   assert.equal(w.waitRuns.length, 0);
   w.stopWhen = () => false;
   const d2 = w.restart();
   await runCycle(d2);
-  assert.equal(w.queueRuns.length, 1, 'the queued run is waited for, not queued again');
-  assert.deepEqual(w.waitRuns[0], { id: 'run-1', timeoutMin: w.waitRuns[0]!.timeoutMin, keys: ['OLD-CASE-1', 'KAN-29-CASE-1', 'LINKED-CASE-9'] });
+  assert.deepEqual(w.queueRuns.map((q) => q.keys), [['OLD-CASE-1', 'KAN-29-CASE-1'], ['LINKED-CASE-9']], 'the gated run is waited for, not queued again');
+  assert.deepEqual(w.waitRuns[0], { id: 'run-1', timeoutMin: w.waitRuns[0]!.timeoutMin, keys: ['OLD-CASE-1', 'KAN-29-CASE-1'] });
+  assert.deepEqual(w.waitRuns[1]?.keys, ['LINKED-CASE-9']);
   assert.equal(stageOf(w, 'KAN-29'), 'closed');
 });
 
@@ -1186,4 +1279,272 @@ test('PrRecord and TestRecord shapes in the saved state are what the gate reads'
   assert.deepEqual(rec.changedFiles, ['apps/api/src/reports.ts', 'tests/reports.test.ts', 'sit/cases/reports.sit.ts', 'HISTORY.md']);
   assert.deepEqual(rec.catalogueFiles, ['apps/api/src/catalog/kan-cases.ts']);
   assert.deepEqual(rec.newCaseKeys, ['KAN-54-CASE-1']);
+});
+
+// ---------------------------------------------------------------- fix round 1 (R59 to R63)
+
+const CAT = 'apps/api/src/catalog/kan-cases.ts';
+
+test('R59: main changed the same catalogue file after the branch was cut: what is copied is main, both changes included', async () => {
+  const w = new World();
+  w.files('main').set(CAT, ["  { key: 'EXISTING-1' },"]);
+  w.addIssue({ key: 'KAN-60' });
+  const d = w.deps();
+  await runCycle(d);
+  assert.equal(stageOf(w, 'KAN-60'), 'merged');
+  // After the branch was cut, another PR (the quality loop, say) changed the same file on main.
+  const main = w.files('main').get(CAT)!;
+  main.push("  { key: 'OTHER-PR-CASE' },");
+  await runCycle(d);
+  assert.equal(stageOf(w, 'KAN-60'), 'closed');
+  const copied = w.copied[0]?.[CAT] ?? [];
+  assert.ok(copied.includes("  { key: 'OTHER-PR-CASE' },"), 'the other PR\'s case is not dropped from the running engine');
+  assert.ok(copied.some((l) => l.includes('KAN-60-CASE-1')), 'the worker\'s case is there');
+  assert.ok(copied.includes("  { key: 'EXISTING-1' },"));
+  const wt = w.created.find((c) => c.repo === 'engine')!.path;
+  assert.ok(w.calls.indexOf(`git ff-merge ${wt}`) < w.calls.indexOf('registerCatalogue'));
+  assert.ok(w.calls.indexOf(`git fetch ${wt}`) < w.calls.indexOf(`git ff-merge ${wt}`));
+  assert.ok(w.calls.indexOf(`git diff-main ${wt}`) < w.calls.indexOf('registerCatalogue'));
+});
+
+test('R59: a worktree that cannot be fast-forwarded to main is never copied; it counts attempts and parks', async () => {
+  const w = new World({ ffFails: true });
+  w.addIssue({ key: 'KAN-61' });
+  const d = w.deps();
+  await w.runUntil(d, () => ['parked', 'closed'].includes(stageOf(w, 'KAN-61')));
+  assert.equal(stageOf(w, 'KAN-61'), 'parked');
+  assert.equal(w.rec('KAN-61').attempts, 3);
+  assert.equal(w.registerCalls.length, 0);
+  assert.match(w.rec('KAN-61').parkedReason ?? '', /could not be brought to origin\/main/);
+  assert.equal(w.times('close'), 0);
+});
+
+test('R59: catalogue files that still differ from main after the update are never copied', async () => {
+  const w = new World({ ffNoop: true });
+  w.files('main').set(CAT, ["  { key: 'EXISTING-1' },"]);
+  w.addIssue({ key: 'KAN-62' });
+  const d = w.deps();
+  await runCycle(d);
+  w.files('main').get(CAT)!.push("  { key: 'OTHER-PR-CASE' },");
+  await runCycle(d);
+  assert.equal(w.registerCalls.length, 0);
+  assert.equal(w.rec('KAN-62').attempts, 1);
+  assert.ok(w.notes.some((n) => /still differ from origin\/main/.test(n.comment)));
+});
+
+test('R60: a cosmetic catalogue edit plus an always-green claimed key does not close a Bug', async () => {
+  const w = new World({
+    review: (c) => ({ ...defaultReview(c), kind: 'test-fix', repos: ['engine'] }),
+    catalogue: () => ({
+      commit: [CAT],
+      caseKeys: ['ALWAYS-GREEN-1'],
+      added: ['  // the wording of this comment is tidier now'],
+      tests: [{ name: 'ALWAYS-GREEN-1 opens the report', kind: 'catalogue', path: CAT, status: 'passed' }],
+    }),
+  });
+  w.files('main').set(CAT, ["  { key: 'ALWAYS-GREEN-1', title: 'opens the report' },"]);
+  w.addIssue({ key: 'KAN-63' });
+  const d = w.deps();
+  await w.runUntil(d, () => ['parked', 'closed'].includes(stageOf(w, 'KAN-63')));
+  assert.equal(stageOf(w, 'KAN-63'), 'parked');
+  assert.equal(w.times('openPr') + w.times('close'), 0);
+  assert.deepEqual(w.rec('KAN-63').newCaseKeys, []);
+  assert.deepEqual(w.rec('KAN-63').fixedCases, []);
+  assert.ok(w.notes.some((n) => /ALWAYS-GREEN-1 were reported, but no line the change adds/.test(n.comment)));
+});
+
+test('R60: a key counts only as a whole key on an added line, and a mix keeps only the verified one', async () => {
+  const w = new World({
+    catalogue: (key) => ({
+      commit: [CAT],
+      caseKeys: [`${key}-CASE-1`, `${key}-CASE-2`],
+      added: [`  { key: '${key}-CASE-10' },`, `  { key: '${key}-CASE-2' },`],
+      tests: [],
+    }),
+  });
+  w.addIssue({ key: 'KAN-64' });
+  const d = w.deps();
+  await w.runUntil(d, () => stageOf(w, 'KAN-64') === 'closed');
+  assert.equal(stageOf(w, 'KAN-64'), 'closed');
+  assert.deepEqual(w.rec('KAN-64').newCaseKeys, ['KAN-64-CASE-2'], 'KAN-64-CASE-1 is not found inside KAN-64-CASE-10');
+  assert.deepEqual(w.queueRuns[0]?.keys, ['KAN-64-CASE-2']);
+  assert.match(w.records[0]!.text, /not counted\): KAN-64-CASE-1/);
+});
+
+test('R60: a change that deletes a test file fails the checks before the PR, and the deleted file is no changed test file', async () => {
+  const w = new World({ production: () => ({ ...defaultProduction(), deleted: ['tests/old-reports.test.ts'] }) });
+  w.addIssue({ key: 'KAN-65' });
+  await runCycle(w.deps());
+  assert.equal(w.rec('KAN-65').attempts, 1);
+  assert.equal(w.times('openPr'), 0);
+  assert.ok(w.notes.some((n) => /deletes test files.*tests\/old-reports\.test\.ts/.test(n.comment)));
+  assert.ok(!(w.rec('KAN-65').changedFiles ?? []).includes('tests/old-reports.test.ts'));
+});
+
+test('R61: a failing rebuild three passes in a row parks the issues with that reason and picks go on', async () => {
+  const w = new World({ deployError: () => new Error('SB_LOCAL_API_PORT is not set in .env: the api service is not rebuilt') });
+  w.addIssue({ key: 'KAN-66' });
+  w.addIssue({ key: 'KAN-67', type: 'Task', summary: 'Rename the export button' });
+  const d = w.deps();
+  await runCycle(d); // KAN-66 (the Bug) to merged
+  await runCycle(d); // KAN-67 is not touched while a proof pass has work: KAN-66 attempt 1
+  assert.equal(w.rec('KAN-66').attempts, 1);
+  assert.notEqual(await runCycle(d), 'idle');
+  assert.notEqual(await runCycle(d), 'idle');
+  assert.equal(stageOf(w, 'KAN-66'), 'parked');
+  assert.match(w.rec('KAN-66').parkedReason ?? '', /rebuild for the proof failed: SB_LOCAL_API_PORT is not set/);
+  assert.equal(w.times('deployLocal'), 3);
+  assert.equal(w.issue('KAN-66').status, 'In Progress');
+  // The loop moves on: the next cycle picks the Task.
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-67'), 'merged');
+});
+
+test('R61: two merged issues in one failing pass each count an attempt', async () => {
+  const w = new World({ window: () => false, deployError: () => new Error('the deploy lock was still held after 60 minutes') });
+  w.addIssue({ key: 'KAN-68' });
+  w.addIssue({ key: 'KAN-69' });
+  const d = w.deps();
+  await runCycle(d);
+  await runCycle(d);
+  w.cfg.window = () => true;
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(w.rec('KAN-68').attempts, 1);
+  assert.equal(w.rec('KAN-69').attempts, 1);
+});
+
+test('R62: linked cases run on their own after the gated run; one that cannot be run is "not run" and does not block the close', async () => {
+  const w = new World({
+    review: (c) => ({ ...defaultReview(c), linkedCases: ['UNKNOWN-LINKED-7'] }),
+    queueRunError: (keys) => (keys.includes('UNKNOWN-LINKED-7') ? new Error('HTTP 400 unknown case key UNKNOWN-LINKED-7') : undefined),
+  });
+  w.addIssue({ key: 'KAN-70' });
+  const d = w.deps();
+  await w.runUntil(d, () => stageOf(w, 'KAN-70') === 'closed');
+  assert.equal(stageOf(w, 'KAN-70'), 'closed');
+  assert.deepEqual(w.queueRuns.map((q) => q.keys), [['KAN-70-CASE-1']]);
+  assert.match(w.records[0]!.text, /UNKNOWN-LINKED-7 not run/);
+  assert.equal(w.rec('KAN-70').attempts, 0);
+});
+
+test('R62: a linked case that fails is reported and does not block the close', async () => {
+  const w = new World({ review: (c) => ({ ...defaultReview(c), linkedCases: ['LINKED-RED-1'] }), caseStatus: (k) => (k === 'LINKED-RED-1' ? 'failed' : 'passed') });
+  w.addIssue({ key: 'KAN-71' });
+  const d = w.deps();
+  await w.runUntil(d, () => stageOf(w, 'KAN-71') === 'closed');
+  assert.equal(stageOf(w, 'KAN-71'), 'closed');
+  assert.deepEqual(w.queueRuns.map((q) => q.keys), [['KAN-71-CASE-1'], ['LINKED-RED-1']]);
+  assert.match(w.records[0]!.text, /LINKED-RED-1 failed/);
+  assert.ok(!w.rec('KAN-71').tests.some((t) => t.name === 'LINKED-RED-1'));
+});
+
+test('R63.1: a PR read as merged without its merge commit is asked again until GitHub reports it', async () => {
+  const w = new World({ mergeCommitMissingPolls: 2 });
+  w.addIssue({ key: 'KAN-72' });
+  assert.equal(await runCycle(w.deps()), 'worked');
+  const rec = w.rec('KAN-72');
+  assert.equal(rec.stage, 'merged');
+  assert.ok(rec.prs.every((p) => p.merged && /^[0-9a-f]{40}$/.test(p.mergeCommit ?? '')));
+  assert.ok(w.times('wait') >= 1, 'it waited for the commit');
+});
+
+test('R63.2: a park due after the third failed close is honoured by the next proof pass, not one more close', async () => {
+  const w = new World({ closeFailures: 5, noteError: (n) => (n === 3 ? new StageNotRunError('note') : undefined) });
+  w.addIssue({ key: 'KAN-73' });
+  const d = w.deps();
+  await runCycle(d); // merged
+  await runCycle(d); // close fails: attempt 1
+  await runCycle(d); // attempt 2
+  assert.equal(await runCycle(d), 'idle'); // attempt 3: the park's comment run is refused (try later)
+  assert.equal(stageOf(w, 'KAN-73'), 'proved');
+  assert.equal(w.times('close'), 3);
+  await runCycle(d);
+  assert.equal(stageOf(w, 'KAN-73'), 'parked');
+  assert.equal(w.times('close'), 3, 'no fourth close');
+  assert.equal(w.times('readBack'), 3);
+  assert.ok(w.issue('KAN-73').labels.includes('worker-parked'));
+  assert.ok(!w.issue('KAN-73').labels.includes('worker-done'), 'a parked issue that is not Done does not keep worker-done');
+  assert.notEqual(w.issue('KAN-73').status, 'Done');
+});
+
+test('R63.3: after a failed close the attempt is counted and its note carries worker-done; the retry closes', async () => {
+  const w = new World({ closeFailures: 1 });
+  w.addIssue({ key: 'KAN-74', labels: ['customer-x'] });
+  const d = w.deps();
+  await runCycle(d);
+  await runCycle(d);
+  assert.equal(stageOf(w, 'KAN-74'), 'proved');
+  assert.equal(w.rec('KAN-74').attempts, 1);
+  const note = w.stageLabels.filter((s) => s.stage === 'note').pop();
+  assert.deepEqual(note?.labels, ['customer-x', 'worker-reviewed', 'jira-worker', 'worker-done']);
+  assert.ok(!w.logs.some((l) => /could not be posted/.test(l)), 'the attempt note was accepted');
+  assert.ok(w.notes.some((n) => /attempt 1 of 3/.test(n.comment) && /transition to Done was refused/.test(n.comment)));
+  await runCycle(d);
+  assert.equal(stageOf(w, 'KAN-74'), 'closed');
+  assert.equal(w.rec('KAN-74').attempts, 1);
+  assert.deepEqual(w.issue('KAN-74').labels, ['customer-x', 'worker-reviewed', 'jira-worker', 'worker-done']);
+});
+
+test('R63.5: the record names the Sand Bench commit read right after the rebuild, not main at record time', async () => {
+  const w = new World({ mainSha: 'aaa1111', quiet: () => false });
+  w.addIssue({ key: 'KAN-75' });
+  const d = w.deps();
+  await runCycle(d);
+  await runCycle(d); // deployed; the busy queue holds the catalogue roll-in
+  assert.equal(stageOf(w, 'KAN-75'), 'deployed');
+  w.cfg.mainSha = 'bbb2222'; // main moved on after the rebuild
+  w.cfg.quiet = () => true;
+  await runCycle(d);
+  assert.equal(stageOf(w, 'KAN-75'), 'closed');
+  assert.match(w.records[0]!.facts.verifiedOn, /main aaa1111/);
+  assert.doesNotMatch(w.records[0]!.facts.verifiedOn, /bbb2222/);
+});
+
+test('R63.6: the merge wait counts from when the PRs were opened, also across a restart', async () => {
+  const w = new World({ prFate: () => 'never', mergeWaitMin: 60 });
+  w.addIssue({ key: 'KAN-76' });
+  w.stopWhen = () => w.state.issues['KAN-76']?.stage === 'pr-open';
+  assert.equal(await runCycle(w.deps()), 'stopped');
+  w.stopWhen = () => false;
+  w.clock += 61 * 60_000; // the worker was down for an hour
+  const d2 = w.restart();
+  const waitsBefore = w.times('wait');
+  assert.equal(await runCycle(d2), 'worked');
+  assert.equal(stageOf(w, 'KAN-76'), 'parked');
+  assert.equal(w.times('wait'), waitsBefore, 'no new wait: the time was already up');
+});
+
+test('R63.7: after an already-fixed Bug touched production code, the next round is told to undo it', async () => {
+  const w = new World({
+    review: (c) => ({ ...defaultReview(c), kind: 'test-only', repos: ['sand-bench'] }),
+    production: (_k, n) =>
+      n === 1
+        ? defaultProduction()
+        : { commit: ['tests/reports.test.ts', 'HISTORY.md'], tests: [{ name: 'saved report stays fixed', kind: 'unit', path: 'tests/reports.test.ts' }] },
+  });
+  w.addIssue({ key: 'KAN-77' });
+  await runCycle(w.deps());
+  assert.equal(w.rec('KAN-77').attempts, 1);
+  // The fake git keeps what the first round committed, so model the undo by clearing it.
+  w.git.set(w.created[0]!.path, []);
+  await runCycle(w.deps());
+  assert.match(w.plans[1] ?? '', /Undo the changes to those files.*apps\/api\/src\/reports\.ts|apps\/api\/src\/reports\.ts[\s\S]*Undo the changes/);
+  assert.equal(stageOf(w, 'KAN-77'), 'merged');
+});
+
+test('R63.8: an already-fixed Bug may touch docs but not the served docs/api files', async () => {
+  const fixedWith = (files: string[]) =>
+    new World({
+      review: (c) => ({ ...defaultReview(c), kind: 'test-only', repos: ['sand-bench'] }),
+      production: () => ({ commit: ['tests/reports.test.ts', ...files], tests: [{ name: 'saved report stays fixed', kind: 'unit', path: 'tests/reports.test.ts' }] }),
+    });
+  const bad = fixedWith(['docs/api/openapi.yaml']);
+  bad.addIssue({ key: 'KAN-78' });
+  await runCycle(bad.deps());
+  assert.equal(bad.times('openPr'), 0);
+  assert.ok(bad.notes.some((n) => /docs\/api\/openapi\.yaml/.test(n.comment)));
+  const good = fixedWith(['docs/guide/reports.txt', 'docs/api/README.md']);
+  good.addIssue({ key: 'KAN-79' });
+  await runCycle(good.deps());
+  assert.equal(stageOf(good, 'KAN-79'), 'merged');
 });
