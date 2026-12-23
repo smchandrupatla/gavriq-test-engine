@@ -149,6 +149,14 @@ test('the natural synonyms are accepted for every part', () => {
   }
 });
 
+test('a label line may carry a long text after the colon, in plain, bold and heading form', () => {
+  const long = 'word '.repeat(2_000);
+  for (const line of [`Goal: ${long}`, `**Goal:** ${long}`, `**Goal** : ${long}`, `## Goal: ${long}`, `- Goal: ${long}`]) {
+    assert.ok(!assess(line, 'Task').missing.includes('Goal'), line.slice(0, 20));
+  }
+  assert.ok(assess(`Goalpost ${long}: x`, 'Task').missing.includes('Goal'), 'a long first word before a colon is prose');
+});
+
 test('a sentence that merely mentions a part is not a label line', () => {
   const description = 'The expected result is unclear and the steps to reproduce are in the chat. Goal is to fix it.';
   assert.deepEqual(assess(description, 'Bug').missing, BUG_LABELS);
@@ -314,13 +322,16 @@ test('isRich is true for media and panels, false for plain text', () => {
     '<div class="x">block</div>',
     'line one<br>line two',
     'line one<br/>line two',
-    '<P>Upper case</P>',
+    '<details><summary>More</summary>text</details>',
+    'Press <kbd>Ctrl</kbd> and <small>small</small> <del>old</del> <ins>new</ins> <tt>mono</tt> <cite>c</cite>',
+    '<center>middle</center>',
+    '<dl><dt>a</dt><dd>b</dd></dl>',
     '<strong>bold</strong>',
     '<span data-type="mention">@a</span>',
     '<div data-type=panel>x</div>',
     '<ac:structured-macro ac:name="info"></ac:structured-macro>',
     '{panel:title=Note}text{panel}',
-    'Screenshot: !media-file-id-1!',
+    '{panel}text{panel}',
     '<media id="1" type="file"></media>',
   ];
   for (const text of rich) assert.equal(isRich(text), true, text);
@@ -335,6 +346,252 @@ test('isRich is true for media and panels, false for plain text', () => {
     'Use List<String> for the names',
     'Mail <someone@example.com> or open <https://example.com/x>',
     '1 < 2',
+    // Code is not markup: inline spans and fenced blocks are left out before looking.
+    'Use the `<div>` element',
+    'A fenced block:\n```html\n<div class="x">\n```\nthat is all',
+    'A tilde fence:\n~~~\n<table><tr><td>a</td></tr></table>\n~~~',
+    'Use `{panel}` macro and `data-type="x"` and `<media id=1>`',
+    // Generic types and prose that merely look like tags.
+    'Option<A> and React.FC<P> and Map<K, V> and Result<T,E>',
+    'if x <i and y> j',
+    'if x <i and yes> j',
+    'a <b and c> d',
+    'a <b and then some> d',
+    // Tags are lower case in Jira output; upper case is prose.
+    '<P>Upper case</P>',
+    '<DIV class="x">upper</DIV>',
+    // The bare word is not a marker.
+    'We call !media-service and !media-file-id-1!',
   ];
   for (const text of plain) assert.equal(isRich(text), false, text);
+});
+
+test('a value that mentions a tag does not turn a markdown description into HTML, so the next append stays markdown', () => {
+  const date = '2026-12-23';
+  const first = appendReviewSection('Plain note', { Goal: 'The page shows <div> twice and <img src="x"> once' }, date);
+  assert.ok(first.endsWith('#### Goal\nThe page shows <div> twice and <img src="x"> once'), 'values are written as they are');
+  assert.equal(isRich(first), false);
+
+  const second = appendReviewSection(first, { 'Expected result': 'One <div> only' }, date);
+  assert.ok(second.startsWith(first));
+  assert.ok(second.includes('#### Expected result\nOne <div> only'));
+  assert.ok(!second.includes('<h3>') && !second.includes('<h4>') && !second.includes('<p>'));
+  assert.equal(isRich(second), false);
+
+  const inCode = appendReviewSection('Plain note', { Goal: 'Use the `<div>` element\n\n```html\n<div class="x">\n```' }, date);
+  assert.equal(isRich(inCode), false);
+});
+
+test('the author\'s own HTML after the worker section still counts only when it comes before it', () => {
+  const date = '2026-12-23';
+  assert.equal(isRich('<p>Author wrote HTML</p>\n\n### Added by Jira worker, 2026-12-23\n\n#### Goal\nx'), true);
+  assert.equal(isRich('Author wrote text\n\n### Added by Jira worker, 2026-12-23\n\n#### Goal\n<p>x</p>'), false);
+  assert.equal(isRich(appendReviewSection('<p>Author wrote HTML</p>', { Goal: 'x' }, date)), true);
+});
+
+// --- an original that would swallow the appended section ---
+
+test('an original that ends inside an unclosed code fence gets the fence closed first, and the added parts are then found', () => {
+  const date = '2026-12-23';
+  for (const [fence, closer] of [['```', '```'], ['````js', '````'], ['~~~', '~~~']] as const) {
+    const original = `Steps below.\n${fence}\nnpm test # not a heading\n## Goal in the code block`;
+    const result = appendReviewSection(original, { Goal: 'Let managers export', 'Acceptance criteria': 'A CSV downloads' }, date);
+    assert.ok(result.startsWith(original), fence);
+    assert.ok(result.slice(original.length).startsWith(`\n${closer}\n\n### Added by Jira worker, ${date}`), JSON.stringify(result.slice(original.length)));
+    assert.deepEqual(assess(result, 'Task').missing, ['Who it is for', 'Scope and non-goals', 'Affected screens or APIs', 'How it will be tested'], fence);
+    assert.deepEqual(assess(original, 'Task').missing, checklistFor('Task'), 'the original on its own has no parts: the heading in the code block is code');
+  }
+});
+
+test('a fence that is closed in the original is not closed again', () => {
+  const original = 'Before\n```\ncode\n```\nAfter';
+  const result = appendReviewSection(original, { Goal: 'x' }, '2026-12-23');
+  assert.equal(result, `${original}\n\n### Added by Jira worker, 2026-12-23\n\n#### Goal\nx`);
+});
+
+test('an original that ends inside an unclosed HTML comment gets the comment closed first', () => {
+  const date = '2026-12-23';
+  for (const original of ['Note\n<!-- draft, still to write', '<p>Note</p>\n<!-- draft']) {
+    const result = appendReviewSection(original, { Goal: 'Let managers export' }, date);
+    assert.ok(result.startsWith(original), original);
+    assert.ok(result.slice(original.length).startsWith('\n-->\n\n'), JSON.stringify(result.slice(original.length)));
+    assert.ok(!assess(result, 'Task').missing.includes('Goal'), original);
+  }
+  const closed = 'Note <!-- a comment --> more';
+  assert.equal(appendReviewSection(closed, { Goal: 'x' }, date).slice(closed.length, closed.length + 2), '\n\n');
+});
+
+test('an HTML original with a stray fence line is not given a literal fence', () => {
+  const original = '<p>Intro</p>\n```\nstray';
+  const result = appendReviewSection(original, { Goal: 'x' }, '2026-12-23');
+  assert.equal(result, `${original}\n\n<h3>Added by Jira worker, 2026-12-23</h3>\n<h4>Goal</h4>\n<p>x</p>`);
+});
+
+test('a value that opens a code fence and never closes it cannot swallow the blocks after it', () => {
+  const result = appendReviewSection('Plain', { Goal: 'See:\n```\nnpm test', 'Acceptance criteria': 'A CSV downloads' }, '2026-12-23');
+  assert.ok(result.includes('#### Goal\nSee:\n```\nnpm test\n```\n\n#### Acceptance criteria'));
+  assert.deepEqual(assess(result, 'Task').missing, ['Who it is for', 'Scope and non-goals', 'Affected screens or APIs', 'How it will be tested']);
+});
+
+// --- model output ---
+
+test('additions are coerced to text, trimmed, and skipped when empty', () => {
+  const date = '2026-12-23';
+  const messy = { Goal: '  Let managers export  \n', Empty: '', Blank: ' \n\t ', Nothing: null, Missing: undefined, Count: 42 } as unknown as Record<string, string>;
+  assert.equal(appendReviewSection('Plain', messy, date), `Plain\n\n### Added by Jira worker, ${date}\n\n#### Goal\nLet managers export\n\n#### Count\n42`);
+  assert.equal(appendReviewSection('<p>Rich</p>', messy, date), `<p>Rich</p>\n\n<h3>Added by Jira worker, ${date}</h3>\n<h4>Goal</h4>\n<p>Let managers export</p>\n<h4>Count</h4>\n<p>42</p>`);
+});
+
+test('when every addition is empty after trimming, the original comes back unchanged and no heading is written', () => {
+  for (const original of ['Plain', '<p>Rich</p>', '']) {
+    for (const additions of [{ Goal: '' }, { Goal: '   ' }, { Goal: null }, { Goal: undefined }, { Goal: '', 'Acceptance criteria': '\n\t' }]) {
+      assert.equal(appendReviewSection(original, additions as unknown as Record<string, string>, '2026-12-23'), original);
+    }
+  }
+});
+
+// --- script and style ---
+
+test('script and style blocks are dropped when reading HTML, so a label inside one stays missing', () => {
+  const script = '<p>Intro</p><script>\n## Goal\nsomething real\n</script><p>Outro</p>';
+  assert.ok(assess(script, 'Task').missing.includes('Goal'), 'a heading inside a script is not a heading');
+  const scriptLabel = '<p>Intro</p><script>Goal: something real</script>';
+  assert.ok(assess(scriptLabel, 'Task').missing.includes('Goal'));
+  const style = '<p>Intro</p><style>\nAcceptance criteria: x\n</style>';
+  assert.ok(assess(style, 'Task').missing.includes('Acceptance criteria'));
+  const upper = '<p>Intro</p><script>\nGoal: something real\n</SCRIPT>';
+  assert.ok(assess(upper, 'Task').missing.includes('Goal'), 'the closing tag may be in any case');
+  const both = '<h2>Goal</h2><script>var a = 1;</script><p>Let managers export</p>';
+  assert.ok(!assess(both, 'Task').missing.includes('Goal'), 'text around a script still belongs to its heading');
+});
+
+test('an unclosed script tag does not hide what is written after it', () => {
+  const original = '<p>Intro</p><script>alert(1)';
+  const result = appendReviewSection(original, { Goal: 'Let managers export' }, '2026-12-23');
+  assert.ok(!assess(result, 'Task').missing.includes('Goal'));
+});
+
+test('an unclosed bold tag does not stop the next label from being read', () => {
+  const description = '<p><b>oops</p><p><strong>Goal</strong></p><p>Let managers export</p><p><b><b>Who it is for</b></b></p><p>managers</p>';
+  const { missing } = assess(description, 'Task');
+  assert.ok(!missing.includes('Goal'));
+  assert.ok(!missing.includes('Who it is for'));
+});
+
+// --- bounded time (the description is text we do not control and assess is synchronous) ---
+
+const TIME_LIMIT_MS = 1000;
+
+/** Everything a caller does with one description: classify it, assess it as both kinds of issue, append to it. */
+function useAll(text: string): void {
+  isRich(text);
+  assess(text, 'Bug');
+  assess(text, 'Task');
+  appendReviewSection(text, { Goal: 'Let managers export', Evidence: 'Screenshot' }, '2026-12-23');
+}
+
+function elapsedMs(run: () => void): number {
+  const start = performance.now();
+  run();
+  return performance.now() - start;
+}
+
+const hostile: Array<[string, string]> = [
+  ['a 100 KB line of whitespace only', ' '.repeat(100_000)],
+  ['a 100 KB line of tabs and spaces', ' \t'.repeat(50_000)],
+  ['30,000 leading spaces and one word', `${' '.repeat(30_000)}word`],
+  ['a heading, 100,000 spaces and a word', `## Goal${' '.repeat(100_000)}word`],
+  ['a heading line with 5,000 U+2028 characters', `## Goal${'\u2028'.repeat(5_000)}word`],
+  ['a heading line of U+2028 pairs with spaces', `# ${'\u2028 '.repeat(5_000)}x`],
+  ['33,000 unclosed bold tags', '<b>'.repeat(33_000)],
+  ['33,000 unclosed bold tags with text', '<b>text '.repeat(33_000)],
+  ['20,000 unclosed h2 tags', '<h2>'.repeat(20_000)],
+  ['20,000 unclosed h2 tags with text', '<h2>Goal '.repeat(20_000)],
+  ['20,000 unclosed script tags', `<p>x</p>${'<script>a'.repeat(20_000)}`],
+  ['20,000 unclosed style tags', `<p>x</p>${'<style>a'.repeat(20_000)}`],
+  ['20,000 tags with an unclosed quote', `<p>x</p>${'<span x="'.repeat(20_000)}`],
+  ['20,000 stray angle brackets after a tag', `<p>x</p>${'<'.repeat(20_000)}`],
+  ['100,000 angle brackets and no tag', '<'.repeat(100_000)],
+  ['100,000 closing angle brackets', `<p>${'>'.repeat(100_000)}`],
+  ['a tag with 50,000 attributes and no closing bracket', `<p${' a=b'.repeat(50_000)}`],
+  ['10,000 tags with attributes and no closing bracket', '<p a=b a=b a=b '.repeat(10_000)],
+  ['a tag with 100,000 spaces inside', `<p${' '.repeat(100_000)}x`],
+  ['many tags with long space runs', `<p>${'<span   '.repeat(5_000)}`],
+  ['40,000 backticks in pairs', '`x'.repeat(40_000)],
+  ['100,000 backticks in one line', '`'.repeat(100_000)],
+  ['50,000 bold markers', '**'.repeat(50_000)],
+  ['50,000 bold markers and a colon', `${'**a '.repeat(25_000)}:`],
+  ['100,000 hash characters', '#'.repeat(100_000)],
+  ['100,000 colons', ':'.repeat(100_000)],
+  ['100,000 bullets', '- '.repeat(50_000)],
+  ['20,000 lines of one space', ' \n'.repeat(20_000)],
+  ['20,000 headings with nothing in them', '##\n'.repeat(20_000)],
+  ['20,000 fences opened and closed', '```\n```\n'.repeat(10_000)],
+  ['20,000 unclosed comment openers', '<!--'.repeat(20_000)],
+  ['20,000 entity starts', '&#'.repeat(20_000)],
+];
+
+for (const [name, text] of hostile) {
+  test(`bounded time: ${name}`, () => {
+    const ms = elapsedMs(() => useAll(text));
+    assert.ok(ms < TIME_LIMIT_MS, `${name} took ${Math.round(ms)} ms`);
+  });
+}
+
+test('bounded time: a 100 KB benign markdown document is read in full and quickly', () => {
+  const filler = '- a bullet with `inline code`, some words, and a link https://example.com/path?q=1\n';
+  const text = [
+    '## Goal',
+    'Let managers export a report as CSV.',
+    filler.repeat(500),
+    '```',
+    '# a comment in a code block',
+    'npm test',
+    '```',
+    '**Who it is for:** managers',
+    filler.repeat(500),
+    '## Acceptance criteria',
+    '- a CSV downloads',
+    'Scope and non-goals: only CSV',
+    filler.repeat(400),
+    '## Affected screens or APIs',
+    'Reports screen',
+    '## How it will be tested',
+    'One screen test',
+    filler.repeat(500),
+  ].join('\n');
+  assert.ok(text.length > 100_000, `${text.length} characters`);
+  let result: { complete: boolean; missing: string[] } = { complete: false, missing: [] };
+  const ms = elapsedMs(() => {
+    result = assess(text, 'Task');
+    isRich(text);
+    appendReviewSection(text, { Evidence: 'x' }, '2026-12-23');
+  });
+  assert.deepEqual(result, { complete: true, missing: [] });
+  assert.ok(ms < TIME_LIMIT_MS, `took ${Math.round(ms)} ms`);
+});
+
+test('bounded time: a 100 KB benign HTML document is read in full and quickly', () => {
+  const filler = '<li>a <b>bullet</b> with <span class="x">some</span> words &amp; a <a href="https://example.com/p?q=1&amp;r=2">link</a></li>';
+  const text = [
+    '<h2>Goal</h2><p>Let managers export a report as CSV.</p>',
+    `<ul>${filler.repeat(250)}</ul>`,
+    '<p><strong>Who it is for:</strong> managers</p>',
+    `<ul>${filler.repeat(250)}</ul>`,
+    '<h2>Acceptance criteria</h2><ul><li>a CSV downloads</li></ul>',
+    '<h2>Scope and non-goals</h2><p>Only CSV</p>',
+    `<ul>${filler.repeat(250)}</ul>`,
+    '<h2>Affected screens or APIs</h2><p>Reports screen <img src="a.png"></p>',
+    '<h2>How it will be tested</h2><p>One screen test</p>',
+    `<ul>${filler.repeat(250)}</ul>`,
+  ].join('\n');
+  assert.ok(text.length > 100_000, `${text.length} characters`);
+  let result: { complete: boolean; missing: string[] } = { complete: false, missing: [] };
+  const ms = elapsedMs(() => {
+    result = assess(text, 'Task');
+    isRich(text);
+    appendReviewSection(text, { Evidence: 'x' }, '2026-12-23');
+  });
+  assert.deepEqual(result, { complete: true, missing: [] });
+  assert.ok(ms < TIME_LIMIT_MS, `took ${Math.round(ms)} ms`);
 });
