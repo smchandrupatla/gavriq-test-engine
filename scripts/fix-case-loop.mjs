@@ -23,6 +23,9 @@ const API = String(flag('api', process.env.TEST_ENGINE_API || 'http://127.0.0.1:
 const APP = flag('app', 'sand-bench'), ENV = flag('env', 'sand-bench-local');
 const PARALLEL = Number(flag('parallel', 3)), ATTEMPTS = Number(flag('attempts', 5)), PR_EVERY = Number(flag('pr-every', 10));
 const NO_PR = args.includes('--no-pr');
+// How long a case may go without an answer: heavy runs (Selenium, long browser journeys) wait for a big gap under the engine's capacity
+// governor, so on a full machine 45 minutes ran out before they had started (owner decision 2026-12-23: give them longer).
+const TIMEOUT_MIN = Number(flag('timeout-min', 45)), HEAVY_TIMEOUT_MIN = Number(flag('heavy-timeout-min', 120));
 const DB = flag('db-container', 'gavriq-test-engine-sit-console-db-1');
 const ROOT = resolve(import.meta.dirname, '..');
 const STATE = resolve(ROOT, 'logs/fix-case-loop.state.json');
@@ -73,12 +76,14 @@ async function handleCase(key) {
   const started = await call('/api/v1/runs', { method: 'POST', body: JSON.stringify({ application: APP, environment: ENV, scope: { case_keys: [key] }, trigger_source: 'fix-case-loop', requested_by: 'fix-case-loop', metadata: { priority_tier: 1, auto_fix: mirror ? { enabled: false } : { enabled: true, max_attempts: ATTEMPTS } } }) });
   if (started.status !== 202 && started.status !== 200) return { outcome: 'not-queued', note: `HTTP ${started.status} ${JSON.stringify(started.body).slice(0, 160)}`, retry: true };
   const runId = started.body.data?.run_id;
-  // A case that has produced no answer for 45 minutes is let go (and retried later) so one stuck run cannot hold a slot for ever.
-  const deadline = Date.now() + 45 * 60000;
+  // A case that has produced no answer for TIMEOUT_MIN minutes (HEAVY_TIMEOUT_MIN for a heavy run, as the engine weighed it) is let go
+  // (and retried later) so one stuck run cannot hold a slot for ever.
+  const heavy = sql(`select 1 from executions where metadata->>'run_group' = '${String(runId).replace(/'/g, "''")}' and metadata->>'weight_class' = 'heavy' limit 1`).length > 0;
+  const limitMin = heavy ? HEAVY_TIMEOUT_MIN : TIMEOUT_MIN, deadline = Date.now() + limitMin * 60000;
   let doneAt = null;
   for (;;) {
     await sleep(6000);
-    if (Date.now() > deadline) return { outcome: 'timed-out', run: runId, note: 'no result within 45 minutes', retry: true };
+    if (Date.now() > deadline) return { outcome: 'timed-out', run: runId, note: `no result within ${limitMin} minutes${heavy ? ' (heavy run)' : ''}`, retry: true };
     const lr = await call(`/api/v1/run-fix-loops/${runId}`);
     if (lr.status !== 200 && lr.status !== 404) continue; // the engine did not answer (busy or restarting): that is not an absent loop
     const l = lr.body.data;
