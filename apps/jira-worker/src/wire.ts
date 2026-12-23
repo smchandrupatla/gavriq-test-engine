@@ -20,7 +20,7 @@ import path from 'node:path';
 import { resolveClaudeBin } from '../../fixer-agent/src/claude-bin.js';
 import { CircuitBreaker, RunBudget, defaultSpawn, makeRunner, parseStageResult, type Runner, type SpawnLike, type StageName } from './claude-run.js';
 import type { KnownDefects, WorkerDeps } from './cycle.js';
-import { makeDeployExec, makeDeployer, type DeployExec } from './deploy.js';
+import { deployExec, makeDeployExec, makeDeployer, type DeployExec } from './deploy.js';
 import { makeEngine } from './engine.js';
 import { casesWaitingOn, removeIssue } from './known-defects.js';
 import type { Candidate, ImpStatus } from './pick.js';
@@ -47,7 +47,11 @@ export const STAGE_BUDGETS_USD: Readonly<Record<StageName, number>> = {
 };
 
 const MIN = 60_000;
-/** A live worker's lock that has not been refreshed for this long is stale: longer than its longest synchronous step (a 30-minute build or test run). */
+/**
+ * A live worker's lock that has not been refreshed for this long is stale. The running worker refreshes it before and after
+ * every Claude run and every synchronous command and before every sleep, so its longest gap is one Claude run (45 minutes
+ * for implement) or one command (30 minutes for a build or test run): 3 hours leaves a wide margin.
+ */
 export const LOCK_STALE_MS = 3 * 60 * MIN;
 const FRESH_DAMAGED_LOCK_MS = MIN;
 const JIRA_KEY = /^[A-Z][A-Z0-9]*-\d+$/;
@@ -167,8 +171,31 @@ export function checkoutProblems(p: Pick<WorkerPaths, 'engineRoot' | 'sandBenchR
   for (const [what, dir] of [['the engine checkout', p.engineRoot], ['the real Sand Bench checkout', p.sandBenchReal], ['the clean Sand Bench worktree', p.sandBenchClean]] as const) {
     if (!fs.existsSync(path.join(dir, '.git'))) out.push(`${what} ${dir} is not a git checkout (no .git in it)`);
   }
+  if (out.length) return out;
+  const engine = realPath(p.engineRoot);
+  const real = realPath(p.sandBenchReal);
+  const clean = realPath(p.sandBenchClean);
+  if (clean === real || isInside(clean, real)) out.push(`the clean Sand Bench worktree ${p.sandBenchClean} is the real Sand Bench checkout ${p.sandBenchReal} or inside it (compared as real paths); the rebuild would check out main there`);
+  if (real === engine) out.push(`the real Sand Bench checkout ${p.sandBenchReal} is the engine checkout ${p.engineRoot} (compared as real paths)`);
+  if (clean === engine) out.push(`the clean Sand Bench worktree ${p.sandBenchClean} is the engine checkout ${p.engineRoot} (compared as real paths)`);
   return out;
 }
+
+/** The path with every junction and link resolved (the resolved path when it cannot be), lower-cased on Windows. */
+export function realPath(p: string): string {
+  let r = path.resolve(p);
+  try {
+    r = fs.realpathSync.native(r);
+  } catch {
+    // not there: the resolved path
+  }
+  return process.platform === 'win32' ? r.toLowerCase() : r;
+}
+
+const isInside = (child: string, parent: string): boolean => {
+  const rel = path.relative(parent, child);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
 
 // ---------------------------------------------------------------- the single-instance lock
 
@@ -180,6 +207,15 @@ export class InstanceLockError extends Error {
 }
 
 const errCode = (e: unknown): string | undefined => (e as NodeJS.ErrnoException | null)?.code;
+
+/** 'refreshed'; 'lost' when the lock file is gone or holds another lock; 'failed' when it could not be read or written but may still be ours. */
+export type RefreshResult = 'refreshed' | 'lost' | 'failed';
+
+export interface InstanceLock {
+  release(): void;
+  /** Rewrites the heartbeat when the lock is still this process's; writes nothing otherwise. */
+  refresh(): RefreshResult;
+}
 
 /**
  * Takes the pid lock `file`, or throws InstanceLockError when another live worker holds it. The lock holds the pid, the
@@ -193,7 +229,7 @@ const errCode = (e: unknown): string | undefined => (e as NodeJS.ErrnoException 
 export function takeInstanceLock(
   file: string,
   o: { pid: number; isAlive(pid: number): boolean; now(): Date },
-): { release(): void; refresh(): boolean } {
+): InstanceLock {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const since = o.now().toISOString();
   let mine = JSON.stringify({ pid: o.pid, since, at: since });
@@ -204,16 +240,26 @@ export function takeInstanceLock(
       // gone already
     }
   };
-  /** Rewrites the heartbeat; false (and nothing written) when the lock is no longer this process's. */
-  const refresh = (): boolean => {
+  /** Is the lock file still this process's? null when it could not be read (a transient error). */
+  const stillMine = (): boolean | null => {
     try {
-      if (fs.readFileSync(file, 'utf8') !== mine) return false;
-      const next = JSON.stringify({ pid: o.pid, since, at: o.now().toISOString() });
+      return fs.readFileSync(file, 'utf8') === mine;
+    } catch (e) {
+      return errCode(e) === 'ENOENT' ? false : null;
+    }
+  };
+  const refresh = (): RefreshResult => {
+    const held = stillMine();
+    if (held === false) return 'lost';
+    if (held === null) return 'failed';
+    const next = JSON.stringify({ pid: o.pid, since, at: o.now().toISOString() });
+    try {
       fs.writeFileSync(file, next);
       mine = next;
-      return true;
+      return 'refreshed';
     } catch {
-      return false;
+      // A write that failed (EBUSY, EPERM on Windows) may have left the old content: still ours means try again later.
+      return stillMine() === false ? 'lost' : 'failed';
     }
   };
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -695,7 +741,10 @@ export interface WireConfig {
   secrets: string[];
   /** The stop file exists, or a signal was received. */
   stopRequested(): boolean;
-  /** Refreshes the single-instance lock's heartbeat (throttled by the caller); called before every sleep of every wait. */
+  /**
+   * Refreshes the single-instance lock's heartbeat (throttled by the caller): before and after every Claude run and every
+   * synchronous command (git, gh, tests, docker, the queue count), and before every sleep of every wait.
+   */
   heartbeat?(): void;
 }
 
@@ -728,8 +777,33 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
   const state = loadState(p.stateFile);
   const breaker = new CircuitBreaker();
   const budget = new RunBudget(config.runCeiling, () => io.now());
+  /** Runs `f` with a heartbeat before and after it, so no Claude run or command leaves the lock unrefreshed for long. */
+  const beat = (): void => config.heartbeat?.();
+  const around = <T>(f: () => T): T => {
+    beat();
+    try {
+      return f();
+    } finally {
+      beat();
+    }
+  };
   const fed = feedBreaker(makeRunner({ spawn: io.spawn, lookup: () => io.lookupClaude(), budget }), breaker);
-  const runner = config.dryRun ? readOnlyRunner(fed) : fed;
+  const beating: Runner = async (o) => {
+    beat();
+    try {
+      return await fed(o);
+    } finally {
+      beat();
+    }
+  };
+  const runner = config.dryRun ? readOnlyRunner(beating) : beating;
+  const exec: Exec = (cmd, args, cwd) => around(() => io.exec(cmd, args, cwd));
+  const quickExec: Exec = (cmd, args, cwd) => around(() => io.quickExec(cmd, args, cwd));
+  // Wrapped only when it carries the brand, so an exec that drops env and the time limit is still refused by makeDeployer.
+  const dexec: DeployExec =
+    (io.deployExec as { honoursEnvAndTimeout?: unknown } | null)?.honoursEnvAndTimeout === true
+      ? deployExec((cmd, args, cwd, env, timeoutMs) => around(() => io.deployExec(cmd, args, cwd, env, timeoutMs)))
+      : io.deployExec;
   const stages = makeStages(runner, {
     cloudId: CLOUD_ID,
     budgets: { ...STAGE_BUDGETS_USD },
@@ -737,7 +811,7 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
     dirs: { sandBench: p.sandBenchClean, engine: engineRoot },
   });
   const repoPaths: RepoPaths = { sandBenchReal: p.sandBenchReal, sandBenchClean: p.sandBenchClean, engineRoot };
-  const quietQueue = makeQuietQueue(io.quickExec, engineRoot, DB_CONTAINER);
+  const quietQueue = makeQuietQueue(quickExec, engineRoot, DB_CONTAINER);
   /** Every wait sleeps through this, so the lock's heartbeat stays fresh during long engine runs and rebuild waits. */
   const sleep = (ms: number): Promise<void> => {
     config.heartbeat?.();
@@ -752,7 +826,7 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
     minGapMin: config.proofGapMin,
     quietQueue,
     engineBase,
-    exec: io.deployExec,
+    exec: dexec,
     fetchFn: io.fetch,
     now: () => io.now(),
     sleep,
@@ -764,8 +838,8 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
   const waitMs = (ms: number): Promise<void> => sleepUnlessStopped(ms, { sleep, stopRequested: config.stopRequested });
   // Not stop-aware (R68): a stop during the fix loop would be recorded as a failed proof. Bounded by runWaitMin.
   const queueCaseFix = makeQueueCaseFix({ base: engineBase, fetchFn: io.fetch, queueRun: (keys) => engine.queueRun(keys), now: () => io.now(), sleep, waitMin: runWaitMin, log });
-  const knownDefects = makeKnownDefects({ exec: io.exec, engineRoot, log });
-  const impStatus = makeImpStatus({ exec: io.quickExec, cleanWorktree: p.sandBenchClean, now: () => io.now(), fetch: !config.dryRun, log });
+  const knownDefects = makeKnownDefects({ exec, engineRoot, log });
+  const impStatus = makeImpStatus({ exec: quickExec, cleanWorktree: p.sandBenchClean, now: () => io.now(), fetch: !config.dryRun, log });
 
   const readDescription = async (c: Candidate): Promise<string> => {
     const r = await runner({ stage: 'read-back', prompt: readBackPrompt(c, { cloudId: CLOUD_ID }), budgetUsd: STAGE_BUDGETS_USD['read-back'], timeoutMs: STAGE_TIMEOUT_MS['read-back'] });
@@ -796,13 +870,13 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
     repos: dry
       ? { create: refuseAsync('createWorktree'), remove: refuseAsync('removeWorktree'), openPr: refuseAsync('openPr'), prState: refuseAsync('prState'), onMain: refuseAsync('onMain') }
       : {
-          create: (repo, key, slug) => createWorktree(repoPaths, repo, key, slug, io.exec),
-          remove: (wt) => removeWorktree(repoPaths, wt, io.exec),
-          openPr: (cwd, o) => openPr(cwd, o, io.exec),
-          prState: (url) => prState(url, io.exec),
-          onMain: (repoPath, sha) => onMain(repoPath, sha, io.exec),
+          create: (repo, key, slug) => createWorktree(repoPaths, repo, key, slug, exec),
+          remove: (wt) => removeWorktree(repoPaths, wt, exec),
+          openPr: (cwd, o) => openPr(cwd, o, exec),
+          prState: (url) => prState(url, exec),
+          onMain: (repoPath, sha) => onMain(repoPath, sha, exec),
         },
-    exec: dry ? refuse("the cycle's exec") : issueWorktreeExec(io.exec, repoPaths),
+    exec: dry ? refuse("the cycle's exec") : issueWorktreeExec(exec, repoPaths),
     engine: dry ? { ...engine, queueRun: refuseAsync('engine.queueRun'), clearTriage: refuseAsync('engine.clearTriage') } : engine,
     deploy: dry
       ? { windowOpen: refuseAsync('windowOpen'), deployLocal: refuseAsync('deployLocal'), registerCatalogue: refuseAsync('registerCatalogue'), checkCatalogue: refuse('checkCatalogue') }

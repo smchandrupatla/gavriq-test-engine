@@ -14,6 +14,7 @@ import {
   LOCK_STALE_MS,
   buildDeps,
   checkoutProblems,
+  realPath,
   feedBreaker,
   issueWorktreeExec,
   makeImpStatus,
@@ -86,7 +87,7 @@ test('the instance lock: a live worker that refreshes its heartbeat keeps the lo
   // Two days of running, refreshed every hour.
   for (let h = 0; h < 48; h++) {
     clock += 3_600_000;
-    assert.equal(a.refresh(), true);
+    assert.equal(a.refresh(), 'refreshed');
   }
   const held = JSON.parse(fs.readFileSync(file, 'utf8')) as { pid: number; since: string; at: string };
   assert.equal(held.since, '2026-12-24T10:00:00.000Z', 'the start time stays');
@@ -96,15 +97,37 @@ test('the instance lock: a live worker that refreshes its heartbeat keeps the lo
   // Without refreshing, the same lock goes stale 3 hours after the last heartbeat.
   clock += 3 * 3_600_000;
   const b = takeInstanceLock(file, { pid: 200, isAlive: () => true, now });
-  assert.equal(a.refresh(), false, 'a lock taken over is no longer refreshed by its old holder');
+  assert.equal(a.refresh(), 'lost', 'a lock taken over is no longer refreshed by its old holder');
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).pid, 200, 'and the old holder wrote nothing');
   a.release();
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).pid, 200);
-  assert.equal(b.refresh(), true);
+  assert.equal(b.refresh(), 'refreshed');
   b.release();
   assert.ok(!fs.existsSync(file));
-  assert.equal(b.refresh(), false, 'a released lock is not written again');
+  assert.equal(b.refresh(), 'lost', 'a released lock is not written again');
   assert.ok(!fs.existsSync(file));
+});
+
+test('the instance lock: a heartbeat that cannot be written while the lock is still ours is a transient failure, not a lost lock', () => {
+  const file = path.join(tmp(), 'x.lock');
+  let clock = Date.parse('2026-12-24T10:00:00.000Z');
+  const a = takeInstanceLock(file, { pid: 100, isAlive: () => true, now: () => new Date(clock) });
+  const before = fs.readFileSync(file, 'utf8');
+  fs.chmodSync(file, 0o444); // the write fails (EPERM on Windows, EACCES elsewhere), the file still holds our lock
+  try {
+    clock += 60_000;
+    assert.equal(a.refresh(), 'failed');
+    assert.equal(fs.readFileSync(file, 'utf8'), before, 'nothing written');
+  } finally {
+    fs.chmodSync(file, 0o666);
+  }
+  clock += 60_000;
+  assert.equal(a.refresh(), 'refreshed', 'the next heartbeat writes again');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).at, '2026-12-24T10:02:00.000Z');
+  // Another lock in the file is lost, not failed.
+  fs.writeFileSync(file, JSON.stringify({ pid: 200, since: '2026-12-24T10:02:00.000Z', at: '2026-12-24T10:02:00.000Z' }));
+  assert.equal(a.refresh(), 'lost');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).pid, 200);
 });
 
 test('the instance lock: a damaged lock is taken over only when it is not fresh; a lock dated in the future is not trusted', () => {
@@ -509,6 +532,39 @@ test('pathsFor takes explicit Sand Bench checkouts; checkoutProblems names each 
   assert.deepEqual(checkoutProblems(p), [], 'a worktree\'s .git file counts');
 });
 
+test('checkoutProblems compares real paths: a clean worktree that is, or lies inside, the real checkout is refused, also through a junction', () => {
+  const base = tmp();
+  const engine = path.join(base, 'engine');
+  const real = path.join(base, 'sand-bench-enterprise');
+  for (const d of [engine, real]) fs.mkdirSync(path.join(d, '.git'), { recursive: true });
+  const files = { stateFile: 'logs/s.json', stopFile: 'logs/s.stop' };
+  // The real checkout given twice, in another spelling.
+  const same = checkoutProblems(pathsFor(engine, { ...files, sandBenchReal: real, sandBenchClean: real.toUpperCase().replace(/\\/g, '/') }));
+  if (process.platform === 'win32') assert.match(same.join('\n'), /is the real Sand Bench checkout/);
+  // A folder inside the real checkout.
+  const inner = path.join(real, 'sub');
+  fs.mkdirSync(path.join(inner, '.git'), { recursive: true });
+  assert.match(checkoutProblems(pathsFor(engine, { ...files, sandBenchReal: real, sandBenchClean: inner })).join('\n'), /or inside it/);
+  // The engine checkout given as a Sand Bench one.
+  assert.match(checkoutProblems(pathsFor(engine, { ...files, sandBenchReal: engine, sandBenchClean: inner })).join('\n'), /is the engine checkout/);
+  // A junction (or symbolic link) to the real checkout: the strings differ, the real paths do not.
+  const alias = path.join(base, 'sbe-local-stack');
+  fs.symlinkSync(real, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  try {
+    assert.ok(fs.existsSync(path.join(alias, '.git')), 'the alias looks like a checkout of its own');
+    assert.equal(realPath(alias), realPath(real));
+    const problems = checkoutProblems(pathsFor(engine, { ...files, sandBenchReal: real, sandBenchClean: alias }));
+    assert.equal(problems.length, 1, problems.join('\n'));
+    assert.match(problems[0]!, /compared as real paths/);
+  } finally {
+    fs.unlinkSync(alias); // the link only, never the folder it points at
+  }
+  assert.ok(fs.existsSync(path.join(real, '.git')));
+  // Three separate checkouts: nothing to say.
+  fs.mkdirSync(path.join(alias, '.git'), { recursive: true });
+  assert.deepEqual(checkoutProblems(pathsFor(engine, { ...files, sandBenchReal: real, sandBenchClean: alias })), []);
+});
+
 // ---------------------------------------------------------------- buildDeps: writers wired, or refused in a dry run
 
 function buildWorld(dryRun: boolean) {
@@ -650,6 +706,39 @@ test('buildDeps: every wait sleeps through the heartbeat hook (waitMs and the ca
   const before = beats;
   assert.equal(await built.deps.queueCaseFix(['CASE-ONE']), 'r1');
   assert.ok(beats - before >= 3, `the case-fix polls (${beats - before})`);
+});
+
+test('buildDeps: a Claude run or a synchronous command that takes past 3 hours still leaves a fresh lock (a heartbeat before and after each)', async () => {
+  const w = buildWorld(false);
+  let clock = Date.parse('2026-12-24T10:00:00.000Z');
+  const lockFile = path.join(w.root, 'worker.lock');
+  const lock = takeInstanceLock(lockFile, { pid: 4242, isAlive: () => true, now: () => new Date(clock) });
+  const LONG = 3 * 3_600_000 + 60_000;
+  const io: WorkerIo = {
+    ...w.io,
+    now: () => new Date(clock),
+    spawn: async () => { clock += LONG; return { exitCode: 1, stdout: '', stderr: '' }; },
+    exec: (cmd, args) => { if (cmd === 'git' && args[0] === 'worktree' && args[1] === 'list') clock += LONG; return w.io.exec(cmd, args, ''); },
+    quickExec: () => { clock += LONG; return 'SET\n0\n'; },
+    deployExec: deployExec(() => { clock += LONG; return ''; }),
+  };
+  const built = buildDeps({ ...w.config, heartbeat: () => { lock.refresh(); } }, io);
+  let mark = clock;
+  const secondStart = (): void => {
+    assert.ok(clock - mark >= LONG, `the step took past 3 hours (${(clock - mark) / 60_000} min)`);
+    mark = clock;
+    assert.throws(() => takeInstanceLock(lockFile, { pid: 5555, isAlive: () => true, now: () => new Date(clock) }), InstanceLockError, `refused at ${new Date(clock).toISOString()}`);
+  };
+  await assert.rejects(built.deps.stages.pick());
+  secondStart(); // after a Claude run
+  await Promise.resolve().then(() => built.deps.repos.create('engine', 'KAN-12', 'x')).catch(() => {});
+  secondStart(); // after a git command
+  assert.equal(await built.deps.quietQueue(), true);
+  secondStart(); // after the queue count
+  await Promise.resolve().then(() => built.deps.deploy.deployLocal(['apps/web/x.js'])).catch(() => {});
+  secondStart(); // after a docker command
+  assert.equal(JSON.parse(fs.readFileSync(lockFile, 'utf8')).at, new Date(clock).toISOString(), 'refreshed when the last command returned');
+  lock.release();
 });
 
 test('buildDeps: a stop requested during the case-fix wait does not end it (R68): the fix loop is waited for and the cases verified', async () => {

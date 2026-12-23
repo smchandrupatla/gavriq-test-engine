@@ -52,11 +52,16 @@ also writes its own timestamped log to `logs/jira-worker.log`; no log is rotated
 **The three checkouts.** The worker needs the engine checkout, the real Sand Bench checkout and the clean Sand Bench worktree,
 each a git checkout (a `.git` folder or file). By default the engine is the checkout the code itself is in, and the two
 Sand Bench ones are `sand-bench-enterprise` and `sbe-local-stack` beside it. Every mode that works (not `--status`,
-`--forget` or `--dry-run`) refuses to start, exit code 2, naming the missing path, unless all three exist. **Until this
+`--forget` or `--dry-run`) refuses to start, exit code 2, naming the missing path, unless all three exist, and also when
+the clean worktree is the real checkout or lies inside it, or either Sand Bench path is the engine checkout. These are
+compared as real paths, so a junction or link to the real checkout given as the clean worktree is refused too (the
+rebuild would otherwise check out `main` in the real checkout). **Until this
 code is merged it lives only in the worktree `.worktrees\jira-worker`**, where the defaults point at folders that do not
-exist; start it from there with the paths given:
+exist. Start it from there, in Git Bash, with the engine's `.env` loaded first (otherwise `JIRA_WORKER_ACCOUNT_ID` and
+`SEED_TOKEN` are missing) and the paths given:
 
 ```
+set -a; . <(sed 's/\r$//' /d/smchandrupatla/gavriq-test-engine/.env); set +a
 node --import tsx apps/jira-worker/src/worker.ts --once --engine-root D:/smchandrupatla/gavriq-test-engine \
   --sand-bench-real D:/smchandrupatla/sand-bench-enterprise --sand-bench-clean D:/smchandrupatla/sbe-local-stack
 ```
@@ -68,10 +73,11 @@ log files are then the named engine root's.
   sleep and the merge wait end within seconds; a step can still be long: an engine run is waited for up to 90 minutes, the
   engine's fix loop for failing cases also up to 90 minutes (on purpose: a stop there would be recorded as a failed proof,
   costing an attempt and posting a misleading comment), a Claude run up to its stage limit (45 minutes for implement), and
-  a rebuild up to about two hours. Ctrl+C does the same; a second Ctrl+C exits at once with exit code 130 (progress is
-  saved after every step, so a restart resumes), except during a synchronous git, test or build command (up to 30
-  minutes), which no signal interrupts until it returns. **Remove the stop file before starting again:** while it exists
-  the worker does not start.
+  a rebuild up to about two hours. **The stop file is the clean way to stop.** Ctrl+C in the terminal also asks the worker
+  to stop after the current step, but it reaches the command running at that moment too (a docker build, git, a unit test
+  run): that command dies and its step fails, which can cost the issue an attempt. A second Ctrl+C exits with exit code
+  130 as soon as the worker gets control back (progress is saved after every step, so a restart resumes). **Remove the stop
+  file before starting again:** while it exists the worker does not start.
 - **Status:** `node --import tsx apps/jira-worker/src/worker.ts --status` prints the number of issues in each stage, every
   parked issue with its reason, and the planned issues waiting for `worker-go`. It reads the state file only.
 - **One cycle:** `--once` runs one cycle and stops.
@@ -80,10 +86,14 @@ log files are then the named engine root's.
   only the read-only pick and read-back stages and writes nothing to Jira, git, GitHub, the engine or docker. It takes no
   lock, so it can run beside a running worker.
 - **One worker at a time.** The worker takes the lock `logs/jira-worker.state.json.lock` (its pid, start time and a
-  heartbeat) before it touches anything, and rewrites the heartbeat at most every 30 seconds while it loops and waits. A
-  second worker refuses with exit code 2 while the first one's pid lives and its heartbeat is less than **3 hours** old,
-  however long ago it started. A lock whose pid is gone, or whose heartbeat is older than 3 hours (a hung worker, or the pid
-  reused by another program), is taken over. Two workers would undo each other (one's start-up unpause could release engine
+  heartbeat) before it touches anything. It rewrites the heartbeat (at most every 30 seconds) before and after every Claude
+  run and every git, gh, test, docker or queue command, and before every sleep of every wait, so its longest gap is one
+  Claude run (at most 45 minutes) or one command (at most 30 minutes). A second worker refuses with exit code 2 while the
+  first one's pid lives and its heartbeat is less than **3 hours** old, however long ago it started: a wide margin over
+  that gap. A lock whose pid is gone, or whose heartbeat is older than 3 hours (a worker stuck far past every limit, or the
+  pid reused by another program), is taken over. A running worker that finds its lock gone or holding another worker's lock
+  stops after the current step with exit code 1 and says so; a heartbeat that merely could not be written (a file briefly
+  busy) is a warning and is tried again. Two workers would undo each other (one's start-up unpause could release engine
   workers the other paused mid-seed).
 - At start-up the worker warns when `logs/pr-merger/poll.log` was not written in the last 10 minutes (the PR merge agent
   may not be running, so this repository's PRs would wait and park), when the engine does not answer `/health`, and when
@@ -92,7 +102,8 @@ log files are then the named engine root's.
   while a worker runs) removes that issue's saved progress and its skip entry, and leaves every other issue as it was. It
   prints what it removed: the stage, the branch, each pull request (close an open one by hand if it is not wanted) and each
   worktree (remove it by hand with `git worktree remove` if it is still there). It writes nothing to Jira. Exit code 1 when
-  nothing was recorded for the key.
+  nothing was recorded for the key. It takes one key and cannot be combined with `--status`, `--dry-run` or `--once`
+  (refused, exit code 2).
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -109,9 +120,9 @@ log files are then the named engine root's.
 | `--sand-bench-clean PATH` | `sbe-local-stack` beside the engine | The clean Sand Bench worktree the local stack is rebuilt from. |
 
 Numbers must be plain whole numbers in range; anything else is refused before the worker starts (exit code 2). Exit codes:
-0 stopped or finished, 1 stopped by the breaker, a start-up failure, a `--once` cycle that failed, or `--forget` with
-nothing to forget, 2 refused (bad option, another worker running, a checkout missing, or `TEST_ENGINE_API` pointing at the
-other stack's ports), 130 a second Ctrl+C. Environment: `TEST_ENGINE_API` (default `http://127.0.0.1:8797`),
+0 stopped or finished, 1 stopped by the breaker, a start-up failure, a `--once` cycle that failed, a lost lock, or
+`--forget` with nothing to forget, 2 refused (bad option or combination, another worker running, a checkout missing or
+confused with another, or `TEST_ENGINE_API` pointing at the other stack's ports), 130 a second Ctrl+C. Environment: `TEST_ENGINE_API` (default `http://127.0.0.1:8797`),
 `JIRA_WORKER_ACCOUNT_ID`, `SEED_TOKEN` (sent with the engine seed when the engine has one), `CLAUDE_BIN` (optional; the
 claude binary is otherwise found again on every run by `apps/fixer-agent/src/claude-bin.ts`).
 
@@ -269,8 +280,8 @@ Stated honestly; none of them is hidden by the tests.
 
 ## First supervised run (checklist)
 
-Do these in order, watching; the owner decides when to go past step 2. Until the code is merged, add the three path
-options of "The three checkouts" to steps 1 and 3 (the dry run does not refuse without them, but its spec listing then
+Do these in order, watching; the owner decides when to go past step 2. Until the code is merged, load `.env` and add the
+three path options as in "The three checkouts" for steps 1 and 3 (the dry run does not refuse without them, but its spec listing then
 fails and every `[IMP-…]` issue is passed over).
 
 1. `node --import tsx apps/jira-worker/src/worker.ts --once --dry-run`: the next KAN Bug is printed with its completeness

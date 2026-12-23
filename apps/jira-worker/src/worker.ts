@@ -30,7 +30,9 @@ import {
   realIo,
   sleepUnlessStopped,
   takeInstanceLock,
+  realPath,
   type Built,
+  type InstanceLock,
   type WorkerIo,
 } from './wire.js';
 
@@ -157,10 +159,16 @@ export function parseArgs(argv: string[]): Args {
     if (name === '--forget') {
       const v = value();
       if (!/^KAN-\d{1,9}$/.test(v)) throw new UsageError(`--forget needs an issue key like KAN-123, not ${JSON.stringify(v.slice(0, 40))}`);
+      if (a.forget !== undefined) throw new UsageError('--forget takes one issue at a time');
       a.forget = v;
       continue;
     }
     throw new UsageError(`unknown option ${JSON.stringify(raw)}`);
+  }
+  if (a.forget !== undefined) {
+    // --forget is its own mode: a dry run writes nothing, --status only reads, --once would be ignored.
+    const other = ([['--status', a.status], ['--dry-run', a.dryRun], ['--once', a.once]] as const).filter(([, on]) => on).map(([n]) => n);
+    if (other.length) throw new UsageError(`--forget cannot be combined with ${other.join(', ')}`);
   }
   return a;
 }
@@ -289,6 +297,8 @@ export async function dryRunPass(b: Built, print: (line: string) => void, storie
 
 const OTHER_STACK_PORTS = new Set(['8787', '8080', '5432']);
 
+const LOCK_LOST = 'the single-instance lock was lost, so another worker may be running; check `--status` and the lock file before starting again';
+
 /** How often, at most, the running worker rewrites its lock's heartbeat. */
 const HEARTBEAT_MS = 30_000;
 
@@ -384,7 +394,7 @@ export async function run(argv: string[], io: WorkerIo, defaultEngineRoot: strin
     }
   }
 
-  let lock: { release(): void; refresh(): boolean } | undefined;
+  let lock: InstanceLock | undefined;
   if (!args.dryRun) {
     try {
       lock = takeInstanceLock(paths.lockFile, { pid: io.pid, isAlive: (pid) => io.isAlive(pid), now: () => io.now() });
@@ -399,6 +409,7 @@ export async function run(argv: string[], io: WorkerIo, defaultEngineRoot: strin
     let signals = 0;
     let log: (line: string) => void = io.print;
     let heartbeat: (() => void) | undefined;
+    let lockLost = false;
     if (lock) {
       const held = lock;
       io.onExit(() => held.release());
@@ -413,18 +424,27 @@ export async function run(argv: string[], io: WorkerIo, defaultEngineRoot: strin
         log(`${sig}: stopping after the current step (send it again to stop at once)`);
       });
       let last = io.now().getTime();
-      let lost = false;
+      let failing = false;
       heartbeat = () => {
+        if (lockLost) return;
         const t = io.now().getTime();
         if (t - last < HEARTBEAT_MS) return;
-        last = t;
-        if (!held.refresh() && !lost) {
-          lost = true;
-          log(`warning: the lock ${paths.lockFile} is no longer this worker's (removed or taken over); another worker may be running`);
+        const r = held.refresh();
+        if (r === 'refreshed') {
+          last = t;
+          if (failing) log('the lock heartbeat is written again');
+          failing = false;
+        } else if (r === 'failed') {
+          // Still ours (or unreadable for a moment): try again at the next heartbeat.
+          if (!failing) log(`warning: the heartbeat of the lock ${paths.lockFile} could not be written; trying again`);
+          failing = true;
+        } else {
+          lockLost = true;
+          log(`the lock ${paths.lockFile} is no longer this worker's (removed, or taken over by another start); stopping after the current step`);
         }
       };
     }
-    const stopRequested = (): boolean => stopFlag || fs.existsSync(paths.stopFile);
+    const stopRequested = (): boolean => stopFlag || lockLost || fs.existsSync(paths.stopFile);
     let built: Built;
     try {
       built = buildDeps(
@@ -474,6 +494,10 @@ export async function run(argv: string[], io: WorkerIo, defaultEngineRoot: strin
     }
     log(`started (pid ${io.pid}${args.once ? ', one cycle' : ''}; engine ${engineRoot}; idle ${args.idleMin} min, merge wait ${args.mergeWaitMin} min, run ceiling ${args.runCeiling}/h, proof gap ${args.proofGapMin} min, stories ${args.storiesAuto ? 'auto' : 'wait'})`);
     const out = await runLoop(built.deps, { once: args.once, idleMin: args.idleMin, stopRequested, sleep: (ms) => io.sleep(ms), log, ...(heartbeat ? { heartbeat } : {}) });
+    if (lockLost) {
+      log(`stopped: ${LOCK_LOST}`);
+      return 1;
+    }
     return out.code;
   } finally {
     lock?.release();
@@ -488,16 +512,7 @@ export async function run(argv: string[], io: WorkerIo, defaultEngineRoot: strin
  */
 export function isEntryPoint(argv1: string | undefined, moduleUrl: string): boolean {
   if (!argv1) return false;
-  const real = (p: string): string => {
-    let r = path.resolve(p);
-    try {
-      r = fs.realpathSync.native(r);
-    } catch {
-      // not there: compare the resolved path
-    }
-    return process.platform === 'win32' ? r.toLowerCase() : r;
-  };
-  return real(argv1) === real(fileURLToPath(moduleUrl));
+  return realPath(argv1) === realPath(fileURLToPath(moduleUrl));
 }
 
 let started = false;

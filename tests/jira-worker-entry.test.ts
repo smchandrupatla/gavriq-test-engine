@@ -82,7 +82,8 @@ test('parseArgs refuses every number that is not a plain whole number in range, 
 test('parseArgs refuses unknown options, missing values, a value given to a switch and stray words', () => {
   for (const argv of [['--bogus'], ['--idle-min'], ['--state-file'], ['--stories', 'sometimes'], ['--stories'], ['run'], ['--once=yes'], ['-once'], ['--state-file', ''],
     ['--forget'], ['--forget', 'kan-1'], ['--forget', 'KAN-'], ['--forget', 'KAN-1/../x'], ['--forget', 'ABC-1'], ['--forget', 'KAN-1234567890'],
-    ['--engine-root'], ['--engine-root', ''], ['--sand-bench-real', ' '], ['--sand-bench-clean']]) {
+    ['--engine-root'], ['--engine-root', ''], ['--sand-bench-real', ' '], ['--sand-bench-clean'],
+    ['--forget', 'KAN-1', '--dry-run'], ['--status', '--forget', 'KAN-1'], ['--once', '--forget', 'KAN-1'], ['--forget', 'KAN-1', '--forget', 'KAN-2']]) {
     assert.throws(() => parseArgs(argv), UsageError, JSON.stringify(argv));
   }
 });
@@ -517,6 +518,90 @@ test('run(): the running worker keeps refreshing its lock, so a second start a d
   assert.ok(!fs.existsSync(w.paths.lockFile), 'the lock is released on the way out');
 });
 
+test('run(): a Claude run that takes past 3 hours still leaves a fresh lock: a second start during the next run is refused', async () => {
+  let refused = 0;
+  let secondStarted = false;
+  let w!: ReturnType<typeof world>;
+  w = world({
+    spawn: (input, n) => {
+      if (n > 1) {
+        try {
+          takeInstanceLock(w.paths.lockFile, { pid: 5555, isAlive: (pid) => pid === 4242, now: () => new Date(w.clock.ms) }).release();
+          secondStarted = true;
+        } catch (e) {
+          if (!(e instanceof InstanceLockError)) throw e;
+          refused++;
+        }
+      }
+      w.clock.ms += 3 * 3_600_000 + 30 * 60_000; // each run "takes" 3.5 hours, with no sleep between runs
+      return /list the open issues/.test(input) ? { exitCode: 0, stdout: pickOne() } : { exitCode: 1, stdout: 'not today' };
+    },
+  });
+  w.alive.add(4242);
+  await run(['--once'], w.io, w.engineRoot);
+  assert.ok(w.spawns.length >= 2, 'more than one run in the cycle');
+  assert.equal(secondStarted, false, 'a second worker never took the lock of this live one');
+  assert.equal(refused, w.spawns.length - 1);
+});
+
+test('run(): a lost lock (taken over by another start) stops the loop after the current step, with a non-zero code', async () => {
+  let sleeps = 0;
+  const foreign = JSON.stringify({ pid: 9999, since: '2026-12-24T13:00:00.000Z', at: '2026-12-24T13:00:00.000Z' });
+  let w!: ReturnType<typeof world>;
+  w = world({
+    spawn: (_input, n) => {
+      if (n === 1) {
+        fs.writeFileSync(w.paths.lockFile, foreign); // another start took the lock over
+        w.clock.ms += 60_000;
+      }
+      return { exitCode: 0, stdout: '<result>{"issues": []}</result>' };
+    },
+    sleep: () => {
+      if (++sleeps === 2000) fs.writeFileSync(w.paths.stopFile, ''); // only so a broken build cannot hang the test
+    },
+  });
+  const code = await run([], w.io, w.engineRoot);
+  assert.equal(code, 1, w.printed.join('\n'));
+  assert.equal(w.spawns.length, 1, 'no further cycle');
+  assert.ok(sleeps < 2000, `the loop stopped by itself (${sleeps} sleeps)`);
+  const out = w.printed.join('\n');
+  assert.match(out, /no longer this worker's.*stopping after the current step/);
+  assert.match(out, /single-instance lock was lost/);
+  assert.equal(fs.readFileSync(w.paths.lockFile, 'utf8'), foreign, 'the other worker\'s lock is left alone');
+});
+
+test('run(): a heartbeat that cannot be written for a while is a warning; the worker carries on and writes it again', async () => {
+  let sleeps = 0;
+  let w!: ReturnType<typeof world>;
+  w = world({
+    spawn: (_input, n) => {
+      if (n === 1) fs.chmodSync(w.paths.lockFile, 0o444);
+      return { exitCode: 0, stdout: '<result>{"issues": []}</result>' };
+    },
+    sleep: (ms) => {
+      w.clock.ms += ms * 10;
+      sleeps++;
+      if (sleeps === 20) fs.chmodSync(w.paths.lockFile, 0o666);
+      if (sleeps === 40) {
+        seen = JSON.parse(fs.readFileSync(w.paths.lockFile, 'utf8')) as { at: string };
+        fs.writeFileSync(w.paths.stopFile, '');
+      }
+    },
+  });
+  let seen: { at: string } | undefined;
+  const start = w.clock.ms;
+  try {
+    assert.equal(await run([], w.io, w.engineRoot), 0, w.printed.join('\n'));
+  } finally {
+    if (fs.existsSync(w.paths.lockFile)) fs.chmodSync(w.paths.lockFile, 0o666);
+  }
+  const out = w.printed.join('\n');
+  assert.equal(out.match(/heartbeat of the lock .* could not be written/g)?.length, 1, 'warned once');
+  assert.match(out, /heartbeat is written again/);
+  assert.doesNotMatch(out, /no longer this worker's/);
+  assert.ok(seen && Date.parse(seen.at) > start + 20 * 50_000, `refreshed after the write worked again: ${seen?.at}`);
+});
+
 // ---------------------------------------------------------------- --forget
 
 function stateWith(w: ReturnType<typeof world>): WorkerState {
@@ -591,6 +676,10 @@ test('run(): a working mode refuses to start (code 2) unless the three checkouts
     assert.ok(!fs.existsSync(w.paths.lockFile) && !fs.existsSync(w.paths.stateFile));
     // --status and --dry-run are not refused.
     assert.equal(await run(['--status'], w.io, w.engineRoot), 0);
+    w.printed.length = 0;
+    assert.equal(await run(['--dry-run'], w.io, w.engineRoot), 0, w.printed.join('\n'));
+    assert.match(w.printed.join('\n'), /dry run: /);
+    assert.ok(!fs.existsSync(w.paths.lockFile) && !fs.existsSync(w.paths.stateFile), 'and the dry run wrote nothing');
   }
   // Started from somewhere else (a worktree of the engine), with the checkouts named explicitly.
   const w = world();
