@@ -497,7 +497,13 @@ export function makeDeployer(o: DeployerOptions): Deployer {
   };
   /** Always mask first and cut second: a secret that straddles the cut would otherwise survive as an unmatched fragment. */
   const maskedTail = (text: string): string => tail(mask(text));
-  const failed = (label: string, err: unknown): Error => new Error(`${label} failed: ${maskedTail(outputOf(err))}`);
+  /**
+   * A failed command as an Error: its name and the masked tail of what it wrote. `timedOut` says the command did not end by
+   * itself: it was stopped because its time limit passed. Only that flag is carried over, never the error itself, which
+   * holds the unmasked output.
+   */
+  const failed = (label: string, err: unknown): Error & { timedOut: boolean } =>
+    Object.assign(new Error(`${label} failed: ${maskedTail(outputOf(err))}`), { timedOut: errorCode(err) === 'ETIMEDOUT' });
 
   /** Runs one command; a failure becomes an Error that names the command and carries the masked tail of its output. */
   const run = (label: string, cmd: string, args: string[], cwd: string, timeoutMs: number, env?: Record<string, string>): string => {
@@ -779,6 +785,16 @@ export function makeDeployer(o: DeployerOptions): Deployer {
   /** The same after a rebuild command that failed: why it failed is not known here (the source, or the machine). */
   const LOOK_AT_OUTPUT =
     "Look at what the command wrote (the worker's log has more of it) before the worker is started again: Sand Bench main may hold a change that does not build here, or this machine could not build it.";
+  /** The same after a rebuild command that was stopped at its time limit: see STOPPED_AT_ITS_LIMIT. */
+  const LOOK_AGAIN = 'That may not last while the stopped command still runs: look before the worker is started again.';
+  /**
+   * What is wrong after a rebuild command that was stopped at its time limit. Stopping reaches the `docker` program this
+   * process started; the compose program behind it and the build inside Docker may go on, finish later, and put the new
+   * image and container in place again, over the way back. So the reason says this before it says anything about the
+   * earlier images, and it carries none of what the command wrote (the log has that): this sentence is what has to be
+   * inside the 800 characters the worker keeps and the 600 `--status` shows. Not checked against a live Docker.
+   */
+  const STOPPED_AT_ITS_LIMIT = `the compose command was stopped after ${BUILD_MS / MIN} minutes, its time limit, but its build may still be running in Docker and may undo the way back that follows: look at "docker ps" and "docker compose -p ${COMPOSE_PROJECT} ps" before bringing anything back by hand (the worker's log has the last of what the command wrote)`;
 
   /**
    * After a rebuild that left the stack broken, or whose command failed: the tagged images back under the names compose
@@ -845,11 +861,17 @@ export function makeDeployer(o: DeployerOptions): Deployer {
           // when the stack answers at this moment; the stack is not asked first and no migration is run.
           const wrote = oneLine(errorText(err)); // run() replaced every .env value and kept the last 2,000 characters
           log(`deploy: ${wrote}`);
-          broken = `the compose command failed, so what the services run now is not known (${wrote.length > STOP_REASON_TAIL ? `… ${wrote.slice(-STOP_REASON_TAIL)}` : wrote})`;
-          look = LOOK_AT_OUTPUT;
+          if ((err as { timedOut?: unknown }).timedOut === true) {
+            log(`deploy: that command was stopped after ${BUILD_MS / MIN} minutes, its time limit; its build may still be running in Docker`);
+            broken = STOPPED_AT_ITS_LIMIT;
+            look = LOOK_AGAIN;
+          } else {
+            broken = `the compose command failed, so what the services run now is not known (${wrote.length > STOP_REASON_TAIL ? `… ${wrote.slice(-STOP_REASON_TAIL)}` : wrote})`;
+            look = LOOK_AT_OUTPUT;
+          }
         }
-        lock = refreshLock(lock);
         if (!broken) {
+          lock = refreshLock(lock);
           const down = await waitForStack(settings);
           if (down.length) broken = `${down.join(' and ')} within ${stackWaitMs / MIN} minutes of the rebuild`;
           else if (targets.includes('api')) {

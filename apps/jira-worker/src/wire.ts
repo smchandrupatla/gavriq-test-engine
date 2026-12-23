@@ -737,7 +737,10 @@ export function makeEngineReference(o: { exec: Exec; engineRoot: string; log(lin
   const root = path.resolve(o.engineRoot);
   const ref = path.join(path.dirname(root), 'gte-jw-reference');
   if (samePath(ref, root)) throw new Error(`the engine checkout ${root} cannot itself be the reference worktree`);
-  /** The first line of what git said, kept short so the line about what to do by hand is never cut off behind it. */
+  /**
+   * The first line of what git said, kept short so the line about what to do by hand still fits behind it in the worker's
+   * log. `--status` shows only the first 400 characters of the reason, so there that line can be cut off.
+   */
   const first = (e: unknown): string => ((e instanceof Error ? e.message : String(e)).split(/\r?\n/)[0] ?? '').trim().slice(0, 300);
   const byHand = `No review was started. By hand: remove the lock file git names if no git command is running, or remove the folder ${ref} and run "git worktree prune" in ${root}; the worker makes the folder again.`;
   const fetch = (cwd: string): void => {

@@ -263,6 +263,14 @@ cases are rerun and the closing check runs.
   migration, and it starts the services again from the earlier images even when the build had changed nothing. The
   reason then carries the end of what the command wrote (200 characters; the log line
   `deploy: docker compose up failed: ...` has the last 2,000).
+  When it was the 30 minutes, the worker stopped the command and the way back may not hold: the stop reaches the
+  `docker` program the worker started, while the compose program behind it and the build inside Docker may go on,
+  finish later, and put the new image and container in place again. The reason then says, before anything about the
+  earlier images, that the command was stopped after 30 minutes and that its build may still be running and may undo
+  the way back; it carries nothing of what the command wrote (the log has it, with a line that says the command was
+  stopped). Before bringing anything back by hand or starting the worker again, look at `docker ps` and
+  `docker compose -p sand-bench-enterprise ps` (which image each service runs and when its container was made), and in
+  Task Manager for a `docker-compose` program that is still running.
   The reason says which of three things is true: the earlier images are back and the stack answers; they are back and it
   still does not answer; or they could not be brought back. No attempt is counted against the issues of that pass, and
   they stay at `merged`. Sand Bench `main` then holds a change that does not run here (after a command that failed: one
@@ -499,7 +507,12 @@ Stated honestly; none of them is hidden by the tests.
     tags are moved at every rebuild, so they hold the image of one rebuild ago only; a stack that was already broken
     before the rebuild is tagged as it is. That docker reports the compose image name the way the code reads it
     (`{{.Config.Image}}`), and that retagging plus `--force-recreate` really brings the earlier image back, are first-run
-    live checks. **The earlier image is safe from this repository's space reclaim only.** A reclaim removes every image no
+    live checks. So is what a rebuild command leaves running when the worker stops it at its 30 minutes: the worker
+    does not wait for it to end and does not look whether it still runs, it takes the way back at once and says in the
+    stop reason that the build may still be running and may undo it. Whether that happens rests on how Windows handles
+    the compose program behind the `docker` program that was stopped; it was not checked live. Until it is, treat
+    "brought back" after a stopped command as true for the moment it was written only.
+    **The earlier image is safe from this repository's space reclaim only.** A reclaim removes every image no
     container uses that is older than 10 minutes (`docker image prune -a`), tagged or not, and once the rebuild has
     replaced the container nothing uses the earlier image, while the wait for the stack is up to 10 minutes. This
     repository's reclaim (`scripts/ops/docker-reclaim.mjs`, run by the scheduled task `GAVRIQ-TestEngine-DockerReclaim`
@@ -507,7 +520,7 @@ Stated honestly; none of them is hidden by the tests.
     reclaim's own checkout, with a live process and a time at most 150 minutes old. Its line in
     `logs/docker-reclaim/reclaim.log` then says "the Jira worker is rebuilding the local Sand Bench". The worker holds
     the lock from before the build until the stack has answered or the earlier images are back. The way back can still
-    be lost in three ways:
+    be lost in four ways:
     - **Sand Bench's own copy of the reclaim** (`scripts/ops/docker-reclaim.mjs` in the Sand Bench checkout, scheduled
       task `SandBench-DockerReclaim`) is a separate file, outside this repository, without this rule, and it prunes the
       same Docker. `schtasks /Query /TN SandBench-DockerReclaim` shows whether it runs on this machine; search that
@@ -515,6 +528,8 @@ Stated honestly; none of them is hidden by the tests.
       reading this checkout's lock file, or switching that task off;
     - the rule is in the script of the checkout the task runs, so it holds only once this code is merged there, and
       only when the worker's engine root is that same checkout (the default; `--engine-root` otherwise);
+    - the fix loop (`scripts/fix-case-loop.mjs`) runs the script named in `DOCKER_RECLAIM_SCRIPT` when that is set,
+      and this repository's script only when it is not: a script named there must be a copy with the same rule;
     - a reclaim started by hand with `--force` prunes whatever is held.
 
     When the image is gone the worker stops with "could not be brought back" and the stack has to be rebuilt by hand

@@ -2105,6 +2105,75 @@ test('however much a failed rebuild command wrote, the stop reason says how the 
   assert.match(shownByStatus(e3.message), /failed to solve: END-OF-OUTPUT\)\. The images it ran before \(.*\) could not be brought back \(.*No such image/);
 });
 
+/** What `execFileSync` throws when it stops a command at its time limit: a code and a signal, no exit status, and whatever the command had written. */
+const stoppedAtItsLimit = (wrote = ''): Error => Object.assign(new Error('spawnSync docker ETIMEDOUT'), { code: 'ETIMEDOUT', signal: 'SIGTERM', status: null, stdout: '', stderr: wrote });
+
+test('a rebuild command stopped at its time limit is taken back with a warning that its build may still run and undo the way back; the images are never called brought back without it (R90)', async (t) => {
+  const wrote = `#1 START-OF-OUTPUT\n${'#9 npm warn deprecated something old\n'.repeat(200)}#14 [api 6/9] RUN npm ci THE-STEP-IT-HUNG-IN`;
+  const stopped = (c: Call): void => {
+    if (isCompose(c) && c.args.includes('--build')) throw stoppedAtItsLimit(wrote);
+  };
+  const both = ['apps/api/src/a.ts', 'apps/web/public/a.html'];
+  const WARNING =
+    /the compose command was stopped after 30 minutes, its time limit, but its build may still be running in Docker and may undo the way back that follows: look at "docker ps" and "docker compose -p sand-bench-enterprise ps" before bringing anything back by hand \(the worker's log has the last of what the command wrote\)\. /;
+
+  // The earlier images are back and answer, for now.
+  const back = stackSetup(t, {}, stopped);
+  const e1 = await thrown(() => back.d.deployLocal(both));
+  assert.equal(e1.name, 'DeployStopError', e1.message);
+  assert.match(e1.message, WARNING);
+  assert.match(e1.message, /were brought back and the local Sand Bench answers again\. That may not last while the stopped command still runs: look before the worker is started again\.$/);
+  assert.doesNotMatch(e1.message, /the compose command failed|Look at what the command wrote|holds a change that does not run here/, 'not the words for a command that ended by itself');
+  // What the command had written is not in the reason: the sentence about the time limit is what has to survive a cut.
+  assert.equal(e1.message.includes('THE-STEP-IT-HUNG-IN') || e1.message.includes('npm warn'), false);
+  // It is in the log, next to a line that says the command was stopped.
+  assert.ok(back.logs.some((l) => l.startsWith('deploy: docker compose up failed: ') && l.endsWith('THE-STEP-IT-HUNG-IN')), back.logs.join(' | ').slice(0, 300));
+  assert.ok(back.logs.some((l) => /^deploy: that command was stopped after 30 minutes, its time limit; its build may still be running in Docker/.test(l)));
+  // The 30 minutes in those words are the limit the command was given.
+  assert.equal(back.rec.calls.find((c) => c.args.includes('--build'))!.timeoutMs, 30 * MIN);
+  // The way back is the same as for any failed command: at once, the same services, no look at the stack first, no migration.
+  const up = back.events.findIndex(upBuild);
+  assert.deepEqual(back.events.slice(up + 1), [
+    `exec docker tag ${PREVIOUS.api} ${STACK.api.name}`,
+    `exec docker tag ${PREVIOUS.web} ${STACK.web.name}`,
+    back.events.find(takeBackUp),
+    `fetch ${HEALTH}`,
+    `fetch ${WEB}`,
+  ]);
+  assert.equal(fs.existsSync(back.f.lockFile), false, 'the lock is released');
+
+  // The other two ends of the way back.
+  const down = stackSetup(t, { [HEALTH]: refused, [WEB]: refused }, stopped, { stackWaitMin: 1 });
+  const e2 = await thrown(() => down.d.deployLocal(both));
+  assert.match(e2.message, /: the local Sand Bench is down\.$/);
+  const gone = stackSetup(t, {}, (c) => {
+    stopped(c);
+    if (c.cmd === 'docker' && c.args[0] === 'tag' && c.args[1] === PREVIOUS.api) throw failure('Command failed: docker tag', 'Error response from daemon: No such image');
+  });
+  const e3 = await thrown(() => gone.d.deployLocal(both));
+
+  // However it ended, the warning stands before the words about the images, inside what the worker keeps and --status shows.
+  const ends: Array<[string, RegExp]> = [
+    [e1.message, /were brought back and the local Sand Bench answers again/],
+    [e2.message, /were brought back, but the local Sand Bench api at/],
+    [e3.message, /could not be brought back \(/],
+  ];
+  for (const [message, outcome] of ends) {
+    assert.ok(message.length <= 800 && !message.includes('\n'), `the worker keeps all of it, on one line: ${message.length} characters`);
+    const shown = shownByStatus(message);
+    assert.match(shown, WARNING);
+    assert.match(shown, outcome);
+    assert.ok(shown.search(WARNING) < shown.search(/The images it ran before/), 'the warning comes first');
+  }
+
+  // A command that ended by itself with an error keeps its own words: no time limit is named.
+  const itself = stackSetup(t, {}, buildFails('ERROR: failed to solve: build step 4 failed'));
+  const e4 = await thrown(() => itself.d.deployLocal(both));
+  assert.match(e4.message, /the compose command failed, so what the services run now is not known/);
+  assert.doesNotMatch(e4.message, /time limit|may still be running|That may not last/);
+  assert.equal(itself.logs.some((l) => /was stopped after/.test(l)), false);
+});
+
 test('a secret that straddles the cut of a failed rebuild command in the stop reason never leaks, not even a fragment (R90)', async (t) => {
   const f = fixture(t, straddleEnv);
   const logs: string[] = [];
