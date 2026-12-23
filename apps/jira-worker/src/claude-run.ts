@@ -6,7 +6,8 @@ import { resolveClaudeBin } from '../../fixer-agent/src/claude-bin.js';
  *
  * The worker itself holds no Jira credentials: Jira is reached only through the claude.ai Atlassian connector, from inside
  * a Claude run. So every stage that touches Jira or code is one `claude -p` process, and what that process may do is fixed
- * here by `toolsFor(stage)`, not by anything written in a prompt (and so never by text that came from a Jira issue).
+ * here by `toolsFor(stage)` and `disallowedFor(stage)`, not by anything written in a prompt (and so never by text that
+ * came from a Jira issue).
  *
  * Everything that starts a process or reads the clock is injectable, so no test starts a real Claude.
  */
@@ -20,6 +21,8 @@ export interface RunResult {
   exitCode: number;
   /** Set when the run was refused (run ceiling reached) and no process was started. */
   notRun?: boolean;
+  /** Why a run failed, when the process or the lookup said so: trimmed, at most 2000 characters, absent when empty. */
+  stderr?: string;
 }
 
 export type Runner = (o: {
@@ -66,6 +69,37 @@ export function toolsFor(stage: StageName): string[] {
   return [...tools];
 }
 
+/**
+ * Tools refused outright, passed as `--disallowedTools` alongside the allow-list. Defence in depth: `Bash(node:*)`,
+ * `Bash(npx:*)` and `Bash(npm:*)` let the implement stage run arbitrary code, so the allow-list alone cannot fence it
+ * (a residual risk, recorded in the operating note); these entries close the obvious routes out (publishing, the
+ * network, other hosts, the Jira connector). A deny rule wins over an allow rule, and the server-level name
+ * `mcp__claude_ai_Atlassian_MCP` blocks every tool of that server.
+ */
+const CODE_DENIED = [
+  'Bash(git push:*)', 'Bash(gh:*)', 'Bash(docker:*)', 'Bash(curl:*)', 'Bash(wget:*)', 'Bash(ssh:*)',
+  'mcp__claude_ai_Atlassian_MCP',
+];
+const DENIED: Record<StageName, readonly string[]> = {
+  implement: CODE_DENIED,
+  // `git diff --output=<file>` writes a file, which a read-only review must not do.
+  'diff-review': [...CODE_DENIED, 'Bash(git diff --output:*)'],
+  // The Jira stages only talk to Jira; they get no shell and no file writes.
+  pick: ['Bash', 'Edit', 'Write'],
+  review: ['Bash', 'Edit', 'Write'],
+  claim: ['Bash', 'Edit', 'Write'],
+  record: ['Bash', 'Edit', 'Write'],
+  close: ['Bash', 'Edit', 'Write'],
+  'read-back': ['Bash', 'Edit', 'Write'],
+};
+
+/** The tools a stage is explicitly refused, as a fresh array each time. */
+export function disallowedFor(stage: StageName): string[] {
+  const denied = DENIED[stage];
+  if (!denied) throw new Error(`unknown stage: ${String(stage)}`);
+  return [...denied];
+}
+
 // ---------------------------------------------------------------- the real process
 
 /** The exit code of a run that was killed for taking too long (the same number `timeout(1)` uses). */
@@ -74,18 +108,20 @@ const TIMEOUT_EXIT_CODE = 124;
 /** A .cmd shim (an npm install of claude) can only start through the shell; quote every argument so `Bash(git add:*)` survives. */
 const quote = (s: string): string => `"${s.replace(/"/g, '\\"')}"`;
 
+/** Kills the process and, on Windows, its children; falls back to killing just the process if taskkill does not manage. */
 function killTree(pid: number | undefined, kill: () => void): void {
   if (process.platform === 'win32' && pid !== undefined) {
-    spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-  } else {
-    kill();
+    const r = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    if (!r.error && r.status === 0) return;
   }
+  kill();
 }
 
 /**
  * Starts `cmd`, writes `input` to its stdin and waits for it. Never rejects: a command that cannot start gives exit code
  * 127 with the reason in `stderr`; one still running after `timeoutMs` is killed (with its children) and gives exit code
- * 124 and no output.
+ * 124 and no output. The timeout result is returned as soon as the kill has been issued, not when the process's pipes
+ * close, because a grandchild that survives the kill can hold them open and the worker would wait on it for ever.
  */
 export const defaultSpawn: SpawnLike = (cmd, args, opts) =>
   new Promise((resolve) => {
@@ -109,19 +145,21 @@ export const defaultSpawn: SpawnLike = (cmd, args, opts) =>
     }
     let stdout = '';
     let stderr = '';
-    let timedOut = false;
     timer = setTimeout(() => {
-      timedOut = true;
-      killTree(child.pid, () => child.kill('SIGKILL'));
+      try {
+        killTree(child.pid, () => child.kill('SIGKILL'));
+      } catch { /* settled below either way */ }
+      finish({ exitCode: TIMEOUT_EXIT_CODE, stdout: '', stderr: `timed out after ${opts.timeoutMs} ms` });
+      // Let go of the pipes, so a survivor holding them cannot keep this process busy.
+      child.stdin.destroy();
+      child.stdout.destroy();
+      child.stderr.destroy();
     }, opts.timeoutMs);
     child.stdout.setEncoding('utf8').on('data', (d: string) => { stdout += d; });
     child.stderr.setEncoding('utf8').on('data', (d: string) => { stderr += d; });
     child.stdin.on('error', () => { /* the process ended before reading everything; its exit code says what happened */ });
     child.on('error', (e) => finish({ exitCode: 127, stdout: '', stderr: e.message }));
-    child.on('close', (code) => {
-      if (timedOut) finish({ exitCode: TIMEOUT_EXIT_CODE, stdout: '', stderr: `timed out after ${opts.timeoutMs} ms` });
-      else finish({ exitCode: code ?? 1, stdout, stderr });
-    });
+    child.on('close', (code) => finish({ exitCode: code ?? 1, stdout, stderr }));
     child.stdin.end(opts.input);
   });
 
@@ -195,16 +233,25 @@ export function makeRunner(
       '-p',
       '--permission-mode', 'dontAsk',
       '--allowedTools', ...toolsFor(stage),
+      '--disallowedTools', ...disallowedFor(stage),
       '--max-budget-usd', String(budgetUsd),
       ...(addDirs ?? []).flatMap((d) => ['--add-dir', d]),
     ];
     try {
       const r = await spawn(lookup(), args, { cwd, timeoutMs, input: prompt });
-      return { ok: r.exitCode === 0, text: r.stdout.trim(), exitCode: r.exitCode };
-    } catch {
-      return { ok: false, text: '', exitCode: 127 };
+      return { ok: r.exitCode === 0, text: r.stdout.trim(), exitCode: r.exitCode, ...reason(r.stderr) };
+    } catch (e) {
+      return { ok: false, text: '', exitCode: 127, ...reason(e instanceof Error ? e.message : String(e)) };
     }
   };
+}
+
+const STDERR_MAX = 2000;
+
+/** `{stderr}` for a result, trimmed and capped; nothing at all when there is nothing to say. */
+function reason(stderr: string): { stderr?: string } {
+  const s = stderr.trim().slice(0, STDERR_MAX);
+  return s === '' ? {} : { stderr: s };
 }
 
 // ---------------------------------------------------------------- stage results
@@ -221,10 +268,11 @@ export class StageResultError extends Error {
  * so one surrounding fence (``` or ```json) is tolerated; anything else that is not JSON throws.
  */
 export function parseStageResult<T>(text: string): T {
-  const blocks = [...text.matchAll(/<result>([\s\S]*?)<\/result>/g)];
-  const last = blocks[blocks.length - 1];
-  if (!last) throw new StageResultError('no <result> block in the stage output');
-  const body = last[1]!.trim();
+  // The last closing tag, then the nearest opening tag before it: a `<result>` mentioned in prose earlier is skipped.
+  const end = text.lastIndexOf('</result>');
+  const start = end < 0 ? -1 : text.lastIndexOf('<result>', end);
+  if (start < 0) throw new StageResultError('no <result> block in the stage output');
+  const body = text.slice(start + '<result>'.length, end).trim();
   const fenced = /^```(?:json)?[ \t]*\r?\n?([\s\S]*?)\r?\n?[ \t]*```$/i.exec(body);
   try {
     return JSON.parse(fenced ? fenced[1]! : body) as T;
@@ -232,3 +280,4 @@ export function parseStageResult<T>(text: string): T {
     throw new StageResultError(`the last <result> block is not valid JSON: ${(e as Error).message}`);
   }
 }
+

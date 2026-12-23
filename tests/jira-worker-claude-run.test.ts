@@ -5,6 +5,7 @@ import {
   RunBudget,
   StageResultError,
   defaultSpawn,
+  disallowedFor,
   makeRunner,
   parseStageResult,
   toolsFor,
@@ -59,6 +60,17 @@ test('parseStageResult throws StageResultError when the last block is not valid 
     () => parseStageResult('<result>{"fine": true}</result> then <result>{not json}</result>'),
     (e: unknown) => e instanceof StageResultError && e instanceof Error,
   );
+});
+
+test('parseStageResult finds the real block when an unclosed <result> is mentioned in prose before it', () => {
+  assert.deepEqual(parseStageResult('I will end with a <result> block.\n<result>{"a":1}</result>'), { a: 1 });
+  assert.deepEqual(
+    parseStageResult('The format is <result>…</result>, and I close with <result>{"a":2}</result>'),
+    { a: 2 },
+  );
+  assert.throws(() => parseStageResult('Prose with a lone <result> and no end'), StageResultError);
+  assert.throws(() => parseStageResult('Only a closing </result> tag'), StageResultError);
+  assert.throws(() => parseStageResult('</result> comes first, then <result> and nothing closes it'), StageResultError);
 });
 
 test('parseStageResult accepts a result block wrapped in a json code fence', () => {
@@ -159,11 +171,29 @@ test('every stage gets exactly its tool list', () => {
   assert.deepEqual(toolsFor('diff-review'), ['Read', 'Grep', 'Glob', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git show:*)']);
 });
 
-test('no stage can push, call gh or docker, and the code stages cannot reach Jira', () => {
+test('no stage lists git push, gh or docker among its allowed tools', () => {
   for (const stage of ALL_STAGES) {
     for (const t of toolsFor(stage)) {
       assert.doesNotMatch(t, /git push|Bash\(gh|docker/, `${stage}: ${t}`);
     }
+  }
+});
+
+const SERVER = 'mcp__claude_ai_Atlassian_MCP';
+const CODE_DENY = ['Bash(git push:*)', 'Bash(gh:*)', 'Bash(docker:*)', 'Bash(curl:*)', 'Bash(wget:*)', 'Bash(ssh:*)', SERVER];
+
+test('disallowedFor implement includes git push, gh and the Atlassian server', () => {
+  const d = disallowedFor('implement');
+  for (const must of ['Bash(git push:*)', 'Bash(gh:*)', SERVER]) assert.ok(d.includes(must), must);
+  assert.deepEqual(d, CODE_DENY);
+  assert.deepEqual(disallowedFor('diff-review'), [...CODE_DENY, 'Bash(git diff --output:*)']);
+  d.push('Bash(rm:*)');
+  assert.deepEqual(disallowedFor('implement'), CODE_DENY, 'a caller gets a copy');
+});
+
+test('Jira stages disallow Bash, Edit and Write', () => {
+  for (const stage of ['pick', 'review', 'claim', 'record', 'close', 'read-back'] as const) {
+    assert.deepEqual(disallowedFor(stage), ['Bash', 'Edit', 'Write'], stage);
   }
 });
 
@@ -189,10 +219,26 @@ test('makeRunner passes the prompt on stdin and the allowed tools as flags', asy
     '-p',
     '--permission-mode', 'dontAsk',
     '--allowedTools', ...toolsFor('review'),
+    '--disallowedTools', ...disallowedFor('review'),
     '--max-budget-usd', '2.5',
   ]);
   assert.equal(call.args.includes('Review KAN-7 please'), false, 'the prompt is never on the command line');
-  assert.deepEqual(res, { ok: true, text: 'all good\n<result>{"ok":true}</result>', exitCode: 0 });
+  assert.deepEqual(res, { ok: true, text: 'all good\n<result>{"ok":true}</result>', exitCode: 0, stderr: 'noise' });
+});
+
+test('the runner passes --disallowedTools for the stage', async () => {
+  const { spawn, calls } = fakeSpawn();
+  const run = makeRunner({ spawn, lookup: () => 'claude' });
+  for (const stage of ALL_STAGES) await run({ stage, prompt: 'p', budgetUsd: 1, timeoutMs: 1000 });
+  assert.equal(calls.length, ALL_STAGES.length);
+  calls.forEach((c, i) => {
+    const stage = ALL_STAGES[i]!;
+    const from = c.args.indexOf('--disallowedTools');
+    assert.notEqual(from, -1, stage);
+    const to = c.args.indexOf('--max-budget-usd');
+    assert.deepEqual(c.args.slice(from + 1, to), disallowedFor(stage), stage);
+    assert.ok(c.args.indexOf('--allowedTools') < from, 'allowed list comes first');
+  });
 });
 
 test('makeRunner adds one --add-dir per directory', async () => {
@@ -201,7 +247,7 @@ test('makeRunner adds one --add-dir per directory', async () => {
   await run({ stage: 'implement', prompt: 'p', addDirs: ['D:/a b', 'D:/c'], budgetUsd: 5, timeoutMs: 1000 });
   const args = calls[0]!.args;
   assert.deepEqual(args.slice(-4), ['--add-dir', 'D:/a b', '--add-dir', 'D:/c']);
-  assert.equal(args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--max-budget-usd')).join(' '), toolsFor('implement').join(' '));
+  assert.deepEqual(args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--disallowedTools')), toolsFor('implement'));
 });
 
 test('a non-zero exit is a failed result that keeps its output, and a spawn that throws is a failed result too', async () => {
@@ -211,10 +257,30 @@ test('a non-zero exit is a failed result that keeps its output, and a spawn that
 
   const boom: SpawnLike = async () => { throw new Error('spawn exploded'); };
   const r2 = await makeRunner({ spawn: boom, lookup: () => 'claude' })({ stage: 'pick', prompt: 'p', budgetUsd: 1, timeoutMs: 1000 });
-  assert.equal(r2.ok, false);
-  assert.equal(r2.text, '');
-  assert.notEqual(r2.exitCode, 0);
-  assert.notEqual(r2.notRun, true);
+  assert.deepEqual(r2, { ok: false, text: '', exitCode: 127, stderr: 'spawn exploded' });
+});
+
+test('a failing run keeps its reason: the spawn\'s stderr reaches the result, trimmed and capped', async () => {
+  const input = { stage: 'pick', prompt: 'p', budgetUsd: 1, timeoutMs: 1000 } as const;
+  const { spawn } = fakeSpawn({ exitCode: 1, stdout: '', stderr: '\n  Error: Not logged in. Run /login  \n' });
+  assert.deepEqual(await makeRunner({ spawn, lookup: () => 'claude' })(input), {
+    ok: false, text: '', exitCode: 1, stderr: 'Error: Not logged in. Run /login',
+  });
+
+  const { spawn: noisy } = fakeSpawn({ exitCode: 1, stderr: 'x'.repeat(5000) });
+  const r = await makeRunner({ spawn: noisy, lookup: () => 'claude' })(input);
+  assert.equal(r.stderr?.length, 2000);
+
+  const { spawn: quiet } = fakeSpawn({ exitCode: 1, stderr: '  \n' });
+  assert.equal('stderr' in (await makeRunner({ spawn: quiet, lookup: () => 'claude' })(input)), false, 'no empty stderr is attached');
+});
+
+test('a lookup that throws puts its message in stderr and the runner still does not reject', async () => {
+  const { spawn, calls } = fakeSpawn();
+  const lookup = (): string => { throw new Error('no claude anywhere'); };
+  const r = await makeRunner({ spawn, lookup })({ stage: 'pick', prompt: 'p', budgetUsd: 1, timeoutMs: 1000 });
+  assert.deepEqual(r, { ok: false, text: '', exitCode: 127, stderr: 'no claude anywhere' });
+  assert.equal(calls.length, 0);
 });
 
 test('makeRunner looks the binary up on every call', async () => {
@@ -299,6 +365,19 @@ test('defaultSpawn kills a process that runs past its timeout and reports exit c
   assert.equal(r.exitCode, 124);
   assert.equal(r.stdout, '');
   assert.ok(Date.now() - started < 15_000, 'it did not wait for the 60 s sleep');
+});
+
+test('defaultSpawn still gives exit 124 promptly when the kill does not release the pipes', async () => {
+  // The child starts a detached grandchild that keeps the output pipes open for 6 s and exits at once. The kill finds
+  // nothing to kill, so only giving up on the timeout (not waiting for the pipes to close) ends the wait in time.
+  const grandchild = "setTimeout(()=>{},6000)";
+  const script = `require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(grandchild)}],{detached:true,stdio:'inherit',windowsHide:true}).unref()`;
+  const started = Date.now();
+  const r = await defaultSpawn(node, ['-e', script], { timeoutMs: 300, input: '' });
+  const took = Date.now() - started;
+  assert.equal(r.exitCode, 124);
+  assert.equal(r.stdout, '');
+  assert.ok(took < 3000, `took ${took} ms, it waited for the pipes`);
 });
 
 test('defaultSpawn turns a command that cannot start into a failed result instead of throwing', async () => {
