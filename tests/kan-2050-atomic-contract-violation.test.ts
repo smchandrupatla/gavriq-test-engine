@@ -281,7 +281,7 @@ describe('KAN-2050: the results route on a database built from schema.sql (needs
       [`EX-2050-${++seq}`, envId, ids]
     )).rows[0] as { id: string; key: string };
   const stored = async (resultId: string) =>
-    (await db.query(`SELECT status::text AS status, classification::text AS classification, message, remarks FROM execution_results WHERE id = $1`, [resultId])).rows[0];
+    (await db.query(`SELECT status::text AS status, classification::text AS classification, message, remarks FROM execution_results WHERE id = $1`, [resultId])).rows[0]!;
   /** The result as the worker posts it for a refused case. */
   const refusalBody = (caseId: string) => {
     const reason = 'step 1: references unresolved {{rule_id}} — the atomic contract requires every var to come from env config or a prior step save';
