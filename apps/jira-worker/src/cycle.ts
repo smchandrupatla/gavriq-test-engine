@@ -1,0 +1,1481 @@
+import { evaluateCloseGate, stripTags } from './close-gate.js';
+import { StageResultError } from './claude-run.js';
+import { DeployStopError, EnvironmentFault, rebuildTargets, undeployable, type Deployer } from './deploy.js';
+import type { CaseStatus, Engine } from './engine.js';
+import { casesWaitingOn } from './known-defects.js';
+import { PICK_TIERS, TIER_WORDS, isEligible, knownKeys, needsGoAhead, rank, type Candidate, type ImpStatus, type PickTier } from './pick.js';
+import type { WorkerLabel } from './prompts.js';
+import { ENGINE_FILES_RULE, engineFileRefusal, sanitizeSlug, type Exec, type PrStatus } from './repos.js';
+import {
+  DescriptionChangedError,
+  RecordTooLargeError,
+  StageNotRunError,
+  StageOutageError,
+  buildPrText,
+  type ReviewResult,
+  type makeStages,
+} from './stages.js';
+import {
+  advance,
+  awaitingProof,
+  current,
+  skip,
+  startIssue,
+  type IssueRecord,
+  type PrRecord,
+  type RepoName,
+  type Stage,
+  type TestRecord,
+  type WorkerState,
+} from './state.js';
+
+/**
+ * The Jira worker's state machine: one unit of work per `runCycle` call, driven by the stage saved for each issue.
+ *
+ * The in-flight issue (`current(state)`) is resumed first. Otherwise merged issues get a proof-window pass when it can make
+ * progress, and otherwise the next issue is picked. Each stage is one `case` of a switch on the saved stage, and every stage
+ * change is saved at once, so a crash or restart carries on where the work stood: the same worktrees, the same branch, the
+ * same pull requests, the same engine run.
+ *
+ * What the gate decides on are facts this code gathers itself: the changed files from `git diff` in each worktree, unit
+ * test results from running the tests, catalogue results from the engine, PR states from GitHub and merge commits checked
+ * against main. What a model run returns is a claim: its file list and test statuses are never used, and nothing from Jira
+ * changes which stage comes next. The worker merges nothing; it waits a bounded time for the merge agents and parks
+ * otherwise. Everything external comes in through `WorkerDeps`, so tests run it against fakes.
+ *
+ * Two kinds of failure are kept apart. An issue's failure is counted: three before the merge park it, and three of the
+ * proof (merged onward) park it, each on its own counter. The machine's failure is never counted against an issue: a
+ * refused rebuild, the engine or the local Sand Bench not answering, an engine image behind main, Claude saying nothing.
+ * The cycle then waits (a saved time, 5 minutes doubling up to 60) and the fifth proof-environment fault in a row stops
+ * the worker ('halted'); a rebuild that leaves the local Sand Bench not working stops it at once.
+ */
+
+/** 'halted': the worker must stop itself; the reason is in `state.env.halted` (the loop prints it and exits with 1). */
+export type CycleResult = 'idle' | 'worked' | 'stopped' | 'tripped' | 'halted';
+type Step = CycleResult | 'continue';
+type MaybePromise<T> = T | Promise<T>;
+
+export type Stages = ReturnType<typeof makeStages>;
+
+/** repos.ts with the checkout paths and the exec bound in (worker.ts does that). */
+export interface CycleRepos {
+  create(repo: RepoName, key: string, slug: string): MaybePromise<{ path: string; branch: string }>;
+  remove(worktreePath: string): MaybePromise<boolean>;
+  openPr(cwd: string, o: { title: string; body: string; branch: string; repo: RepoName }): MaybePromise<PrRecord>;
+  prState(url: string): MaybePromise<PrStatus>;
+  /** Given an issue worktree of that repository, never the real Sand Bench checkout. */
+  onMain(repoPath: string, sha: string): MaybePromise<boolean>;
+}
+
+export interface KnownDefects {
+  /** The text of scripts/link-known-defects.mjs. */
+  read(): string;
+  /** Removes the issue's lists in a small follow-up engine PR; null when there was nothing to remove. */
+  releaseAndOpenPr(issueKey: string): Promise<PrRecord | null>;
+}
+
+export interface WorkerDeps {
+  state: WorkerState;
+  save(): void;
+  stages: Stages;
+  repos: CycleRepos;
+  /** Runs git (diff, rev-parse) and the unit tests in an issue worktree. */
+  exec: Exec;
+  engine: Engine;
+  deploy: Pick<Deployer, 'windowOpen' | 'deployLocal' | 'registerCatalogue' | 'checkCatalogue'>;
+  /** The same quiet-queue check the deployer uses; registerCatalogue neither takes the lock nor waits for quiet. */
+  quietQueue(): Promise<boolean>;
+  /** True when the engine and the local Sand Bench (api and web) answer their health checks; asked before anything is rerun. */
+  environmentOk(): Promise<boolean>;
+  /** Queues the cases on the engine's existing case-fix path (a run with the fixer on); returns the run id. */
+  queueCaseFix(caseKeys: string[]): Promise<string>;
+  knownDefects: KnownDefects;
+  impStatus(ref: string): ImpStatus;
+  stopRequested(): boolean;
+  /** Fed by the runner worker.ts gives the stages; tripped after three empty Claude failures in a row. */
+  breaker: { readonly tripped: boolean };
+  now(): Date;
+  /** How long the worker waits for every PR of an issue to be merged before it parks the issue. */
+  mergeWaitMin: number;
+  waitMs(ms: number): Promise<void>;
+  /** `--stories auto`: Stories and Features that are not security-sensitive run without worker-go. */
+  storiesAuto: boolean;
+  /** The owner's Jira account id (issues assigned to anyone else are left alone). */
+  me?: string;
+  /** How long one engine run may take. Default 90 minutes. */
+  runWaitMin?: number;
+  /** Time between two looks at the PRs. Default 5 minutes. */
+  mergePollMs?: number;
+  log?(line: string): void;
+  /**
+   * Takes the values of the engine's `.env` out of a text (the rule the log uses). Every reason for a failed attempt or
+   * a park goes through it before it is posted to Jira or saved. Default: the text as it is.
+   */
+  mask?(text: string): string;
+}
+
+const MAX_ATTEMPTS = 3;
+const MAX_DIFF_ROUNDS = 2;
+/** This many proof-environment faults in a row stop the worker. */
+const MAX_ENV_FAULTS = 5;
+/** The wait after an environment fault: 5 minutes, doubled for each further one in a row, at most 60. */
+const BACKOFF_FIRST_MIN = 5;
+const BACKOFF_MAX_MIN = 60;
+/** The wait after a Claude run that said nothing (the circuit breaker stops the worker at three in a row). */
+const OUTAGE_BACKOFF_MIN = 5;
+/** The stages of the proof: their failed attempts are counted apart from those before the merge. */
+const PROOF_STAGES: ReadonlySet<Stage> = new Set<Stage>(['merged', 'deployed', 'proved']);
+const DEFAULT_RUN_WAIT_MIN = 90;
+const DEFAULT_MERGE_POLL_MS = 5 * 60_000;
+
+/** A catalogue file registerCatalogue can roll out: directly inside the catalogue folder. */
+const CATALOGUE_FILE = /^apps\/api\/src\/catalog\/[^/]+\.(?:ts|json)$/;
+/** Sand Bench test files (unit and integration tests, SIT cases). */
+const SAND_BENCH_TEST = /^(?:tests\/|sit\/cases\/)/;
+/**
+ * What an already-fixed Bug's regression-test PR may touch in Sand Bench: tests, SIT, specs, markdown anywhere, and docs
+ * outside docs/api (the api serves those files, so they are production content).
+ */
+const TEST_ONLY_ALLOWED = /^(?:tests\/|sit\/|improvements\/|docs\/(?!api\/))|\.md$/i;
+// What the engine side may touch is one list for every kind of work: `engineFileRefusal` in repos.ts (R74).
+
+/**
+ * What the worker keeps about an issue between cycles, saved in the record's `review` field (state.ts gives the record no
+ * other free field). Facts the worker observed and its own bookkeeping only; Jira text appears only as the issue fields the
+ * stages need again (key, type, summary, labels).
+ */
+interface Saved {
+  issue?: Omit<Candidate, 'labels'>;
+  /** The labels the last stage verified: the next stage's "before" list. */
+  labels?: string[];
+  result?: ReviewResult;
+  /**
+   * 2 once the code found the description still incomplete after the first review: the next review is the second and last
+   * round, told the labels in `missing`. Still incomplete after it, the issue is parked for the owner.
+   */
+  reviewRound?: number;
+  missing?: string[];
+  /** The slug of the first worktree, reused on every later createWorktree so the branch never changes. */
+  slug?: string;
+  branches?: Partial<Record<RepoName, string>>;
+  engineFiles?: string[];
+  /** Case keys the implement run reported that its diff does not add: never counted. */
+  droppedKeys?: string[];
+  /** Test or catalogue files the change deletes (a failure of the checks before the PR). */
+  deletedTests?: string[];
+  /** Every file the change deletes, per repository: still changed files, but never counted as a test that proves anything. */
+  deleted?: { sandBench: string[]; engine: string[] };
+  implemented?: boolean;
+  approved?: boolean;
+  /** What the next implement round must change (the diff review's notes, the local checks' failures). */
+  notes?: string;
+  prWaitFrom?: string;
+  /** What the proof pass rebuilt, what it could not deploy, and the Sand Bench main commit right after the rebuild. */
+  deploy?: { deployed: string[]; undeployable: string[]; sha?: string };
+  registered?: boolean;
+  run?: { id: string; keys: string[] };
+  /** Linked cases still to rerun at proved (after the gated run is saved, before the record is posted). */
+  linkedPending?: string[];
+  /** The linked cases' own run, saved before it is waited for so a restart waits for it instead of queueing it again. */
+  linkedRun?: { id: string; keys: string[] };
+  linked?: Record<string, string>;
+  followUpNote?: string;
+  recordPosted?: boolean;
+  /** Set right before the worker's own close run starts (cleared when that run was refused): see closeIfProven. */
+  closeStarted?: boolean;
+  pendingPark?: { reason: string; labels: WorkerLabel[] };
+  /** Set by `--retry`: the issue's first step is `resumeRetried` (its worktrees again, a comment that it carries on). */
+  retried?: { at: string; to: Stage };
+}
+
+// ---------------------------------------------------------------- bookkeeping
+
+const saved = (r: IssueRecord): Saved => (r.review ?? {}) as Saved;
+const unique = <T>(xs: T[]): T[] => [...new Set(xs)];
+
+function errText(e: unknown): string {
+  const text = e instanceof Error ? e.message : String(e);
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length > 800 ? `${line.slice(0, 799)}…` : line;
+}
+
+function log(d: WorkerDeps, line: string): void {
+  d.log?.(line);
+}
+
+function recOf(d: WorkerDeps, key: string): IssueRecord {
+  const r = d.state.issues[key];
+  if (!r) throw new Error(`${key}: no saved progress`);
+  return r;
+}
+
+/** Moves the issue to `stage` (or keeps it), merges `bag` into its saved bookkeeping, and saves at once. */
+function put(d: WorkerDeps, key: string, stage: Stage, patch: Partial<IssueRecord> = {}, bag: Partial<Saved> = {}): IssueRecord {
+  const r = recOf(d, key);
+  const next = advance(d.state, key, stage, { ...patch, review: { ...saved(r), ...bag } as Record<string, unknown> });
+  d.save();
+  return next;
+}
+
+/** The issue as the stages need it, with the labels the last stage verified. */
+function candidateOf(r: IssueRecord): Candidate {
+  const s = saved(r);
+  const i = s.issue;
+  return {
+    key: r.key,
+    type: i?.type ?? r.type,
+    priority: i?.priority ?? '',
+    created: i?.created ?? '',
+    summary: i?.summary ?? '',
+    ...(i && i.assignee !== undefined ? { assignee: i.assignee } : {}),
+    labels: [...(s.labels ?? [])],
+  };
+}
+
+function issueFields(c: Candidate): Omit<Candidate, 'labels'> {
+  return { key: c.key, type: c.type, priority: c.priority, created: c.created, summary: c.summary, ...(c.assignee !== undefined ? { assignee: c.assignee } : {}) };
+}
+
+/** A label change by a stage: the verified list becomes the next stage's "before". */
+function labelsDone(d: WorkerDeps, key: string, labels: string[]): void {
+  put(d, key, recOf(d, key).stage, {}, { labels });
+}
+
+// ---------------------------------------------------------------- the environment
+
+/**
+ * How long a saved back-off still has to run, in ms; 0 when there is none. One that lies further ahead than the longest
+ * back-off cannot be real (a clock that jumped, a damaged file) and is not obeyed.
+ */
+export function backoffLeftMs(state: WorkerState, now: Date): number {
+  const left = Date.parse(state.env?.backoffUntil ?? '') - now.getTime();
+  return Number.isFinite(left) && left > 0 && left <= BACKOFF_MAX_MIN * 60_000 ? left : 0;
+}
+
+/** The worker stops itself: the reason is saved for the loop (which prints it and exits with 1) and for `--status`. */
+function halt(d: WorkerDeps, reason: string): CycleResult {
+  d.state.env = { faults: 0, halted: { at: d.now().toISOString(), reason } };
+  d.save();
+  log(d, `the worker stops itself: ${reason}`);
+  return 'halted';
+}
+
+/**
+ * The machine failed, not an issue: the proof environment (a refused rebuild, the engine or the local Sand Bench down, an
+ * engine image behind main), or a step that threw an `EnvironmentFault` (the review's engine reference worktree). Nothing
+ * is counted against an issue. The cycle waits (5 minutes, doubled for each further fault in a row, at most 60) and the
+ * fifth fault in a row stops the worker with the reason. One count for all of them: it ends when a rebuild works or a
+ * rerun reaches `proved` (`environmentWorked`), not when the step that failed works again.
+ */
+function environmentFault(d: WorkerDeps, why: string): CycleResult {
+  const faults = (d.state.env?.faults ?? 0) + 1;
+  if (faults >= MAX_ENV_FAULTS) {
+    return halt(d, `${MAX_ENV_FAULTS} environment faults in a row, so the worker stops until the owner has looked. No attempt was counted against an issue. The last fault: ${why}`);
+  }
+  const minutes = Math.min(BACKOFF_FIRST_MIN * 2 ** (faults - 1), BACKOFF_MAX_MIN);
+  d.state.env = { faults, backoffUntil: new Date(d.now().getTime() + minutes * 60_000).toISOString(), reason: why };
+  d.save();
+  log(d, `environment fault ${faults} of ${MAX_ENV_FAULTS} (no attempt is counted against an issue): ${why}. Waiting ${minutes} minutes.`);
+  return 'idle';
+}
+
+/** A proof step worked: the run of faults is over (and a stop the worker made itself is history). */
+function environmentWorked(d: WorkerDeps): void {
+  if (!d.state.env) return;
+  delete d.state.env;
+  d.save();
+}
+
+/**
+ * A Claude run started and said nothing: not the issue's failed attempt. The cycle waits a little and takes the same step
+ * again; the circuit breaker stops the worker when it happens three times in a row.
+ */
+function outage(d: WorkerDeps, e: unknown): CycleResult {
+  if (d.breaker.tripped) return 'tripped';
+  d.state.env = { ...(d.state.env ?? { faults: 0 }), backoffUntil: new Date(d.now().getTime() + OUTAGE_BACKOFF_MIN * 60_000).toISOString(), reason: errText(e) };
+  d.save();
+  log(d, `Claude did not answer (no attempt is counted against an issue): ${errText(e)}. Waiting ${OUTAGE_BACKOFF_MIN} minutes.`);
+  return 'idle';
+}
+
+async function environmentOk(d: WorkerDeps): Promise<boolean> {
+  try {
+    return (await d.environmentOk()) === true;
+  } catch (e) {
+    log(d, `the environment check failed: ${errText(e)}`);
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------- failures and parking
+
+/** `text` without the secrets the wiring knows (the log's rule); a mask that fails leaves nothing of the text to post. */
+function masked(d: WorkerDeps, text: string): string {
+  if (!d.mask) return text;
+  try {
+    return d.mask(text);
+  } catch {
+    return 'the reason could not be cleared of secrets, so it is not given here; see the worker log';
+  }
+}
+
+/**
+ * Parks the issue: a comment and the label(s), then the stage `parked` and the worktrees removed. The park is saved as
+ * pending first, so a refused comment run retries the park itself next time, not the work before it. A comment that fails
+ * otherwise does not keep the issue in flight: it is parked here anyway and the reason says the comment is missing.
+ */
+async function park(d: WorkerDeps, key: string, why: string, labels: WorkerLabel[]): Promise<CycleResult> {
+  // A reason often quotes what a command or a run printed: no `.env` value may reach Jira or the saved state with it.
+  const reason = masked(d, why);
+  const r = put(d, key, recOf(d, key).stage, {}, { pendingPark: { reason, labels } });
+  // A note while the issue is at 'picked' may follow a review run that already added worker-reviewed.
+  const add = unique([...labels, ...(r.stage === 'picked' ? (['worker-reviewed'] as const) : [])]);
+  // A failed close may have left worker-done on an issue that is not Done: a parked issue must not carry it.
+  const remove: WorkerLabel[] = (saved(r).labels ?? []).includes('worker-done') ? ['worker-done'] : [];
+  let missing = '';
+  try {
+    const out = await d.stages.note(candidateOf(r), {
+      comment: `the worker has stopped working on ${key} and labelled it ${labels.join(' and ')}: ${reason}`,
+      addLabels: add,
+      ...(remove.length ? { removeLabels: remove } : {}),
+    });
+    labelsDone(d, key, out.labels);
+  } catch (e) {
+    if (e instanceof StageNotRunError) return 'idle';
+    if (d.breaker.tripped) return 'tripped';
+    // Claude said nothing: the park stays due and is taken up again after the wait.
+    if (e instanceof StageOutageError) return outage(d, e);
+    missing = ` (the Jira comment and label could not be confirmed: ${errText(e)})`;
+    log(d, `${key}: the parking comment failed: ${errText(e)}`);
+  }
+  // The stage it stood at is kept: `--retry` puts the issue back there.
+  put(d, key, 'parked', { parkedReason: `${reason}${missing}`, parkedFrom: r.stage }, { pendingPark: undefined });
+  await removeWorktrees(d, key);
+  log(d, `${key}: parked: ${reason}`);
+  return 'worked';
+}
+
+/**
+ * One failed attempt: counted, and commented on the issue (which stays as it is: In Progress once claimed). The third parks
+ * it with `worker-parked`. The proof (merged onward) has a counter of its own, so the attempts an issue used before its
+ * merge leave it all three for the proof. `bag` carries what the next attempt needs (for example the notes for the next
+ * implement round).
+ */
+async function failAttempt(d: WorkerDeps, key: string, why: string, stage?: Stage, bag: Partial<Saved> = {}): Promise<CycleResult> {
+  const reason = masked(d, why);
+  const before = recOf(d, key);
+  const to = stage ?? before.stage;
+  const proof = PROOF_STAGES.has(to);
+  const attempts = (proof ? (before.proofAttempts ?? 0) : before.attempts) + 1;
+  const r = put(d, key, to, proof ? { proofAttempts: attempts } : { attempts }, bag);
+  const what = proof ? 'proof attempt' : 'attempt';
+  log(d, `${key}: ${what} ${attempts} of ${MAX_ATTEMPTS} failed: ${reason}`);
+  if (attempts >= MAX_ATTEMPTS) return park(d, key, `${MAX_ATTEMPTS} ${what}s failed; the last one: ${reason}`, ['worker-parked']);
+  try {
+    const out = await d.stages.note(candidateOf(r), {
+      comment: `${what} ${attempts} of ${MAX_ATTEMPTS} on ${key} did not succeed, so the worker will try again. What went wrong:\n${reason}`,
+      addLabels: r.stage === 'picked' ? ['worker-reviewed'] : [],
+    });
+    labelsDone(d, key, out.labels);
+  } catch (e) {
+    if (d.breaker.tripped) return 'tripped';
+    log(d, `${key}: the comment about the failed attempt could not be posted: ${errText(e)}`);
+  }
+  return 'worked';
+}
+
+/** A stage threw: what that means for the issue. Nothing here rethrows, so one issue can never crash the loop. */
+async function failure(d: WorkerDeps, key: string, e: unknown, where: string): Promise<CycleResult> {
+  if (e instanceof StageNotRunError) return 'idle'; // the hourly limit: try later, count nothing
+  if (d.breaker.tripped) return 'tripped'; // Claude itself is not working: not this issue's attempt
+  if (e instanceof StageOutageError) return outage(d, e); // one run that said nothing: wait, count nothing
+  // The machine was not ready for the step (the review's engine reference worktree could not be made or brought to
+  // origin/main): the issue stays at its stage with nothing counted, and the wait and the fifth-in-a-row stop apply.
+  if (e instanceof EnvironmentFault) {
+    return environmentFault(d, masked(d, `the work on ${key} (at "${where}") could not go on, for a reason that is the machine's and not the issue's: ${errText(e)}`));
+  }
+  if (e instanceof DescriptionChangedError) {
+    return park(
+      d,
+      key,
+      'the description may have changed while the worker edited it; check it. The review could not confirm that the original text is still the start of the description (this can be a false alarm). The worker leaves the issue alone until the owner has looked.',
+      ['needs-owner'],
+    );
+  }
+  if (e instanceof RecordTooLargeError) {
+    return park(d, key, `the closing record for ${key} is too long for one Jira comment even in its shortest form, so it cannot be posted: ${errText(e)}`, ['worker-parked']);
+  }
+  return failAttempt(d, key, `the ${where} step failed: ${errText(e)}`);
+}
+
+async function removeWorktrees(d: WorkerDeps, key: string): Promise<void> {
+  const r = recOf(d, key);
+  for (const path of Object.values(r.worktrees)) {
+    if (!path) continue;
+    try {
+      if (!(await d.repos.remove(path))) log(d, `${key}: the worktree ${path} was not removed; it is left for the operator`);
+    } catch (e) {
+      log(d, `${key}: the worktree ${path} could not be removed (${errText(e)}); it is left for the operator`);
+    }
+  }
+  put(d, key, recOf(d, key).stage, { worktrees: {} });
+}
+
+// ---------------------------------------------------------------- --retry: a parked issue put back to work
+
+/** Where `--retry` puts an issue back, by the stage it was parked at. Before any code was written the review runs again. */
+const RETRY_TO: Partial<Record<Stage, Stage>> = {
+  picked: 'picked',
+  reviewed: 'picked',
+  claimed: 'implementing',
+  implementing: 'implementing',
+  'pr-open': 'pr-open',
+  merged: 'merged',
+  deployed: 'deployed',
+  proved: 'proved',
+};
+const RETRY_WORDS: Partial<Record<Stage, string>> = {
+  picked: 'the review',
+  implementing: 'the implementation',
+  'pr-open': 'the wait for its pull request to be merged',
+  merged: 'the proof on the rebuilt local Sand Bench',
+  deployed: 'the reruns on the rebuilt local Sand Bench',
+  proved: 'the closing check',
+};
+/** Stages that work in the issue's worktrees (parking removed them). */
+const NEEDS_WORKTREES: ReadonlySet<Stage> = new Set<Stage>(['implementing', 'pr-open', 'merged', 'deployed', 'proved']);
+const PARK_LABELS: readonly string[] = ['worker-parked', 'needs-owner'];
+
+export interface RetryOutcome {
+  ok: boolean;
+  /** What happened, or why nothing was changed, in words for the operator. */
+  message: string;
+  from?: Stage;
+  to?: Stage;
+}
+
+/**
+ * `--retry KEY`: puts a parked issue back at the stage it was parked at, with both attempt counters at zero. Changes the
+ * saved state only (the caller holds the lock and saves); nothing is written to Jira. The two park labels are taken out of
+ * the saved label list, because the owner removes them in Jira: the worker never removes `worker-parked` itself. An issue
+ * that is not parked, or was parked without a note of its stage, is refused and left exactly as it is.
+ */
+export function retryParked(state: WorkerState, key: string, now: Date): RetryOutcome {
+  const r = state.issues[key];
+  if (!r) return { ok: false, message: `${key}: nothing is recorded for it, so there is nothing to put back` };
+  if (r.stage !== 'parked') return { ok: false, message: `${key} is not parked (it is at stage ${r.stage}), so it is left as it is` };
+  const from = r.parkedFrom;
+  const to = from ? RETRY_TO[from] : undefined;
+  if (!from || !to) {
+    return { ok: false, message: `${key} was parked without a note of the stage it was at, so it cannot be put back there; use --forget ${key} to start it over` };
+  }
+  const s = saved(r);
+  const bag: Saved = { ...s, labels: (s.labels ?? []).filter((l) => !PARK_LABELS.includes(l)), retried: { at: now.toISOString(), to } };
+  delete bag.pendingPark;
+  if (to === 'picked') {
+    // A fresh first review round: the issue may have changed since it was parked.
+    delete bag.reviewRound;
+    delete bag.missing;
+  }
+  if (to === 'implementing') {
+    // Three more attempts start with a new implement round on the branch as it is.
+    bag.implemented = false;
+    bag.approved = false;
+  }
+  // The wait for the merge agents starts over: a pull request merged since the park is seen at the first look.
+  if (to === 'pr-open') bag.prWaitFrom = now.toISOString();
+  const next: IssueRecord = { ...r, stage: to, attempts: 0, proofAttempts: 0, updatedAt: now.toISOString(), review: bag as Record<string, unknown> };
+  delete next.parkedReason;
+  state.issues[key] = next;
+  return { ok: true, from, to, message: `${key}: put back to ${RETRY_WORDS[to] ?? to} (it was parked at stage ${from}); both attempt counters are at zero` };
+}
+
+/**
+ * The first step for an issue the owner put back with `--retry`: its worktrees again (parking removed them; the branches
+ * are still there, so each comes back on its own branch), then a comment that the worker carries on. That comment is also
+ * the check that the labels in Jira are what the saved list says: when they are not (a park label still on the issue),
+ * the issue is parked again at once instead of failing later, at the close.
+ */
+async function resumeRetried(d: WorkerDeps, key: string): Promise<Step> {
+  const r = recOf(d, key);
+  const s = saved(r);
+  if (NEEDS_WORKTREES.has(r.stage)) {
+    const slug = s.slug ?? sanitizeSlug(candidateOf(r).summary);
+    for (const repo of s.result?.repos ?? []) {
+      if (recOf(d, key).worktrees[repo]) continue;
+      const made = await d.repos.create(repo, key, slug);
+      const now = recOf(d, key);
+      put(d, key, now.stage, { worktrees: { ...now.worktrees, [repo]: made.path }, branch: now.branch ?? made.branch }, { slug, branches: { ...saved(now).branches, [repo]: made.branch } });
+    }
+  }
+  let out: { labels: string[] };
+  try {
+    out = await d.stages.note(candidateOf(recOf(d, key)), {
+      comment: `the owner asked the worker to try ${key} again (--retry). It carries on from ${RETRY_WORDS[r.stage] ?? `the stage ${r.stage}`}, with a fresh count of attempts.`,
+      addLabels: [],
+    });
+  } catch (e) {
+    if (e instanceof StageResultError && /label list lost/.test(e.message) && !d.breaker.tripped) {
+      return park(
+        d,
+        key,
+        `${key} was put back to work with --retry, but its labels in Jira are not what the worker expects. Most likely worker-parked or needs-owner is still on the issue: remove it in Jira first, then run --retry ${key} again. What the check found: ${errText(e)}`,
+        ['worker-parked'],
+      );
+    }
+    throw e;
+  }
+  put(d, key, recOf(d, key).stage, {}, { labels: out.labels, retried: undefined });
+  log(d, `${key}: carried on after --retry, from stage ${r.stage}`);
+  return 'continue';
+}
+
+// ---------------------------------------------------------------- the entry point
+
+/**
+ * One unit of work: the in-flight issue resumed from its saved stage, else a proof-window pass over the merged issues when it
+ * can make progress, else the next pick. 'idle' when nothing could be done now (also while a saved back-off runs), 'stopped'
+ * when the stop request was seen between steps, 'tripped' when the circuit breaker has tripped (nothing is counted against
+ * an issue then), 'halted' when the worker must stop itself (the reason is in `state.env.halted`).
+ */
+export async function runCycle(d: WorkerDeps): Promise<CycleResult> {
+  if (d.stopRequested()) return 'stopped';
+  if (d.breaker.tripped) return 'tripped';
+  // After an environment fault nothing is tried before its wait is over, whatever restarts in between.
+  if (backoffLeftMs(d.state, d.now()) > 0) return 'idle';
+  const inFlight = current(d.state);
+  if (inFlight) return workIssue(d, inFlight.key);
+  // Proof before a pick, so merged issues are not starved by a long backlog; it only acts when it can move something.
+  const proof = await proofPass(d);
+  if (proof !== 'nothing') return proof;
+  return pickNext(d);
+}
+
+/**
+ * The next issue: Bugs first, then Tasks, then every other type. Each tier is one search that Jira orders (High before Low,
+ * oldest first) and that leaves out the issues the worker already holds; a later tier is searched only when the page of
+ * the one before it held nothing the worker can take. A tier whose search fails ends the pick: a later tier never jumps
+ * ahead of one that could not be read.
+ */
+async function pickNext(d: WorkerDeps): Promise<CycleResult> {
+  for (const tier of PICK_TIERS) {
+    if (tier !== PICK_TIERS[0]) {
+      if (d.stopRequested()) return 'stopped';
+      if (d.breaker.tripped) return 'tripped';
+    }
+    const page = await pickPage(d, tier);
+    if (!Array.isArray(page)) return page;
+    const out = await takeFirst(d, page);
+    if (out) return out;
+  }
+  return 'idle';
+}
+
+/** One tier's page, or how the cycle ends when it cannot be read. */
+async function pickPage(d: WorkerDeps, tier: PickTier): Promise<Candidate[] | CycleResult> {
+  const known = knownKeys(d.state, tier);
+  const ended = (e: unknown): CycleResult | null => {
+    if (e instanceof StageNotRunError) return 'idle';
+    if (d.breaker.tripped) return 'tripped';
+    if (e instanceof StageOutageError) return outage(d, e);
+    return null;
+  };
+  try {
+    return await d.stages.pick(tier, known);
+  } catch (e) {
+    const end = ended(e);
+    if (end) return end;
+    if (!known.length) {
+      log(d, `pick failed: ${errText(e)}`);
+      return 'idle';
+    }
+    // The list of known keys is the one part of the search that can stop being valid (Jira refuses a search that names an
+    // issue which was deleted or moved): asked once more without it, so one stale key cannot stop every pick for good.
+    log(d, `pick: the search for ${TIER_WORDS[tier]} failed with ${known.length} known key${known.length === 1 ? '' : 's'} left out (${errText(e)}); asking again without that list`);
+  }
+  try {
+    return await d.stages.pick(tier, []);
+  } catch (e) {
+    const end = ended(e);
+    if (end) return end;
+    log(d, `pick failed: ${errText(e)}`);
+    return 'idle';
+  }
+}
+
+/** Takes the first issue of the page the worker may work on (ranked in code as well); null when the page holds none. */
+async function takeFirst(d: WorkerDeps, candidates: Candidate[]): Promise<CycleResult | null> {
+  for (const c of rank(candidates)) {
+    const known = d.state.issues[c.key];
+    // Only a planned issue comes back through a pick: when the owner has said go (or the rules no longer ask for it).
+    if (known && known.stage !== 'planned') continue;
+    const eligible = isEligible(c, { impStatus: (ref) => d.impStatus(ref), skipped: d.state.skipped, ...(d.me !== undefined ? { me: d.me } : {}) });
+    if (known) {
+      if (!eligible.ok) continue;
+      if (needsGoAhead(c, d.storiesAuto, saved(known).result?.scope)) continue;
+      put(d, c.key, 'reviewed', {}, { issue: issueFields(c), labels: [...c.labels] });
+      log(d, `${c.key}: the go-ahead is there; building it from the saved plan`);
+      return continueAfterStep(d, c.key);
+    }
+    if (!eligible.ok) {
+      if (eligible.reason === 'spec completed') {
+        skip(d.state, c.key, 'its [IMP-…] spec is already completed on main, so there is nothing left to build');
+        d.save();
+      }
+      log(d, `${c.key}: passed over (${eligible.reason ?? 'not eligible'})`);
+      continue;
+    }
+    startIssue(d.state, c.key, c.type);
+    put(d, c.key, 'picked', {}, { issue: issueFields(c), labels: [...c.labels] });
+    log(d, `${c.key}: picked`);
+    return continueAfterStep(d, c.key);
+  }
+  return null;
+}
+
+/** The pick was a step: honour a stop or a trip before the issue's first stage runs. */
+function continueAfterStep(d: WorkerDeps, key: string): Promise<CycleResult> {
+  if (d.stopRequested()) return Promise.resolve('stopped');
+  if (d.breaker.tripped) return Promise.resolve('tripped');
+  return workIssue(d, key);
+}
+
+/** Runs the issue's stages until it rests (planned, pr wait over, merged, parked) or the stop request or the breaker ends it. */
+async function workIssue(d: WorkerDeps, key: string): Promise<CycleResult> {
+  for (;;) {
+    const r = recOf(d, key);
+    const pending = saved(r).pendingPark;
+    if (pending) return park(d, key, pending.reason, pending.labels);
+    let next: Step;
+    try {
+      if (saved(r).retried) {
+        next = await resumeRetried(d, key);
+      } else switch (r.stage) {
+        case 'picked':
+          next = await reviewStep(d, key);
+          break;
+        case 'reviewed':
+          next = await decideStep(d, key);
+          break;
+        case 'claimed':
+          put(d, key, 'implementing');
+          next = 'continue';
+          break;
+        case 'implementing':
+          next = await implementStep(d, key);
+          break;
+        case 'pr-open':
+          next = await mergeWaitStep(d, key);
+          break;
+        default:
+          return 'worked';
+      }
+    } catch (e) {
+      return failure(d, key, e, r.stage);
+    }
+    if (next !== 'continue') return next;
+    if (d.stopRequested()) return 'stopped';
+    if (d.breaker.tripped) return 'tripped';
+  }
+}
+
+// ---------------------------------------------------------------- picked -> reviewed -> planned | claimed
+
+async function reviewStep(d: WorkerDeps, key: string): Promise<Step> {
+  const r = recOf(d, key);
+  const again = saved(r).reviewRound === 2 ? { missing: [...(saved(r).missing ?? [])] } : undefined;
+  const out = again ? await d.stages.review(candidateOf(r), again) : await d.stages.review(candidateOf(r));
+  const { labels, ...result } = out;
+  put(d, key, 'reviewed', { linkedCases: [...result.linkedCases] }, { labels: [...labels], result });
+  return 'continue';
+}
+
+async function decideStep(d: WorkerDeps, key: string): Promise<Step> {
+  const r = recOf(d, key);
+  const result = saved(r).result;
+  if (!result) {
+    put(d, key, 'picked');
+    throw new Error('the saved review result is missing, so the issue is reviewed again');
+  }
+  const c = candidateOf(r);
+  if (result.kind === 'no-action') {
+    const extra = [result.question ? `Question for the owner: ${result.question}` : '', result.plan ? `What the review found: ${result.plan}` : ''].filter(Boolean);
+    return park(
+      d,
+      key,
+      [`the review found no code work for ${key} (it cannot be reproduced, is a duplicate, works as designed, or is not code work), so no change was made and the worker will not close it. The owner decides what happens next.`, ...extra].join('\n\n'),
+      ['needs-owner'],
+    );
+  }
+  if (result.question) {
+    return park(d, key, `the review of ${key} found a gap only the owner can settle, so no work was started.\n\nQuestion for the owner: ${result.question}`, ['needs-owner']);
+  }
+  // The checklist, as the code reads the description after the review (the closing check reads it the same way, so an
+  // issue that is incomplete here could never be closed): one more review round naming the missing parts, then the owner.
+  // Before the plan note and before any worktree, so nothing is built on a description that cannot pass.
+  if (result.complete === false) {
+    const missing = (result.missing ?? []).filter((l) => typeof l === 'string' && l !== '');
+    const named = missing.length ? missing.join(', ') : 'the code could not name them';
+    if (saved(r).reviewRound !== 2) {
+      put(d, key, 'picked', {}, { reviewRound: 2, missing });
+      log(d, `${key}: the description is still incomplete after the review (missing: ${named}); one more review round`);
+      return 'continue';
+    }
+    return park(
+      d,
+      key,
+      `the description of ${key} is still incomplete after two reviews, so no work was started. Missing: ${named}. ` +
+        'The worker reads the description by form: each part needs a heading that is exactly that label, or a line that starts with the label and a colon, with text under or after it. ' +
+        'Without these parts the closing check can never pass, so the worker builds nothing on it. The owner adds the missing parts (or says they do not apply), then the issue can be taken again.',
+      ['needs-owner'],
+    );
+  }
+  if (needsGoAhead(c, d.storiesAuto, result.scope)) {
+    const out = await d.stages.note(c, {
+      comment: `plan for ${key}. It waits for the owner's go-ahead: add the label worker-go and the worker builds it as planned.\n\n${result.plan ?? '(no written plan)'}`,
+      addLabels: ['needs-go-ahead'],
+    });
+    put(d, key, 'planned', {}, { labels: out.labels });
+    log(d, `${key}: planned, waiting for worker-go`);
+    return 'worked';
+  }
+  // Worktrees (reused after a crash: same slug, same branch), then the claim naming the branch.
+  const slug = saved(r).slug ?? sanitizeSlug(c.summary);
+  for (const repo of result.repos) {
+    const made = await d.repos.create(repo, key, slug);
+    const now = recOf(d, key);
+    put(d, key, now.stage, { worktrees: { ...now.worktrees, [repo]: made.path }, branch: now.branch ?? made.branch }, { slug, branches: { ...saved(now).branches, [repo]: made.branch } });
+  }
+  const branch = recOf(d, key).branch;
+  if (!branch) throw new Error('no worktree was made, so there is no branch to claim the issue on');
+  const out = await d.stages.claim(c, branch);
+  put(d, key, 'claimed', {}, { labels: out.labels });
+  return 'continue';
+}
+
+// ---------------------------------------------------------------- implementing -> pr-open
+
+const lines = (out: string): string[] => unique(out.split(/\r?\n/).map((l) => l.trim().replace(/\\/g, '/')).filter((l) => l !== ''));
+
+/**
+ * Every file the branch changed, deletions included: a deleted file is still deployed, listed in the PR and the record, and
+ * checked against what the change may touch. Only where tests are counted as proof are the deleted ones left out.
+ */
+function gitChanged(d: WorkerDeps, wt: string): string[] {
+  // --no-renames: a rename is listed as its old path (deleted) and its new path (added), so a moved file is never hidden.
+  return lines(d.exec('git', ['diff', '--name-only', '--no-renames', 'origin/main...HEAD'], wt));
+}
+
+/** Files the branch deleted. */
+function gitDeleted(d: WorkerDeps, wt: string): string[] {
+  // --no-renames: the old path of a renamed file is a deleted file (without it, --diff-filter=D skips renames).
+  return lines(d.exec('git', ['diff', '--name-only', '--no-renames', '--diff-filter=D', 'origin/main...HEAD'], wt));
+}
+
+const KEY_CHAR = /[A-Za-z0-9_-]/;
+
+/** True when `key` stands as a whole key in `line` (so KAN-1-CASE-1 is not found in KAN-1-CASE-10). */
+function hasKey(line: string, key: string): boolean {
+  for (let at = line.indexOf(key); at !== -1; at = line.indexOf(key, at + 1)) {
+    if (!KEY_CHAR.test(line.charAt(at - 1)) && !KEY_CHAR.test(line.charAt(at + key.length))) return true;
+  }
+  return false;
+}
+
+/** The lines the branch added to these files (`+` lines of its own diff, not the `+++` file headers). */
+function addedLines(d: WorkerDeps, wt: string, files: string[]): string[] {
+  const out = d.exec('git', ['diff', 'origin/main...HEAD', '--', ...files], wt);
+  return out.split(/\r?\n/).filter((l) => l.startsWith('+') && !l.startsWith('+++'));
+}
+
+/** Runs one unit test file in the worktree: passed, failed (the test run said so) or inconclusive (it could not run). */
+function runUnit(d: WorkerDeps, wt: string, path: string): TestRecord['status'] {
+  try {
+    d.exec('node', ['--import', 'tsx', '--test', path], wt);
+    return 'passed';
+  } catch (e) {
+    return typeof (e as { status?: unknown } | null)?.status === 'number' ? 'failed' : 'inconclusive';
+  }
+}
+
+/** A test as reported by a run, without anything it claimed about the result. */
+const asClaim = (t: TestRecord): TestRecord => ({ name: t.name, kind: t.kind, path: t.path, ...(t.how ? { how: t.how } : {}) });
+
+async function implementStep(d: WorkerDeps, key: string): Promise<Step> {
+  if (!saved(recOf(d, key)).approved) {
+    for (let round = 1; ; round++) {
+      if (!saved(recOf(d, key)).implemented) await implementOnce(d, key);
+      const r = recOf(d, key);
+      const wt = { ...(r.worktrees['sand-bench'] ? { sandBench: r.worktrees['sand-bench'] } : {}), ...(r.worktrees.engine ? { engine: r.worktrees.engine } : {}) };
+      const verdict = await d.stages.reviewDiff(candidateOf(r), wt, saved(r).result);
+      if (verdict.approve) break;
+      put(d, key, 'implementing', {}, { implemented: false, notes: verdict.notes });
+      if (round >= MAX_DIFF_ROUNDS) return failAttempt(d, key, `the diff review did not approve the change after ${MAX_DIFF_ROUNDS} rounds:\n${verdict.notes}`);
+    }
+    const problems = await localGates(d, key);
+    if (problems.length) {
+      return failAttempt(d, key, `the checks before the pull request failed:\n- ${problems.join('\n- ')}`, 'implementing', { implemented: false, notes: problems.join('\n') });
+    }
+    put(d, key, 'implementing', {}, { approved: true, notes: undefined });
+    if (d.stopRequested()) return 'stopped';
+  }
+  // One PR per repository; one that is already recorded is never opened again, and openPr itself reuses an open or merged one.
+  const r0 = recOf(d, key);
+  const result = saved(r0).result;
+  // The engine branch is looked at once more before anything is pushed: the checks above ran code the implement run
+  // wrote (a unit test, the catalogue files), and that code could have committed more files since the round was checked.
+  const engineWt = r0.worktrees.engine;
+  if (engineWt && result?.repos.includes('engine') && !r0.prs.some((p) => p.repo === 'engine')) {
+    const refused = engineRefused(gitChanged(d, engineWt), gitDeleted(d, engineWt));
+    if (refused.length) {
+      const why = engineRefusedWhy(key, refused);
+      return failAttempt(d, key, why, 'implementing', { implemented: false, approved: false, notes: `${why}. ${ENGINE_UNDO}` });
+    }
+  }
+  for (const repo of result?.repos ?? []) {
+    const r = recOf(d, key);
+    if (r.prs.some((p) => p.repo === repo)) continue;
+    const wt = r.worktrees[repo];
+    const branch = saved(r).branches?.[repo];
+    if (!wt || !branch) throw new Error(`the ${repo} worktree or its branch is not recorded`);
+    const files = repo === 'sand-bench' ? (r.changedFiles ?? []) : (saved(r).engineFiles ?? []);
+    const tests = r.tests.filter((t) => (repo === 'engine') === (t.kind === 'catalogue'));
+    const text = buildPrText(candidateOf(r), repo, { ...(result?.plan ? { summary: result.plan } : {}), tests, changedFiles: files });
+    const pr = await d.repos.openPr(wt, { ...text, branch, repo });
+    put(d, key, 'implementing', { prs: [...recOf(d, key).prs.filter((p) => p.repo !== repo), { ...pr, repo }] });
+  }
+  put(d, key, 'pr-open', {}, { prWaitFrom: saved(recOf(d, key)).prWaitFrom ?? d.now().toISOString() });
+  return 'continue';
+}
+
+/** The changed engine files the worker's pull request may not touch, each as the comment names it. */
+function engineRefused(changed: string[], gone: string[]): Array<{ file: string; line: string; why: string }> {
+  return changed.flatMap((file) => {
+    const why = engineFileRefusal(file);
+    return why === null ? [] : [{ file, line: `test engine: ${file}${gone.includes(file) ? ' (deleted)' : ''}`, why }];
+  });
+}
+
+const engineRefusedWhy = (key: string, refused: Array<{ line: string; why: string }>): string =>
+  `the test engine pull request for ${key} may change only test cases, tests and documentation, but the change touches: ${refused.map((x) => `${x.line} (${x.why})`).join(', ')}`;
+
+const ENGINE_UNDO = `Undo the changes to those files: a change the product needs belongs in the Sand Bench repository, and nothing else in the test engine is the worker's to change. ${ENGINE_FILES_RULE}`;
+
+/** One implement round in each worktree; the file list and the tests are then taken from git, not from the run. */
+async function implementOnce(d: WorkerDeps, key: string): Promise<void> {
+  const r = recOf(d, key);
+  const s = saved(r);
+  const result = s.result;
+  if (!result) throw new Error('the saved review result is missing');
+  const plan: ReviewResult = s.notes ? { ...result, plan: `${result.plan ?? ''}\n\nWhat this round must change (from the diff review or the checks of the previous round):\n${s.notes}` } : result;
+  const c = candidateOf(r);
+  const claims: TestRecord[] = [];
+  let caseKeys: string[] = [];
+  const sb = r.worktrees['sand-bench'];
+  const en = r.worktrees.engine;
+  if (result.repos.includes('sand-bench')) {
+    if (!sb) throw new Error('the Sand Bench worktree is not recorded');
+    claims.push(...(await d.stages.implementProduction(c, { sandBench: sb }, plan)).tests);
+  }
+  if (result.repos.includes('engine')) {
+    if (!en) throw new Error('the engine worktree is not recorded');
+    const out = await d.stages.implementCatalogue(c, { engine: en }, plan);
+    caseKeys = unique(out.caseKeys);
+    claims.push(...out.tests);
+  }
+  const inSb = result.repos.includes('sand-bench');
+  const inEn = result.repos.includes('engine');
+  // Every changed file, deletions included (a commit that only deletes files is still a commit).
+  const sbFiles = sb && inSb ? gitChanged(d, sb) : [];
+  const enFiles = en && inEn ? gitChanged(d, en) : [];
+  if (result.repos.includes('sand-bench') && !sbFiles.length) throw new Error('the implement run left no commit in the Sand Bench worktree');
+  if (result.repos.includes('engine') && !enFiles.length) throw new Error('the implement run left no commit in the engine worktree');
+  const sbGone = sb && inSb ? gitDeleted(d, sb) : [];
+  const enGone = en && inEn ? gitDeleted(d, en) : [];
+  // In the test engine only case files, tests and documentation may change, whatever the kind of work (R74).
+  const enRefused = engineRefused(enFiles, enGone);
+  if (result.kind === 'test-only') {
+    // An already-fixed Bug changes, adds and deletes nothing outside the test paths, in either repository.
+    const production = [...sbFiles.filter((f) => !TEST_ONLY_ALLOWED.test(f)).map((f) => (sbGone.includes(f) ? `${f} (deleted)` : f)), ...enRefused.map((x) => x.line)];
+    if (production.length) {
+      const why = `the review found ${key} already fixed on main, so only regression tests may change, but these files are production code: ${production.join(', ')}`;
+      // The next round is told to take the production change out again.
+      put(d, key, 'implementing', {}, { implemented: false, notes: `${why}. Undo the changes to those files and keep only the regression tests.${enRefused.length ? ` ${ENGINE_FILES_RULE}` : ''}` });
+      throw new Error(why);
+    }
+  }
+  if (enRefused.length) {
+    const why = engineRefusedWhy(key, enRefused);
+    // The round fails before the diff review and long before any pull request; the next one is told to take the files out.
+    put(d, key, 'implementing', {}, { implemented: false, notes: `${why}. ${ENGINE_UNDO}` });
+    throw new Error(why);
+  }
+  // The worker never deletes a test: a deleted test or catalogue file fails the checks before the PR.
+  const deletedTests = [...sbGone.filter((f) => SAND_BENCH_TEST.test(f)), ...enGone.filter((f) => CATALOGUE_FILE.test(f) || f.startsWith('tests/'))];
+  // Where tests are counted as proof, a deleted file never counts.
+  const sbKept = sbFiles.filter((f) => !sbGone.includes(f));
+  const catalogueFiles = enFiles.filter((f) => !enGone.includes(f) && CATALOGUE_FILE.test(f));
+  // A case key counts only when it stands in a line the worker's own diff added to a catalogue file.
+  const added = en && catalogueFiles.length && caseKeys.length ? addedLines(d, en, catalogueFiles) : [];
+  const verified = caseKeys.filter((k) => added.some((l) => hasKey(l, k)));
+  const droppedKeys = caseKeys.filter((k) => !verified.includes(k));
+  if (droppedKeys.length) log(d, `${key}: case keys the run reported but its diff does not add were dropped: ${droppedKeys.join(', ')}`);
+  // Only tests whose file git shows as changed count; any status the run reported is dropped.
+  const tests: TestRecord[] = claims.filter((t) => (t.kind === 'unit' || t.kind === 'sit') && sbKept.includes(t.path)).map(asClaim);
+  for (const caseKey of verified) {
+    const claimed = claims.find((t) => t.kind === 'catalogue' && t.name.includes(caseKey) && catalogueFiles.includes(t.path));
+    tests.push({ name: caseKey, kind: 'catalogue', path: claimed?.path ?? catalogueFiles[0] ?? 'apps/api/src/catalog', how: 'an engine run on the local Sand Bench' });
+  }
+  put(
+    d,
+    key,
+    'implementing',
+    { changedFiles: sbFiles, catalogueFiles, newCaseKeys: verified, tests },
+    { engineFiles: enFiles, implemented: true, approved: false, droppedKeys, deletedTests, deleted: { sandBench: sbGone, engine: enGone } },
+  );
+}
+
+/** The checks before any PR: unit tests run here, SIT recorded deferred, the catalogue checks in the engine worktree. */
+async function localGates(d: WorkerDeps, key: string): Promise<string[]> {
+  const r = recOf(d, key);
+  const problems: string[] = [];
+  const sb = r.worktrees['sand-bench'];
+  const tests = r.tests.map((t): TestRecord => {
+    if (t.kind === 'sit') return { ...t, status: 'deferred' };
+    if (t.kind !== 'unit') return t;
+    const status = sb ? runUnit(d, sb, t.path) : 'inconclusive';
+    if (status !== 'passed') problems.push(`the unit test "${t.name}" (${t.path}) ${status === 'failed' ? 'failed' : 'could not be run'}`);
+    return { ...t, status };
+  });
+  if (r.worktrees.engine && saved(r).result?.repos.includes('engine')) {
+    try {
+      d.deploy.checkCatalogue(r.worktrees.engine);
+    } catch (e) {
+      problems.push(errText(e));
+    }
+  }
+  const s = saved(r);
+  if (s.deletedTests?.length) problems.push(`the change deletes test files, which the worker never does: ${s.deletedTests.join(', ')}`);
+  if (!tests.some((t) => t.kind === 'unit' || t.kind === 'catalogue')) {
+    problems.push('no unit test or catalogue case was added or fixed (only files git shows as changed count)');
+  }
+  if (problems.length && s.droppedKeys?.length) {
+    problems.push(`the case keys ${s.droppedKeys.join(', ')} were reported, but no line the change adds to a catalogue file holds them, so they do not count`);
+  }
+  put(d, key, 'implementing', { tests });
+  return problems;
+}
+
+// ---------------------------------------------------------------- pr-open -> merged
+
+async function mergeWaitStep(d: WorkerDeps, key: string): Promise<Step> {
+  const from = Date.parse(saved(recOf(d, key)).prWaitFrom ?? '') || d.now().getTime();
+  const deadline = from + d.mergeWaitMin * 60_000;
+  const pollMs = d.mergePollMs ?? DEFAULT_MERGE_POLL_MS;
+  for (;;) {
+    const r = recOf(d, key);
+    const prs: PrRecord[] = [];
+    const closed: PrRecord[] = [];
+    for (const pr of r.prs) {
+      if (pr.merged && pr.mergeCommit) {
+        prs.push(pr);
+        continue;
+      }
+      let st: PrStatus | undefined;
+      try {
+        st = await d.repos.prState(pr.url);
+      } catch (e) {
+        log(d, `${key}: could not read the state of ${pr.url}: ${errText(e)}`);
+      }
+      if (st?.state === 'closed') closed.push(pr);
+      else if (st?.state === 'merged') prs.push({ ...pr, merged: true, ...(st.mergeCommit ? { mergeCommit: st.mergeCommit } : {}) });
+      else prs.push(pr);
+    }
+    // An abandoned PR is kept out of prs: the gate fails on any unmerged PR it is given.
+    put(d, key, 'pr-open', { prs });
+    if (closed.length) {
+      return park(d, key, `the pull request ${closed.map((p) => p.url).join(', ')} was closed without being merged; the worker merges nothing and does not reopen it.`, ['worker-parked']);
+    }
+    // Only after a `--retry` of an issue whose pull request was closed: with no pull request there is nothing to wait for.
+    const lacking = (saved(r).result?.repos ?? []).filter((repo) => !prs.some((p) => p.repo === repo));
+    if (lacking.length) {
+      return park(d, key, `no pull request is recorded any more for ${lacking.join(' and ')} (it was closed without being merged), so there is nothing to wait for. Use --forget ${key} to start the issue over.`, ['worker-parked']);
+    }
+    // Merged counts only with its merge commit; one GitHub has not reported yet is asked again on the next look.
+    if (prs.every((p) => p.merged && p.mergeCommit)) {
+      put(d, key, 'merged');
+      log(d, `${key}: merged, waiting for the proof window`);
+      return 'worked';
+    }
+    const left = deadline - d.now().getTime();
+    if (left <= 0) {
+      const open = prs.filter((p) => !(p.merged && p.mergeCommit)).map((p) => p.url);
+      return park(d, key, `the pull request ${open.join(', ')} was not merged within ${d.mergeWaitMin} minutes. The worker merges nothing; the merge agent may be holding it (a conflict, a failing check).`, ['worker-parked']);
+    }
+    if (d.stopRequested()) return 'stopped';
+    await d.waitMs(Math.min(pollMs, left));
+  }
+}
+
+// ---------------------------------------------------------------- the proof window
+
+/**
+ * One pass over the issues waiting for proof. Merged issues wait for `windowOpen()` and are deployed together; issues
+ * already deployed or proved carry on without waiting for the gap. 'nothing' when the pass could not move anything.
+ */
+async function proofPass(d: WorkerDeps): Promise<CycleResult | 'nothing'> {
+  if (!awaitingProof(d.state).length) return 'nothing';
+  let did = false;
+  // A park that is due (its comment run was refused) comes first: such an issue does nothing else.
+  for (const r of awaitingProof(d.state).filter((x) => saved(x).pendingPark)) {
+    const pending = saved(r).pendingPark!;
+    const out = await park(d, r.key, pending.reason, pending.labels);
+    if (out === 'tripped') return out;
+    if (out === 'worked') did = true;
+  }
+  // An issue the owner put back with --retry gets its worktrees and its comment before anything else is done with it.
+  for (const r of awaitingProof(d.state).filter((x) => saved(x).retried && !saved(x).pendingPark)) {
+    let out: Step;
+    try {
+      out = await resumeRetried(d, r.key);
+    } catch (e) {
+      out = await failure(d, r.key, e, 'retry');
+    }
+    if (out === 'stopped' || out === 'tripped' || out === 'halted') return out;
+    if (out !== 'idle') did = true;
+  }
+  // One whose park is due, or whose retry step could not run yet, is left alone in this pass.
+  const held = (x: IssueRecord): boolean => Boolean(saved(x).pendingPark || saved(x).retried);
+  const waiting = awaitingProof(d.state).filter((x) => !held(x));
+  const merged = waiting.filter((r) => r.stage === 'merged');
+  if (merged.length && (await windowOpen(d))) {
+    const ready: IssueRecord[] = [];
+    for (const r of merged) {
+      try {
+        undeployable(r.changedFiles ?? []);
+        rebuildTargets(r.changedFiles ?? []);
+        ready.push(r);
+      } catch (e) {
+        await park(d, r.key, `the changed files of ${r.key} cannot be deployed: ${errText(e)}`, ['worker-parked']);
+        did = true;
+      }
+    }
+    if (ready.length) {
+      const files = unique(ready.flatMap((r) => r.changedFiles ?? []));
+      let deployed: string[] = [];
+      try {
+        // Nothing that runs changed (tests, docs only): no rebuild, and no proof window used up.
+        if (rebuildTargets(files).length) deployed = (await d.deploy.deployLocal(files)).deployed;
+      } catch (e) {
+        const keys = ready.map((r) => r.key).join(', ');
+        // The rebuild command failed or the rebuilt stack does not work (the earlier images are back, or it is down):
+        // the worker stops, the owner looks.
+        if (e instanceof DeployStopError) return halt(d, `${errText(e)} The rebuild was for ${keys}; no attempt was counted against them.`);
+        // Nothing was rebuilt, for a reason that is the machine's: no attempt for any issue, a wait, a stop if it goes on.
+        if (e instanceof EnvironmentFault) return environmentFault(d, `the local Sand Bench rebuild for the proof of ${keys} was refused: ${errText(e)}`);
+        // An error of no known kind (a build that fails is a DeployStopError). Bounded: one proof attempt for every issue
+        // of the pass (the third parks it), and the loop moves on to picks.
+        const reason = `the local Sand Bench rebuild for the proof failed: ${errText(e)}`;
+        log(d, reason);
+        for (const r of ready) {
+          const out = await failAttempt(d, r.key, reason, 'merged');
+          if (out === 'tripped') return out;
+        }
+        return 'worked';
+      }
+      if (deployed.length) environmentWorked(d);
+      const sha = deployedSha(d, ready);
+      for (const r of ready) {
+        const mine = rebuildTargets(r.changedFiles ?? []);
+        put(d, r.key, 'deployed', {}, {
+          deploy: { deployed: deployed.filter((t) => (mine as string[]).includes(t)), undeployable: undeployable(r.changedFiles ?? []), ...(sha ? { sha } : {}) },
+        });
+      }
+      did = true;
+    }
+  }
+  for (const r of awaitingProof(d.state).filter((x) => (x.stage === 'deployed' || x.stage === 'proved') && !held(x))) {
+    if (d.stopRequested()) return 'stopped';
+    if (d.breaker.tripped) return 'tripped';
+    let out: CycleResult;
+    try {
+      out = await proveOne(d, r.key);
+    } catch (e) {
+      out = await failure(d, r.key, e, `proof (${recOf(d, r.key).stage})`);
+    }
+    if (out === 'stopped' || out === 'tripped' || out === 'halted') return out;
+    // An environment fault (or Claude saying nothing) ends the cycle: nothing else is tried before the wait is over.
+    if (out === 'idle' && backoffLeftMs(d.state, d.now()) > 0) return 'idle';
+    if (out === 'idle') break; // the queue is busy or a run was refused: the others would meet the same
+    did = true;
+  }
+  return did ? 'worked' : 'nothing';
+}
+
+/**
+ * The Sand Bench main commit the rebuild used, read in an issue worktree (never the real checkout). No fetch: deployLocal
+ * fetched origin/main before it built, and the worktrees share the refs, so a merge that lands during the build is not
+ * named as built.
+ */
+function deployedSha(d: WorkerDeps, ready: IssueRecord[]): string {
+  const wt = ready.map((r) => r.worktrees['sand-bench']).find((p): p is string => typeof p === 'string');
+  if (!wt) return '';
+  try {
+    return d.exec('git', ['rev-parse', '--short', 'origin/main'], wt).trim();
+  } catch (e) {
+    log(d, `could not read the Sand Bench main commit after the rebuild: ${errText(e)}`);
+    return '';
+  }
+}
+
+async function windowOpen(d: WorkerDeps): Promise<boolean> {
+  try {
+    return (await d.deploy.windowOpen()) === true;
+  } catch (e) {
+    log(d, `the proof window check failed: ${errText(e)}`);
+    return false;
+  }
+}
+
+async function quiet(d: WorkerDeps): Promise<boolean> {
+  try {
+    return (await d.quietQueue()) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** The gate failed or the proof could not be made: comment, count, and wait for the next window (or park at the third). */
+function proofFailed(d: WorkerDeps, key: string, failures: string[]): Promise<CycleResult> {
+  return failAttempt(d, key, `the closing check did not pass, so ${key} stays In Progress:\n- ${failures.join('\n- ')}`, 'merged', {
+    registered: undefined,
+    run: undefined,
+    linkedPending: undefined,
+    linkedRun: undefined,
+    recordPosted: undefined,
+    deploy: undefined,
+  });
+}
+
+async function proveOne(d: WorkerDeps, key: string): Promise<CycleResult> {
+  if (recOf(d, key).stage === 'deployed') {
+    const out = await rerun(d, key);
+    if (out !== 'continue') return out;
+    if (d.stopRequested()) return 'stopped';
+  }
+  return closeIfProven(d, key);
+}
+
+/** deployed -> proved: roll the new cases in, rerun waiting and new cases, release what passed (linked cases run at proved). */
+async function rerun(d: WorkerDeps, key: string): Promise<Step> {
+  let r = recOf(d, key);
+  const s = saved(r);
+  // Asked once, before the first thing this step needs the engine or the local Sand Bench for (a roll-in, a run).
+  let asked = false;
+  const notReady = async (): Promise<CycleResult | null> => {
+    if (asked) return null;
+    if (!(await environmentOk(d))) {
+      return environmentFault(d, `the engine or the local Sand Bench did not answer its health check, so nothing was rerun for ${key} (the log line before this one names which)`);
+    }
+    asked = true;
+    return null;
+  };
+  if (!s.registered) {
+    const files = (r.catalogueFiles ?? []).filter((f) => f.trim() !== '');
+    if (files.length) {
+      const src = r.worktrees.engine;
+      if (!src) return proofFailed(d, key, ['the engine worktree that holds the new cases is gone, so they cannot be rolled into the engine']);
+      // What is copied into the running engine must be main's content, not the PR branch's (main may have changed
+      // the same file since the branch was cut): never copy when that cannot be shown.
+      const notMain = bringToMain(d, src, files);
+      if (notMain) return proofFailed(d, key, [notMain]);
+      const down = await notReady();
+      if (down) return down;
+      // registerCatalogue pauses the workers and restarts the engine: only on a quiet queue (checked right before).
+      if (!(await quiet(d))) return 'idle';
+      try {
+        await d.deploy.registerCatalogue(files, [...(r.newCaseKeys ?? [])], src);
+      } catch (e) {
+        // Refused before anything was copied because the engine image is behind main: the machine's fault, not the issue's.
+        if (e instanceof EnvironmentFault) return environmentFault(d, `rolling the new cases of ${key} into the engine was refused: ${errText(e)}`);
+        return proofFailed(d, key, [`rolling the new cases into the engine failed: ${errText(e)}`]);
+      }
+    }
+    r = put(d, key, 'deployed', {}, { registered: true });
+    if (d.stopRequested()) return 'stopped';
+  }
+
+  let waitingCases: string[];
+  try {
+    waitingCases = casesWaitingOn(d.knownDefects.read(), key);
+  } catch (e) {
+    return proofFailed(d, key, [`the cases waiting on ${key} could not be read from the known-defect lists: ${errText(e)}`]);
+  }
+  const newKeys = r.newCaseKeys ?? [];
+  const linked = (r.linkedCases ?? []).filter((k) => !waitingCases.includes(k) && !newKeys.includes(k));
+  // The gated run: the cases waiting on the issue first, then the new ones. Linked cases get their own run at proved.
+  const keys = unique([...waitingCases, ...newKeys]);
+  const status = new Map<string, CaseStatus>();
+  const runWait = d.runWaitMin ?? DEFAULT_RUN_WAIT_MIN;
+  if (keys.length) {
+    const down = await notReady();
+    if (down) return down;
+    let run = saved(r).run;
+    if (!run) {
+      run = { id: await d.engine.queueRun(keys), keys };
+      r = put(d, key, 'deployed', {}, { run });
+      if (d.stopRequested()) return 'stopped';
+    }
+    for (const k of run.keys) status.set(k, 'inconclusive');
+    // An empty or partial answer leaves the missing cases inconclusive: never a pass.
+    for (const res of await d.engine.waitRun(run.id, runWait, [...run.keys])) if (status.has(res.key)) status.set(res.key, res.status);
+    // A case with no result while the engine or the local Sand Bench is down says nothing about the issue: the run stays
+    // saved, no attempt is counted, and the same run is read again after the wait.
+    if (run.keys.some((k) => status.get(k) === 'inconclusive') && !(await environmentOk(d))) {
+      return environmentFault(d, `the engine or the local Sand Bench stopped answering during the run ${run.id} for ${key}, so its cases have no result`);
+    }
+    // Only a case that ran and failed goes to the fixer: one that was skipped or has no result is not a wrong test, and
+    // the fixer must never be asked to repair cases that fail only because something is down.
+    const failing = run.keys.filter((k) => status.get(k) === 'failed');
+    if (failing.length) {
+      // Stale or wrong cases go through the engine's existing case-fix path; the re-read result is what counts.
+      try {
+        const fixRun = await d.queueCaseFix(failing);
+        for (const res of await d.engine.waitRun(fixRun, runWait, [...failing])) if (failing.includes(res.key)) status.set(res.key, res.status);
+      } catch (e) {
+        log(d, `${key}: the case-fix path could not be used: ${errText(e)}`);
+      }
+    }
+  }
+  const of = (k: string): CaseStatus => status.get(k) ?? 'inconclusive';
+  // The new cases get this run's results; the waiting cases are (re)listed from this pass, never twice.
+  const tests: TestRecord[] = r.tests
+    .filter((t) => t.kind !== 'catalogue' || newKeys.includes(t.name))
+    .map((t) => (t.kind === 'catalogue' ? { ...t, status: of(t.name) } : t));
+  for (const k of waitingCases.filter((x) => !newKeys.includes(x))) {
+    tests.push({ name: k, kind: 'catalogue', path: 'engine catalogue (waiting on this issue)', status: of(k), how: 'an engine run on the local Sand Bench' });
+  }
+  const passedWaiting = waitingCases.filter((k) => of(k) === 'passed');
+  for (const k of passedWaiting) {
+    try {
+      await d.engine.clearTriage(k);
+    } catch (e) {
+      log(d, `${key}: the triage of ${k} could not be cleared: ${errText(e)}`);
+    }
+  }
+  let followUpPrs = r.followUpPrs ?? [];
+  let followUpNote = '';
+  if (waitingCases.length && passedWaiting.length === waitingCases.length) {
+    try {
+      const pr = await d.knownDefects.releaseAndOpenPr(key);
+      if (pr) {
+        followUpPrs = [...followUpPrs.filter((p) => p.url !== pr.url), pr];
+        followUpNote = `The known-defect lines of ${key} are released in the follow-up pull request ${pr.url} (merged separately).`;
+      }
+    } catch (e) {
+      log(d, `${key}: the known-defect lines could not be released: ${errText(e)}`);
+      followUpNote = `The known-defect lines of ${key} could not be released yet (${errText(e)}).`;
+    }
+  }
+  const fixedCases = unique([...passedWaiting, ...(saved(r).result?.kind === 'test-fix' ? newKeys.filter((k) => of(k) === 'passed') : [])]);
+  // The gated outcome is saved first: a stop or restart during the linked run never repeats it.
+  put(d, key, 'proved', { tests, fixedCases, followUpPrs }, { linked: undefined, linkedPending: linked.length ? linked : undefined, linkedRun: undefined, followUpNote });
+  // The proof environment carried a whole rerun: a run of faults before it is over.
+  if (asked) environmentWorked(d);
+  return 'continue';
+}
+
+/**
+ * The cases the review linked to the issue: rerun at proved in their own run, after the gated one is saved and before the
+ * record is posted; a stop is honoured between the waits. Best effort: their results go into
+ * the record; a run that cannot be queued or read is "not run". They never fail the proof or the gate (an unknown key must
+ * not make the engine refuse the gated run).
+ */
+async function rerunLinked(d: WorkerDeps, key: string, linked: string[], runWait: number): Promise<Record<string, string> | 'stopped'> {
+  const out: Record<string, string> = Object.fromEntries(linked.map((k) => [k, 'not run']));
+  if (!linked.length) return out;
+  try {
+    // Saved before it is waited for: a restart waits for the same run instead of queueing a second one.
+    let run = saved(recOf(d, key)).linkedRun;
+    if (!run) {
+      run = { id: await d.engine.queueRun([...linked]), keys: [...linked] };
+      put(d, key, recOf(d, key).stage, {}, { linkedRun: run });
+    }
+    if (d.stopRequested()) return 'stopped';
+    const results = await d.engine.waitRun(run.id, runWait, [...run.keys]);
+    for (const k of linked) out[k] = 'inconclusive';
+    for (const res of results) if (linked.includes(res.key)) out[res.key] = res.status;
+    // As in the gated run: only a case that ran and failed goes to the fixer.
+    const failing = linked.filter((k) => out[k] === 'failed');
+    if (failing.length) {
+      if (d.stopRequested()) return 'stopped';
+      const fixRun = await d.queueCaseFix(failing);
+      for (const res of await d.engine.waitRun(fixRun, runWait, [...failing])) if (failing.includes(res.key)) out[res.key] = res.status;
+    }
+  } catch (e) {
+    log(d, `${key}: the linked cases could not be rerun: ${errText(e)}`);
+  }
+  return out;
+}
+
+/**
+ * Brings the engine worktree to origin/main (`fetch`, then `merge --ff-only`: main holds the merged branch head, so the
+ * worktree stays on its own branch) and checks that the files to copy are exactly main's. Returns why not, or ''.
+ */
+function bringToMain(d: WorkerDeps, wt: string, files: string[]): string {
+  try {
+    d.exec('git', ['fetch', 'origin', 'main'], wt);
+    d.exec('git', ['merge', '--ff-only', 'origin/main'], wt);
+  } catch (e) {
+    return `the engine worktree could not be brought to origin/main (git fetch and a fast-forward merge), so the new cases were not rolled into the engine: ${errText(e)}`;
+  }
+  try {
+    d.exec('git', ['diff', '--quiet', 'origin/main', '--', ...files], wt);
+  } catch (e) {
+    const differs = (e as { status?: unknown } | null)?.status === 1;
+    return differs
+      ? `after the update the catalogue files in the engine worktree still differ from origin/main (${files.join(', ')}), so they were not rolled into the engine`
+      : `the catalogue files could not be compared with origin/main, so they were not rolled into the engine: ${errText(e)}`;
+  }
+  return '';
+}
+
+/** What the record says under "Verified on" when no case ran on the deployed build: unit tests alone never name a build as verified. */
+export const NOT_RUN_ON_BUILD = 'Not run on the deployed build: unit tests ran on the branch before the merge';
+
+/** A case with this result ran on the build; one that was skipped, has no result or was never queued did not. */
+const ranOnBuild = (status: unknown): boolean => status === 'passed' || status === 'failed';
+
+/**
+ * The record text says what was and was not deployed; files `deployLocal` cannot deploy are never claimed as verified.
+ * A build is named only when a case ran on it: a new or waiting case of the gated run (passed or failed: the Tests
+ * section says which, and a failed one keeps the issue open), or a linked case that passed (a linked case never holds
+ * the close back, so one that failed is no check). With unit tests alone the record says `NOT_RUN_ON_BUILD` and nothing
+ * else: the rebuild happened, but nothing was run on it.
+ */
+function verifiedOn(r: IssueRecord): string {
+  const s = saved(r);
+  const gated = s.run !== undefined && r.tests.some((t) => t.kind === 'catalogue' && ranOnBuild(t.status));
+  const linked = Object.values(s.linked ?? {}).some((v) => v === 'passed');
+  if (!gated && !linked) return NOT_RUN_ON_BUILD;
+  const parts: string[] = [];
+  if (r.prs.some((p) => p.repo === 'sand-bench')) {
+    // The commit read right after the rebuild, not main as it is when the record is written.
+    const sha = s.deploy?.sha ?? '';
+    const built = s.deploy?.deployed ?? [];
+    parts.push(`the local Sand Bench at main${sha ? ` ${sha}` : ''}, ${built.length ? `rebuilt: ${built.join(' and ')}` : 'nothing rebuilt (no change that runs)'}`);
+  }
+  const notDeployed = s.deploy?.undeployable ?? [];
+  if (notDeployed.length) parts.push(`not deployed (${notDeployed.length} file${notDeployed.length > 1 ? 's' : ''}): ${notDeployed.join(', ')}`);
+  if (s.run) parts.push(`engine run ${s.run.id}`);
+  if (r.prs.some((p) => p.repo === 'engine')) parts.push(`the test engine on main${(r.catalogueFiles ?? []).length ? ', new cases rolled in' : ''}`);
+  return parts.join('; ') || 'not recorded';
+}
+
+/** Only the worker's own comment can be the record: an owner's comment that has the headings does not count. */
+function workerRecord(record: string | null): string | null {
+  if (typeof record !== 'string') return null;
+  return stripTags(record).trimStart().startsWith('Jira worker:') ? record : null;
+}
+
+/** proved -> closed: the record from facts, the read-back, the gate, and only then the close. */
+async function closeIfProven(d: WorkerDeps, key: string): Promise<CycleResult> {
+  let r = recOf(d, key);
+  let s = saved(r);
+  const result = s.result;
+  const c = candidateOf(r);
+  const engineFiles = s.engineFiles ?? [];
+  const gone = s.deleted ?? { sandBench: [], engine: [] };
+  const mark = (f: string, deleted: string[]): string => (deleted.includes(f) ? `${f} (deleted)` : f);
+  // The record lists every changed file, a deletion marked as one.
+  const changedFiles = [...(r.changedFiles ?? []).map((f) => mark(f, gone.sandBench)), ...engineFiles.map((f) => `test engine: ${mark(f, gone.engine)}`)];
+  if (!s.recordPosted && s.linkedPending?.length) {
+    const results = await rerunLinked(d, key, s.linkedPending, d.runWaitMin ?? DEFAULT_RUN_WAIT_MIN);
+    if (results === 'stopped') return 'stopped';
+    r = put(d, key, 'proved', {}, { linked: results, linkedPending: undefined, linkedRun: undefined });
+    s = saved(r);
+    if (d.stopRequested()) return 'stopped';
+  }
+  if (!s.recordPosted) {
+    const linked = Object.entries(s.linked ?? {}).map(([k, v]) => `${k} ${v}`);
+    const dropped = s.droppedKeys?.length ? `Case keys the implement run reported but its diff does not add (not counted): ${s.droppedKeys.join(', ')}.` : '';
+    // What was done is the review's plan, alone and whole; what the proof found goes into notes of its own, so no note
+    // can push the plan out of the record. Without a plan the record says so and the check below refuses it.
+    const plan = typeof result?.plan === 'string' ? result.plan : '';
+    const notes = [s.followUpNote ?? '', linked.length ? `Linked cases, rerun outside the closing check: ${linked.join(', ')}.` : '', dropped].filter(Boolean);
+    await d.stages.postRecord(c, {
+      prs: r.prs,
+      tests: r.tests,
+      changedFiles,
+      fixedCases: r.fixedCases,
+      verifiedOn: verifiedOn(r),
+      ...(plan.trim() ? { summary: plan } : {}),
+      ...(notes.length ? { notes } : {}),
+    });
+    r = put(d, key, 'proved', {}, { recordPosted: true });
+    if (d.stopRequested()) return 'stopped';
+  }
+  const back = await d.stages.readBack(c);
+  // Only the worker's own close step, after the check below has passed, may move the issue to Done. One that is Done
+  // already (and not by a close run of this worker that got as far as its transition and then failed) was moved outside
+  // the check: it is not closed by the worker and goes to the owner.
+  if (back.done !== false && !saved(r).closeStarted) {
+    return park(
+      d,
+      key,
+      `${key} was already Done in Jira (status "${back.status}") before the worker's closing check ran: its status was changed outside the check, so the worker did not close it and added no worker-done. The work the worker did is in its comments above; the owner decides whether the issue stays Done.`,
+      ['needs-owner'],
+    );
+  }
+  const commitsOnMain: Record<string, boolean> = {};
+  for (const pr of r.prs) {
+    const commit = pr.mergeCommit?.trim();
+    if (!pr.merged || !commit) continue;
+    const wt = r.worktrees[pr.repo];
+    try {
+      commitsOnMain[commit] = wt ? (await d.repos.onMain(wt, commit)) === true : false;
+    } catch (e) {
+      log(d, `${key}: could not check ${commit} against main: ${errText(e)}`);
+      commitsOnMain[commit] = false;
+    }
+  }
+  // A deleted test file proves nothing (the checks before the PR already refuse one; this keeps the gate's input honest).
+  const changedTestFiles = [
+    ...(r.changedFiles ?? []).filter((f) => SAND_BENCH_TEST.test(f) && !gone.sandBench.includes(f)),
+    ...engineFiles.filter((f) => (CATALOGUE_FILE.test(f) || f.startsWith('tests/')) && !gone.engine.includes(f)),
+  ];
+  const gate = evaluateCloseGate({
+    prs: r.prs,
+    requiredRepos: [...(result?.repos ?? [])],
+    commitsOnMain,
+    tests: r.tests,
+    changedTestFiles,
+    record: workerRecord(back.record),
+    descriptionComplete: back.descriptionComplete === true,
+  });
+  if (!gate.ok) {
+    const failing = r.tests.filter((t) => t.kind === 'catalogue' && t.status !== 'passed').map((t) => t.name);
+    if (failing.length) log(d, `${key}: cases not passing: ${failing.join(', ')}`);
+    return proofFailed(d, key, gate.failures);
+  }
+  // Label, comment, transition. If the transition fails the issue stays at proved with its record posted: the next pass
+  // reads it back and runs the close again, without posting the record a second time.
+  let out: { labels: string[] };
+  // Saved before the run: a close that moved the issue and then failed is the worker's own, so the next pass runs the
+  // close again instead of parking the issue as "already Done".
+  put(d, key, 'proved', {}, { closeStarted: true });
+  try {
+    out = await d.stages.close(c);
+  } catch (e) {
+    // The close sets the label before it posts and transitions, so a close that ran and failed most likely left
+    // worker-done on the issue: the next stage's label list must include it, or its own label check rejects the list.
+    // A refused close run (the hourly limit) did nothing in Jira, so nothing is carried and no close has started.
+    if (e instanceof StageNotRunError) put(d, key, 'proved', {}, { closeStarted: undefined });
+    else put(d, key, 'proved', {}, { labels: unique([...c.labels, 'worker-done']) });
+    throw e;
+  }
+  put(d, key, 'closed', {}, { labels: out.labels });
+  log(d, `${key}: closed`);
+  await removeWorktrees(d, key);
+  return 'worked';
+}

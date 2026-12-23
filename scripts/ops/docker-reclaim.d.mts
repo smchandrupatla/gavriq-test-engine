@@ -36,6 +36,10 @@ export function removableWorkerTempPaths(found: string | null | undefined, liveC
 export function busyReason(commandLine: string | null | undefined): string | null;
 export function findBusyCommand(processes: ProcessInfo[] | null | undefined, nowMs: number, windowMs?: number): string | null;
 export function gateLockReason(input: { dailyLock: { pid?: number; at?: number } | null; gateLockMtimeMs: number | null; nowMs: number; pidAlive: (pid: number) => boolean }): string | null;
+export const WORKER_DEPLOY_LOCK: string;
+export const WORKER_DEPLOY_LOCK_STALE_MS: number;
+export function workerDeployLockReason(lock: unknown, nowMs: number, pidAlive: (pid: number) => boolean): string | null;
+export function readWorkerDeployLock(root: string): unknown;
 export function toBytes(text: string | null | undefined): number;
 export function formatBytes(bytes: number): string;
 export function reclaimedBytes(output: string | null | undefined): number;

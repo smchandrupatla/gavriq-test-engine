@@ -10,7 +10,9 @@ import {
   BUSY_WINDOW_MS, COMPOSE_PROJECT_LABEL, DAILY_LOCK_STALE_MS, DEFAULT_KEEP_PROJECTS, DEFAULT_MIN_AGE, GATE_LOCK_STALE_MS, ReclaimArgError, STOPPED_INSPECT_FORMAT, STOPPED_LIST_ARGS,
   keptStackNotes, parseKeepProjects, parseStopped,
   busyReason, findBusyCommand, formatBytes, gateLockReason, otherReclaimRunning, parseArgs, parseDf, prunePlan, reclaimedBytes, summaryLine, toBytes, trimLog, usedBytes, writesLastJson, workerTempCleanupArgs, isRemovableWorkerTempPath, removableWorkerTempPaths,
+  WORKER_DEPLOY_LOCK, WORKER_DEPLOY_LOCK_STALE_MS, readWorkerDeployLock, workerDeployLockReason,
 } from "../scripts/ops/docker-reclaim.mjs";
+import { pathsFor } from "../apps/jira-worker/src/wire.js";
 
 const NOW = Date.parse("2026-12-14T08:00:00Z");
 const repoFile = (...parts: string[]) => readFileSync(path.join(import.meta.dirname, "..", ...parts), "utf8");
@@ -213,6 +215,102 @@ test("a held gate lock stops the run; a lock left behind by a dead or old run do
   assert.equal(gateLockReason({ dailyLock: null, gateLockMtimeMs: NOW - 60_000, nowMs: NOW, pidAlive: dead }), "the release gate is running");
   assert.equal(gateLockReason({ dailyLock: null, gateLockMtimeMs: NOW - GATE_LOCK_STALE_MS - 1, nowMs: NOW, pidAlive: dead }), null);
   assert.equal(gateLockReason({ dailyLock: null, gateLockMtimeMs: null, nowMs: NOW, pidAlive: alive }), null);
+});
+
+// ---- the Jira worker's rebuild lock (apps/jira-worker/src/deploy.ts): while it is held the earlier images must stay ----
+
+const WORKER_REBUILDING = "the Jira worker is rebuilding the local Sand Bench";
+/** The lock text the Jira worker writes: its process id and the time it took or last refreshed the lock, as ISO text. */
+const workerLock = (msAgo: number, pid: unknown = 4242) => ({ pid, at: new Date(NOW - msAgo).toISOString() });
+
+test("the Jira worker's rebuild lock stops the run while that worker is alive; a lock left by a dead or old worker does not", () => {
+  const alive = () => true, dead = () => false;
+  assert.equal(workerDeployLockReason(workerLock(10 * 60_000), NOW, alive), WORKER_REBUILDING);
+  assert.equal(workerDeployLockReason(workerLock(0), NOW, alive), WORKER_REBUILDING, "taken this moment");
+  assert.equal(workerDeployLockReason(workerLock(WORKER_DEPLOY_LOCK_STALE_MS), NOW, alive), WORKER_REBUILDING, "the worker itself still honours a lock of exactly this age");
+  assert.equal(workerDeployLockReason(workerLock(10 * 60_000), NOW, dead), null, "the worker that took it is gone");
+  assert.equal(workerDeployLockReason(workerLock(WORKER_DEPLOY_LOCK_STALE_MS + 1), NOW, alive), null, "older than the worker's own stale limit");
+  assert.equal(workerDeployLockReason(workerLock(24 * 3600_000), NOW, alive), null, "a day old: it never switches the routine off for good");
+  // Only the process the lock names is asked about, and only when the lock's time is in range.
+  const asked: number[] = [];
+  const note = (pid: number) => { asked.push(pid); return true; };
+  workerDeployLockReason(workerLock(1000, 777), NOW, note);
+  workerDeployLockReason(workerLock(WORKER_DEPLOY_LOCK_STALE_MS + 1, 888), NOW, note);
+  assert.deepEqual(asked, [777]);
+});
+
+test("a rebuild lock that is missing or cannot be read as one is not held, and no process is asked about", () => {
+  const never = () => { throw new Error("pidAlive must not be asked"); };
+  const fresh = new Date(NOW - 60_000).toISOString();
+  const notLocks: unknown[] = [
+    null, undefined, "text", 7, true, [], [{ pid: 4242, at: fresh }], {},
+    { pid: 4242 }, { at: fresh },
+    { pid: "4242", at: fresh }, { pid: 0, at: fresh }, { pid: -5, at: fresh }, { pid: 1.5, at: fresh }, { pid: NaN, at: fresh }, { pid: null, at: fresh },
+    { pid: 4242, at: "not a time" }, { pid: 4242, at: "" }, { pid: 4242, at: null }, { pid: 4242, at: NOW - 60_000 },
+    // A time in the future cannot be real (the worker reads such a lock as damaged too).
+    { pid: 4242, at: new Date(NOW + 1).toISOString() }, { pid: 4242, at: new Date(NOW + 3600_000).toISOString() },
+  ];
+  for (const lock of notLocks) assert.equal(workerDeployLockReason(lock, NOW, never), null, JSON.stringify(lock));
+});
+
+test("the rebuild lock is read from the file the Jira worker writes; a missing, damaged or unreadable file is no lock", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const base = mkdtempSync(path.join(tmpdir(), "reclaim-worker-lock-"));
+  try {
+    assert.equal(readWorkerDeployLock(base), null, "no logs folder at all");
+    const file = path.join(base, "logs", "jira-worker.deploy.lock");
+    mkdirSync(path.dirname(file), { recursive: true });
+    assert.equal(readWorkerDeployLock(base), null, "no file");
+    for (const damaged of ["", "{not json", "{\"pid\": 4242, \"at\":"]) {
+      writeFileSync(file, damaged);
+      assert.equal(readWorkerDeployLock(base), null, JSON.stringify(damaged));
+      assert.equal(workerDeployLockReason(readWorkerDeployLock(base), Date.now(), () => true), null);
+    }
+    const lock = { pid: process.pid, at: new Date(Date.now() - 5000).toISOString() };
+    writeFileSync(file, JSON.stringify(lock));
+    assert.deepEqual(readWorkerDeployLock(base), lock);
+    assert.equal(workerDeployLockReason(readWorkerDeployLock(base), Date.now(), () => true), WORKER_REBUILDING);
+    assert.equal(workerDeployLockReason(readWorkerDeployLock(base), Date.now(), () => false), null);
+    // A folder where the file should be cannot be read as a lock.
+    rmSync(file);
+    mkdirSync(file);
+    assert.equal(readWorkerDeployLock(base), null, "a folder at the lock's path");
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("the rebuild lock's path and its stale limit are the Jira worker's own, so the two cannot drift", () => {
+  assert.equal(WORKER_DEPLOY_LOCK, "logs/jira-worker.deploy.lock");
+  const relative = (root: string, files: { stateFile: string; stopFile: string }) => path.relative(root, pathsFor(root, files).deployLockFile).split(path.sep).join("/");
+  const root = path.resolve(import.meta.dirname, "..");
+  assert.equal(relative(root, { stateFile: "logs/jira-worker.state.json", stopFile: "logs/jira-worker.stop" }), WORKER_DEPLOY_LOCK);
+  // The lock does not follow a state file kept elsewhere, and any checkout gives the same relative path.
+  assert.equal(relative(path.resolve(root, "..", "another-checkout"), { stateFile: "elsewhere/state.json", stopFile: "elsewhere/stop" }), WORKER_DEPLOY_LOCK);
+  // The stale limit: staleLockMin in deploy.ts, in minutes, and the worker's wiring passes no other value.
+  assert.equal(WORKER_DEPLOY_LOCK_STALE_MS, 150 * 60_000);
+  const deploy = repoFile("apps", "jira-worker", "src", "deploy.ts");
+  const limit = /const staleLockMs = \(o\.staleLockMin \?\? (\d+)\) \* MIN;/.exec(deploy);
+  assert.ok(limit, "deploy.ts no longer sets its stale limit the way this test reads it");
+  assert.match(deploy, /^const MIN = 60_000;\r?$/m);
+  assert.equal(Number(limit[1]) * 60_000, WORKER_DEPLOY_LOCK_STALE_MS);
+  assert.ok(!/staleLockMin/.test(repoFile("apps", "jira-worker", "src", "wire.ts")), "the worker passes its own stale limit now: the routine's constant must follow it");
+  // The lock's text: the two fields the routine reads.
+  assert.ok(deploy.includes("JSON.stringify({ pid: process.pid, at: now().toISOString() })"), "deploy.ts no longer writes { pid, at } into its lock");
+});
+
+test("the busy check asks for the Jira worker's rebuild lock, so a run and --check-busy both step aside for it", () => {
+  const source = repoFile("scripts", "ops", "docker-reclaim.mjs").split("\n").filter((l) => !l.trim().startsWith("//") && !l.trim().startsWith("*") && !l.trim().startsWith("/**")).join("\n");
+  const start = source.indexOf("function busyNow(");
+  assert.ok(start > 0);
+  const body = source.slice(start, source.indexOf("\n}", start));
+  // The lock of this checkout, the time now and the real process test; its answer ends the check like a gate's does.
+  assert.match(body, /const worker = workerDeployLockReason\(readWorkerDeployLock\(ROOT\), Date\.now\(\), pidAlive\);\s*if \(worker\) return worker;/);
+  assert.ok(body.indexOf("workerDeployLockReason(") < body.indexOf("listProcesses()"), "before the slow process list");
+  // Both users of the check go through busyNow: the run itself, and --check-busy (asked before Docker is stopped for a compaction).
+  const main = source.slice(source.indexOf("function main("));
+  assert.match(main, /if \(opts\.checkBusy\) \{\s*const reason = busyNow\(\[\]\);/);
+  assert.match(main, /const reason = opts\.force \? "" : busyNow\(result\.notes\);\s*if \(reason\) return finish\("skipped", reason\);/);
+  assert.ok(main.indexOf("busyNow(result.notes)") < main.indexOf("prunePlan("), "asked before anything is pruned");
 });
 
 test("sizes are read the way Docker prints them (decimal units) and printed back readably", () => {
