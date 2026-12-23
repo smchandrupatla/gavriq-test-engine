@@ -871,6 +871,33 @@ C.push(
 
 const chaos = suiteFactory({ suiteKey: 'te-chaos', testType: 'resilience', preconditions: PRE.isolated }, 'chaos');
 
+/**
+ * KAN-2050: the result a worker posts for an HTTP case it refuses before running it (apps/worker/src/worker.ts, after
+ * validateCaseShape in apps/worker/src/case-shape.ts): one failed result, no time spent, the label atomic_contract_violation,
+ * the reason in the message and a "Pre-flight" remark. The worker posted this on a stack whose database enum lacked the label
+ * and every post was answered with an error. No curly-brace variable appears in the text: the runner would try to fill it in.
+ */
+const REFUSAL_REASON = 'step 1: references an unresolved variable (rule_id); every variable must come from the environment settings or an earlier step';
+const refusedResult = (caseVar: string, extra: Step = {}): Step => POST(RESULTS, {
+  body: {
+    test_case_id: caseVar, status: 'failed', verdict: 'fail', duration_ms: 0, message: REFUSAL_REASON,
+    classification: 'atomic_contract_violation', remarks: [`Pre-flight: ${REFUSAL_REASON}.`], metrics: {},
+    evidence: [{ type: 'http_transcript', storage_key: '{{ev_key}}', content_type: 'application/json' }],
+  },
+  text: 'Report a case the worker refused to run before it started, because it names something it cannot find, giving the refusal label and the reason in words',
+  testData: 'Failure label "atomic_contract_violation"; reason "step 1: references an unresolved variable (rule_id) ..."; no time spent; the small evidence file uploaded earlier.',
+  expected_status: 201,
+  expect_json: [
+    { path: 'data.status', equals: 'failed' },
+    { path: 'data.classification', equals: 'atomic_contract_violation' },
+    { path: 'data.message', contains: 'unresolved variable' },
+    { path: 'data.remarks', contains: 'Pre-flight' },
+  ],
+  expected_text: 'The engine saves the result as a failure and does not answer with an error. The refusal label, the reason and the "Pre-flight" remark are all kept as sent.',
+  description: 'report the refused case',
+  ...extra,
+});
+
 C.push(
   chaos({
     key: 'TE-CHAOS-ERROR-FLOOD', name: 'A flood of bad requests leaves the engine healthy',
@@ -996,6 +1023,109 @@ C.push(
     ],
     dataProfile: SANDBOX_DATA('One execution reported blocked.'),
     expected: 'Execution blocked; run inconclusive with an infrastructure_failure problem.',
+  }),
+  chaos({
+    key: 'TE-CHAOS-REFUSED-CASE-SAVED', name: 'A case the worker refuses before running is saved with its reason',
+    objective: 'Report a case the worker refused to run because it names something it cannot find, and confirm the engine saves it as a failure that keeps its reason and its refusal label instead of answering with an error.',
+    description: 'KAN-2050. The worker refuses an HTTP case whose step uses a variable that neither the environment settings nor an earlier step provides (validateCaseShape, apps/worker/src/case-shape.ts, called from apps/worker/src/worker.ts) and reports it as one failed result with the classification atomic_contract_violation. That value was missing from the failure_classification enum, so saving the result answered 500 (22P02, invalid input value for enum), the worker kept retrying, and the suite run stalled until the circuit breaker stopped it. The result post must answer 201 and keep status failed, classification atomic_contract_violation, the refusal message and the Pre-flight remark; the run view must then list the case as a problem with the same classification and the run must end failed. The case plays the worker itself, so it does not depend on any real case being refused.',
+    severity: 'critical', priority: 'p0',
+    steps: [
+      ...ISOLATED, ...QUEUE_AND_CLAIM, UPLOAD,
+      refusedResult('{{fix_case}}', { save: { result_id: 'data.id' } }),
+      complete('failed', 'failed'),
+      GET('/api/v1/runs/{{exec_key}}', {
+        text: 'Open the run and read its verdict and its list of problems',
+        expect_json: [
+          { path: 'data.state', equals: 'completed' }, { path: 'data.verdict', equals: 'fail' },
+          { path: 'data.totals.reported', equals: 1 }, { path: 'data.totals.failed', equals: 1 },
+          { path: 'data.problems.0.classification', equals: 'atomic_contract_violation' },
+          { path: 'data.problems.0.message', contains: 'unresolved variable' },
+        ],
+        expected_text: 'The run is finished and its verdict is fail. The refused case is the one problem listed, with its refusal label and its reason.',
+        description: 'run view lists the refusal',
+      }),
+    ],
+    dataProfile: SANDBOX_DATA('One execution of TE-FIX-PASS and a failed result carrying the refusal label and a reason in words.'),
+    expected: 'Result saved as failed with its refusal label and reason; run ends failed with that one problem listed.',
+    tags: ['kan-2050', 'atomic-contract'],
+    flakinessNotes: 'Not flaky: it only talks to the test engine and its own fixture case (KAN-2050).',
+    knownWorkarounds: 'KAN-2050: if the engine answers with an error to the refused result, the running engine was built before the fix. Rebuild it from the main branch, restart it, and run the case again.',
+    commonFailureCauses: 'The engine in use is an older build that does not know the refusal label (KAN-2050). If the self-test fixtures are missing or the queue is not empty, the case is skipped instead of failed.',
+  }),
+  chaos({
+    key: 'TE-CHAOS-REFUSED-RUN-VERDICT', name: 'A run with refused and passing cases ends with a verdict from the real results',
+    objective: 'Run two cases where the worker refuses one before it starts and the other passes, and confirm the run ends with a clear failed verdict that counts both results instead of stalling or ending without a verdict.',
+    description: 'KAN-2050. A suite run in which some cases are refused by the worker pre-flight (reported failed with atomic_contract_violation) and others pass must settle from the real results: both results are saved, the execution completes failed, and the run view says verdict fail with 2 of 2 cases reported, 1 passed and 1 failed, the refused case being the only problem. Before the fix every refused case answered 500 on save, so the run never recorded its results and the circuit breaker (20 failed cases in a row, apps/worker/src/worker.ts) force-completed it. The case plays the worker itself; the circuit breaker is covered in tests/kan-2050-atomic-contract-violation.test.ts.',
+    severity: 'critical', priority: 'p0',
+    steps: [
+      ...ISOLATED,
+      GET(`/api/v1/test-cases/${FIX.second}`, { save: { second_case: 'data.id' }, description: 'second fixture case' }),
+      POST('/api/v1/executions', { body: { test_case_ids: ['{{fix_case}}', '{{second_case}}'], environment_id: '{{fix_env}}', trigger_source: 'selftest' }, expected_status: 202, save: { exec_id: 'data.id', exec_key: 'data.key' }, description: 'queue two cases' }),
+      POST('/api/v1/executions/claim', { body: { worker_id: GHOST_WORKER }, expect_json: [{ path: 'data.id', equals: '{{exec_id}}' }], description: 'claim' }),
+      UPLOAD,
+      refusedResult('{{fix_case}}'),
+      POST(RESULTS, {
+        body: { test_case_id: '{{second_case}}', status: 'passed', verdict: 'pass', duration_ms: 12, message: 'engine self-test: the second case passes', evidence: [{ type: 'http_transcript', storage_key: '{{ev_key}}', content_type: 'application/json' }] },
+        text: 'Report the second case as passed, with its evidence',
+        expected_status: 201, expect_json: [{ path: 'data.status', equals: 'passed' }],
+        expected_text: 'The engine saves the pass next to the refused case.',
+        description: 'report the second case passed',
+      }),
+      complete('failed', 'failed'),
+      GET('/api/v1/runs/{{exec_key}}', {
+        text: 'Open the run and read its verdict, its counts and its list of problems',
+        expect_json: [
+          { path: 'data.state', equals: 'completed' }, { path: 'data.verdict', equals: 'fail' },
+          { path: 'data.totals.cases', equals: 2 }, { path: 'data.totals.reported', equals: 2 },
+          { path: 'data.totals.passed', equals: 1 }, { path: 'data.totals.failed', equals: 1 },
+          { path: 'data.exit_criteria.all_cases_reported', equals: true },
+          { path: 'data.problems', max_length: 1 },
+          { path: 'data.problems.0.classification', equals: 'atomic_contract_violation' },
+        ],
+        expected_text: 'The run is finished with the verdict fail. Both cases are counted: one passed, one failed. The refused case is the only problem listed, with its refusal label.',
+        description: 'run view counts both results',
+      }),
+    ],
+    dataProfile: SANDBOX_DATA('One execution of TE-FIX-PASS (refused) and TE-FIX-SECOND (passes).'),
+    expected: 'Both results saved; run ends failed, 2 of 2 reported, 1 passed, 1 failed, the refusal listed as the problem.',
+    tags: ['kan-2050', 'atomic-contract'],
+    flakinessNotes: 'Not flaky: it only talks to the test engine and its two fixture cases (KAN-2050).',
+    knownWorkarounds: 'KAN-2050: if the refused result is answered with an error, the running engine was built before the fix. Rebuild it from the main branch, restart it, and run the case again.',
+    commonFailureCauses: 'The engine in use is an older build that does not know the refusal label (KAN-2050). If the self-test fixtures are missing or the queue is not empty, the case is skipped instead of failed.',
+  }),
+  chaos({
+    key: 'TE-CHAOS-UNKNOWN-LABEL-SAVED', name: 'A failure label the engine does not know is saved as unknown',
+    objective: 'Report a failed case labelled with a reason the engine has never heard of and confirm the engine still saves the result and files it under unknown, so one stray label can never hold up a whole run.',
+    description: 'KAN-2050 (and the 2026-12-07 incident behind apps/api/src/classification.ts). execution_results.classification is a database enum; a worker sending a value outside it used to make the result post answer 500, the worker retried forever and the run stalled. The route now passes every posted label through normaliseClassification: a label the engine does not know is stored as unknown, so the post answers 201. This is the guard that keeps the next label added to a worker before the database from repeating KAN-2050.',
+    steps: [
+      ...ISOLATED, ...QUEUE_AND_CLAIM, UPLOAD,
+      POST(RESULTS, {
+        body: {
+          test_case_id: '{{fix_case}}', status: 'failed', verdict: 'fail', duration_ms: 12, message: 'engine self-test: a label no engine knows',
+          classification: 'label_from_a_newer_worker',
+          evidence: [{ type: 'http_transcript', storage_key: '{{ev_key}}', content_type: 'application/json' }],
+        },
+        text: 'Report the fixture case as failed with a failure label the engine has never heard of',
+        testData: 'Failure label "label_from_a_newer_worker", a made-up value no engine knows.',
+        expected_status: 201,
+        expect_json: [{ path: 'data.status', equals: 'failed' }, { path: 'data.classification', equals: 'unknown' }],
+        expected_text: 'The engine saves the result as a failure and does not answer with an error. The unfamiliar label is stored as "unknown".',
+        description: 'report with an unknown label',
+      }),
+      complete('failed', 'failed'),
+      GET('/api/v1/runs/{{exec_key}}', {
+        text: 'Open the run and read its list of problems',
+        expect_json: [{ path: 'data.verdict', equals: 'fail' }, { path: 'data.problems.0.classification', equals: 'unknown' }],
+        expected_text: 'The run is finished with the verdict fail, and its one problem is filed under "unknown".',
+        description: 'run view files it under unknown',
+      }),
+    ],
+    dataProfile: SANDBOX_DATA('One execution of TE-FIX-PASS and a failed result with an invented failure label.'),
+    expected: 'Result saved as failed with the label stored as unknown; run ends failed.',
+    tags: ['kan-2050', 'atomic-contract'],
+    flakinessNotes: 'Not flaky: it only talks to the test engine and its own fixture case (KAN-2050).',
+    knownWorkarounds: 'KAN-2050: if the engine answers with an error to the unfamiliar label, the running engine was built before the guard. Rebuild it from the main branch, restart it, and run the case again.',
+    commonFailureCauses: 'The engine in use is an older build without the guard that files unknown labels as unknown (KAN-2050). If the self-test fixtures are missing or the queue is not empty, the case is skipped instead of failed.',
   }),
   chaos({
     key: 'TE-CHAOS-INTERLEAVED-RUNS', name: 'Two executions in flight do not leak into each other',
