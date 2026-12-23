@@ -414,7 +414,10 @@ Stated honestly; none of them is hidden by the tests.
    the issue. The prompts forbid it and the code verifies the label lists those runs return, but not the other fields.
 3. **Only the claim and close runs can change the status.** The record and note runs hold no transition tool (the note
    run still holds `editJiraIssue`, see 2). The claim run is told to move the issue to In Progress and could move it
-   elsewhere. As a backstop the read-back before the closing check returns the issue's status, and an issue that is
+   elsewhere: on the KAN workflow every transition is open from every status, so Jira itself would not refuse a move to
+   Done. The claim run returns the status the transition tool answered with, and the code fails a claim that reports
+   another status than In Progress; a claim that reports no status is taken as before, and the status is what the model
+   run says it is. As a backstop the read-back before the closing check returns the issue's status, and an issue that is
    already Done (by name, or by Jira's done category) before the worker's own close step is not closed by the worker: it
    is parked `needs-owner` with that reason. That status is reported by a model run, like the description (see 4); a
    read-back that gives no status fails the step instead of passing.
@@ -537,17 +540,24 @@ fails and every `[IMP-…]` issue is passed over).
    "Jira refused the search for …" and the words "too large" or "saved to a file", the page was more than the connector
    shows the run: lower `PICK_PAGE_SIZE` (residual risk 23). The first dry run ended that way with a page of 50; the page
    is now 20, and the Bugs search itself was accepted by Jira with the right order when run by hand.
-2. Confirm the KAN workflow's transition names for In Progress and Done with a read-only transitions check on one issue; if
-   they differ, fix the stage prompts first. Two things in the claim and close prompts are known to be unproven and
-   are left as they are until this check has shown what the connector takes (`apps/jira-worker/src/prompts.ts`,
-   `claimPrompt` and `closePrompt`; the tool list is in `apps/jira-worker/src/claude-run.ts`):
-   - both prompts and the tool list name `listJiraIssueTransitions`, and the Atlassian connector did not offer a tool of
-     that name when the branch was reviewed. If it has none, a run cannot list the transitions and must move the issue
-     with `transitionJiraIssue` and the status name alone: see whether that works, and correct the name if the connector
-     has the tool under another one;
-   - the close prompt says to pass `fields {"resolution": {"name": "Done"}}` when Jira asks for a resolution. The
-     connector's tool may want `fields` as a list, not an object: see what a transition to Done needs on this workflow
-     and what shape the tool accepts.
+2. The KAN workflow and the transition tool were checked against real Jira on 2026-12-24, read-only, on KAN-2050
+   (nothing was changed), and the claim and close prompts were made to match what the check showed:
+   - the workflow has four transitions, each open from every status, none with a screen or a required field: To Do
+     (id 11), In Progress (21), In Review (31) and Done (41). A transition has the name of the status it leads to, and
+     no resolution is asked for on the way to Done;
+   - `transitionJiraIssue` takes the status to land in (`targetStatus {"name": "Done"}`, which the prompts use) or a
+     transition by name, and answers with the status the issue landed in. The claim run returns that status, and a
+     claim that reports another status than In Progress fails;
+   - the connector has no tool that lists an issue's transitions: `listJiraIssueTransitions` is only an operation
+     behind its `executeRead` tool, which the worker gives to no stage. It is no longer in the tool list or in a prompt;
+   - the tool's `fields` is a list of entries, `[{"name": "Resolution", "value": {"name": "Done"}}]`, not an object. The
+     close prompt carries that shape only for the case that the tool itself reports a required resolution; on this
+     workflow it is not used.
+
+   What is still to be seen live is a real transition: the worker has not moved an issue yet (step 3). If the workflow
+   is changed later (a screen, a required field, a renamed status), make the read-only check again and correct the
+   prompts before the worker runs (`apps/jira-worker/src/prompts.ts`, `claimPrompt` and `closePrompt`; the tool list is
+   in `apps/jira-worker/src/claude-run.ts`).
 2b. Check the file limits by hand, from an empty folder, with the flags the worker passes (built in
    `apps/jira-worker/src/claude-run.ts`: `toolsFor`, `disallowedFor`, `readRuleFor`): a run with the review's flags and
    `--add-dir D:/smchandrupatla/sbe-local-stack --add-dir D:/smchandrupatla/gte-jw-reference` can read a source file in each
@@ -555,7 +565,9 @@ fails and every `[IMP-…]` issue is passed over).
    two folders, and prints no warning about a rule it does not understand; a run with the note stage's flags has no file
    tool at all; and the Atlassian tools still answer from that empty folder.
 3. `--once` on one small, well-described Bug while watching: the worktree, the PR, the merge by Sand Bench's merge agent,
-   the rebuild, the reruns and the closing record, and that the Jira closes only after the closing check passes. Also check
+   the rebuild, the reruns and the closing record, and that the Jira closes only after the closing check passes. These
+   are the worker's first real transitions: check in Jira that the claim moved the issue to In Progress and the close
+   moved it to Done, each at the first try and with no field asked for. Also check
    that the Sand Bench unit test ran under `node --import tsx --test` (limit 10). After the rebuild, check that
    `docker image ls` shows `sand-bench-enterprise-api:jira-worker-previous` (and `-web` when the web was rebuilt) and that
    the log has no "environment check" line while everything is up. Read the closing record in Jira: the review's plan

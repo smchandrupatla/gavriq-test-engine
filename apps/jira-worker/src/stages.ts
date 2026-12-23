@@ -501,12 +501,19 @@ export function makeStages(run: Runner, o: StageOptions) {
       };
     },
 
-    /** In Progress, label `jira-worker`, and a comment naming the branch. */
+    /**
+     * In Progress, label `jira-worker`, and a comment naming the branch. The run is asked for the status the transition
+     * tool answered with: a status that is given and is not In Progress fails the claim; a result without one is taken
+     * as before, on `done` and the label list.
+     */
     async claim(c: Candidate, branch: string): Promise<{ labels: string[] }> {
       issueKey(c);
       if (typeof branch !== 'string' || !BRANCH.test(branch) || branch.includes('..')) throw new Error(`not a branch name the worker makes: ${JSON.stringify(oneLine(branch, 80))}`);
       const r = asObject(await call('claim', claimPrompt(c, branch, { cloudId })), 'claim');
       mustBeDone(r, 'claim');
+      if (r.status !== undefined && r.status !== null && (typeof r.status !== 'string' || r.status.trim().replace(/\s+/g, ' ').toLowerCase() !== 'in progress')) {
+        throw new StageResultError(`the claim run reports the status ${JSON.stringify(oneLine(r.status, 40))}, not In Progress`);
+      }
       return { labels: checkLabels(c.labels, ['jira-worker'], [], r.labels) };
     },
 

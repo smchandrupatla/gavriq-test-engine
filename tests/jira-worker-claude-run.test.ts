@@ -186,11 +186,12 @@ test('every stage gets exactly its tool list', () => {
   // The record run only posts a comment; the note run posts a comment and sets labels (only editJiraIssue can).
   assert.deepEqual(toolsFor('record'), [...READS, `${ATL}addOrEditJiraIssueComment`]);
   assert.deepEqual(toolsFor('note'), [...READS, `${ATL}addOrEditJiraIssueComment`, `${ATL}editJiraIssue`]);
-  // Labels are set only through editJiraIssue (the full list); listJiraIssueTransitions is read-only.
+  // Labels are set only through editJiraIssue (the full list). The status is moved with transitionJiraIssue alone: the
+  // connector has no primary tool that lists the transitions, so none is in the list.
   for (const stage of ['claim', 'close'] as const) {
     assert.deepEqual(
       toolsFor(stage),
-      [...READS, `${ATL}addOrEditJiraIssueComment`, `${ATL}transitionJiraIssue`, `${ATL}editJiraIssue`, `${ATL}listJiraIssueTransitions`],
+      [...READS, `${ATL}addOrEditJiraIssueComment`, `${ATL}transitionJiraIssue`, `${ATL}editJiraIssue`],
       stage,
     );
   }
@@ -209,6 +210,18 @@ test('only claim and close can change the status: no other stage holds a transit
   for (const stage of ['record', 'note', 'review', 'pick', 'read-back'] as const) {
     assert.equal(toolsFor(stage).includes(`${ATL}transitionJiraIssue`), false, stage);
     assert.equal(toolsFor(stage).includes(`${ATL}listJiraIssueTransitions`), false, stage);
+  }
+});
+
+test('every Atlassian tool a stage holds is one the connector offers by name: none that is reached only through executeRead (live check 2026-12-24)', () => {
+  // The six Jira tools of the claude.ai Atlassian connector that the worker uses. listJiraIssueTransitions is not a tool
+  // of the connector: it is an operation behind executeRead, which no stage holds, so a run could never call it.
+  const offered = ['searchJiraIssuesUsingJql', 'getJiraIssue', 'listJiraIssueComments', 'addOrEditJiraIssueComment', 'editJiraIssue', 'transitionJiraIssue'].map((t) => ATL + t);
+  for (const stage of ALL_STAGES) {
+    for (const t of toolsFor(stage)) {
+      if (t.startsWith('mcp__')) assert.ok(offered.includes(t), `${stage}: ${t}`);
+    }
+    assert.equal(toolsFor(stage).some((t) => /listJiraIssueTransitions|executeRead|executeWrite|executeDestructive|discover/.test(t)), false, stage);
   }
 });
 

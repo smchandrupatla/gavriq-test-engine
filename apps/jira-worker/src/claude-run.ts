@@ -49,12 +49,14 @@ const jira = (...writes: string[]): string[] => [...JIRA_READ, ...writes.map((t)
 
 /**
  * For the two stages that change the status: claim (to In Progress) and close (to Done). Labels are set only through
- * `editJiraIssue`, which replaces the whole list (so the code checks the list each of these runs returns);
- * `listJiraIssueTransitions` is read-only and tells the run which transitions exist and which fields (such as a
- * resolution) they need. No other stage holds a transition tool: the record run only posts a comment and the note run
+ * `editJiraIssue`, which replaces the whole list (so the code checks the list each of these runs returns).
+ * `transitionJiraIssue` is given the status to land in and answers with the status the issue landed in. The connector
+ * has no tool that lists an issue's transitions: `listJiraIssueTransitions` is only an operation behind its
+ * `executeRead` tool, which no stage holds, so a run could never call it and it is not listed (checked against the real
+ * connector on 2026-12-24). No other stage holds a transition tool: the record run only posts a comment and the note run
  * posts a comment and sets labels, so neither can move an issue to Done outside the closing check.
  */
-const STATUS_AND_LABELS = ['addOrEditJiraIssueComment', 'transitionJiraIssue', 'editJiraIssue', 'listJiraIssueTransitions'];
+const STATUS_AND_LABELS = ['addOrEditJiraIssueComment', 'transitionJiraIssue', 'editJiraIssue'];
 
 const TOOLS: Record<StageName, readonly string[]> = {
   pick: jira(),
