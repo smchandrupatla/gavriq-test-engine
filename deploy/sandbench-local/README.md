@@ -49,7 +49,7 @@ export SBE_HOST_STATE_DIR="$(cd ../sand-bench-enterprise && pwd -W 2>/dev/null |
 docker compose -p sand-bench-enterprise --project-directory ../sbe-local-stack \
   --env-file ../sand-bench-enterprise/.env \
   -f ../sbe-local-stack/docker-compose.yml -f deploy/sandbench-local/compose.ports.yaml \
-  --profile standalone-tools up -d --build db api web app-assist-db app-assist dbviewer testhub swaggerportal agentmonitor
+  --profile standalone-tools up -d --build db api web app-assist-db app-assist dbviewer testhub swaggerportal agentmonitor sit-console
 docker compose -p sand-bench-enterprise --project-directory ../sbe-local-stack \
   --env-file ../sand-bench-enterprise/.env \
   -f ../sbe-local-stack/docker-compose.yml -f deploy/sandbench-local/compose.ports.yaml \
