@@ -301,6 +301,83 @@ test('words that only contain a sensitive word do not count: monkey is not key',
   }
 });
 
+// Titles from review round 1: common words of the sensitive areas that the first word list missed.
+const round1Titles = [
+  'Login page rejects valid users',
+  'Log in with SSO fails',
+  'Authentication error on refresh',
+  'Signing in on mobile',
+  'Keep the DB viewer away from credential tables',
+  'Secrets are printed in the build log',
+  'Permissions page shows wrong roles',
+  'Unencrypted backups are readable',
+  'keystore rotation',
+  'multitenant isolation',
+];
+for (const summary of round1Titles) {
+  test(`"${summary}" is security-sensitive and therefore large`, () => {
+    const c = issue({ key: 'KAN-1', type: 'Bug', summary });
+    assert.equal(isSecuritySensitive(c), true);
+    assert.equal(scopeOf(c), 'large');
+    assert.equal(needsGoAhead(c, true), true);
+  });
+}
+
+test('the other spellings and forms of the sensitive words count too', () => {
+  const titles = [
+    'Log-in button is greyed out',
+    'Logging in twice creates two sessions',
+    'Logout leaves the cookie behind',
+    'Log out takes ten seconds',
+    'Sign-out does not clear the page',
+    'Signed in users see a blank page',
+    'Auth header is dropped by the proxy',
+    'Authorization check is missing on exports',
+    'Authorisation rules need a review',
+    'Authenticator app code is rejected',
+    'SSO redirect loops',
+    'MFA prompt appears twice',
+    '2FA codes expire too fast',
+    'OAuth callback returns 500',
+    'Credentials are cached too long',
+    'Secret rotation job fails',
+    'Permission denied when saving',
+    'Decrypting old exports fails',
+    'Re-encryption job is slow',
+    'Reencrypt the stored files',
+    'Keypair generation is slow',
+    'Multi-tenant report is slow',
+    'Multi-tenancy switch is missing',
+    'Identities are duplicated',
+  ];
+  for (const summary of titles) {
+    assert.equal(isSecuritySensitive(issue({ key: 'KAN-1', summary })), true, summary);
+  }
+});
+
+test('ordinary words that look like the sensitive ones do not count', () => {
+  const titles = [
+    'Sign each release image so it can be checked',
+    'Author name is cut off on the cover page',
+    'Authority list has a typo',
+    'Dialog in the settings window is too narrow',
+    'Catalog in the sidebar is out of order',
+    'Logo in the header is blurry',
+    'Blog index page is empty',
+    'Design out-of-date banner',
+    'Secretary role label is misspelled',
+    'Permissive wording in the help text',
+    'Keep the header on top while scrolling',
+  ];
+  for (const summary of titles) {
+    assert.equal(isSecuritySensitive(issue({ key: 'KAN-1', summary })), false, summary);
+  }
+});
+
+test('signing an image counts only when a real key word is in the title', () => {
+  assert.equal(isSecuritySensitive(issue({ key: 'KAN-1', summary: 'Sign each release image with the release key' })), true);
+});
+
 test('the worker\'s own labels do not make an issue sensitive', () => {
   const labels = ['worker-reviewed', 'jira-worker', 'needs-owner', 'needs-go-ahead', 'worker-go', 'worker-parked', 'worker-done'];
   assert.equal(isSecuritySensitive(issue({ key: 'KAN-1', labels })), false);
@@ -351,4 +428,83 @@ test('worker-go clears a large issue, whether it is large by its type, its words
 test('a small review verdict does not shrink an issue that is large on its own', () => {
   assert.equal(needsGoAhead(issue({ key: 'KAN-1', type: 'Story' }), false, 'small'), true);
   assert.equal(needsGoAhead(issue({ key: 'KAN-2', type: 'Bug', summary: 'Token refresh loops' }), true, 'small'), true);
+});
+
+// ---- the whole go-ahead table, against an expectation written separately from the code ----
+
+test('needsGoAhead over every mix of type, sensitive words, storiesAuto, worker-go and review verdict', () => {
+  const types = ['Bug', 'Task', 'Story', 'Feature', 'Epic'];
+  const reviews: Array<'small' | 'large' | undefined> = [undefined, 'small', 'large'];
+
+  // Written from the rule in the owner's ruling, not from the code: when does a worker have to wait for worker-go?
+  function mustWait(type: string, sensitive: boolean, storiesAuto: boolean, hasGo: boolean, review: 'small' | 'large' | undefined): boolean {
+    const bigByNature = type === 'Story' || type === 'Feature' || type === 'Epic' || sensitive;
+    const big = bigByNature || review === 'large';
+    if (!big) return false; // small work runs on its own
+    if (hasGo) return false; // the owner has said yes
+    const storyLike = type === 'Story' || type === 'Feature';
+    if (storiesAuto && storyLike && !sensitive) return false; // --stories auto
+    return true;
+  }
+
+  let rows = 0;
+  for (const type of types) {
+    for (const sensitive of [false, true]) {
+      for (const storiesAuto of [false, true]) {
+        for (const hasGo of [false, true]) {
+          for (const review of reviews) {
+            const c = issue({
+              key: 'KAN-1',
+              type,
+              summary: sensitive ? 'Check tenant isolation on the reports API' : 'Rename the Reports menu entry',
+              labels: hasGo ? ['worker-go'] : [],
+            });
+            const label = `${type} sensitive=${sensitive} storiesAuto=${storiesAuto} worker-go=${hasGo} review=${review}`;
+            assert.equal(needsGoAhead(c, storiesAuto, review), mustWait(type, sensitive, storiesAuto, hasGo, review), label);
+            rows++;
+          }
+        }
+      }
+    }
+  }
+  assert.equal(rows, 120);
+});
+
+test('the cases the table is there to pin: a Story the review calls large is not held by storiesAuto, a sensitive Task with worker-go is not held', () => {
+  const story = issue({ key: 'KAN-1', type: 'Story', summary: 'Let people pick a report colour' });
+  assert.equal(needsGoAhead(story, true, 'large'), false);
+  const tenantTask = issue({ key: 'KAN-2', type: 'Task', summary: 'Check tenant isolation', labels: ['worker-go'] });
+  assert.equal(needsGoAhead(tenantTask, true), false);
+  assert.equal(needsGoAhead(tenantTask, true, 'large'), false);
+});
+
+// ---- a candidate with fields missing must not crash a pick cycle ----
+
+test('a candidate with missing or null fields does not throw in rank, isEligible, isSecuritySensitive, scopeOf or needsGoAhead', () => {
+  const bare = { key: 'KAN-9' } as unknown as Candidate;
+  const nulls = { key: 'KAN-8', type: null, priority: null, created: null, labels: null, summary: null, assignee: null } as unknown as Candidate;
+  const odd = { key: 'KAN-7', type: 'Task', priority: 'High', created: '2026-12-01T00:00:00.000Z', labels: [null, 7, 'worker-go'], summary: undefined } as unknown as Candidate;
+  const noKey = { type: 'Bug', priority: 'High', created: '2026-12-01T00:00:00.000Z', labels: [], summary: 'x' } as unknown as Candidate;
+  const good = issue({ key: 'KAN-1', type: 'Story', priority: 'Medium' });
+
+  for (const c of [bare, nulls, odd, noKey]) {
+    assert.doesNotThrow(() => rank([c, good]));
+    assert.doesNotThrow(() => isEligible(c, ctx()));
+    assert.doesNotThrow(() => isSecuritySensitive(c));
+    assert.doesNotThrow(() => scopeOf(c));
+    assert.doesNotThrow(() => needsGoAhead(c, true, 'large'));
+    assert.doesNotThrow(() => needsGoAhead(c, false));
+  }
+
+  for (const c of [bare, nulls]) {
+    assert.equal(isSecuritySensitive(c), false);
+    assert.equal(scopeOf(c), 'small');
+    assert.equal(needsGoAhead(c, false), false);
+    assert.equal(needsGoAhead(c, false, 'large'), true);
+    assert.equal(isEligible(c, ctx()).ok, true);
+    // a missing type counts as "other" and a missing priority sorts last
+    assert.deepEqual(keys(rank([c, good])), ['KAN-1', c.key]);
+  }
+  assert.deepEqual(keys(rank([bare, issue({ key: 'KAN-2', type: 'Bug', priority: 'Lowest' })])), ['KAN-2', 'KAN-9']);
+  assert.equal(extractImpRef(undefined as unknown as string), undefined);
 });

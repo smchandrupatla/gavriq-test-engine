@@ -41,8 +41,20 @@ const GO_LABEL = 'worker-go';
 const TYPE_ORDER = ['bug', 'task'];
 const PRIORITY_ORDER = ['highest', 'high', 'medium', 'low', 'lowest'];
 
+/**
+ * Candidates come out of a Claude run, so a field can be missing or null at run time even though the types say it is there.
+ * Every rule reads fields through these helpers so one malformed candidate cannot crash a whole pick cycle.
+ */
+function norm(s: string | null | undefined): string {
+  return typeof s === 'string' ? s.trim().toLowerCase() : '';
+}
+
+function labelsOf(c: Candidate): string[] {
+  return Array.isArray(c.labels) ? c.labels.filter((l): l is string => typeof l === 'string') : [];
+}
+
 function hasLabel(c: Candidate, label: string): boolean {
-  return c.labels.some((l) => l.toLowerCase() === label);
+  return labelsOf(c).some((l) => norm(l) === label);
 }
 
 /** The search sent to Jira. Ordering is applied in code by `rank`. */
@@ -58,28 +70,30 @@ export function buildPickJql(): string {
 
 /** The `IMP-…` reference in a leading `[IMP-…]` of the title, or undefined. */
 export function extractImpRef(summary: string): string | undefined {
-  const m = /^\s*\[(IMP-[^\]]+)\]/.exec(summary);
+  const m = /^\s*\[(IMP-[^\]]+)\]/.exec(typeof summary === 'string' ? summary : '');
   return m?.[1]?.trim();
 }
 
-function typeRank(type: string): number {
-  const i = TYPE_ORDER.indexOf(type.trim().toLowerCase());
+function typeRank(type: string | null | undefined): number {
+  const i = TYPE_ORDER.indexOf(norm(type));
   return i === -1 ? TYPE_ORDER.length : i;
 }
 
-function priorityRank(priority: string): number {
-  const i = PRIORITY_ORDER.indexOf(priority.trim().toLowerCase());
+function priorityRank(priority: string | null | undefined): number {
+  const i = PRIORITY_ORDER.indexOf(norm(priority));
   return i === -1 ? PRIORITY_ORDER.length : i;
 }
 
 /** Oldest first; a time that cannot be read sorts after the ones that can, by its text. */
-function compareCreated(a: string, b: string): number {
-  const ta = Date.parse(a);
-  const tb = Date.parse(b);
+function compareCreated(a: string | null | undefined, b: string | null | undefined): number {
+  const sa = typeof a === 'string' ? a : '';
+  const sb = typeof b === 'string' ? b : '';
+  const ta = Date.parse(sa);
+  const tb = Date.parse(sb);
   if (!Number.isNaN(ta) && !Number.isNaN(tb)) return ta - tb;
   if (!Number.isNaN(ta)) return -1;
   if (!Number.isNaN(tb)) return 1;
-  return a < b ? -1 : a > b ? 1 : 0;
+  return sa < sb ? -1 : sa > sb ? 1 : 0;
 }
 
 /** Bug, then Task, then everything else; then High before Low; then oldest first. Returns a new list. */
@@ -94,19 +108,27 @@ export function rank(candidates: Candidate[]): Candidate[] {
 
 /**
  * Whole words (or the same word inside a hyphenated or underscored name) of the areas that always need the owner's say-so:
- * sign-in and identity, encryption and keys, tenant isolation, audit, data access, uploads, sessions and tokens.
- * A word glued to other letters does not count, so `monkey` is not `key` and `accessibility` is not `access`.
+ * signing in and out, identity and authentication, passwords, secrets and credentials, permissions, encryption and keys,
+ * tenant isolation, audit, data access, uploads, sessions and tokens.
+ * A word glued to other letters does not count, so `monkey` is not `key`, `accessibility` is not `access` and `author` is
+ * not `auth`. A miss lets an issue skip the owner's go-ahead, so the list leans towards matching.
  */
 const SECURITY_WORD = new RegExp(
   '(?<![a-z0-9])(?:' +
     [
-      'sign(?:-|\\s)?in',
+      'sign(?:ing|ed)?[-\\s]{0,3}(?:in|out)s?', // sign-in, signin, sign in, signing in, signed in, sign-out
+      'log(?:ging|ged)?[-\\s]{0,3}(?:in|out)s?', // login, log in, log-in, logging in, logout, log out
       'identit(?:y|ies)',
+      'auth(?:n|z|entication|enticat(?:e|ed|es|ing|or)|oriz(?:e|ed|es|ing|ation)|oris(?:e|ed|es|ing|ation))?s?',
+      'sso|mfa|2fa|oauth2?',
       'passwords?',
-      '(?:en|de)crypt(?:s|ed|ion|ing)?',
-      'keys?',
-      'tenants?',
-      'audit(?:s|ed|ing)?',
+      'credentials?',
+      'secrets?',
+      'permissions?',
+      '(?:un|re)?(?:en|de)?crypt(?:s|ed|ion|ing|o|ography|ographic)?', // encrypt, unencrypted, re-encrypt, decryption
+      'keys?|keystores?|keypairs?',
+      '(?:multi-?)?tenan(?:ts?|cy)', // tenant, multitenant, multi-tenancy
+      'audit(?:s|ed|ing|or|ors)?',
       'upload(?:s|ed|ing)?',
       'access(?:es|ed|ing)?',
       'sessions?',
@@ -117,12 +139,13 @@ const SECURITY_WORD = new RegExp(
 );
 
 export function isSecuritySensitive(c: Candidate): boolean {
-  return SECURITY_WORD.test(c.summary) || c.labels.some((l) => SECURITY_WORD.test(l));
+  const summary = typeof c.summary === 'string' ? c.summary : '';
+  return SECURITY_WORD.test(summary) || labelsOf(c).some((l) => SECURITY_WORD.test(l));
 }
 
 /** Large for Stories, Features, Epics and security-sensitive work; small otherwise. */
 export function scopeOf(c: Candidate): 'small' | 'large' {
-  const type = c.type.trim().toLowerCase();
+  const type = norm(c.type);
   if (type === 'story' || type === 'feature' || type === 'epic') return 'large';
   return isSecuritySensitive(c) ? 'large' : 'small';
 }
@@ -134,7 +157,7 @@ export function isEligible(c: Candidate, ctx: EligibilityContext): Eligibility {
   if (hasLabel(c, GO_AHEAD_LABEL) && !hasLabel(c, GO_LABEL)) {
     return { ok: false, reason: 'waiting for go-ahead' };
   }
-  if (Object.hasOwn(ctx.skipped, c.key)) {
+  if (typeof c.key === 'string' && Object.hasOwn(ctx.skipped, c.key)) {
     const why = ctx.skipped[c.key];
     return { ok: false, reason: why ? `skipped: ${why}` : 'skipped' };
   }
@@ -161,7 +184,7 @@ export function needsGoAhead(c: Candidate, storiesAuto: boolean, reviewScope?: '
   const large = scopeOf(c) === 'large' || reviewScope === 'large';
   if (!large) return false;
   if (hasLabel(c, GO_LABEL)) return false;
-  const type = c.type.trim().toLowerCase();
+  const type = norm(c.type);
   if (storiesAuto && (type === 'story' || type === 'feature') && !isSecuritySensitive(c)) return false;
   return true;
 }
