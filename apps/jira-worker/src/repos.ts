@@ -68,6 +68,24 @@ export function makeDefaultExec(timeoutMs: number): Exec {
 /** The Exec used when none is given: five minutes per command. */
 export const defaultExec: Exec = makeDefaultExec(300_000);
 
+export interface TypeCheckCommand {
+  cmd: string;
+  args: readonly string[];
+}
+
+/**
+ * How each repository is type-checked before the worker opens a pull request (the gate is in cycle.ts, `localGates`). Both
+ * repositories check with `tsc --noEmit`: that is their own `typecheck` script in package.json, and what this
+ * repository's CI runs. The compiler is started with `node`, not `npx`: the worker runs commands without a shell, and
+ * on Windows `npx` cannot be started without one. `--pretty false` keeps the output to one `path(line,col): error TSnnnn:
+ * message` line per error. A repository with no type check stands here as `null`: it is skipped with one log line, and
+ * no command is made up for it. This table is the only place the command is written.
+ */
+export const TYPE_CHECK: Readonly<Record<RepoName, TypeCheckCommand | null>> = {
+  'sand-bench': { cmd: 'node', args: ['node_modules/typescript/bin/tsc', '--noEmit', '--pretty', 'false'] },
+  engine: { cmd: 'node', args: ['node_modules/typescript/bin/tsc', '--noEmit', '--pretty', 'false'] },
+};
+
 const SAND_BENCH_NAME = /^sbe-wt-([a-z][a-z0-9]*-\d+)$/;
 const ENGINE_NAME = /^gte-jw-([a-z][a-z0-9]*-\d+)$/;
 const SAND_BENCH_PREFIX = 'sbe-wt-';

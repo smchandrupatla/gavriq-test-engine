@@ -8,7 +8,7 @@ import { CircuitBreaker, type RunResult, type Runner, type SpawnLike } from '../
 import { EnvironmentFault, deployExec } from '../apps/jira-worker/src/deploy.js';
 import { makeEngine } from '../apps/jira-worker/src/engine.js';
 import type { Candidate } from '../apps/jira-worker/src/pick.js';
-import { makeDefaultExec, type Exec } from '../apps/jira-worker/src/repos.js';
+import { TYPE_CHECK, makeDefaultExec, type Exec } from '../apps/jira-worker/src/repos.js';
 import {
   InstanceLockError,
   LOCK_STALE_MS,
@@ -465,6 +465,51 @@ test('issueWorktreeExec runs only the cycle\'s git and test commands, only insid
   assert.equal(ran.length, 9);
 });
 
+test('issueWorktreeExec lets the type check through as the table has it, for its own repository only, and runs it under its own time limit', () => {
+  const root = path.join(os.tmpdir(), 'jw-guard');
+  const p = { sandBenchReal: path.join(root, 'sand-bench-enterprise'), sandBenchClean: path.join(root, 'sbe-local-stack'), engineRoot: path.join(root, 'gavriq-test-engine') };
+  const ran: string[] = [];
+  const guarded = issueWorktreeExec(
+    (cmd, args, cwd) => { ran.push(`long ${cmd} ${args.join(' ')} @ ${path.basename(cwd)}`); return 'ok'; },
+    p,
+    (cmd, args, cwd) => { ran.push(`check ${cmd} ${args.join(' ')} @ ${path.basename(cwd)}`); return 'checked'; },
+  );
+  const sb = path.join(root, 'sbe-wt-kan-1');
+  const en = path.join(root, 'gte-jw-kan-1');
+  const sbCheck = TYPE_CHECK['sand-bench'];
+  const enCheck = TYPE_CHECK.engine;
+  assert.ok(sbCheck && enCheck, 'both repositories have a type check');
+  // The compiler itself, started with node (npx cannot be started without a shell on Windows), and it writes nothing.
+  for (const c of [sbCheck, enCheck]) {
+    assert.equal(c.cmd, 'node');
+    assert.deepEqual([...c.args], ['node_modules/typescript/bin/tsc', '--noEmit', '--pretty', 'false']);
+  }
+  assert.equal(guarded(sbCheck.cmd, [...sbCheck.args], sb), 'checked');
+  assert.equal(guarded(enCheck.cmd, [...enCheck.args], en), 'checked');
+  assert.equal(guarded('node', ['--import', 'tsx', '--test', 'tests/x.test.ts'], sb), 'ok', 'every other command keeps the long limit');
+  assert.deepEqual(ran, [
+    'check node node_modules/typescript/bin/tsc --noEmit --pretty false @ sbe-wt-kan-1',
+    'check node node_modules/typescript/bin/tsc --noEmit --pretty false @ gte-jw-kan-1',
+    'long node --import tsx --test tests/x.test.ts @ sbe-wt-kan-1',
+  ]);
+  // Nothing near it gets through: another script, more or other options, a project elsewhere, a build that writes files.
+  ran.length = 0;
+  for (const args of [
+    ['node_modules/typescript/bin/tsc'], ['node_modules/typescript/bin/tsc', '--noEmit'], ['node_modules/typescript/bin/tsc', '--noEmit', '--pretty', 'false', '--outDir', 'x'],
+    ['node_modules/typescript/bin/tsc', '--build', '--pretty', 'false'], ['node_modules/typescript/bin/tsc', '--noEmit', '-p', '../sand-bench-enterprise'],
+    ['../x/node_modules/typescript/bin/tsc', '--noEmit', '--pretty', 'false'], ['node_modules/.bin/tsc', '--noEmit', '--pretty', 'false'],
+  ]) {
+    assert.throws(() => guarded('node', args, sb), /refus/i, args.join(' '));
+  }
+  assert.throws(() => guarded('npx', ['tsc', '--noEmit'], sb), /refus/i);
+  // And never outside an issue worktree: not in the engine checkout, not in the real or the clean Sand Bench checkout.
+  for (const cwd of [p.engineRoot, p.sandBenchReal, p.sandBenchClean]) assert.throws(() => guarded(enCheck.cmd, [...enCheck.args], cwd), /issue worktree/, cwd);
+  assert.deepEqual(ran, []);
+  // Without a type-check exec of its own (tests, older callers) the command still runs, through the one exec there is.
+  const one = issueWorktreeExec((cmd, args) => `${cmd} ${args[0]}`, p);
+  assert.equal(one(enCheck.cmd, [...enCheck.args], en), 'node node_modules/typescript/bin/tsc');
+});
+
 // ---------------------------------------------------------------- small pieces
 
 test('sleepUnlessStopped sleeps in slices and stops at the first slice after the stop', async () => {
@@ -613,8 +658,9 @@ function buildWorld(dryRun: boolean) {
     if (url.includes('run-fix-loops')) return new Response('{"data":{"state":"converged"}}', { status: 200 });
     return new Response('{"data":{"run_id":"r1"}}', { status: 202 });
   }) as typeof fetch;
+  const typeCheckExec: Exec = (cmd, args) => { touched.push(`typecheck ${cmd} ${args.join(' ')}`); return ''; };
   const io: WorkerIo = {
-    exec, quickExec, deployExec: dexec, fetch: fetchFn, spawn, lookupClaude: () => 'claude-for-tests',
+    exec, quickExec, typeCheckExec, deployExec: dexec, fetch: fetchFn, spawn, lookupClaude: () => 'claude-for-tests',
     now: () => new Date('2026-12-24T10:00:00.000Z'), sleep: async () => {}, print: () => {}, printErr: () => {},
     env: {}, pid: 1, isAlive: () => false, onSignal: () => {}, onExit: () => {}, exit: () => { throw new Error('exit'); },
   };
@@ -658,6 +704,27 @@ test('buildDeps (not a dry run) wires every writer to the real machine through i
   assert.ok(w.touched.some((t) => /exec gh pr create/.test(t)));
   // The cycle's own exec is the guarded one: never the real checkout.
   assert.throws(() => d.exec('git', ['diff'], path.join(w.root, 'sand-bench-enterprise')), /issue worktree/);
+});
+
+test('buildDeps: the type check before a pull request runs through its own exec (10 minutes on the real machine), with a heartbeat before and after', () => {
+  const w = buildWorld(false);
+  let beats = 0;
+  const built = buildDeps({ ...w.config, heartbeat: () => { beats++; } }, w.io);
+  const check = TYPE_CHECK.engine;
+  assert.ok(check);
+  w.touched.length = 0;
+  beats = 0;
+  built.deps.exec(check.cmd, [...check.args], path.join(w.root, 'gte-jw-kan-12'));
+  assert.deepEqual(w.touched, ['typecheck node node_modules/typescript/bin/tsc --noEmit --pretty false'], 'not through the 30-minute exec');
+  assert.equal(beats, 2, 'the lock is refreshed before and after it');
+  // A unit test of the change keeps the long limit.
+  w.touched.length = 0;
+  built.deps.exec('node', ['--import', 'tsx', '--test', 'tests/x.test.ts'], path.join(w.root, 'sbe-wt-kan-12'));
+  assert.deepEqual(w.touched, ['exec node --import tsx --test tests/x.test.ts']);
+  // The limits on the real machine, read from the source: realIo is never run in a test.
+  const source = fs.readFileSync(new URL('../apps/jira-worker/src/wire.ts', import.meta.url), 'utf8');
+  assert.match(source, /typeCheckExec: makeDefaultExec\(10 \* MIN\),/);
+  assert.match(source, /\n    exec: makeDefaultExec\(30 \* MIN\),/);
 });
 
 test('buildDeps in a dry run refuses every writer before it touches anything', async () => {

@@ -403,6 +403,22 @@ It never:
   branch is read once more right before the first push, because the checks in between run code the implement run wrote.
   The follow-up pull request that takes released lines out of `scripts/link-known-defects.mjs` is built by the code
   itself, not by a model run, and is not under this list. The engine run's prompt states the same list.
+- **A type check before any pull request.** The first live run opened a pull request whose new test did not compile;
+  the repository's CI refused it and a person had to correct it. So the checks before a pull request now type-check
+  each worktree the change is in, beside the unit tests and the catalogue checks:
+  `node node_modules/typescript/bin/tsc --noEmit --pretty false`. That is the check each repository's own `typecheck`
+  script makes (`tsc --noEmit`), started with `node` because the worker runs its commands without a shell. The command
+  stands once, in `TYPE_CHECK` in `apps/jira-worker/src/repos.ts`; a repository entered there as having no type check
+  is skipped with the log line "no type check is configured in …", and no command is made up for it. The check has
+  10 minutes. **An error counts only when it is in a file the change touches:** the files git shows as changed or added
+  on the branch, not the ones the change deletes. The round then fails before any pull request is opened: the Jira
+  comment and the next implement round get the number of errors and the first 20 error lines (each cut at 300
+  characters, `.env` values replaced by `***`), and it is one of the three attempts. Errors in files the change does
+  not touch were there before it: the log says how many ("shows N errors in files the change does not touch") and
+  nothing fails. A type check that could not be read fails the round too, with "the type check of … could not be
+  run": no compiler in the worktree, a check stopped at its time limit, or an error with no line of the form
+  `path(line,col): error TSnnnn: …`. It never passes unread. The implement prompt also asks the run to make the type
+  check itself before it finishes; the gate is what enforces it. See residual risk 26 for what this does not catch.
 - **What a Jira run can read on this machine.** Every run that talks to Jira (pick, review, claim, note, record,
   read-back, close) starts in the empty folder `logs/jira-worker.scratch`, not in a checkout; the worker refuses to start
   when that folder holds anything. Six of them (all but the review) are refused every local tool: reading, searching and
@@ -586,6 +602,22 @@ Stated honestly; none of them is hidden by the tests.
     cut there. The review's check reads the plan as the code writes it; if Jira shows the posted record differently (its
     own markup around the text), the closing check may still refuse it after the proof, and the issue parks with that
     reason after three proof attempts.
+26. **What the type check before a pull request does not catch, and where it is stricter than CI.** It fails a round
+    only for errors in files the change touches. A change that breaks the types of a file it does not touch (it changes
+    a function, and a caller elsewhere no longer compiles) passes, with only the log line that counts such errors, and
+    is caught by the repository's CI once the pull request is open, not before. The other way round, an error that was
+    already in a touched file before the change counts as the change's: the code cannot tell, and the next round is
+    told to correct it. Sand Bench's CI compares its errors with a list of known ones
+    (`scripts/deploy/known-typecheck-errors.json` there, empty when this was written); the worker does not read that
+    list, so for a touched file it is stricter than that CI. The touched files are the list git gave when the implement
+    round ended, and paths are compared without regard to case. An error line that names no file (a broken
+    `tsconfig.json`) is not counted when file errors are printed beside it; alone, it is "could not be run". A Sand
+    Bench checkout without `node_modules` gives its worktrees no link, so the type check there "could not be run" in
+    every round and the issue parks after three attempts, as it already would for its unit tests: run `npm ci` in the
+    real Sand Bench checkout. Not seen live yet: the gate has only run against fakes. The same command, tried by hand
+    in a scratch project, printed its errors in the form the gate reads, with paths relative to the folder and exit
+    code 2, and this repository's whole check took 37 seconds on this machine; that a Sand Bench worktree is checked
+    within the 10 minutes is a first-run live check.
 
 ## First supervised run (checklist)
 

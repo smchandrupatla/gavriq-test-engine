@@ -6,6 +6,7 @@ import path from 'node:path';
 import * as repos from '../apps/jira-worker/src/repos.js';
 import {
   ENGINE_FILES_RULE,
+  TYPE_CHECK,
   createWorktree,
   defaultExec,
   engineFileRefusal,
@@ -1057,6 +1058,23 @@ test('ENGINE_FILES_RULE says in words what engineFileRefusal enforces (R74)', ()
     assert.ok(ENGINE_FILES_RULE.includes(must), must);
   }
   assert.equal(/\n/.test(ENGINE_FILES_RULE), false, 'one line: it goes into prompts, comments and notes');
+});
+
+test('TYPE_CHECK: one table says how each repository is type-checked: the compiler itself, no shell, nothing written (live fix 1)', () => {
+  assert.deepEqual(Object.keys(TYPE_CHECK).sort(), ['engine', 'sand-bench']);
+  for (const [repo, check] of Object.entries(TYPE_CHECK)) {
+    assert.ok(check, `${repo} has a type check`);
+    assert.equal(check.cmd, 'node', `${repo}: started with node, never npx or a shell`);
+    assert.deepEqual([...check.args], ['node_modules/typescript/bin/tsc', '--noEmit', '--pretty', 'false'], repo);
+  }
+  // It is the check this repository's own script and CI run (`npm run typecheck`).
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { scripts?: Record<string, string> };
+  assert.equal(pkg.scripts?.typecheck, 'tsc --noEmit');
+  // The command stands in the table and nowhere else in the worker's code.
+  const folder = new URL('../apps/jira-worker/src/', import.meta.url);
+  for (const name of fs.readdirSync(folder).filter((n) => n.endsWith('.ts') && n !== 'repos.ts')) {
+    assert.doesNotMatch(fs.readFileSync(new URL(name, folder), 'utf8'), /typescript\/bin\/tsc/, name);
+  }
 });
 
 test('the exported surface is exactly the functions the policy tests cover', () => {

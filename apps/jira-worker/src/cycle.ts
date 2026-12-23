@@ -5,7 +5,7 @@ import type { CaseStatus, Engine } from './engine.js';
 import { casesWaitingOn } from './known-defects.js';
 import { PICK_TIERS, TIER_WORDS, isEligible, knownKeys, needsGoAhead, rank, type Candidate, type ImpStatus, type PickTier } from './pick.js';
 import type { WorkerLabel } from './prompts.js';
-import { ENGINE_FILES_RULE, engineFileRefusal, sanitizeSlug, type Exec, type PrStatus } from './repos.js';
+import { ENGINE_FILES_RULE, TYPE_CHECK, engineFileRefusal, sanitizeSlug, type Exec, type PrStatus, type TypeCheckCommand } from './repos.js';
 import {
   DescriptionChangedError,
   RecordTooLargeError,
@@ -79,8 +79,10 @@ export interface WorkerDeps {
   save(): void;
   stages: Stages;
   repos: CycleRepos;
-  /** Runs git (diff, rev-parse) and the unit tests in an issue worktree. */
+  /** Runs git (diff, rev-parse), the unit tests and the type check in an issue worktree. */
   exec: Exec;
+  /** The type check of each repository before a pull request (null: it has none). Default: `TYPE_CHECK` in repos.ts. */
+  typeCheck?: Readonly<Record<RepoName, TypeCheckCommand | null>>;
   engine: Engine;
   deploy: Pick<Deployer, 'windowOpen' | 'deployLocal' | 'registerCatalogue' | 'checkCatalogue'>;
   /** The same quiet-queue check the deployer uses; registerCatalogue neither takes the lock nor waits for quiet. */
@@ -798,6 +800,63 @@ function runUnit(d: WorkerDeps, wt: string, path: string): TestRecord['status'] 
   }
 }
 
+/** How a comment or a log line names each repository. */
+const REPO_WORDS: Record<RepoName, string> = { 'sand-bench': 'Sand Bench', engine: 'the test engine' };
+/** One error as tsc prints it with `--pretty false`: `path(line,col): error TSnnnn: message`. Capture 1 is the path. */
+const TSC_ERROR = /^(.+?)\((\d+),(\d+)\): error TS\d+: /;
+/** How many type errors a failed check names, and how long each named line may be. */
+const TYPE_ERRORS_NAMED = 20;
+const TYPE_ERROR_LINE_MAX = 300;
+
+/** A path as git or tsc prints it, made comparable: forward slashes, no leading `./`, lower case (Windows names files either way). */
+const comparablePath = (p: string): string => p.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').toLowerCase();
+
+const printedBy = (x: unknown): string => (typeof x === 'string' ? x : x instanceof Uint8Array ? Buffer.from(x).toString('utf8') : '');
+
+/**
+ * The type check of one worktree, before any pull request: null when the change may go on, otherwise the problem for the
+ * checks before the PR (its lines already masked, so they can be kept for the next implement round as they are).
+ *
+ * A type error counts only when it is in a file the change touches (`touched`: the changed and added files git showed
+ * for the branch, without the deleted ones). Errors anywhere else were there before the change: one log line with
+ * their count, and they fail nothing. A command that could not be run, was stopped at its time limit, or ended with an
+ * error and not one line this code can read, is a failed check: a type check never passes without having been read.
+ */
+function typeCheckProblem(d: WorkerDeps, key: string, repo: RepoName, wt: string, touched: string[]): string | null {
+  const where = REPO_WORDS[repo];
+  const check = (d.typeCheck ?? TYPE_CHECK)[repo];
+  if (!check) {
+    log(d, `${key}: no type check is configured in ${where}`);
+    return null;
+  }
+  // Masked first, cut second: a cut through the middle of a secret would leave a piece the mask no longer finds.
+  const short = (text: string): string => {
+    const clean = masked(d, text);
+    return clean.length > TYPE_ERROR_LINE_MAX ? `${clean.slice(0, TYPE_ERROR_LINE_MAX - 1)}…` : clean;
+  };
+  try {
+    d.exec(check.cmd, [...check.args], wt);
+    return null;
+  } catch (e) {
+    const err = (typeof e === 'object' && e !== null ? e : {}) as { status?: unknown; code?: unknown; stdout?: unknown; stderr?: unknown };
+    const printed = `${printedBy(err.stdout)}\n${printedBy(err.stderr)}`;
+    const errors = printed.split(/\r?\n/).map((l) => l.trim()).filter((l) => TSC_ERROR.test(l));
+    if (typeof err.status !== 'number' || !errors.length) {
+      const said = err.code === 'ETIMEDOUT' ? 'it did not end within its time limit' : printed.replace(/\s+/g, ' ').trim() || errText(e);
+      return `the type check of ${where} could not be run (${check.cmd} ${check.args.join(' ')}): ${short(said)}`;
+    }
+    const mine = new Set(touched.map(comparablePath));
+    const own = errors.filter((l) => mine.has(comparablePath(TSC_ERROR.exec(l)?.[1] ?? '')));
+    const others = errors.length - own.length;
+    if (others) {
+      log(d, `${key}: the type check of ${where} shows ${others} error${others === 1 ? '' : 's'} in files the change does not touch; they are the base's own and do not fail the check`);
+    }
+    if (!own.length) return null;
+    const count = `${own.length} error${own.length === 1 ? '' : 's'}${own.length > TYPE_ERRORS_NAMED ? `; the first ${TYPE_ERRORS_NAMED} are named` : ''}`;
+    return `the type check of ${where} failed in files the change touches (${count}):\n${own.slice(0, TYPE_ERRORS_NAMED).map(short).join('\n')}`;
+  }
+}
+
 /** A test as reported by a run, without anything it claimed about the result. */
 const asClaim = (t: TestRecord): TestRecord => ({ name: t.name, kind: t.kind, path: t.path, ...(t.how ? { how: t.how } : {}) });
 
@@ -935,7 +994,10 @@ async function implementOnce(d: WorkerDeps, key: string): Promise<void> {
   );
 }
 
-/** The checks before any PR: unit tests run here, SIT recorded deferred, the catalogue checks in the engine worktree. */
+/**
+ * The checks before any PR: unit tests run here, SIT recorded deferred, the catalogue checks in the engine worktree, and
+ * the type check of each worktree (the first live run opened a pull request whose new test did not compile).
+ */
 async function localGates(d: WorkerDeps, key: string): Promise<string[]> {
   const r = recOf(d, key);
   const problems: string[] = [];
@@ -955,6 +1017,18 @@ async function localGates(d: WorkerDeps, key: string): Promise<string[]> {
     }
   }
   const s = saved(r);
+  for (const repo of s.result?.repos ?? []) {
+    const wt = r.worktrees[repo];
+    if (!wt) {
+      problems.push(`the type check of ${REPO_WORDS[repo]} could not be run: its worktree is not recorded`);
+      continue;
+    }
+    // The files git showed for the branch in this round, without the ones the change deletes.
+    const changed = repo === 'sand-bench' ? (r.changedFiles ?? []) : (s.engineFiles ?? []);
+    const gone = (repo === 'sand-bench' ? s.deleted?.sandBench : s.deleted?.engine) ?? [];
+    const problem = typeCheckProblem(d, key, repo, wt, changed.filter((f) => !gone.includes(f)));
+    if (problem) problems.push(problem);
+  }
   if (s.deletedTests?.length) problems.push(`the change deletes test files, which the worker never does: ${s.deletedTests.join(', ')}`);
   if (!tests.some((t) => t.kind === 'unit' || t.kind === 'catalogue')) {
     problems.push('no unit test or catalogue case was added or fixed (only files git shows as changed count)');

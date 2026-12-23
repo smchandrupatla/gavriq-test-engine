@@ -439,6 +439,8 @@ function workRules(key: string, where: string): string[] {
     '- Do not run npm install, npm i, npm ci, npm uninstall, npm update or npm link: node_modules in this worktree is a',
     '  link (a junction on Windows) to the node_modules of the checkout this worktree was made from, so an install would',
     '  write through it into that checkout. Use what is installed; run a test with npx tsx --test <file>.',
+    '- Before you finish, run the type check of this repository (npx tsc --noEmit) and correct every error it reports in a',
+    '  file you changed: the worker runs the same check and opens no pull request while one is left.',
     '- Never weaken, delete or skip an existing test or case to make something pass.',
     '- Never read, print, copy or commit secrets, tokens, passwords or .env files.',
     '- Follow the repository\'s own conventions for code, tests and docs (its AGENTS.md or CLAUDE.md), as long as they do',

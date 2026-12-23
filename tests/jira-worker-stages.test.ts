@@ -219,6 +219,8 @@ test('the Bug implement prompt asks for a failing test first', async () => {
   }
   assert.match(p, /every commit message.*KAN-41/i);
   assert.match(p, /junction/i);
+  // Live fix 1: the hint. The worker's own type check before the pull request is what enforces it.
+  assert.match(p, /Before you finish, run the type check of this repository \(npx tsc --noEmit\) and correct every error it reports in a\s+file you changed/);
 });
 
 test('the Story implement prompt asks for a test per acceptance criterion', async () => {
@@ -242,6 +244,7 @@ test('the catalogue implement prompt names the skills, the screen shape and forb
   assert.equal(calls[0]!.cwd, 'D:/wt/gte-jw-kan-41-1');
   // R78: true for the engine worktree too, now that it is linked to the engine checkout's node_modules.
   assert.match(p, /node_modules in this worktree is a\s+link \(a junction on Windows\) to the node_modules of the checkout this worktree was made from/);
+  assert.match(p, /Before you finish, run the type check of this repository \(npx tsc --noEmit\)/, 'the catalogue run is told the same (live fix 1)');
 });
 
 test('the catalogue implement prompt states what the engine pull request may change, for every kind of work (R74)', async () => {

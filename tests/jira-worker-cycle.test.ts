@@ -60,6 +60,8 @@ interface Config {
   approve: (key: string, n: number) => boolean;
   unit: (path: string) => 'pass' | 'fail';
   checkCatalogue: (wt: string) => void;
+  /** What the type check prints in a worktree: '' when it is clean, tsc's lines otherwise (exit 2), or the error it throws. */
+  typeCheck: (wt: string, n: number) => string | Error;
   prFate: (repo: RepoName) => 'merge' | 'close' | 'never';
   mergeAfterPolls: number;
   window: () => boolean;
@@ -160,6 +162,7 @@ class World {
     approve: () => true,
     unit: () => 'pass',
     checkCatalogue: () => {},
+    typeCheck: () => '',
     prFate: () => 'merge',
     mergeAfterPolls: 1,
     window: () => true,
@@ -520,6 +523,15 @@ class World {
           return '';
         }
         if (cmd === 'git' && a === 'rev-parse --short origin/main') return `${this.cfg.mainSha}\n`;
+        if (cmd === 'node' && args[0] === 'node_modules/typescript/bin/tsc') {
+          // The type check before the pull request: the compiler itself, started with node, writing nothing.
+          assert.deepEqual(args, ['node_modules/typescript/bin/tsc', '--noEmit', '--pretty', 'false']);
+          this.calls.push(`typecheck ${cwd}`);
+          const out = this.cfg.typeCheck(cwd, this.count(`typecheck ${cwd}`));
+          if (out instanceof Error) throw out;
+          if (out !== '') throw Object.assign(new Error(`Command failed: node ${args.join(' ')}`), { status: 2, stdout: out, stderr: '' });
+          return '';
+        }
         if (cmd === 'node' && args.includes('--test')) {
           const p = args[args.length - 1]!;
           this.calls.push(`unit ${p}`);
@@ -3007,4 +3019,163 @@ test('R90: the same holds for any step, an ordinary error is still the issue\'s 
   assert.equal(plain.rec('KAN-164').attempts, 1);
   assert.equal(plain.state.env, undefined);
   assert.ok(plain.notes.some((n) => /attempt 1 of 3/.test(n.comment)));
+});
+
+// ---------------------------------------------------------------- live fixes: what the first live run (KAN-2050) found
+
+const sbWt = (key: string): string => `D:/smchandrupatla/sbe-wt-${key.toLowerCase()}`;
+const enWt = (key: string): string => `D:/smchandrupatla/gtewt/gte-jw-${key.toLowerCase()}`;
+/** One error line as tsc prints it with `--pretty false`. */
+const tscLine = (file: string, n = 1, message = "Object is possibly 'undefined'."): string => `${file}(${10 + n},5): error TS2532: ${message}`;
+const typeCheckCalls = (w: World): string[] => w.calls.filter((c) => c.startsWith('typecheck '));
+const notesOf = (w: World, key: string): string => (w.rec(key).review as { notes?: string } | undefined)?.notes ?? '';
+
+test('live fix 1: the type check runs in each worktree before any pull request, and a clean one lets the change through', async () => {
+  const w = new World();
+  w.addIssue({ key: 'KAN-301' });
+  assert.equal(await runCycle(w.deps()), 'worked');
+  assert.equal(stageOf(w, 'KAN-301'), 'merged');
+  assert.deepEqual(typeCheckCalls(w), [`typecheck ${sbWt('KAN-301')}`, `typecheck ${enWt('KAN-301')}`], 'once in each worktree');
+  const firstPr = w.calls.findIndex((c) => c.startsWith('openPr '));
+  assert.ok(firstPr > w.calls.indexOf(`typecheck ${enWt('KAN-301')}`), 'both before the first pull request');
+  assert.equal(w.rec('KAN-301').attempts, 0);
+  assert.equal(w.logs.some((l) => /type check/.test(l)), false, 'nothing is said about a clean type check');
+});
+
+test('live fix 1: type errors only in files the change does not touch are the base\'s own: one log line with their count, and the pull request is opened', async () => {
+  const w = new World({
+    // The third error is in a file the change deletes: a deleted file is not one the change "touches" for this check.
+    production: () => ({ ...defaultProduction(), deleted: ['apps/api/src/legacy.ts'] }),
+    typeCheck: (wt) =>
+      wt.includes('sbe-wt-')
+        ? [tscLine('apps/api/src/other.ts'), "  Type 'undefined' is not assignable to type 'string'.", tscLine('tests/old.test.ts', 2), tscLine('apps/api/src/legacy.ts', 3), ''].join('\n')
+        : '',
+  });
+  w.addIssue({ key: 'KAN-302' });
+  assert.equal(await runCycle(w.deps()), 'worked');
+  assert.equal(stageOf(w, 'KAN-302'), 'merged');
+  assert.equal(w.rec('KAN-302').attempts, 0, 'no attempt is counted');
+  assert.equal(w.prCreates, 2);
+  const said = w.logs.filter((l) => /type check/.test(l));
+  assert.deepEqual(said, ["KAN-302: the type check of Sand Bench shows 3 errors in files the change does not touch; they are the base's own and do not fail the check"]);
+  assert.equal(w.notes.some((n) => /type check/.test(n.comment)), false, 'nothing about it goes to Jira');
+});
+
+test('live fix 1: a type error in a file the change touches fails the checks before the pull request, and the next round is told the lines', async () => {
+  const SECRET = 'hunter22-demo-password';
+  let broken = true;
+  const long = tscLine('tests/reports.test.ts', 2, `Type '${'x'.repeat(400)}' is not assignable to type 'string'.`);
+  // A secret that lies across the 300th character: masked first and cut second, no piece of it is left.
+  const across = tscLine('tests/reports.test.ts', 5, `${'y'.repeat(247)}${SECRET} is not a string.`);
+  assert.equal(across.indexOf(SECRET), 290);
+  const w = new World({
+    // Paths as tsc may print them: with backslashes, with a leading "./", in another case. One error is in an untouched file.
+    typeCheck: (wt) =>
+      broken && wt.includes('sbe-wt-')
+        ? [tscLine('tests\\reports.test.ts'), long, tscLine('./Apps/api/src/reports.ts', 3, `Argument '${SECRET}' is not assignable.`), tscLine('apps/api/src/other.ts', 4), across].join('\r\n')
+        : '',
+  });
+  w.addIssue({ key: 'KAN-303' });
+  const d = w.deps();
+  d.mask = (text) => text.split(SECRET).join('***');
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-303'), 'implementing');
+  assert.equal(w.rec('KAN-303').attempts, 1, 'one attempt');
+  assert.equal(w.times('openPr'), 0, 'no pull request in either repository');
+  const note = w.notes.find((n) => /attempt 1 of 3/.test(n.comment));
+  assert.ok(note, w.notes.map((n) => n.comment).join(' | '));
+  assert.match(note.comment, /the checks before the pull request failed:\n- the type check of Sand Bench failed in files the change touches \(4 errors\):\n/);
+  assert.ok(note.comment.includes("tests\\reports.test.ts(11,5): error TS2532: Object is possibly 'undefined'."), note.comment);
+  assert.ok(note.comment.includes("./Apps/api/src/reports.ts(13,5): error TS2532: Argument '***' is not assignable."), 'masked like every other reason');
+  assert.equal(note.comment.includes('apps/api/src/other.ts'), false, 'the error in an untouched file is not named as the change\'s');
+  assert.ok(w.logs.includes("KAN-303: the type check of Sand Bench shows 1 error in files the change does not touch; they are the base's own and do not fail the check"));
+  // What is kept for the next round: every named line masked and cut to 300 characters.
+  const kept = notesOf(w, 'KAN-303');
+  assert.ok(kept.includes('error TS2532'), kept);
+  for (const line of kept.split('\n')) assert.ok(line.length <= 300, `${line.length}: ${line.slice(0, 60)}`);
+  assert.ok(kept.split('\n').some((l) => l.length === 300 && l.endsWith('…') && l.startsWith('tests/reports.test.ts(12,5)')), 'the long line is cut, not dropped');
+  assert.equal(JSON.stringify(w.state).includes(SECRET), false, 'the saved state holds no secret');
+  assert.ok(kept.includes(`${'y'.repeat(247)}*** is no…`), kept);
+  for (const text of [kept, note.comment, w.logs.join('\n')]) assert.equal(text.includes('hunter22'), false, 'nor a piece of one');
+  // The next implement round gets the lines, and with the types put right the pull requests are opened.
+  broken = false;
+  assert.equal(await runCycle(d), 'worked');
+  assert.match(w.plans[1] ?? '', /What this round must change[^]*the type check of Sand Bench failed in files the change touches[^]*tests\\reports\.test\.ts\(11,5\): error TS2532/);
+  assert.equal((w.plans[1] ?? '').includes(SECRET), false);
+  assert.equal(stageOf(w, 'KAN-303'), 'merged');
+  assert.equal(w.rec('KAN-303').attempts, 1);
+});
+
+test('live fix 1: at most the first 20 lines are named, with the count of all of them', async () => {
+  const w = new World({
+    typeCheck: (wt) => (wt.includes('sbe-wt-') ? Array.from({ length: 25 }, (_, i) => tscLine('tests/reports.test.ts', i + 1, `error number ${i + 1}.`)).join('\n') : ''),
+  });
+  w.addIssue({ key: 'KAN-304' });
+  assert.equal(await runCycle(w.deps()), 'worked');
+  assert.equal(w.rec('KAN-304').attempts, 1);
+  const kept = notesOf(w, 'KAN-304');
+  assert.match(kept, /failed in files the change touches \(25 errors; the first 20 are named\):/);
+  assert.equal(kept.split('\n').filter((l) => /error TS2532/.test(l)).length, 20);
+  assert.ok(kept.includes('error number 20.') && !kept.includes('error number 21.'));
+});
+
+test('live fix 1: a type check that could not be run fails the checks before the pull request; it never passes silently', async () => {
+  const failed = (extra: Record<string, unknown>, message = 'Command failed: node node_modules/typescript/bin/tsc --noEmit --pretty false'): Error => Object.assign(new Error(message), extra);
+  const cases: Array<[string, Error, RegExp]> = [
+    ['the compiler is not installed in the worktree', failed({ status: 1, stdout: '', stderr: "Error: Cannot find module 'D:\\smchandrupatla\\sbe-wt-kan-305\\node_modules\\typescript\\bin\\tsc'" }), /Cannot find module/],
+    ['an error that names no file', failed({ status: 2, stdout: "error TS5083: Cannot read file 'tsconfig.json'.\n", stderr: '' }), /TS5083/],
+    ['a non-zero exit that printed nothing', failed({ status: 3, stdout: '', stderr: '' }), /Command failed/],
+    // Stopped at its time limit with half its output: the lines it did print are not the whole answer, so they prove nothing.
+    ['stopped at its time limit', failed({ status: null, code: 'ETIMEDOUT', stdout: `${tscLine('apps/api/src/other.ts')}\n`, stderr: '' }, 'spawnSync node ETIMEDOUT'), /did not end within its time limit/],
+    ['node could not be started', failed({ code: 'ENOENT' }, 'spawnSync node ENOENT'), /ENOENT/],
+  ];
+  for (const [name, thrown, words] of cases) {
+    const w = new World({ typeCheck: (wt) => (wt.includes('sbe-wt-') ? thrown : '') });
+    w.addIssue({ key: 'KAN-305' });
+    assert.equal(await runCycle(w.deps()), 'worked', name);
+    assert.equal(w.rec('KAN-305').attempts, 1, name);
+    assert.equal(stageOf(w, 'KAN-305'), 'implementing', name);
+    assert.equal(w.times('openPr'), 0, `${name}: no pull request`);
+    const kept = notesOf(w, 'KAN-305');
+    assert.match(kept, /the type check of Sand Bench could not be run/, name);
+    assert.match(kept, words, name);
+    assert.equal(/files the change does not touch/.test(w.logs.join('\n')), false, `${name}: nothing is waved through as the base's own`);
+  }
+});
+
+test('live fix 1: a repository with no type check configured is skipped with one log line, and no command is invented', async () => {
+  const w = new World();
+  w.addIssue({ key: 'KAN-306' });
+  const d: WorkerDeps = { ...w.deps(), typeCheck: { 'sand-bench': null, engine: { cmd: 'node', args: ['node_modules/typescript/bin/tsc', '--noEmit', '--pretty', 'false'] } } };
+  assert.equal(await runCycle(d), 'worked');
+  // The fake exec knows no other command, so anything invented for Sand Bench would have failed the round.
+  assert.equal(stageOf(w, 'KAN-306'), 'merged');
+  assert.equal(w.rec('KAN-306').attempts, 0);
+  assert.deepEqual(typeCheckCalls(w), [`typecheck ${enWt('KAN-306')}`], 'the test engine is still checked');
+  assert.deepEqual(w.logs.filter((l) => /type check/.test(l)), ['KAN-306: no type check is configured in Sand Bench']);
+});
+
+test('live fix 1: each repository is checked against its own changed files (Sand Bench and the test engine apart)', async () => {
+  // The same path changed in the other repository does not make an error this change's.
+  const w = new World({ typeCheck: (wt) => (wt.includes('gte-jw-') ? tscLine('tests/reports.test.ts') : tscLine('apps/api/src/catalog/kan-cases.ts')) });
+  w.addIssue({ key: 'KAN-307' });
+  assert.equal(await runCycle(w.deps()), 'worked');
+  assert.equal(stageOf(w, 'KAN-307'), 'merged');
+  assert.equal(w.rec('KAN-307').attempts, 0);
+  assert.deepEqual(w.logs.filter((l) => /type check/.test(l)).map((l) => /type check of (.+) shows 1 error in files the change does not touch/.exec(l)?.[1]), ['Sand Bench', 'the test engine']);
+
+  // An error in the test engine's own changed file is named as the test engine's, and stops both pull requests.
+  const e = new World({ typeCheck: (wt) => (wt.includes('gte-jw-') ? tscLine('apps/api/src/catalog/kan-cases.ts') : '') });
+  e.addIssue({ key: 'KAN-308' });
+  assert.equal(await runCycle(e.deps()), 'worked');
+  assert.equal(e.rec('KAN-308').attempts, 1);
+  assert.equal(e.times('openPr'), 0);
+  assert.match(notesOf(e, 'KAN-308'), /the type check of the test engine failed in files the change touches \(1 error\):\napps\/api\/src\/catalog\/kan-cases\.ts\(11,5\): error TS2532/);
+
+  // A change in Sand Bench alone is type-checked there alone.
+  const s = new World({ review: (c) => ({ ...defaultReview(c), repos: ['sand-bench'] }) });
+  s.addIssue({ key: 'KAN-309' });
+  assert.equal(await runCycle(s.deps()), 'worked');
+  assert.equal(stageOf(s, 'KAN-309'), 'merged');
+  assert.deepEqual(typeCheckCalls(s), [`typecheck ${sbWt('KAN-309')}`]);
 });
