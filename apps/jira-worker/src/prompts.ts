@@ -1,6 +1,6 @@
 import { appendReviewSection, checklistFor } from './completeness.js';
 import { CONTROL_CHARS, NOTES_HEADING, NO_PLAN, RECORD_HEADINGS, charCount, firstChars, noMarkers, recordName, withoutZeroWidth } from './close-gate.js';
-import type { Candidate } from './pick.js';
+import { PICK_PAGE_SIZE, type Candidate } from './pick.js';
 import { ENGINE_FILES_RULE } from './repos.js';
 import type { PrRecord, RepoName, TestRecord } from './state.js';
 
@@ -179,14 +179,16 @@ export function pickPrompt(o: { cloudId: string; jql: string }): string {
     '',
     'Steps:',
     '1. Call searchJiraIssuesUsingJql once, with this JQL exactly (its issue type, its list of keys to leave out and its',
-    '   ORDER BY included: change, shorten or reorder nothing), maxResults 50 and the fields summary, issuetype, priority,',
+    `   ORDER BY included: change, shorten or reorder nothing), maxResults ${PICK_PAGE_SIZE} and the fields summary, issuetype, priority,`,
     '   created, labels, assignee:',
     `   ${o.jql}`,
     '2. For each issue return: key, type (the issue type name), priority (its name), created (as Jira gives it), labels,',
-    '   summary, and assignee (the account id, or null when unassigned). Return at most 50 issues, in the order Jira gave',
+    `   summary, and assignee (the account id, or null when unassigned). Return at most ${PICK_PAGE_SIZE} issues, in the order Jira gave`,
     '   them. Do not fetch a second page.',
     '3. If Jira refuses the search (it answers with an error instead of a list), do not return an empty list and do not',
     '   try another search: return {"error": "<what Jira said, on one line>"} as the result instead.',
+    '   Do the same when the tool answers that the result was too large to show or was saved to a file: do not read the file,',
+    '   do not try another search, do not return an empty list: return {"error": "<what the tool said, on one line>"}.',
     '',
     resultShape('{"issues": [{"key": "KAN-1", "type": "Bug", "priority": "High", "created": "2026-12-01T10:00:00.000+0000", "labels": [], "summary": "...", "assignee": null}]}'),
   ].join('\n');

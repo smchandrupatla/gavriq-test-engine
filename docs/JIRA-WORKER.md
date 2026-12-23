@@ -43,8 +43,10 @@ under the owner's own Jira account.** The worker's comments always start with `J
   be taken. When the listing itself fails (no fetch, a broken clean worktree) every `[IMP-…]` issue is passed over for now,
   as if its spec were in progress; it is not remembered as skipped, so the next cycle after a listing works can take it.
 - **Order:** Bugs first, then Tasks, then every other type; inside each, High before Low and oldest first. The worker
-  asks Jira for one of these three groups at a time: at most 50 issues, in that order (the search itself carries
-  `ORDER BY priority DESC, created ASC`), without the issues it already works on or has set aside. It goes on to the
+  asks Jira for one of these three groups at a time: at most 20 issues, in that order (the search itself carries
+  `ORDER BY priority DESC, created ASC`), without the issues it already works on or has set aside. The page is 20
+  because the Atlassian connector saves a longer answer to a file, and the search run cannot read a file (the number is
+  `PICK_PAGE_SIZE` in `apps/jira-worker/src/pick.ts`; see residual risk 23). It goes on to the
   next group only when the page of the one before holds nothing it can take, so a Task is taken only when no Bug can
   be, and a Story only when no Bug and no Task can be. A planned issue with `worker-go` is found by the search of its
   own type: a Story you said go for is built when no Bug and no Task can be taken. A cycle with nothing to take makes
@@ -491,13 +493,21 @@ Stated honestly; none of them is hidden by the tests.
     answer" names the stage and what the run wrote to its error output. Put right what the error names, or take the
     issue out by hand: put `needs-owner` on it in Jira (the pick leaves such issues alone) and run `--forget` for it. The hourly run ceiling is not an environment
     fault either: the worker just waits its idle time, with nothing saved and nothing counted.
-23. **The pick sees the first 50 issues of each group, and only what the search leaves in.** The search leaves out, by
+23. **The pick sees the first 20 issues of each group, and only what the search leaves in.** The page is 20 because of
+    the Atlassian connector: it shows an answer inline only up to about 20 to 25 KB and saves a longer one to a file,
+    and the search run has no tool that reads a file. One issue comes to about 1 KB. The first dry run against real Jira
+    asked for 50 issues, the answer was 50.5 KB, and the run ended with "Jira refused the search for Bugs: … too large
+    to display …"; 20 issues are about 20 KB and are shown. If 20 issues ever come to more than the connector shows
+    (long titles, many labels), the search fails the same way and the pick ends for that cycle with that reason: then
+    lower `PICK_PAGE_SIZE` in `apps/jira-worker/src/pick.ts`. The search leaves out, by
     key, at most 100 issues the worker already holds: the ones in work first, then the ones it set aside, then parked and
     closed ones (Jira's labels and status keep most of those out anyway). Issues the worker passes over without
-    remembering them (assigned to someone else, an `[IMP-…]` spec in progress) stay in the page: if the first 50 Bugs
-    are all such issues, the Bugs behind them wait and the worker goes on to Tasks. The searches have not run against
-    real Jira yet (the type names `Bug` and `Task`, the order, the list of keys): the first dry run shows whether Jira
-    accepts them. Jira refuses a search that names a key which no longer exists (an issue deleted or moved); when a
+    remembering them (assigned to someone else, an `[IMP-…]` spec in progress) stay in the page, and a page of 20 fills
+    with them sooner than a page of 50 would: if the first 20 Bugs are all such issues, the Bugs behind them wait and
+    the worker goes on to Tasks. The Bugs search has been run against real Jira by hand: Jira accepts its text and the
+    order is right (highest priority first, oldest first inside a priority). The Tasks search, the search for the other
+    types and the list of keys (`key not in (…)`) have not run against real Jira yet, and no search has yet come back
+    through the worker's own run: the next dry runs show that. Jira refuses a search that names a key which no longer exists (an issue deleted or moved); when a
     search with the list fails, the worker asks once more without it, at the price of one more Claude run each time.
     When a group's search fails for good the pick ends for that cycle: a later group never jumps ahead of one that
     could not be read.
@@ -523,7 +533,10 @@ fails and every `[IMP-…]` issue is passed over).
    result, and nothing changes in Jira. Check the line "N open Bugs listed": the issue named first must be the oldest of
    the highest-priority open Bugs (compare with the same search in Jira's own issue view), which shows that Jira accepts
    the search and its order. Run it once more with a saved state that holds at least one skipped or in-work key (after
-   step 3), so the `key not in (…)` part is checked too; the line then says how many were left out.
+   step 3), so the `key not in (…)` part is checked too; the line then says how many were left out. If the run ends with
+   "Jira refused the search for …" and the words "too large" or "saved to a file", the page was more than the connector
+   shows the run: lower `PICK_PAGE_SIZE` (residual risk 23). The first dry run ended that way with a page of 50; the page
+   is now 20, and the Bugs search itself was accepted by Jira with the right order when run by hand.
 2. Confirm the KAN workflow's transition names for In Progress and Done with a read-only transitions check on one issue; if
    they differ, fix the stage prompts first. Two things in the claim and close prompts are known to be unproven and
    are left as they are until this check has shown what the connector takes (`apps/jira-worker/src/prompts.ts`,

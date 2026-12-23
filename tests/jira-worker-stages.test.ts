@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { StageResultError, type RunResult, type Runner, type StageName } from '../apps/jira-worker/src/claude-run.js';
 import { appendReviewSection, assess } from '../apps/jira-worker/src/completeness.js';
 import { NOTES_HEADING, NO_PLAN, RECORD_HEADINGS, validateRecord } from '../apps/jira-worker/src/close-gate.js';
-import { PICK_TIERS, buildPickJql, type Candidate } from '../apps/jira-worker/src/pick.js';
+import { PICK_PAGE_SIZE, PICK_TIERS, buildPickJql, type Candidate } from '../apps/jira-worker/src/pick.js';
 import { PLAN_MAX, proseText } from '../apps/jira-worker/src/prompts.js';
 import { ENGINE_FILES_RULE } from '../apps/jira-worker/src/repos.js';
 import type { PrRecord, TestRecord } from '../apps/jira-worker/src/state.js';
@@ -507,7 +507,7 @@ test('checkLabels: passes, and fails for each kind of violation', () => {
 
 // ---------------------------------------------------------------- pick
 
-test('pick drops invalid candidates, de-duplicates by key and caps at 50', async () => {
+test('pick drops invalid candidates, de-duplicates by key and cuts the list at the page size', async () => {
   const good = (n: number) => ({ key: `KAN-${n}`, type: 'Bug', priority: 'High', created: '2026-12-01T00:00:00Z', labels: [], summary: `s${n}` });
   const issues = [
     good(1),
@@ -526,12 +526,20 @@ test('pick drops invalid candidates, de-duplicates by key and caps at 50', async
   ];
   const { run, calls } = fake({ pick: res({ issues }) });
   const list = await stages(run).pick(1);
-  assert.equal(list.length, 50);
+  // 83 good issues came back; the page is PICK_PAGE_SIZE, so the rest is cut whatever the run returned.
+  assert.equal(list.length, PICK_PAGE_SIZE);
+  assert.equal(list.length, 20);
+  assert.equal(list[list.length - 1]!.key, 'KAN-116', 'the first ones are kept, in the order given');
   assert.deepEqual(list.slice(0, 4).map((c) => c.key), ['KAN-1', 'KAN-9', 'KAN-10', 'KAN-100']);
   assert.equal(list[0]!.summary, 's1');
   assert.deepEqual(list[1], { key: 'KAN-9', type: 'Bug', priority: '', created: '', labels: [], summary: 's9', assignee: 'acct-1' });
   assert.equal(list[2]!.assignee, null);
-  assert.equal(new Set(list.map((c) => c.key)).size, 50);
+  assert.equal(new Set(list.map((c) => c.key)).size, PICK_PAGE_SIZE);
+  // A page of exactly the size, or a shorter one, is kept whole.
+  const exact = await stages(fake({ pick: res({ issues: Array.from({ length: PICK_PAGE_SIZE }, (_, i) => good(500 + i)) }) }).run).pick(1);
+  assert.equal(exact.length, PICK_PAGE_SIZE);
+  const fewer = await stages(fake({ pick: res({ issues: Array.from({ length: PICK_PAGE_SIZE - 1 }, (_, i) => good(500 + i)) }) }).run).pick(1);
+  assert.equal(fewer.length, PICK_PAGE_SIZE - 1);
   assert.match(calls[0]!.prompt, /statusCategory != Done/, 'the JQL from buildPickJql');
   await assert.rejects(stages(fake({ pick: res({ issues: 'none' }) }).run).pick(1), StageResultError);
 });
@@ -1622,4 +1630,31 @@ test("R84: note never adds worker-go, the owner's label, whatever asks for it; n
   // The other six labels are still the worker's to add.
   const ok = fake({ note: res({ done: true, labels: withLabels(BUG, 'needs-go-ahead') }) });
   assert.deepEqual((await stages(ok.run).note(BUG, { comment: 'x', addLabels: ['needs-go-ahead'] })).labels, withLabels(BUG, 'needs-go-ahead'));
+});
+
+// ---------------------------------------------------------------- live check (Task 12 step 1): the pick page
+
+test('the pick prompt asks for a page of PICK_PAGE_SIZE issues in both places, and for an error when the answer is too large to show', async () => {
+  for (const tier of PICK_TIERS) {
+    const { run, calls } = fake({ pick: res({ issues: [] }) });
+    await stages(run).pick(tier, ['KAN-3']);
+    const p = calls[0]!.prompt;
+    assert.ok(p.includes(`maxResults ${PICK_PAGE_SIZE} and the fields`), p);
+    assert.ok(p.includes(`Return at most ${PICK_PAGE_SIZE} issues`), p);
+    // One literal each, so a silent change of the constant is seen here too.
+    assert.match(p, /maxResults 20 and the fields/);
+    assert.match(p, /Return at most 20 issues/);
+    assert.equal(/maxResults 50|at most 50/.test(p), false, 'the page of 50 is gone from the prompt');
+    // An answer the connector saved to a file cannot be read by this run: it is reported, never worked around.
+    assert.match(p, /too large/);
+    assert.match(p, /saved to a file/);
+    assert.match(p, /do not read the file/);
+    assert.match(p, /do not try another search/);
+    assert.equal(p.split('{"error": ').length, 3, 'the error shape is asked for a refusal and for an answer too large to show');
+  }
+  // What the real run returned on the first dry run is an error of its own, not an empty page.
+  const said = 'Jira returned the search results (up to 50 Bug issues), but the response was too large to display and was saved to a local file that this session has no tool to read';
+  const e = await stages(fake({ pick: res({ error: said }) }).run).pick(1).then(() => null, (x: unknown) => x);
+  assert.ok(e instanceof PickSearchError);
+  assert.ok(e.message.includes('too large to display'));
 });

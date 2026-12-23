@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MAX_EXCLUDED_KEYS,
+  PICK_PAGE_SIZE,
   PICK_TIERS,
   TIER_WORDS,
   buildPickJql,
@@ -582,4 +583,11 @@ test('a candidate with missing or null fields does not throw in rank, isEligible
   }
   assert.deepEqual(keys(rank([bare, issue({ key: 'KAN-2', type: 'Bug', priority: 'Lowest' })])), ['KAN-2', 'KAN-9']);
   assert.equal(extractImpRef(undefined as unknown as string), undefined);
+});
+
+// ---------------------------------------------------------------- live check (Task 12 step 1)
+
+test('the pick page is 20 issues: an answer of that size is still shown to the run, one of 50 was saved to a file it cannot read', () => {
+  // A literal on purpose: the prompt and the parser read the constant, so a silent change of it must fail here.
+  assert.equal(PICK_PAGE_SIZE, 20);
 });

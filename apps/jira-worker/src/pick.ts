@@ -74,6 +74,15 @@ const TIER_CLAUSE: Readonly<Record<PickTier, string>> = {
  * model run copies it into the tool call), so it stays short: 100 keys are about 1,000 characters.
  */
 export const MAX_EXCLUDED_KEYS = 100;
+/**
+ * How many issues one search of the pick asks for and keeps: the page. It is 20 because of what the Atlassian connector
+ * does with a long answer: it shows an answer inline only up to about 20 to 25 KB and saves a longer one to a file, and the
+ * pick run is headless with no tool that reads a file, so it never sees a saved answer. One issue with the pick's fields
+ * comes to about 1 KB (the type, priority and assignee carry icon URLs). The first dry run against real Jira asked for 50:
+ * the answer was 50.5 KB, went to a file, and the pick failed; 20 issues are about 20 KB and are shown. The prompt
+ * (`pickPrompt`, twice) and the parser (`stages.pick`) read this one number.
+ */
+export const PICK_PAGE_SIZE = 20;
 /** Exactly a KAN issue key: the only text of the known keys that may reach the search. */
 const PICK_KEY = /^KAN-(\d{1,9})$/;
 const keyNumber = (key: string): number => Number(PICK_KEY.exec(key)?.[1] ?? Number.MAX_SAFE_INTEGER);
@@ -86,7 +95,7 @@ export function tierOf(type: string | null | undefined): PickTier {
 /**
  * The search sent to Jira for one tier: open KAN issues of the tier's type, without the labels that take an issue out of the
  * worker's hands, without the keys the worker already knows, High before Low and oldest first. Jira orders, so the page it
- * returns is the front of the tier and not an arbitrary 50. `knownKeys`: anything that is not exactly a KAN key is
+ * returns is the front of the tier and not an arbitrary `PICK_PAGE_SIZE`. `knownKeys`: anything that is not exactly a KAN key is
  * dropped, repeats are dropped, and at most `MAX_EXCLUDED_KEYS` are named: the first ones given (see `knownKeys`).
  */
 export function buildPickJql(tier: PickTier, knownKeys: readonly string[] = []): string {

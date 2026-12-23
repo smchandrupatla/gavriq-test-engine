@@ -4,7 +4,7 @@ import { NOT_RUN_ON_BUILD, backoffLeftMs, retryParked, runCycle, type Stages, ty
 import { StageResultError } from '../apps/jira-worker/src/claude-run.js';
 import { DeployStopError, EnvironmentFault } from '../apps/jira-worker/src/deploy.js';
 import type { CaseResult, CaseStatus } from '../apps/jira-worker/src/engine.js';
-import { MAX_EXCLUDED_KEYS, tierOf, type Candidate, type ImpStatus, type PickTier } from '../apps/jira-worker/src/pick.js';
+import { MAX_EXCLUDED_KEYS, PICK_PAGE_SIZE, tierOf, type Candidate, type ImpStatus, type PickTier } from '../apps/jira-worker/src/pick.js';
 import { sanitizeSlug } from '../apps/jira-worker/src/repos.js';
 import type { PrRecord, RepoName, TestRecord, WorkerState } from '../apps/jira-worker/src/state.js';
 import {
@@ -181,7 +181,7 @@ class World {
     ffFails: false,
     ffNoop: false,
     envOk: () => true,
-    pageSize: 50,
+    pageSize: PICK_PAGE_SIZE,
   };
   calls: string[] = new CallLog();
   jira = new Map<string, Issue>();

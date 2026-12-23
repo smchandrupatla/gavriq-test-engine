@@ -1,7 +1,7 @@
 import { StageResultError, isEmptyFailure, parseStageResult, type Runner, type StageName } from './claude-run.js';
 import { assess } from './completeness.js';
 import { MAX_TAG_LENGTH, RECORD_HEADINGS, charCount, isTagNamePrefix, planProblem, recordName, stripTags, validateRecord } from './close-gate.js';
-import { TIER_WORDS, buildPickJql, type Candidate, type PickTier } from './pick.js';
+import { PICK_PAGE_SIZE, TIER_WORDS, buildPickJql, type Candidate, type PickTier } from './pick.js';
 import {
   COMMENT_MAX,
   COMMENT_PREFIX,
@@ -76,7 +76,8 @@ export class StageOutageError extends Error {
 
 /**
  * Jira refused the pick's search and the run said so (a key in the list of known keys that no longer exists, a type name
- * the project does not have). Kept apart from an empty page, which would silently send the pick on to the next tier.
+ * the project does not have), or the connector's answer was too large to show the run (it was saved to a file the run
+ * cannot read; see `PICK_PAGE_SIZE`). Kept apart from an empty page, which would silently send the pick on to the next tier.
  */
 export class PickSearchError extends Error {
   constructor(readonly tier: PickTier, said: string) {
@@ -421,9 +422,10 @@ export function makeStages(run: Runner, o: StageOptions) {
 
   return {
     /**
-     * One page (at most 50) of the open KAN issues of one tier (1 Bugs, 2 Tasks, 3 every other type) that the worker may
-     * take, as Jira orders them, without `knownKeys` (see `buildPickJql`). Malformed entries are dropped, duplicates
-     * removed. A search Jira refused throws `PickSearchError`.
+     * One page (at most `PICK_PAGE_SIZE` issues) of the open KAN issues of one tier (1 Bugs, 2 Tasks, 3 every other type)
+     * that the worker may take, as Jira orders them, without `knownKeys` (see `buildPickJql`). Malformed entries are
+     * dropped, duplicates removed, and what comes after the page size is cut. A search Jira refused, or an answer too
+     * large for the connector to show, throws `PickSearchError`.
      */
     async pick(tier: PickTier, knownKeys: readonly string[] = []): Promise<Candidate[]> {
       const r = asObject(await call('pick', pickPrompt({ cloudId, jql: buildPickJql(tier, knownKeys) })), 'pick');
@@ -447,7 +449,7 @@ export function makeStages(run: Runner, o: StageOptions) {
           summary: i.summary,
           ...(typeof i.assignee === 'string' || i.assignee === null ? { assignee: i.assignee } : {}),
         });
-        if (out.length === 50) break;
+        if (out.length === PICK_PAGE_SIZE) break;
       }
       return out;
     },
