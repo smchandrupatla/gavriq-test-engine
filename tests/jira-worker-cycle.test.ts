@@ -38,9 +38,10 @@ interface Issue {
   comments: string[];
 }
 
-interface ProductionSpec { commit: string[]; claimFiles?: string[]; deleted?: string[]; tests: TestRecord[] }
+/** `renamed`: [old path, new path] pairs, committed as renames (git's rename detection sees them as one change). */
+interface ProductionSpec { commit: string[]; claimFiles?: string[]; deleted?: string[]; renamed?: Array<[string, string]>; tests: TestRecord[] }
 /** `added`: the lines the run adds to each committed catalogue file (default: one line naming each case key). */
-interface CatalogueSpec { commit: string[]; caseKeys: string[]; tests: TestRecord[]; added?: string[]; deleted?: string[] }
+interface CatalogueSpec { commit: string[]; caseKeys: string[]; tests: TestRecord[]; added?: string[]; deleted?: string[]; renamed?: Array<[string, string]> }
 
 interface Config {
   review: (c: Candidate, n: number) => ReviewResult | Error;
@@ -164,6 +165,7 @@ class World {
   prCreates = 0;
   git = new Map<string, string[]>();
   deleted = new Map<string, string[]>();
+  renamed = new Map<string, Array<[string, string]>>();
   /** Catalogue file lines per engine worktree, and on main ('main'). */
   content = new Map<string, Map<string, string[]>>([['main', new Map()]]);
   /** Main's catalogue content when each engine worktree's branch was cut (the merge base). */
@@ -287,6 +289,7 @@ class World {
         if (spec instanceof Error) throw spec;
         this.git.set(wt.sandBench, [...new Set([...(this.git.get(wt.sandBench) ?? []), ...spec.commit])]);
         if (spec.deleted) this.deleted.set(wt.sandBench, [...spec.deleted]);
+        if (spec.renamed) this.renamed.set(wt.sandBench, spec.renamed.map(([f, t]) => [f, t]));
         return { changedFiles: spec.claimFiles ?? spec.commit, tests: spec.tests.map((t) => ({ ...t })) };
       },
       implementCatalogue: async (c, wt) => {
@@ -295,6 +298,7 @@ class World {
         if (spec instanceof Error) throw spec;
         this.git.set(wt.engine, [...new Set([...(this.git.get(wt.engine) ?? []), ...spec.commit])]);
         if (spec.deleted) this.deleted.set(wt.engine, [...spec.deleted]);
+        if (spec.renamed) this.renamed.set(wt.engine, spec.renamed.map(([f, t]) => [f, t]));
         const added = spec.added ?? spec.caseKeys.map((k) => `  { key: '${k}', title: 'saved report opens' },`);
         const mine = this.files(wt.engine);
         const base = this.cut.get(wt.engine) ?? new Map<string, string[]>();
@@ -424,16 +428,26 @@ class World {
       },
       exec: (cmd, args, cwd) => {
         const a = args.join(' ');
-        if (cmd === 'git' && a === 'diff --name-only origin/main...HEAD') {
-          this.calls.push(`git diff ${cwd}`);
-          // Blank lines on purpose: they must never become file names. A deleted file is a changed file too.
-          return `\n${[...(this.git.get(cwd) ?? []), ...(this.deleted.get(cwd) ?? [])].join('\n')}\n\n`;
+        if (cmd === 'git' && args[0] === 'diff' && args.includes('--name-only')) {
+          // Like git: a rename is one entry under its new path (status R) unless --no-renames splits it into a deletion
+          // of the old path and an addition of the new one; --diff-filter=D keeps deletions only, =d drops them.
+          const unknown = args.filter((x) => !['diff', '--name-only', '--no-renames', 'origin/main...HEAD'].includes(x) && !x.startsWith('--diff-filter='));
+          assert.deepEqual(unknown, [], `the fake git diff does not know ${unknown.join(' ')}`);
+          const split = args.includes('--no-renames');
+          const filter = args.find((x) => x.startsWith('--diff-filter='))?.slice('--diff-filter='.length) ?? '';
+          type Entry = { path: string; status: 'M' | 'D' | 'A' | 'R' };
+          const entries: Entry[] = [
+            ...(this.git.get(cwd) ?? []).map((path): Entry => ({ path, status: 'M' })),
+            ...(this.deleted.get(cwd) ?? []).map((path): Entry => ({ path, status: 'D' })),
+            ...(this.renamed.get(cwd) ?? []).flatMap(([from, to]): Entry[] =>
+              split ? [{ path: from, status: 'D' }, { path: to, status: 'A' }] : [{ path: to, status: 'R' }],
+            ),
+          ];
+          const shown = entries.filter((e) => (filter === 'D' ? e.status === 'D' : filter === 'd' ? e.status !== 'D' : true));
+          if (!filter) this.calls.push(`git diff ${cwd}`);
+          // Blank lines on purpose: they must never become file names.
+          return `\n${shown.map((e) => e.path).join('\n')}\n\n`;
         }
-        if (cmd === 'git' && a === 'diff --name-only --diff-filter=d origin/main...HEAD') {
-          this.calls.push(`git diff ${cwd}`);
-          return (this.git.get(cwd) ?? []).join('\n');
-        }
-        if (cmd === 'git' && a === 'diff --name-only --diff-filter=D origin/main...HEAD') return (this.deleted.get(cwd) ?? []).join('\n');
         if (cmd === 'git' && a.startsWith('diff origin/main...HEAD -- ')) {
           // The branch's own diff since the cut: the lines it added to each file.
           this.calls.push(`git diff-lines ${cwd}`);
@@ -1722,4 +1736,74 @@ test('R64: at the close a deleted test file is not a changed test file, even in 
   await runCycle(d);
   assert.notEqual(stageOf(w, 'KAN-89'), 'closed');
   assert.ok(w.notes.some((n) => /No test file was added or fixed/.test(n.comment)));
+});
+
+// ---------------------------------------------------------------- fix round 3 (R66)
+
+test('R66a: an already-fixed Bug that moves production code into tests/ is refused, naming the old path', async () => {
+  const w = new World(onlyFixedTests({ renamed: [['apps/api/src/legacy-export.ts', 'tests/legacy-export.ts']] }));
+  w.addIssue({ key: 'KAN-90' });
+  await runCycle(w.deps());
+  assert.equal(w.times('openPr'), 0);
+  assert.equal(w.rec('KAN-90').attempts, 1);
+  assert.ok(w.notes.some((n) => /production code: apps\/api\/src\/legacy-export\.ts \(deleted\)/.test(n.comment)));
+});
+
+test('R66a: renaming a test or catalogue file away counts as deleting a test file', async () => {
+  const sb = new World({ production: () => ({ ...defaultProduction(), renamed: [['tests/old-reports.test.ts', 'docs/old-reports.md']] }) });
+  sb.addIssue({ key: 'KAN-91' });
+  await runCycle(sb.deps());
+  assert.equal(sb.times('openPr'), 0);
+  assert.ok(sb.notes.some((n) => /deletes test files.*tests\/old-reports\.test\.ts/.test(n.comment)));
+  const en = new World({ catalogue: (key) => ({ ...defaultCatalogue(key), renamed: [['apps/api/src/catalog/old-cases.ts', 'docs/old-cases.md']] }) });
+  en.addIssue({ key: 'KAN-92' });
+  await runCycle(en.deps());
+  assert.equal(en.times('openPr'), 0);
+  assert.ok(en.notes.some((n) => /deletes test files.*apps\/api\/src\/catalog\/old-cases\.ts/.test(n.comment)));
+});
+
+test('R66a: moving a file out of apps/web/ still rebuilds web', async () => {
+  const w = new World({
+    production: () => ({ commit: ['tests/banner.test.ts'], renamed: [['apps/web/src/banner.tsx', 'docs/banner-notes.txt']], tests: [{ name: 'the banner is gone', kind: 'unit', path: 'tests/banner.test.ts' }] }),
+  });
+  w.addIssue({ key: 'KAN-93' });
+  const d = w.deps();
+  await w.runUntil(d, () => stageOf(w, 'KAN-93') === 'closed');
+  assert.equal(stageOf(w, 'KAN-93'), 'closed');
+  assert.ok(w.deployCalls[0]!.includes('apps/web/src/banner.tsx'), 'the old path goes to the rebuild');
+  assert.match(w.records[0]!.facts.verifiedOn, /rebuilt: web/);
+  assert.ok(w.records[0]!.facts.changedFiles.includes('apps/web/src/banner.tsx (deleted)'));
+});
+
+test('R66b: the engine side of an already-fixed Bug may change only the catalogue, tests, sit, improvements, docs and markdown', async () => {
+  const fixedWithEngine = (engine: string[]) =>
+    new World({
+      review: (c) => ({ ...defaultReview(c), kind: 'test-only' }),
+      production: () => ({ commit: ['tests/reports.test.ts'], tests: [{ name: 'saved report stays fixed', kind: 'unit', path: 'tests/reports.test.ts' }] }),
+      catalogue: (key) => ({ ...defaultCatalogue(key), commit: ['apps/api/src/catalog/kan-cases.ts', ...engine] }),
+    });
+  const bad = fixedWithEngine(['apps/api/src/routes/export.ts', 'docs/api/cases.md']);
+  bad.addIssue({ key: 'KAN-94' });
+  await runCycle(bad.deps());
+  assert.equal(bad.times('openPr'), 0);
+  assert.ok(bad.notes.some((n) => /production code: test engine: apps\/api\/src\/routes\/export\.ts/.test(n.comment)));
+  assert.ok(!bad.notes.some((n) => /test engine: docs\/api\/cases\.md/.test(n.comment)), 'markdown is allowed anywhere');
+  const served = fixedWithEngine(['docs/api/openapi.yaml']);
+  served.addIssue({ key: 'KAN-95' });
+  await runCycle(served.deps());
+  assert.equal(served.times('openPr'), 0);
+  assert.ok(served.notes.some((n) => /test engine: docs\/api\/openapi\.yaml/.test(n.comment)));
+  const good = fixedWithEngine(['tests/catalog-kan.test.ts', 'sit/engine.sit.ts', 'improvements/kan.json', 'docs/guide/cases.txt', 'NOTES.md']);
+  good.addIssue({ key: 'KAN-96' });
+  await runCycle(good.deps());
+  assert.equal(stageOf(good, 'KAN-96'), 'merged');
+});
+
+test('a commit with no changes at all is no commit: the attempt is counted', async () => {
+  const w = new World({ production: () => ({ commit: [], tests: [] }) });
+  w.addIssue({ key: 'KAN-97' });
+  await runCycle(w.deps());
+  assert.equal(w.times('openPr'), 0);
+  assert.equal(w.rec('KAN-97').attempts, 1);
+  assert.ok(w.notes.some((n) => /left no commit in the Sand Bench worktree/.test(n.comment)));
 });

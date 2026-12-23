@@ -112,6 +112,8 @@ const SAND_BENCH_TEST = /^(?:tests\/|sit\/cases\/)/;
  * outside docs/api (the api serves those files, so they are production content).
  */
 const TEST_ONLY_ALLOWED = /^(?:tests\/|sit\/|improvements\/|docs\/(?!api\/))|\.md$/i;
+/** The same for the engine side of an already-fixed Bug: the catalogue as well, and nothing else that runs. */
+const ENGINE_TEST_ONLY_ALLOWED = /^(?:apps\/api\/src\/catalog\/|tests\/|sit\/|improvements\/|docs\/(?!api\/))|\.md$/i;
 
 /**
  * What the worker keeps about an issue between cycles, saved in the record's `review` field (state.ts gives the record no
@@ -453,12 +455,14 @@ const lines = (out: string): string[] => unique(out.split(/\r?\n/).map((l) => l.
  * checked against what the change may touch. Only where tests are counted as proof are the deleted ones left out.
  */
 function gitChanged(d: WorkerDeps, wt: string): string[] {
-  return lines(d.exec('git', ['diff', '--name-only', 'origin/main...HEAD'], wt));
+  // --no-renames: a rename is listed as its old path (deleted) and its new path (added), so a moved file is never hidden.
+  return lines(d.exec('git', ['diff', '--name-only', '--no-renames', 'origin/main...HEAD'], wt));
 }
 
 /** Files the branch deleted. */
 function gitDeleted(d: WorkerDeps, wt: string): string[] {
-  return lines(d.exec('git', ['diff', '--name-only', '--diff-filter=D', 'origin/main...HEAD'], wt));
+  // --no-renames: the old path of a renamed file is a deleted file (without it, --diff-filter=D skips renames).
+  return lines(d.exec('git', ['diff', '--name-only', '--no-renames', '--diff-filter=D', 'origin/main...HEAD'], wt));
 }
 
 const KEY_CHAR = /[A-Za-z0-9_-]/;
@@ -559,10 +563,10 @@ async function implementOnce(d: WorkerDeps, key: string): Promise<void> {
   const sbGone = sb && inSb ? gitDeleted(d, sb) : [];
   const enGone = en && inEn ? gitDeleted(d, en) : [];
   if (result.kind === 'test-only') {
-    // An already-fixed Bug changes and deletes nothing outside the test paths, in either repository.
+    // An already-fixed Bug changes, adds and deletes nothing outside the test paths, in either repository.
     const production = [
       ...sbFiles.filter((f) => !TEST_ONLY_ALLOWED.test(f)).map((f) => (sbGone.includes(f) ? `${f} (deleted)` : f)),
-      ...enGone.filter((f) => !TEST_ONLY_ALLOWED.test(f) && !CATALOGUE_FILE.test(f)).map((f) => `test engine: ${f} (deleted)`),
+      ...enFiles.filter((f) => !ENGINE_TEST_ONLY_ALLOWED.test(f)).map((f) => `test engine: ${f}${enGone.includes(f) ? ' (deleted)' : ''}`),
     ];
     if (production.length) {
       const why = `the review found ${key} already fixed on main, so only regression tests may change, but these files are production code: ${production.join(', ')}`;
