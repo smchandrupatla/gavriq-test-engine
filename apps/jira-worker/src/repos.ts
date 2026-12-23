@@ -4,15 +4,21 @@
  * Policy (enforced by tests/jira-worker-repos.test.ts, which records every command each function here runs):
  * - This module never merges a pull request and never runs `gh pr merge`, `--admin` or `--auto`. The merge agents merge:
  *   Sand Bench's own merge agent for Sand Bench PRs, `scripts/pr-merger/poll.mjs` for this repository's PRs.
- * - It never force-pushes. The only push is `git push -u origin <branch>` of one plain branch name (no `+refspec`, no
- *   force flag). The one `--force` is on `git worktree remove`, which deletes a worktree folder this app made; it cannot
- *   touch a remote.
+ * - It never force-pushes. The only push is `git push -u origin <branch>` of one branch this app made (`fix/<key>-<slug>` or
+ *   `claude/jira-<key>-<slug>`; never main, never an option or a `+refspec`), and no force flag. The one `--force` is on
+ *   `git worktree remove`, which deletes a worktree folder this app made; it cannot touch a remote.
  * - It never works in the real Sand Bench checkout (`sandBenchReal`) or the clean one (`sandBenchClean`). Each issue gets a
  *   fresh worktree beside the repository. The real checkout's repository is only asked to `fetch`, `rev-parse` and
  *   `worktree list|prune|add|remove`, which never touch its working tree. A worktree path inside either checkout throws.
- * - `removeWorktree` removes only folders named `sbe-wt-*` or `gte-jw-*`, and unhooks the `node_modules` link first, without
- *   following it, so the real checkout's `node_modules` is never deleted through it.
+ * - `removeWorktree` removes only a worktree this app made. Its folder must be named exactly as `createWorktree` names it
+ *   (`sbe-wt-<key>` or `gte-jw-<key>`, so the operator's own `sbe-wt-pageauth` and the like never qualify) and sit in the
+ *   folder `createWorktree` uses; otherwise it throws before running anything. Then git must list it as a registered worktree
+ *   on a branch this app names for that key; if git does not, `removeWorktree` does NOTHING (no command beyond the list, no
+ *   link removal) and returns false without throwing. Only then is the `node_modules` link unhooked, without following it,
+ *   so the real checkout's `node_modules` is never deleted through it, and the worktree removed.
  * - Callers give `onMain` a worktree or the clean checkout, never the real checkout.
+ * - Every command runs without a prompt (`makeDefaultExec`: no stdin, git and gh prompts switched off) and with a time limit,
+ *   so a credential prompt or a network stall cannot hold the worker for ever.
  *
  * Everything runs through an injectable `Exec`, so tests use a recording fake and never run git, gh or the network.
  */
@@ -38,18 +44,41 @@ export interface PrStatus {
   mergeCommit?: string;
 }
 
-/** Runs a command without a shell and returns its standard output. A non-zero exit throws an error with `status`. */
-export const defaultExec: Exec = (cmd, args, cwd) =>
-  execFileSync(cmd, args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 10 * 1024 * 1024 });
+/**
+ * An Exec that runs a command without a shell and returns its standard output. A non-zero exit throws an error with `status`;
+ * a command still running after `timeoutMs` is killed and throws with `status` null (so `onMain` rethrows it rather than
+ * reading it as "not on main"). It has no stdin and git, gh and the Windows credential helper are told never to prompt.
+ */
+export function makeDefaultExec(timeoutMs: number): Exec {
+  return (cmd, args, cwd) =>
+    execFileSync(cmd, args, {
+      cwd,
+      encoding: 'utf8',
+      windowsHide: true,
+      maxBuffer: 10 * 1024 * 1024,
+      timeout: timeoutMs,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', GCM_INTERACTIVE: 'never' },
+    });
+}
 
+/** The Exec used when none is given: five minutes per command. */
+export const defaultExec: Exec = makeDefaultExec(300_000);
+
+const SAND_BENCH_NAME = /^sbe-wt-([a-z][a-z0-9]*-\d+)$/;
+const ENGINE_NAME = /^gte-jw-([a-z][a-z0-9]*-\d+)$/;
 const SAND_BENCH_PREFIX = 'sbe-wt-';
 const ENGINE_PREFIX = 'gte-jw-';
 const JIRA_KEY = /^[A-Z][A-Z0-9]*-\d+$/;
-const JIRA_KEY_IN_TEXT = /\b[A-Z][A-Z0-9]*-\d+\b/;
+/** The only two branch shapes `createWorktree` makes; capture 1 is the lower-case Jira key. */
+const SAND_BENCH_BRANCH = /^fix\/([a-z][a-z0-9]*-\d+)-[a-z0-9-]*$/;
+const ENGINE_BRANCH = /^claude\/jira-([a-z][a-z0-9]*-\d+)-[a-z0-9-]*$/;
 const COMMIT_ID = /^[0-9a-f]{7,40}$/i;
-const SAFE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
-const PR_URL_LINE = /^https?:\/\/\S+\/pull\/(\d+)$/;
+/** A GitHub pull request URL: https, a host, owner, repository, `/pull/<number>`. */
+const PR_URL = /^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/(\d+)$/;
 const SLUG_MAX = 40;
+/** `gh pr create --body` rides the command line, which Windows limits to about 32 KB. */
+const PR_TEXT_MAX = 30_000;
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -109,8 +138,8 @@ export function linkDirectory(target: string, linkPath: string): void {
 
 /**
  * Removes the `node_modules` link inside a worktree, and only the link: it is looked at with lstat and removed with an
- * unlink, never a recursive delete, so the folder it points to (the real checkout's node_modules) is left alone. A real
- * folder (not a link) is left for `git worktree remove`. Returns true when a link was removed.
+ * unlink, never a delete that walks into folders, so the folder it points to (the real checkout's node_modules) is left
+ * alone. A real folder (not a link) is left for `git worktree remove`. Returns true when a link was removed.
  */
 export function removeNodeModulesLink(worktreePath: string): boolean {
   const link = path.join(worktreePath, 'node_modules');
@@ -125,7 +154,7 @@ export function removeNodeModulesLink(worktreePath: string): boolean {
   try {
     fs.unlinkSync(link);
   } catch {
-    fs.rmdirSync(link); // non-recursive: removes a directory link, and refuses a real folder that has files in it
+    fs.rmdirSync(link); // removes a directory link, and refuses a real folder that has files in it
   }
   return true;
 }
@@ -216,25 +245,54 @@ export function createWorktree(
   return { path: worktreePath, branch };
 }
 
+/** Which app branch a name is, and for which key: `fix/kan-123-x` is Sand Bench, `claude/jira-kan-123-x` the engine. */
+function appBranch(branch: string): { repo: RepoName; key: string } | undefined {
+  const sandBench = SAND_BENCH_BRANCH.exec(branch);
+  if (sandBench?.[1] !== undefined) return { repo: 'sand-bench', key: sandBench[1] };
+  const engine = ENGINE_BRANCH.exec(branch);
+  if (engine?.[1] !== undefined) return { repo: 'engine', key: engine[1] };
+  return undefined;
+}
+
 /**
- * Removes a worktree this app made (a folder named `sbe-wt-*` or `gte-jw-*`), with the repository it belongs to. For Sand
- * Bench the `node_modules` link is removed first, without following it. Any other path, and anything in or equal to the real
- * or clean Sand Bench checkout or the engine repository, is refused.
+ * Removes a worktree this app made, and nothing else. Returns true when it was removed, false when it was left alone.
+ *
+ * The path is checked before any command: it must not be in or equal to a repository checkout, its folder name must be
+ * exactly what `createWorktree` makes (`sbe-wt-<key>` for Sand Bench, `gte-jw-<key>` for the engine, so the operator's own
+ * `sbe-wt-pageauth` never qualifies) and it must sit in the folder `createWorktree` uses (beside sandBenchReal, beside
+ * engineRoot); otherwise this throws. Then git is asked (`git worktree list --porcelain` in the owning repository) and the
+ * path must be a registered worktree on a branch this app names for that key (`fix/<key>-...` for Sand Bench,
+ * `claude/jira-<key>-...` for the engine). If it is not, nothing more runs (no link removal, no remove) and this returns
+ * false without throwing. Only then is the Sand Bench `node_modules` link removed, without following it, and the worktree
+ * removed with `git worktree remove --force`.
  */
-export function removeWorktree(p: RepoPaths, worktreePath: string, exec: Exec = defaultExec): void {
+export function removeWorktree(p: RepoPaths, worktreePath: string, exec: Exec = defaultExec): boolean {
   const target = path.resolve(worktreePath);
   for (const protectedRoot of [p.sandBenchReal, p.sandBenchClean, p.engineRoot]) {
     if (isSameOrInside(target, protectedRoot)) throw new Error(`refusing to remove ${target}: it is a repository checkout or inside one`);
   }
   const name = path.basename(target);
-  if (name.startsWith(SAND_BENCH_PREFIX)) {
-    removeNodeModulesLink(target);
-    exec('git', ['worktree', 'remove', '--force', target], p.sandBenchReal);
-  } else if (name.startsWith(ENGINE_PREFIX)) {
-    exec('git', ['worktree', 'remove', '--force', target], p.engineRoot);
-  } else {
-    throw new Error(`refusing to remove ${target}: this app only removes worktrees named ${SAND_BENCH_PREFIX}* or ${ENGINE_PREFIX}*`);
+  const sandBenchName = SAND_BENCH_NAME.exec(name);
+  const engineName = ENGINE_NAME.exec(name);
+  const key = sandBenchName?.[1] ?? engineName?.[1];
+  if (key === undefined) {
+    throw new Error(`refusing to remove ${target}: this app only removes worktrees named ${SAND_BENCH_PREFIX}<key> or ${ENGINE_PREFIX}<key> (for example ${SAND_BENCH_PREFIX}kan-123)`);
   }
+  const repo: RepoName = sandBenchName ? 'sand-bench' : 'engine';
+  const repoRoot = repo === 'sand-bench' ? p.sandBenchReal : p.engineRoot;
+  if (normalise(path.dirname(target)) !== normalise(path.dirname(path.resolve(repoRoot)))) {
+    throw new Error(`refusing to remove ${target}: this app makes ${repo === 'sand-bench' ? SAND_BENCH_PREFIX : ENGINE_PREFIX}* worktrees beside ${repoRoot}, not here`);
+  }
+
+  const registered = parseWorktreeList(exec('git', ['worktree', 'list', '--porcelain'], repoRoot)).find(
+    (w) => !w.prunable && normalise(w.path) === normalise(target),
+  );
+  const made = registered?.branch?.startsWith('refs/heads/') ? appBranch(registered.branch.slice('refs/heads/'.length)) : undefined;
+  if (!made || made.repo !== repo || made.key !== key) return false;
+
+  if (repo === 'sand-bench') removeNodeModulesLink(target);
+  exec('git', ['worktree', 'remove', '--force', target], repoRoot);
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -265,39 +323,58 @@ function parsePrList(output: string): ListedPr[] {
 }
 
 /**
- * Pushes the branch (a plain `git push -u origin <branch>`, never forced) and opens the pull request into main, unless the
- * branch already has an open or merged one, which is returned instead: after a crash, a second PR is never opened. The
- * title and the body must both carry the Jira key. The loop script pushes, not the model.
+ * Opens the pull request into main for a branch this app made, and publishes the branch with a plain
+ * `git push -u origin <branch>` (never forced) when that is needed. The loop script pushes, not the model.
+ *
+ * Checked first, before any command: the branch must be `fix/<key>-<slug>` or `claude/jira-<key>-<slug>` (never main or an
+ * option), the text must be under 30,000 characters (Windows' command-line limit), and the title AND the body must both
+ * contain that branch's own Jira key. Then the branch's pull requests are listed, and a crash-resume never opens a second one:
+ * a MERGED PR is returned with no push (the work is on main, there is nothing to publish); an OPEN one is returned after a
+ * push (so commits made since reach it); none, or only a CLOSED one, gets a push and then a new PR.
  */
 export function openPr(
   cwd: string,
   o: { title: string; body: string; branch: string; repo: RepoName },
   exec: Exec = defaultExec,
 ): PrRecord {
-  if (!JIRA_KEY_IN_TEXT.test(o.title)) throw new Error('the pull request title must contain the Jira key');
-  if (!JIRA_KEY_IN_TEXT.test(o.body)) throw new Error('the pull request body must contain the Jira key');
-  if (!SAFE_BRANCH.test(o.branch) || o.branch.includes('..')) throw new Error(`not a plain branch name: ${JSON.stringify(o.branch)}`);
-
-  exec('git', ['push', '-u', 'origin', o.branch], cwd);
+  const made = appBranch(o.branch);
+  if (!made) throw new Error(`not a branch this app makes (fix/<key>-<slug> or claude/jira-<key>-<slug>): ${JSON.stringify(o.branch)}`);
+  const key = made.key.toUpperCase();
+  const keyInText = new RegExp(`\\b${key}\\b`);
+  if (!keyInText.test(o.title)) throw new Error(`the pull request title must contain the Jira key ${key}`);
+  if (!keyInText.test(o.body)) throw new Error(`the pull request body must contain the Jira key ${key}`);
+  const textLength = o.title.length + o.body.length;
+  if (textLength > PR_TEXT_MAX) {
+    throw new Error(`PR text too long: the title and body together are ${textLength} characters and the limit is ${PR_TEXT_MAX}; shorten the pull request text`);
+  }
 
   const existing = parsePrList(exec('gh', ['pr', 'list', '--head', o.branch, '--state', 'all', '--json', 'number,url,state'], cwd));
-  const reuse = existing.find((pr) => pr.state === 'OPEN') ?? existing.find((pr) => pr.state === 'MERGED');
-  if (reuse) return { repo: o.repo, number: reuse.number, url: reuse.url, merged: reuse.state === 'MERGED' };
+  const open = existing.find((pr) => pr.state === 'OPEN');
+  const merged = existing.find((pr) => pr.state === 'MERGED');
+  const push = (): void => {
+    exec('git', ['push', '-u', 'origin', o.branch], cwd);
+  };
+  if (open) {
+    push();
+    return { repo: o.repo, number: open.number, url: open.url, merged: false };
+  }
+  if (merged) return { repo: o.repo, number: merged.number, url: merged.url, merged: true };
 
+  push();
   const printed = exec('gh', ['pr', 'create', '--base', 'main', '--head', o.branch, '--title', o.title, '--body', o.body], cwd);
   const lines = printed
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l !== '');
   const url = lines[lines.length - 1] ?? '';
-  const match = PR_URL_LINE.exec(url);
+  const match = PR_URL.exec(url);
   if (!match || match[1] === undefined) throw new Error(`gh pr create did not print a pull request URL ending in /pull/<number>: ${JSON.stringify(url)}`);
   return { repo: o.repo, number: Number(match[1]), url, merged: false };
 }
 
 /** Asks GitHub for the state of a pull request, and its merge commit once it is merged. */
 export function prState(url: string, exec: Exec = defaultExec): PrStatus {
-  if (!/^https?:\/\//.test(url)) throw new Error(`not a pull request URL: ${JSON.stringify(url)}`);
+  if (!PR_URL.test(url)) throw new Error(`not a pull request URL (https://<host>/<owner>/<repo>/pull/<number>): ${JSON.stringify(url)}`);
   const printed = exec('gh', ['pr', 'view', url, '--json', 'state,mergeCommit'], process.cwd());
   let parsed: unknown;
   try {

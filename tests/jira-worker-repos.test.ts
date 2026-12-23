@@ -8,6 +8,7 @@ import {
   createWorktree,
   defaultExec,
   linkDirectory,
+  makeDefaultExec,
   mergerFresh,
   onMain,
   openPr,
@@ -20,8 +21,8 @@ import {
 } from '../apps/jira-worker/src/repos.js';
 
 // Nothing here runs real git, gh or the network: every test hands the code a recording fake `Exec`. The only real
-// file-system work is under os.tmpdir() (the node_modules link and the log's modified time), and one test runs `node`
-// itself to check the default Exec reports exit codes the way `onMain` relies on.
+// file-system work is under os.tmpdir() (the node_modules link and the log's modified time), and the default-Exec tests
+// run `node` itself (never git or gh) to check exit codes, the time limit and the no-prompt environment.
 
 interface Call {
   cmd: string;
@@ -298,6 +299,15 @@ test('a real node_modules folder inside a worktree is not touched by the link he
   });
 });
 
+/** `git worktree list --porcelain` output for the given [folder, branch] entries (a missing branch is a detached HEAD). */
+function listing(entries: Array<[string, string | undefined]>): string {
+  return (
+    entries
+      .map(([folder, branch]) => [`worktree ${toPosix(folder)}`, 'HEAD 9999999999999999999999999999999999999999', branch === undefined ? 'detached' : `branch refs/heads/${branch}`, ''].join('\n'))
+      .join('\n') + '\n'
+  );
+}
+
 test('removeWorktree removes the link first and then the Sand Bench worktree from the real repository', () => {
   inTempDir((dir) => {
     const real = path.join(dir, 'sand-bench-enterprise');
@@ -309,13 +319,19 @@ test('removeWorktree removes the link first and then the Sand Bench worktree fro
     linkDirectory(path.join(real, 'node_modules'), path.join(wt, 'node_modules'));
     try {
       let linkGoneWhenGitRan: boolean | undefined;
-      const { exec, calls } = fake([[/^git worktree remove /, () => {
-        linkGoneWhenGitRan = !fs.existsSync(path.join(wt, 'node_modules')) && fs.existsSync(path.join(real, 'node_modules', 'x.txt'));
-        return '';
-      }]]);
-      removeWorktree(p, wt, exec);
+      const { exec, calls } = fake([
+        [/^git worktree list --porcelain$/, listing([[real, 'main'], [wt, 'fix/kan-8-the-fix']])],
+        [/^git worktree remove /, () => {
+          linkGoneWhenGitRan = !fs.existsSync(path.join(wt, 'node_modules')) && fs.existsSync(path.join(real, 'node_modules', 'x.txt'));
+          return '';
+        }],
+      ]);
+      assert.equal(removeWorktree(p, wt, exec), true);
       assert.equal(linkGoneWhenGitRan, true, 'by the time git runs, the link is gone and the real files are intact');
-      assert.deepEqual(calls.map((c) => [lineOf(c), c.cwd]), [[`git worktree remove --force ${wt}`, real]]);
+      assert.deepEqual(calls.map((c) => [lineOf(c), c.cwd]), [
+        ['git worktree list --porcelain', real],
+        [`git worktree remove --force ${wt}`, real],
+      ]);
       assert.ok(fs.existsSync(path.join(real, 'node_modules', 'x.txt')));
     } finally {
       removeNodeModulesLink(wt);
@@ -324,9 +340,12 @@ test('removeWorktree removes the link first and then the Sand Bench worktree fro
 });
 
 test('removeWorktree removes an engine worktree from the engine repository', () => {
-  const { exec, calls } = fake();
-  removeWorktree(paths, ENG_WT, exec);
-  assert.deepEqual(calls.map((c) => [lineOf(c), c.cwd]), [[`git worktree remove --force ${ENG_WT}`, paths.engineRoot]]);
+  const { exec, calls } = fake([[/^git worktree list --porcelain$/, listing([[paths.engineRoot, 'main'], [ENG_WT, 'claude/jira-kan-123-fix-login']])]]);
+  assert.equal(removeWorktree(paths, ENG_WT, exec), true);
+  assert.deepEqual(calls.map((c) => [lineOf(c), c.cwd]), [
+    ['git worktree list --porcelain', paths.engineRoot],
+    [`git worktree remove --force ${ENG_WT}`, paths.engineRoot],
+  ]);
 });
 
 test('removeWorktree refuses any path this app did not make', () => {
@@ -351,6 +370,92 @@ test('removeWorktree refuses any path this app did not make', () => {
   }
 });
 
+test("removeWorktree refuses the operator's own sbe-wt-* worktrees, which sit where this app's would", () => {
+  // These four exist beside the real Sand Bench checkout today, and git lists them as real worktrees.
+  for (const name of ['sbe-wt-commit', 'sbe-wt-kan2820', 'sbe-wt-pageauth', 'sbe-wt-sfs-integration', 'gte-jw-main', 'gte-jw-kan', 'gte-jw-123', 'sbe-wt-kan-12-extra', 'sbe-wt-KAN-12']) {
+    const own = path.join(BASE, name);
+    const { exec, calls } = fake([[/^git worktree list --porcelain$/, listing([[paths.sandBenchReal, 'main'], [own, 'fix/kan-12-the-fix']])]]);
+    assert.throws(() => removeWorktree(paths, own, exec), /refusing/, name);
+    assert.equal(calls.length, 0, `no command at all for ${name}, not even the list`);
+  }
+});
+
+test('removeWorktree refuses a correctly named worktree that is not in the folder this app uses', () => {
+  const elsewhere = path.join(BASE, 'elsewhere');
+  const apart: RepoPaths = { ...paths, engineRoot: path.join(BASE, 'engines', 'gavriq-test-engine') };
+  const cases: Array<[RepoPaths, string]> = [
+    [paths, path.join(elsewhere, 'sbe-wt-kan-8')],
+    [paths, path.join(elsewhere, 'gte-jw-kan-8')],
+    [paths, path.join(BASE, 'sub', '..', 'sub', 'sbe-wt-kan-8')],
+    [apart, path.join(BASE, 'gte-jw-kan-8')], // beside Sand Bench, not beside the engine
+    [apart, path.join(BASE, 'engines', 'sbe-wt-kan-8')], // beside the engine, not beside Sand Bench
+  ];
+  for (const [p, bad] of cases) {
+    const { exec, calls } = fake([[/^git worktree list --porcelain$/, listing([[bad, 'fix/kan-8-x'], [bad, 'claude/jira-kan-8-x']])]]);
+    assert.throws(() => removeWorktree(p, bad, exec), /refusing to remove .*not here/, bad);
+    assert.equal(calls.length, 0, `no command for ${bad}`);
+  }
+});
+
+test('the folder the app uses is compared without regard to case on Windows', (t) => {
+  if (process.platform !== 'win32') {
+    t.diagnostic('only Windows folds case');
+    return;
+  }
+  const shouty = path.join(BASE.toUpperCase(), 'sbe-wt-kan-8');
+  const { exec, calls } = fake([[/^git worktree list --porcelain$/, listing([[path.join(BASE, 'sbe-wt-kan-8'), 'fix/kan-8-x']])]]);
+  assert.equal(removeWorktree(paths, shouty, exec), true);
+  assert.equal(calls.length, 2);
+});
+
+test('removeWorktree does nothing when git does not list the path on a branch this app made', () => {
+  const unlisted = (): Array<[string, string | undefined]> => [[paths.sandBenchReal, 'main']];
+  const cases: Array<[string, string, Array<[string, string | undefined]>]> = [
+    ['not registered at all', SB_WT, unlisted()],
+    ['registered on main', SB_WT, [...unlisted(), [SB_WT, 'main']]],
+    ['registered on a foreign branch', SB_WT, [...unlisted(), [SB_WT, 'pageauth/work']]],
+    ['registered on another issue\'s branch', SB_WT, [...unlisted(), [SB_WT, 'fix/kan-999-other']]],
+    ['registered on the engine branch form', SB_WT, [...unlisted(), [SB_WT, 'claude/jira-kan-123-x']]],
+    ['registered with a detached HEAD', SB_WT, [...unlisted(), [SB_WT, undefined]]],
+    ['a branch that only starts like ours', SB_WT, [...unlisted(), [SB_WT, 'fix/kan-123x-y']]],
+    ['engine worktree on the Sand Bench branch form', ENG_WT, [[paths.engineRoot, 'main'], [ENG_WT, 'fix/kan-123-x']]],
+    ['engine worktree on main', ENG_WT, [[paths.engineRoot, 'main'], [ENG_WT, 'main']]],
+  ];
+  for (const [label, target, entries] of cases) {
+    const { exec, calls } = fake([[/^git worktree list --porcelain$/, listing(entries)]]);
+    assert.equal(removeWorktree(paths, target, exec), false, label);
+    assert.deepEqual(calls.map(lineOf), ['git worktree list --porcelain'], `${label}: only the list ran, no remove`);
+  }
+
+  // A listed entry whose folder is gone (prunable) is not a worktree to remove either.
+  const prunable = `${listing([[SB_WT, 'fix/kan-123-x']]).trimEnd()}\nprunable gitdir file points to non-existent location\n`;
+  const gone = fake([[/^git worktree list --porcelain$/, prunable]]);
+  assert.equal(removeWorktree(paths, SB_WT, gone.exec), false);
+  assert.equal(gone.calls.length, 1);
+});
+
+test('removeWorktree leaves the node_modules link alone when it does nothing (real file system)', () => {
+  inTempDir((dir) => {
+    const real = path.join(dir, 'sand-bench-enterprise');
+    const p: RepoPaths = { sandBenchReal: real, sandBenchClean: path.join(dir, 'clean'), engineRoot: path.join(dir, 'engine') };
+    const wt = path.join(dir, 'sbe-wt-kan-8');
+    fs.mkdirSync(path.join(real, 'node_modules'), { recursive: true });
+    fs.writeFileSync(path.join(real, 'node_modules', 'x.txt'), 'keep me');
+    fs.mkdirSync(wt);
+    const link = path.join(wt, 'node_modules');
+    linkDirectory(path.join(real, 'node_modules'), link);
+    try {
+      const { exec, calls } = fake([[/^git worktree list --porcelain$/, listing([[real, 'main'], [wt, 'somebody/elses-work']])]]);
+      assert.equal(removeWorktree(p, wt, exec), false);
+      assert.equal(calls.length, 1);
+      assert.ok(fs.lstatSync(link).isSymbolicLink(), 'the link is still there');
+      assert.equal(fs.readFileSync(path.join(link, 'x.txt'), 'utf8'), 'keep me');
+    } finally {
+      removeNodeModulesLink(wt);
+    }
+  });
+});
+
 // ---------------------------------------------------------------------------
 // openPr
 // ---------------------------------------------------------------------------
@@ -368,33 +473,59 @@ test('openPr puts the Jira key in the title and the body', () => {
   const create = at(calls, indexOfCall(calls, /^gh pr create /));
   assert.equal(create.cwd, CWD);
   assert.deepEqual(create.args, ['pr', 'create', '--base', 'main', '--head', PR.branch, '--title', PR.title, '--body', PR.body]);
-  assert.match(PR.title, /\bKAN-123\b/);
-  assert.match(PR.body, /\bKAN-123\b/);
+  // What was actually sent carries the branch's own key, in the title and in the body.
+  assert.match(at(create.args, create.args.indexOf('--title') + 1), /\bKAN-123\b/);
+  assert.match(at(create.args, create.args.indexOf('--body') + 1), /\bKAN-123\b/);
 });
 
-test('openPr throws, and runs nothing, when the title or the body has no Jira key', () => {
+test('openPr throws, and runs nothing, unless the title and the body both carry the branch\'s own Jira key', () => {
   const cases: Array<[string, Partial<typeof PR>]> = [
     ['title without a key', { title: 'let editors export the report' }],
     ['body without a key', { body: 'Editors can now export.' }],
     ['a lower-case key is not a key', { title: 'kan-123: export' }],
     ['a key glued to letters is not a key', { body: 'see XKAN-123x' }],
+    ['a longer number is not the key', { title: 'KAN-1234: export' }],
     ['empty body', { body: '' }],
+    // Things that look like keys but are not the branch's key.
+    ['UTF-8 in the title, the key only in the body', { title: 'Fix UTF-8 export' }],
+    ['SHA-256 and ISO-8601 in the body, no key', { body: 'Hashes with SHA-256, dates as ISO-8601.' }],
+    ['another issue\'s key in the title', { title: 'KAN-999: export' }],
+    ['another issue\'s key in the body', { body: 'Fixes KAN-999.' }],
   ];
   for (const [label, over] of cases) {
     const { exec, calls } = fake([noExistingPr, createReply]);
-    assert.throws(() => openPr(CWD, { ...PR, ...over }, exec), /Jira key/, label);
+    assert.throws(() => openPr(CWD, { ...PR, ...over }, exec), /Jira key KAN-123/, label);
     assert.equal(calls.length, 0, label);
   }
+  // The key comes from the branch: other keys and the engine branch form work the same way.
+  const other = fake([noExistingPr, createReply]);
+  openPr(CWD, { title: 'ABC-5: tidy', body: 'Fixes ABC-5 (see also KAN-1)', branch: 'claude/jira-abc-5-tidy-up', repo: 'engine' }, other.exec);
+  assert.ok(indexOfCall(other.calls, /^gh pr create /) >= 0);
+  assert.throws(() => openPr(CWD, { title: 'KAN-1: tidy', body: 'KAN-1', branch: 'claude/jira-abc-5-tidy-up', repo: 'engine' }, fake().exec), /Jira key ABC-5/);
 });
 
-test('openPr pushes the branch, never forces, and pushes before it creates', () => {
+test('openPr text over 30,000 characters is refused by name before anything runs', () => {
+  const title = 'KAN-123: export';
+  const head = 'Fixes KAN-123. ';
+  const bodyOf = (total: number): string => head + 'y'.repeat(total - title.length - head.length);
+
+  const tooLong = fake([noExistingPr, createReply]);
+  assert.throws(() => openPr(CWD, { ...PR, title, body: bodyOf(30_001) }, tooLong.exec), /PR text too long: .*30001 characters/);
+  assert.equal(tooLong.calls.length, 0, 'not even the list or the push ran');
+
+  const justFits = fake([noExistingPr, createReply]);
+  openPr(CWD, { ...PR, title, body: bodyOf(30_000) }, justFits.exec);
+  assert.ok(indexOfCall(justFits.calls, /^gh pr create /) >= 0, 'exactly 30,000 characters is allowed');
+});
+
+test('openPr lists first, then pushes (never forced), and pushes before it creates', () => {
   const { exec, calls } = fake([noExistingPr, createReply]);
   openPr(CWD, PR, exec);
   const push = indexOfCall(calls, /^git push /);
   const list = indexOfCall(calls, /^gh pr list /);
   const create = indexOfCall(calls, /^gh pr create /);
   assert.ok(push >= 0 && list >= 0 && create >= 0);
-  assert.ok(push < create && list < create, 'push and the existing-PR check both come before create');
+  assert.ok(list < push && push < create, 'list, then push, then create');
   assert.deepEqual(at(calls, push).args, ['push', '-u', 'origin', PR.branch]);
   assert.equal(at(calls, push).cwd, CWD);
   for (const c of calls) {
@@ -404,26 +535,47 @@ test('openPr pushes the branch, never forces, and pushes before it creates', () 
   }
 });
 
+const SB_REPO_URL = 'https://github.com/gavriq/sand-bench-enterprise';
+const prList = (...prs: Array<[number, string]>): Rule => [/^gh pr list /, JSON.stringify(prs.map(([number, state]) => ({ number, url: `${SB_REPO_URL}/pull/${number}`, state })))];
+
 test('openPr asks for every PR on the branch, and reuses an open or merged one instead of creating a second', () => {
-  const open = fake([[/^gh pr list /, JSON.stringify([{ number: 7, url: 'https://github.com/gavriq/sand-bench-enterprise/pull/7', state: 'OPEN' }])], createReply]);
-  assert.deepEqual(openPr(CWD, PR, open.exec), { repo: 'sand-bench', number: 7, url: 'https://github.com/gavriq/sand-bench-enterprise/pull/7', merged: false });
+  const open = fake([prList([7, 'OPEN']), createReply]);
+  assert.deepEqual(openPr(CWD, PR, open.exec), { repo: 'sand-bench', number: 7, url: `${SB_REPO_URL}/pull/7`, merged: false });
   assert.equal(indexOfCall(open.calls, /^gh pr create /), -1, 'no second PR');
   assert.deepEqual(at(open.calls, indexOfCall(open.calls, /^gh pr list /)).args, ['pr', 'list', '--head', PR.branch, '--state', 'all', '--json', 'number,url,state']);
+  const openList = indexOfCall(open.calls, /^gh pr list /);
+  const openPush = indexOfCall(open.calls, /^git push /);
+  assert.ok(openList >= 0 && openPush > openList, 'an open PR is pushed to (so new commits reach it), after the list');
+  assert.deepEqual(at(open.calls, openPush).args, ['push', '-u', 'origin', PR.branch]);
 
-  const merged = fake([[/^gh pr list /, JSON.stringify([{ number: 9, url: 'https://github.com/gavriq/sand-bench-enterprise/pull/9', state: 'MERGED' }])], createReply]);
-  assert.deepEqual(openPr(CWD, { ...PR, repo: 'engine' }, merged.exec), { repo: 'engine', number: 9, url: 'https://github.com/gavriq/sand-bench-enterprise/pull/9', merged: true });
+  const merged = fake([prList([9, 'MERGED']), createReply]);
+  assert.deepEqual(openPr(CWD, { ...PR, repo: 'engine' }, merged.exec), { repo: 'engine', number: 9, url: `${SB_REPO_URL}/pull/9`, merged: true });
   assert.equal(indexOfCall(merged.calls, /^gh pr create /), -1);
+  assert.equal(indexOfCall(merged.calls, /^git push /), -1, 'a merged PR is returned with no push');
+  assert.deepEqual(merged.calls.map(lineOf), [`gh pr list --head ${PR.branch} --state all --json number,url,state`]);
 
-  // An open PR wins over an older merged one; a closed one is not reused.
-  const both = fake([[/^gh pr list /, JSON.stringify([
-    { number: 3, url: 'https://github.com/gavriq/sand-bench-enterprise/pull/3', state: 'MERGED' },
-    { number: 4, url: 'https://github.com/gavriq/sand-bench-enterprise/pull/4', state: 'OPEN' },
-  ])]]);
+  // An open PR wins over an older merged one (and is pushed to); a closed one is not reused.
+  const both = fake([prList([3, 'MERGED'], [4, 'OPEN'])]);
   assert.equal(openPr(CWD, PR, both.exec).number, 4);
+  assert.ok(indexOfCall(both.calls, /^git push /) >= 0);
 
-  const closed = fake([[/^gh pr list /, JSON.stringify([{ number: 5, url: 'https://github.com/gavriq/sand-bench-enterprise/pull/5', state: 'CLOSED' }])], createReply]);
+  const closed = fake([prList([5, 'CLOSED']), createReply]);
   assert.equal(openPr(CWD, PR, closed.exec).number, 412, 'a closed PR is not reused, a new one is created');
-  assert.ok(indexOfCall(closed.calls, /^gh pr create /) >= 0);
+  const closedList = indexOfCall(closed.calls, /^gh pr list /);
+  const closedPush = indexOfCall(closed.calls, /^git push /);
+  const closedCreate = indexOfCall(closed.calls, /^gh pr create /);
+  assert.ok(closedList < closedPush && closedPush < closedCreate, 'list, push, create');
+});
+
+test('openPr after a merge does not push, so a deleted remote branch or a rejected push cannot get in the way', () => {
+  const rejected: Rule = [/^git push /, () => { throw exitError(1); }];
+  const merged = fake([prList([9, 'MERGED']), rejected]);
+  assert.equal(openPr(CWD, PR, merged.exec).merged, true, 'a merged PR is found even though a push would be rejected');
+  assert.equal(indexOfCall(merged.calls, /^git push /), -1);
+
+  // An open PR whose push is rejected is an error, not a quiet success.
+  const open = fake([prList([7, 'OPEN']), rejected]);
+  assert.throws(() => openPr(CWD, PR, open.exec), /exit code 1/);
 });
 
 test('openPr takes the PR number from the URL gh prints, last non-empty line', () => {
@@ -436,11 +588,22 @@ test('openPr takes the PR number from the URL gh prints, last non-empty line', (
   }
 });
 
-test('openPr rejects a branch that git or gh could read as an option or a forced refspec', () => {
-  for (const branch of ['', '-x', '--force', '+fix/kan-1-x', 'a b', 'fix/kan-1:main', 'fix/..x\n']) {
+test('openPr accepts only the two branch forms createWorktree makes, and nothing else reaches git or gh', () => {
+  const bad = [
+    '', 'main', 'master', 'HEAD', 'origin/main', 'develop', '-x', '--force', '--upload-pack=x', '+fix/kan-1-x', 'a b',
+    'fix/other-thing', 'fix/kan-1', 'fix/kan-1x-y', 'fix/KAN-1-x', 'fix/kan-1:main', 'fix/kan-1-x y', 'fix/kan-1-x\n', 'fix/kan-1-..x',
+    'fix/kan-1-x/y', 'claude/jira-kan-1', 'claude/jira-main-x', 'claude/other', 'feature/kan-1-x', ' fix/kan-1-x', 'refs/heads/fix/kan-1-x',
+  ];
+  for (const branch of bad) {
     const { exec, calls } = fake([noExistingPr, createReply]);
-    assert.throws(() => openPr(CWD, { ...PR, branch }, exec), /branch/i, JSON.stringify(branch));
-    assert.equal(calls.length, 0);
+    assert.throws(() => openPr(CWD, { ...PR, title: 'KAN-1: x', body: 'KAN-1', branch }, exec), /branch/i, JSON.stringify(branch));
+    assert.equal(calls.length, 0, `no command for ${JSON.stringify(branch)}`);
+  }
+  for (const branch of ['fix/kan-123-fix-login', 'claude/jira-kan-123-fix-login', 'fix/kan-7-a', 'claude/jira-abc2-45-x-y-z']) {
+    const key = /(?:fix\/|claude\/jira-)([a-z0-9]+-\d+)-/.exec(branch)?.[1]?.toUpperCase() ?? '';
+    const { exec, calls } = fake([noExistingPr, createReply]);
+    openPr(CWD, { ...PR, title: `${key}: x`, body: key, branch }, exec);
+    assert.ok(indexOfCall(calls, /^gh pr create /) >= 0, branch);
   }
 });
 
@@ -448,6 +611,7 @@ test('openPr does not hide a malformed PR list', () => {
   const bad = fake([[/^gh pr list /, 'not json']]);
   assert.throws(() => openPr(CWD, PR, bad.exec));
   assert.equal(indexOfCall(bad.calls, /^gh pr create /), -1, 'never creates when it could not tell whether one exists');
+  assert.equal(indexOfCall(bad.calls, /^git push /), -1, 'and never pushes either');
 });
 
 // ---------------------------------------------------------------------------
@@ -475,9 +639,24 @@ test('prState throws on output it cannot read or a state it does not know', () =
     const { exec } = fake([[/^gh pr view /, out]]);
     assert.throws(() => prState(PR_URL, exec), /pull request|state/i, JSON.stringify(out));
   }
-  const { exec, calls } = fake();
-  assert.throws(() => prState('--repo=evil/x', exec), /url/i);
-  assert.equal(calls.length, 0, 'a value that looks like an option never reaches gh');
+});
+
+test('prState only asks about a pull request URL, and nothing else reaches gh', () => {
+  const bad = [
+    '', '--repo=evil/x', '-x', 'https://github.com/gavriq/x/issues/12', 'https://github.com/gavriq/x/pull/', 'https://github.com/gavriq/x/pull/12/files',
+    'https://github.com/pull/12', 'https://github.com//x/pull/12', 'http://github.com/gavriq/x/pull/12', 'ftp://github.com/gavriq/x/pull/12',
+    'https://github.com/gavriq/x/pull/12 --repo evil/x', 'https://github.com/gavriq/x/pull/12\n', ' https://github.com/gavriq/x/pull/12',
+    'https://github.com/gavriq/x/pull/1a', 'https://github.com/gavriq/x/y/pull/12', 'gavriq/x#12', '12',
+  ];
+  for (const url of bad) {
+    const { exec, calls } = fake([[/^gh pr view /, JSON.stringify({ state: 'OPEN' })]]);
+    assert.throws(() => prState(url, exec), /pull request URL/i, JSON.stringify(url));
+    assert.equal(calls.length, 0, `no command for ${JSON.stringify(url)}`);
+  }
+  for (const url of ['https://github.com/gavriq/x/pull/12', 'https://github.example.com/org/repo-name/pull/7']) {
+    const { exec } = fake([[/^gh pr view /, JSON.stringify({ state: 'OPEN' })]]);
+    assert.deepEqual(prState(url, exec), { state: 'open' });
+  }
 });
 
 test('onMain is true when the commit is on origin/main and false when it is not', () => {
@@ -520,6 +699,39 @@ test('the default Exec returns stdout and reports a non-zero exit as an error wi
   assert.equal(defaultExec(node, ['-e', 'process.stdout.write("hello")'], os.tmpdir()), 'hello');
   assert.equal(defaultExec(node, ['-e', 'process.stdout.write(process.cwd())'], os.tmpdir()).toLowerCase(), fs.realpathSync.native(os.tmpdir()).toLowerCase());
   assert.throws(() => defaultExec(node, ['-e', 'process.exit(1)'], os.tmpdir()), (e: unknown) => (e as { status?: number }).status === 1);
+});
+
+test('the default Exec has a time limit: a command that runs past it is killed and throws, with no exit status', () => {
+  const node = process.execPath;
+  const quick = makeDefaultExec(200);
+  const started = Date.now();
+  assert.throws(
+    () => quick(node, ['-e', 'setTimeout(() => {}, 20000)'], os.tmpdir()),
+    (e: unknown) => (e as { status?: number | null }).status === null && (e as { code?: string }).code === 'ETIMEDOUT',
+  );
+  assert.ok(Date.now() - started < 15_000, 'it did not wait for the child to finish');
+  // The status is not 1, so onMain's "exit 1 means not on main" does not swallow a timeout.
+  const stalled = (): string => quick(node, ['-e', 'setTimeout(() => {}, 20000)'], os.tmpdir());
+  assert.throws(() => onMain(os.tmpdir(), SHA, (_cmd, args) => (args[0] === 'fetch' ? '' : stalled())), /ETIMEDOUT|timed out|spawnSync/i);
+  // The default limit is generous, and a fast command is unaffected.
+  assert.equal(makeDefaultExec(60_000)(node, ['-e', 'process.stdout.write("done")'], os.tmpdir()), 'done');
+});
+
+test('the default Exec never prompts: no stdin, and git and gh are told not to ask', () => {
+  const node = process.execPath;
+  const exec = makeDefaultExec(60_000);
+  const print = 'process.stdout.write([process.env.GIT_TERMINAL_PROMPT, process.env.GH_PROMPT_DISABLED, process.env.GCM_INTERACTIVE, process.env.JW_REPOS_TEST_MARKER].join(","))';
+  process.env.JW_REPOS_TEST_MARKER = 'passed-through';
+  try {
+    assert.equal(exec(node, ['-e', print], os.tmpdir()), '0,1,never,passed-through', 'the prompts are off and the caller\'s environment is kept');
+  } finally {
+    delete process.env.JW_REPOS_TEST_MARKER;
+  }
+  // stdin is closed, so a program that waits to read gets the end of input at once instead of blocking.
+  const reads = "let n = 0; process.stdin.on('data', () => { n += 1; }); process.stdin.on('end', () => process.stdout.write('eof:' + n)); process.stdin.resume();";
+  assert.equal(exec(node, ['-e', reads], os.tmpdir()), 'eof:0');
+  // What the command wrote to stderr is in the error, so a failure says why.
+  assert.throws(() => exec(node, ['-e', 'console.error("no credentials"); process.exit(3)'], os.tmpdir()), (e: unknown) => (e as { status?: number }).status === 3 && /no credentials/.test(String((e as { stderr?: unknown }).stderr)));
 });
 
 test('mergerFresh is false for a log older than the limit', () => {
@@ -566,15 +778,22 @@ test('mergerFresh is false when the log is missing', () => {
 // Merge policy
 // ---------------------------------------------------------------------------
 
+/** An answer to `gh pr list --head <branch...>` for one branch prefix only. */
+const prListFor = (branchPrefix: string, ...prs: Array<[number, string]>): Rule => [
+  new RegExp(`^gh pr list --head ${branchPrefix.replace('/', '\\/')}`),
+  JSON.stringify(prs.map(([number, state]) => ({ number, url: `${SB_REPO_URL}/pull/${number}`, state }))),
+];
+
 /** Runs every exported function that runs commands, with one recording Exec, and returns what it ran. */
 function runEverything(): Call[] {
-  const porcelain = [`worktree ${toPosix(ENG_WT)}`, 'HEAD 7777777777777777777777777777777777777777', 'branch refs/heads/claude/jira-kan-123-fix-login', ''].join('\n');
+  const porcelain = listing([[paths.sandBenchReal, 'main'], [SB_WT, 'fix/kan-123-fix-login'], [paths.engineRoot, 'main'], [ENG_WT, 'claude/jira-kan-123-fix-login']]);
   let registered = false;
   const { exec, calls } = fake([
     [/^git worktree list --porcelain$/, () => (registered ? porcelain : '')],
     [/^git rev-parse --verify --quiet refs\/heads\/fix\/kan-124/, '8888888888888888888888888888888888888888\n'],
     NO_SUCH_BRANCH,
-    [/^gh pr list --head fix\/kan-125/, JSON.stringify([{ number: 7, url: 'https://github.com/gavriq/sand-bench-enterprise/pull/7', state: 'OPEN' }])],
+    prListFor('fix/kan-125', [7, 'OPEN']),
+    prListFor('fix/kan-126', [8, 'MERGED']),
     noExistingPr,
     createReply,
     [/^gh pr view /, JSON.stringify({ state: 'MERGED', mergeCommit: { oid: SHA } })],
@@ -587,7 +806,8 @@ function runEverything(): Call[] {
   removeWorktree(paths, SB_WT, exec);
   removeWorktree(paths, ENG_WT, exec);
   openPr(CWD, PR, exec);
-  openPr(CWD, { ...PR, branch: 'fix/kan-125-already-open' }, exec);
+  openPr(CWD, { ...PR, title: 'KAN-125: open', body: 'KAN-125', branch: 'fix/kan-125-already-open' }, exec);
+  openPr(CWD, { ...PR, title: 'KAN-126: merged', body: 'KAN-126', branch: 'fix/kan-126-already-merged' }, exec);
   prState(PR_URL, exec);
   onMain(CWD, SHA, exec);
   return calls;
@@ -611,6 +831,15 @@ test('nothing in repos.ts ever runs gh pr merge', () => {
   assert.doesNotMatch(code, /--auto|--squash|--rebase|--admin|--force-with-lease/, 'no merge or admin flags anywhere in the code');
 });
 
+test('repos.ts never deletes by walking into folders, so the node_modules link can only be unhooked', () => {
+  // Removing the link is an unlink by construction. This scans the whole file, comments included, so it also closes the
+  // gap that a delete which walks through a junction behaves differently on different Node versions.
+  const source = fs.readFileSync(new URL('../apps/jira-worker/src/repos.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /rmSync/, 'no rmSync anywhere');
+  assert.doesNotMatch(source, /recursive/i, 'no recursive delete or option anywhere');
+  assert.doesNotMatch(source, /\brm\b|rimraf|\.rm\(/, 'no other delete helper');
+});
+
 test('no command carries a force, admin or forced-refspec argument, apart from git worktree remove --force', () => {
   const calls = runEverything();
   const forbidden = new Set(['--admin', '--force', '-f', '--force-with-lease', '--force-if-includes', '--no-verify']);
@@ -623,8 +852,12 @@ test('no command carries a force, admin or forced-refspec argument, apart from g
     }
   }
   const pushes = calls.filter((c) => c.cmd === 'git' && c.args[0] === 'push');
-  assert.ok(pushes.length >= 2);
-  for (const c of pushes) assert.deepEqual(c.args.slice(0, 3), ['push', '-u', 'origin'], 'a push is always a plain upstream push of one branch');
+  assert.equal(pushes.length, 2, 'the new PR and the open PR are pushed to; the merged PR is not');
+  for (const c of pushes) {
+    assert.equal(c.args.length, 4, 'a push is always a plain upstream push of one branch');
+    assert.deepEqual(c.args.slice(0, 3), ['push', '-u', 'origin']);
+    assert.match(at(c.args, 3), /^(fix\/|claude\/jira-)[a-z][a-z0-9]*-\d+-/, 'and the branch is one this app makes, never main');
+  }
   assert.equal(calls.filter((c) => c.args.includes('--force')).length, 2, '--force appears only on the two worktree removals');
 });
 
@@ -649,7 +882,7 @@ test('in the real Sand Bench checkout only fetch, rev-parse and worktree list, p
 test('the exported surface is exactly the functions the policy tests cover', () => {
   const functions = Object.entries(repos).filter(([, v]) => typeof v === 'function').map(([k]) => k).sort();
   assert.deepEqual(functions, [
-    'createWorktree', 'defaultExec', 'linkDirectory', 'mergerFresh', 'onMain', 'openPr', 'prState', 'removeNodeModulesLink', 'removeWorktree', 'sanitizeSlug',
+    'createWorktree', 'defaultExec', 'linkDirectory', 'makeDefaultExec', 'mergerFresh', 'onMain', 'openPr', 'prState', 'removeNodeModulesLink', 'removeWorktree', 'sanitizeSlug',
   ]);
 });
 
