@@ -58,6 +58,29 @@ describe('plain-language test case representation', () => {
     assert.deepEqual(problems.slice(0, 40), []);
   });
 
+  // The runner's sign_in step takes its password from step.password, else from the first {{placeholder}} in
+  // step.expected. The screen sentence written over expected (expected_text) must not lose that placeholder:
+  // on 2026-12-23 about 100 new browser cases were stored with "The sign-in is accepted." as the password,
+  // every fresh sign-in was refused (401) and the case waited 90 s on the sign-in form.
+  it('keeps the password placeholder of every sign-in step after the screen wording is merged in', () => {
+    const problems: string[] = [];
+    for (const [, cases, suites, ctx] of APPS) {
+      for (const c of cases) {
+        const authoredSteps = (c.steps || []) as Array<{ action?: string; expected?: unknown; password?: unknown }>;
+        screenFields(c, suiteOf(suites, c), ctx).steps.forEach((s: any, i) => {
+          if (s.action !== 'sign_in') return;
+          const own = authoredSteps[i] || {};
+          const wanted = [own.password, own.expected].find((v) => typeof v === 'string' && /\{\{\s*[\w.-]+\s*\}\}/.test(v as string));
+          if (!wanted) return;
+          const placeholder = String(wanted).match(/\{\{\s*[\w.-]+\s*\}\}/)![0];
+          const reads = typeof s.password === 'string' ? s.password : String(s.expected ?? '').match(/\{\{\s*[\w.-]+\s*\}\}/)?.[0];
+          if (reads !== placeholder) problems.push(`${c.key} step ${i + 1}: the stored sign-in would use "${reads ?? s.expected}" as the password`);
+        });
+      }
+    }
+    assert.deepEqual(problems.slice(0, 20), [], `${problems.length} sign-in step(s) lose their password`);
+  });
+
   it('fills every Test cases screen field with a valid value', () => {
     const problems: string[] = [];
     for (const [app, cases, suites, ctx] of APPS) {
