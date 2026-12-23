@@ -1,7 +1,8 @@
 // Connections (/connections.html?tech=kafka|mq|ftp|api), driven through the browser and confirmed
 // through the API: create one connection per technology, headers JSON, generated ids, family
-// isolation (one screen per technology, no shared tabs), edit a row, delete a row, Save
-// integration, dummy send and Test connection, Check broker connectivity, the count line.
+// isolation (one screen per technology, no shared tabs), edit a row, delete a row, the removed
+// integration card stays gone (EXT25), dummy send and Test connection, Check broker connectivity,
+// the count line.
 // (Saved definitions are in 74b-*.)
 //
 // IMP-CONN002 (2026-11-09): this suite drove the retired /external-systems.html before the
@@ -21,7 +22,7 @@ import {
 } from "../lib/selenium/flow.mjs";
 import {
   addConnection, allConnections, clickRowAction, connectionCell, connectionFromApi, destinationCell, dropConnection, familyOf,
-  idsInConnectionsList, integration, lastCheckCell, openConnections, updateConnection,
+  idsInConnectionsList, lastCheckCell, openConnections, updateConnection,
 } from "../lib/selenium/definitions.mjs";
 
 const browser = sharedBrowser({ prompts: true });
@@ -275,24 +276,21 @@ test("EXT24 deleting a connection stays deleted after reloading the screen", asy
   assert.ok(!(await idsInConnectionsList(sess)).includes(id), "the deleted row reappeared after a reload");
 });
 
-test("EXT25 Save integration stores the Testhub and app bases and a reload shows them", async (sess) => {
-  await openConnections(sess, browser, "kafka");
-  const original = await integration();
-  try {
-    const tag = uniqueName("h");
-    await waitFor(async () => (await value(sess, "#conn-int-testhub")) === (original.testhubBase || ""), { message: "the current Testhub base" });
-    await sess.exec("const set=(id,v)=>{const e=document.getElementById(id);Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);};set('conn-int-testhub',arguments[0]);set('conn-int-app',arguments[1]);", [`http://${tag}:8091`, `http://${tag}:8787`]);
-    await sess.exec("document.getElementById('conn-int-status').textContent='';document.getElementById('conn-int-save').click();");
-    await waitFor(async () => (await text(sess, "#conn-int-status")) === "Integration saved.", { message: "the saved notice" });
-    await waitFor(async () => (await integration()).testhubBase === `http://${tag}:8091`, { message: "the API to hold the Testhub base" });
-    assert.equal((await integration()).appBase, `http://${tag}:8787`);
-    await openConnections(sess, browser, "kafka");
-    await waitFor(async () => (await value(sess, "#conn-int-testhub")) === `http://${tag}:8091`, { message: "the reloaded Testhub base" });
-    assert.equal(await value(sess, "#conn-int-app"), `http://${tag}:8787`);
-  } finally {
-    await apiJson("/api/v1/settings/integration", { method: "PATCH", body: JSON.stringify({ value: { testhubBase: original.testhubBase, appBase: original.appBase } }) });
+// IMP-QW129 (Sand Bench, 2026-11-28): the "Testhub & app integration" card (#conn-int-testhub,
+// #conn-int-app, #conn-int-save, #conn-int-status) was removed from connections.html on purpose
+// (commit 2cc86358; Sand Bench's tests/connections-page.test.ts asserts it stays gone), and no other
+// screen took it over (where the setting lives is IMP-QW130). EXT25 used to save and reload that
+// card; it now states today's behaviour, and fails if the card is put back on any technology's screen.
+test("EXT25 no Connections screen shows the removed Testhub and app integration card, and each still offers Create connection and its list", async (sess) => {
+  for (const tech of ["kafka", "mq", "ftp", "api"] as const) {
+    await openConnections(sess, browser, tech);
+    assert.equal(await count(sess, "#conn-int-testhub, #conn-int-app, #conn-int-save, #conn-int-status"), 0, `the ${tech} screen still has the integration card's fields`);
+    const words = String(await sess.exec("return document.body.innerText;"));
+    assert.doesNotMatch(words, /Save integration|Testhub base|Testhub & app integration/i, `the ${tech} screen still shows the integration card`);
+    assert.ok(await visible(sess, "#conn-create"), `Create connection must be visible on the ${tech} screen`);
+    assert.equal(await count(sess, "#conn-list"), 1, `the ${tech} screen must have its connections list`);
+    if (tech === "kafka") assert.ok(await visible(sess, "#conn-kafka-check-card"), "Check broker connectivity must still be on the Kafka screen");
   }
-  assert.equal((await integration()).testhubBase, original.testhubBase);
 });
 
 test("EXT26 Send dummy message reaches a registered API route", async (sess) => {
@@ -303,6 +301,12 @@ test("EXT26 Send dummy message reaches a registered API route", async (sess) => 
   const res = await apiJson("/api/v1/external-systems/ext_ftp/send", { method: "POST" });
   assert.notEqual(res.status, 404, `POST /send answered ${res.status}`);
 });
+
+// The old defect these cases guard against: the page printed the server's raw 404 for an
+// unregistered /send or /probe route ("Route POST:/api/v1/... not found", "Cannot POST ...").
+// A plain-words outcome that happens to contain "not found" -- e.g. 'The Kafka gateway answered
+// but the topic "sit.dummy" was not found.' -- is a valid visible result, not that defect.
+const RAW_ROUTE_ERROR = /Route (?:GET|POST|PUT|DELETE)[: ]|Cannot (?:GET|POST|PUT|DELETE) \/|"error":\s*"Not Found"/i;
 
 test("EXT27 after Send dummy message the row's result does not claim it fired when the call failed", async (sess) => {
   await openConnections(sess, browser, "ftp");
@@ -332,7 +336,7 @@ test("EXT29 Test connection on a row shows a visible Healthy or Unhealthy result
   // Since KAN-2696 (2026-12-09) a check reads "Passed (<time>): ..." or "Failed (<time>): ...";
   // "Healthy"/"Unhealthy" is the older wording, still accepted.
   assert.match(shown, /^(Passed|Failed)\b|Healthy|Unhealthy|Test failed/);
-  assert.doesNotMatch(shown, /not found|Route POST/i, `the row shows a raw routing error: ${shown}`);
+  assert.doesNotMatch(shown, RAW_ROUTE_ERROR, `the row shows a raw routing error: ${shown}`);
 });
 
 test("EXT30 the Kafka screen has a Check broker connectivity card, separate from per-row Test connection/Send dummy", async (sess) => {
@@ -368,10 +372,10 @@ test("EXT32 Send dummy message and Test connection on a Kafka row give a visible
   const id = (await findByName(name))!.id;
   await clickRowAction(sess, id, "Send dummy message");
   const dummy = await waitFor(async () => { const t = await lastCheckCell(sess, id); return t && !/^(Sending…|Not checked)$/.test(t) ? t : null; }, { message: "the dummy result" });
-  assert.doesNotMatch(dummy, /not found|Route POST/i, `the Kafka row shows a raw routing error: ${dummy}`);
+  assert.doesNotMatch(dummy, RAW_ROUTE_ERROR, `the Kafka row shows a raw routing error: ${dummy}`);
   await clickRowAction(sess, id, "Test connection");
   const probe = await waitFor(async () => { const t = await lastCheckCell(sess, id); return t && !/^(Testing…|Not checked)$/.test(t) && !/^(Dummy message sent|Send failed)/.test(t) ? t : null; }, { message: "the probe result" });
-  assert.doesNotMatch(probe, /not found|Route POST/i, `the Kafka row shows a raw routing error: ${probe}`);
+  assert.doesNotMatch(probe, RAW_ROUTE_ERROR, `the Kafka row shows a raw routing error: ${probe}`);
 });
 
 test("EXT33 a connections dashboard shows every connection with its channel and health", { todo: "IMP-CONN002 scope gap: external-systems.html's 'connected external systems status' dashboard was not carried over to connections.html -- product decision needed, not a code defect in this rewrite" }, async (sess) => {

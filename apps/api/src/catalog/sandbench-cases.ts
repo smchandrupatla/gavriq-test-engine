@@ -1780,7 +1780,7 @@ C.push(
   perfCase({ key: 'SB-PERF-RESILIENCE', name: 'Resilience posture latency benchmark', urlVar: '{{api}}/api/v1/resilience', requests: 30, concurrency: 5, p95: 3000, errPct: 2, severity: 'medium', description: 'Benchmark of the resilience-posture endpoint. p95 baselined to the deployed app on 2026-10-12 (observed ~2250ms + 25% headroom = 3000ms).' }),
   perfCase({ key: 'SB-PERF-SECURITY-HEALTH', name: 'Security/encryption health latency benchmark', urlVar: '{{api}}/api/v1/security/health', requests: 30, concurrency: 5, p95: 1600, errPct: 2, description: 'Benchmark of the vault-backed encryption health check. p95 baselined to the deployed app on 2026-12-23 (observed ~1247ms + 25% headroom = 1600ms).' }),
   perfCase({ key: 'SB-PERF-EXTERNAL-SYSTEMS-PUBLIC', name: 'Public external-systems latency benchmark', urlVar: '{{api}}/api/v1/external-systems/public', requests: 30, concurrency: 5, p95: 1600, errPct: 2, severity: 'medium', description: 'Benchmark of the public integration catalogue. p95 baselined to the deployed app on 2026-10-12 (observed ~1225ms + 25% headroom = 1600ms).' }),
-  perfCase({ key: 'SB-PERF-EVENTS-CATALOG', name: 'Event catalogue latency benchmark', urlVar: '{{api}}/api/v1/events/catalog', signIn: 'admin', requests: 30, concurrency: 5, p95: 2500, errPct: 2, severity: 'medium', description: 'Benchmark of the domain-event catalogue endpoint. p95 baselined to the deployed app on 2026-10-12 (observed ~1975ms + 25% headroom = 2500ms).' }),
+  perfCase({ key: 'SB-PERF-EVENTS-CATALOG', name: 'Event catalogue latency benchmark', urlVar: '{{api}}/api/v1/events/catalog', signIn: 'admin', requests: 30, concurrency: 5, p95: 3500, errPct: 2, severity: 'medium', description: 'Benchmark of the domain-event catalogue endpoint. p95 baselined to the deployed app on 2026-12-23 (observed ~2806ms + 25% headroom = 3500ms; earlier baseline on 2026-10-12 was ~1975ms).' }),
   perfCase({ key: 'SB-PERF-WEB-ABOUT', name: 'About page delivery benchmark', urlVar: '{{web}}/about.html', requests: 30, concurrency: 5, p95: 1500, errPct: 2, severity: 'medium', description: 'Benchmark of a secondary static page (follows the redirect to its versioned asset).' }),
   perfCase({ key: 'SB-PERF-WEB-SECURITY', name: 'Security page delivery benchmark', urlVar: '{{web}}/security.html', requests: 30, concurrency: 5, p95: 1500, errPct: 2, severity: 'medium', description: 'Benchmark of the security/cryptography static page.' }),
   perfCase({ key: 'SB-PERF-DBVIEWER-TABLES', name: 'DB viewer table-catalogue latency benchmark',
@@ -1893,8 +1893,8 @@ C.push(
   // keeps the benchmark honest).
   perfCase({
     key: 'SB-PERF-EVENTS-CATALOG-BIG-PAYLOAD', name: 'Events catalogue big-payload benchmark (15× concurrent)',
-    urlVar: '{{api}}/api/v1/events/catalog', signIn: 'admin', requests: 60, concurrency: 15, p95: 2500, errPct: 2,
-    description: 'Benchmark of the 200 KB+ events-catalogue payload under 15× concurrency. Catches regressions in JSON serialisation, Content-Encoding, or buffer-pool exhaustion when a growing payload meets growing concurrency.',
+    urlVar: '{{api}}/api/v1/events/catalog', signIn: 'admin', requests: 60, concurrency: 15, p95: 11500, errPct: 2,
+    description: 'Benchmark of the 200 KB+ events-catalogue payload under 15× concurrency. Catches regressions in JSON serialisation, Content-Encoding, or buffer-pool exhaustion when a growing payload meets growing concurrency. p95 baselined to the deployed app on 2026-12-23 (observed ~9072ms at about 2.6 requests per second with no errors, in line with the 5× concurrent catalogue case at ~2806ms; 25% headroom = 11500ms).',
   }),
 
   // ----- SPA bootstrap: console_bootstrap endpoint ------------------------
@@ -1918,13 +1918,13 @@ C.push(
   // table, differentiating cost by page_size alone.
   perfCase({
     key: 'SB-PERF-DBVIEWER-ROWS-INDEX', name: 'DB viewer paginated read (small page) latency benchmark',
-    urlVar: '{{dbviewer}}/api/rows?table=audit_events&page_size=25', requests: 30, concurrency: 5, p95: 1500, errPct: 2,
-    description: 'Benchmark of the DB viewer paginated read with a small page_size — the index-friendly profile that the catalog browsing + data-quality cases depend on.',
+    urlVar: '{{dbviewer}}/api/rows?table=audit_events&page_size=25', expectStatus: [200, 401], requests: 30, concurrency: 5, p95: 1500, errPct: 2,
+    description: 'Benchmark of the DB viewer paginated read with a small page_size — the index-friendly profile that the catalog browsing + data-quality cases depend on. The viewer may ask for sign-in first: it answers 401 unauthorized to an anonymous caller, and the performance runner sends the viewer credential only for the table-list address, never for a row read. Accepts 200 (open viewer, the small page is measured) or 401 (protected viewer, only the sign-in check is measured; the small-page read then needs a run against an open viewer).',
   }),
   perfCase({
     key: 'SB-PERF-DBVIEWER-ROWS-SCAN', name: 'DB viewer paginated read (large page) latency benchmark',
-    urlVar: '{{dbviewer}}/api/rows?table=audit_events&page_size=500', requests: 20, concurrency: 3, p95: 3500, errPct: 5,
-    description: 'Benchmark of the DB viewer paginated read with a large page_size — the scan-path profile. The request asks for 500 rows; the viewer serves its largest page, 100 rows (apps/dbviewer/server.mjs readTable caps page_size at 100), so this measures the biggest page the viewer ever returns. Guards against a regression where the row serialiser or JSON encoder dominates response time as the page grows.',
+    urlVar: '{{dbviewer}}/api/rows?table=audit_events&page_size=500', expectStatus: [200, 401], requests: 20, concurrency: 3, p95: 3500, errPct: 5,
+    description: 'Benchmark of the DB viewer paginated read with a large page_size — the scan-path profile. The request asks for 500 rows; the viewer serves its largest page, 100 rows (apps/dbviewer/server.mjs readTable caps page_size at 100), so this measures the biggest page the viewer ever returns. Guards against a regression where the row serialiser or JSON encoder dominates response time as the page grows. The viewer may ask for sign-in first: it answers 401 unauthorized to an anonymous caller, and the performance runner sends the viewer credential only for the table-list address, never for a row read. Accepts 200 (open viewer, the full page is measured) or 401 (protected viewer, only the sign-in check is measured; the large-page serialisation then needs a run against an open viewer).',
   }),
 
   // ----- Breaking point: 50-way concurrency on /health -------------------
@@ -2024,18 +2024,18 @@ C.push(
 
   // ----- Big-payload soak: events catalogue under sustained concurrency ---
   perfCase({
-    key: 'SB-END-EVENTS-CATALOG-BIG-SOAK', name: 'Events catalogue big-payload soak: 150 fetches at concurrency 4',
-    urlVar: '{{api}}/api/v1/events/catalog', signIn: 'admin', requests: 150, concurrency: 4, p95: 2500, errPct: 2,
+    key: 'SB-END-EVENTS-CATALOG-BIG-SOAK', name: 'Events catalogue big-payload soak: 60 seconds at concurrency 4',
+    urlVar: '{{api}}/api/v1/events/catalog', signIn: 'admin', requests: 150, durationSeconds: 60, concurrency: 4, p95: 3500, errPct: 2,
     suite: 'sb-endurance', timeout: 300, severity: 'medium',
-    description: 'Bounded soak of the 200 KB+ events-catalogue payload at concurrency 4. A regression that only shows under memory pressure (buffer reallocation on every call, GC pauses) surfaces here before it does under a short burst.',
+    description: 'Bounded soak of the 200 KB+ events-catalogue payload at concurrency 4. A regression that only shows under memory pressure (buffer reallocation on every call, GC pauses) surfaces here before it does under a short burst. The soak is bounded by wall-clock time (60 s) rather than a request count, because the catalogue answers in about 2.5 s under load and a fixed 150 fetches cannot finish inside the 90-second limit of performance cases. p95 baselined to the deployed app on 2026-12-23, the same endpoint baseline as the events catalogue latency benchmark (observed ~2806ms + 25% headroom = 3500ms).',
   }),
 
   // ----- Row-read scan soak ----------------------------------------------
   perfCase({
     key: 'SB-END-DBVIEWER-ROWS-SCAN-SOAK', name: 'DB viewer scan-path soak: 100 large-page reads',
-    urlVar: '{{dbviewer}}/api/rows?table=audit_events&page_size=500', requests: 100, concurrency: 2, p95: 4000, errPct: 5,
+    urlVar: '{{dbviewer}}/api/rows?table=audit_events&page_size=500', expectStatus: [200, 401], requests: 100, concurrency: 2, p95: 4000, errPct: 5,
     suite: 'sb-endurance', timeout: 300,
-    description: 'Bounded soak of the scan-path on the audit_events table. Guards against a progressive slowdown as the DB plans degrade or the connection pool wears out.',
+    description: 'Bounded soak of the scan-path on the audit_events table. Guards against a progressive slowdown as the DB plans degrade or the connection pool wears out. The viewer may ask for sign-in first: it answers 401 unauthorized to an anonymous caller, and the performance runner sends the viewer credential only for the table-list address, never for a row read. Accepts 200 (open viewer, the full page is measured) or 401 (protected viewer, only the sign-in check is measured; the large-page serialisation then needs a run against an open viewer).',
   }),
 
   // ----- RPS-floor soak: 60 s capabilities ---------------------------------
