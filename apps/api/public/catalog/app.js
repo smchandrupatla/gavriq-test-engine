@@ -1096,6 +1096,8 @@ const ovPct=x=>{const p=Number(x||0)*100;return (p>0&&p<1?p.toFixed(1):Math.roun
 const ovClock=iso=>new Date(iso).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
 function ovCard(id,title,sub,body,wide){return `<section class="card${wide?' wide':''}" id="${id}"><div class="ov-card-head"><h3>${esc(title)}</h3><p class="muted small">${sub}</p></div><div class="ov-card-body">${body}</div></section>`;}
 
+/** The Test cases list with only the cases that have min..max passes among their last 10 runs (testbench.js applyHashFilters). */
+const ovPassesHref=(min,max)=>'#/test-cases?passes='+(max==null||max===min?min:min+'-'+max);
 // 1. Pass history: bars = share of the cases that have run with exactly k passes in their last 10 runs; line = share with k or more (one axis, 0-100%).
 function ovPassHistoryHtml(h){
   if(!h||!h.ran)return '<div class="muted small">No case has a result yet on this environment.</div>';
@@ -1111,17 +1113,17 @@ function ovPassHistoryHtml(h){
     if(b.share>=0.04&&Math.abs(y(b.share)-y(b.at_least_share))>=16)lab+=`<text class="lab" x="${x(i)}" y="${T+ph-bh-5}" text-anchor="middle">${ovN(b.cases)}</text>`;
     lab+=`<text x="${x(i)}" y="${H-B+16}" text-anchor="middle">${b.passes}</text>`;
     pts.push([x(i),y(b.at_least_share),b]);
-    hit+=`<rect x="${x(i)-band/2}" y="${T}" width="${band}" height="${ph}" fill="transparent"><title>${esc(tip)}</title></rect>`;
+    hit+=`<a href="${ovPassesHref(b.passes)}" aria-label="${esc(tip)} Open these cases."><rect x="${x(i)-band/2}" y="${T}" width="${band}" height="${ph}" fill="transparent" style="cursor:pointer"><title>${esc(tip)} Click to list these cases.</title></rect></a>`;
   });
   const line=`<polyline fill="none" stroke="var(--gold)" stroke-width="2" stroke-linejoin="round" points="${pts.map(p=>p[0]+','+p[1]).join(' ')}"/>`+
     pts.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="var(--gold)" stroke="var(--panel)" stroke-width="2"/>`).join('')+
     pts.filter(p=>[10,7,5].includes(p[2].passes)).map(p=>{const left=p[2].passes===5;return `<text class="lab" x="${left?p[0]-9:p[0]}" y="${p[1]-(left?8:9)}" text-anchor="${left?'end':'middle'}">${p[2].passes}+ : ${ovPct(p[2].at_least_share)}</text>`;}).join('');
   const svg=`<svg class="ov-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Share of cases by how many of their last 10 runs passed">${g}<line class="axis" x1="${L}" x2="${W-R}" y1="${T+ph}" y2="${T+ph}"/>${bars}${line}${lab}<text x="${L+pw/2}" y="${H-6}" text-anchor="middle">runs that passed, out of the case's last 10</text>${hit}</svg>`;
   const b10=h.buckets[0],b9=h.buckets[1];
-  const stats=`<div class="ov-stats"><span><b>${ovN(b10.cases)}</b> passed all 10</span><span><b>${ovN(b10.cases+b9.cases)}</b> passed 9 or more (${ovPct(b9.at_least_share)})</span><span><b>${ovN(h.every_run_passed)}</b> passed every run they have had (${ovPct(h.every_run_passed/h.ran)})</span><span><b>${ovN(h.flaky)}</b> flaky: failed lately, passing now</span></div>`;
+  const stats=`<div class="ov-stats"><a href="${ovPassesHref(10)}" title="List the cases whose last 10 runs all passed"><b>${ovN(b10.cases)}</b> passed all 10</a><a href="${ovPassesHref(9,10)}" title="List the cases with 9 or 10 passes in their last 10 runs"><b>${ovN(b10.cases+b9.cases)}</b> passed 9 or more (${ovPct(b9.at_least_share)})</a><span><b>${ovN(h.every_run_passed)}</b> passed every run they have had (${ovPct(h.every_run_passed/h.ran)})</span><span><b>${ovN(h.flaky)}</b> flaky: failed lately, passing now</span></div>`;
   const legend=`<div class="ov-legend"><span><i style="background:var(--viz-rate)"></i>cases with exactly this many passes</span><span><i class="ln" style="background:var(--gold)"></i>running total: this many or more</span></div>`;
   const note=`<div class="muted small">${ovN(h.fewer_than_10_runs)} of ${ovN(h.ran)} cases have fewer than 10 runs so far, so their count is of the runs they have (more runs are on the way). ${h.never_run?ovN(h.never_run)+' cases have not run at all and are not in the chart.':''}</div>`;
-  const table=`<details class="ov-table"><summary>Show as table</summary><table><thead><tr><th>Passes in last 10 runs</th><th class="num">Cases</th><th class="num">Share</th><th class="num">This many or more</th></tr></thead><tbody>${h.buckets.map(b=>`<tr><td>${b.passes}</td><td class="num">${ovN(b.cases)}</td><td class="num">${ovPct(b.share)}</td><td class="num">${ovPct(b.at_least_share)}</td></tr>`).join('')}</tbody></table></details>`;
+  const table=`<details class="ov-table"><summary>Show as table</summary><table><thead><tr><th>Passes in last 10 runs</th><th class="num">Cases</th><th class="num">Share</th><th class="num">This many or more</th></tr></thead><tbody>${h.buckets.map(b=>`<tr><td><a href="${ovPassesHref(b.passes)}">${b.passes} of 10</a></td><td class="num"><a href="${ovPassesHref(b.passes)}" title="List these cases">${ovN(b.cases)}</a></td><td class="num">${ovPct(b.share)}</td><td class="num">${ovPct(b.at_least_share)}</td></tr>`).join('')}</tbody></table></details>`;
   return stats+legend+svg+note+table;
 }
 
@@ -1170,7 +1172,7 @@ function overviewInsightsHtml(){
   const head=`<div class="group-head first"><div><h2>Health at a glance</h2><span class="muted small">${d?`Updated <span data-ago="${esc(d.generated_at)}">${ago(d.generated_at)}</span> · ${esc(envName())}`:(oi&&oi.error?'Could not load: '+esc(oi.error):'Loading…')}</span></div></div>`;
   if(!d)return head+(oi&&oi.error?'':'<div class="ov-insights"><div class="card"><div class="ov-card-body"><div class="skel" style="height:220px"></div></div></div></div>');
   return head+`<div class="ov-insights">`+
-    ovCard('ov-pass-history','How many of the last 10 runs passed','Every case that has run, by the number of passes among its last 10 runs. Bars: share of cases with exactly that many. Line: share with that many or more.',ovPassHistoryHtml(d.pass_history))+
+    ovCard('ov-pass-history','How many of the last 10 runs passed','Every case that has run, by the number of passes among its last 10 runs. Bars: share of cases with exactly that many. Line: share with that many or more. <a href="#/test-cases?passes=0-10">Open these cases in Test cases</a>; click a bar or a count to list only the cases with that many passes.',ovPassHistoryHtml(d.pass_history))+
     ovCard('ov-fail-reasons','Why cases fail','The cause of the latest failure of each failing case, most common first.',ovReasonsHtml(d.failure_reasons))+
     ovCard('ov-worker-usage','How well the workers were used, last 24 hours','Every half hour: how much of the workers\' time had a test running. Gaps are time the workers had nothing to do, or work waited for room on the machine.',ovWorkerUsageHtml(d.worker_usage),true)+
     ovCard('ov-skipped','Skipped cases: what each is waiting for','A skipped case has no verdict. Re-running comes first; when it skips again, the reason it records is what is listed here.',ovSkippedHtml(d.skipped),true)+
@@ -4663,8 +4665,11 @@ function renderInfraView(){
 // Routing + wiring (event delegation: bound once, survives re-renders)
 // ---------------------------------------------------------------------------
 function parseHash(){
-  const parts=(location.hash||'#/home').replace(/^#\/?/,'').split('/').map(p=>p?decodeURIComponent(p):p);
+  // A link may carry filters after "?" (#/test-cases?passes=10): they go to state.hashQuery and are kept out of the path.
+  const [hashPath,hashQs]=(location.hash||'#/home').replace(/^#\/?/,'').split('?');
+  const parts=hashPath.split('/').map(p=>p?decodeURIComponent(p):p);
   const v=parts[0]||'home',arg=parts[1]||null;
+  state.hashQuery=new URLSearchParams(hashQs||'');
   Object.assign(state,{typeId:null,sitGroupId:null,runId:null,suiteId:null,tile:null,selected:new Set(),rowLimit:ROWS,caseId:null,caseTab:'details',methodName:null,tagName:null,tbMode:null,tbArg:null});
   if(v==='type'&&arg){state.view='type';state.typeId=arg;if(parts[2]==='suite'&&parts[3])state.suiteId=parts[3];}
   // Test bench (testbench.js): #/test-cases[/<id>], #/test-case-form[/new|edit/<id>|clone/<id>], #/test-suites[/<id>], #/test-suite-form
