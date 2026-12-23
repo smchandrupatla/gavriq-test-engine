@@ -528,6 +528,8 @@ async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?
         concurrency: rules.concurrency || 5,
         requests: rules.requests || 20,
         durationSeconds: Number(rules.duration_seconds) > 0 ? Number(rules.duration_seconds) : undefined,
+        // Pacing: at most this many requests started per second across all senders; unset = no pause.
+        requestsPerSecond: Number(rules.requests_per_second) > 0 ? Number(rules.requests_per_second) : undefined,
         timeoutSeconds: tc?.timeout_seconds || 15,
         // Catalog may pass explicit headers (e.g. content-type) + a JSON body
         // for POST benchmarks (session/login, events/emit, ...). Both pass

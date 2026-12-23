@@ -32,6 +32,8 @@ import { SB_NEW_API_PERM_CASES, SB_NEW_API_PERM_SUITE } from './sandbench-new-ap
 import { SB_NEW_API_HIST_CASES, SB_NEW_API_HIST_SUITE } from './sandbench-new-api-history-cases.js';
 import { SB_NEW_API_ACT_CASES, SB_NEW_API_ACT_SUITE } from './sandbench-new-api-actions-cases.js';
 import { SB_NEW_INT_EDGES_CASES, SB_NEW_INT_EDGES_SUITE } from './sandbench-new-int-desk-edges-cases.js';
+import { SB_NEW_SOAK_CASES, SB_NEW_SOAK_SUITE } from './sandbench-new-soak-cases.js';
+import { SB_NEW_GUI_AA_CASES, SB_NEW_GUI_AA_SUITE } from './sandbench-new-gui-appassist-cases.js';
 import { withSignInGate } from './sandbench-require-sign-in.js';
 import { withPatientTimeouts } from './patient-timeouts.js';
 import type { CaseDef, SuiteDef } from './types.js';
@@ -70,6 +72,8 @@ export const SANDBENCH_ALL_CASES: CaseDef[] = withPatientTimeouts(withSignInGate
   ...SB_NEW_API_HIST_CASES,
   ...SB_NEW_API_ACT_CASES,
   ...SB_NEW_INT_EDGES_CASES,
+  ...SB_NEW_SOAK_CASES,
+  ...SB_NEW_GUI_AA_CASES,
 ]));
 
 export const SANDBENCH_ALL_SUITES: SuiteDef[] = [
@@ -105,4 +109,6 @@ export const SANDBENCH_ALL_SUITES: SuiteDef[] = [
   SB_NEW_API_HIST_SUITE,
   SB_NEW_API_ACT_SUITE,
   SB_NEW_INT_EDGES_SUITE,
+  SB_NEW_SOAK_SUITE,
+  SB_NEW_GUI_AA_SUITE,
 ];
