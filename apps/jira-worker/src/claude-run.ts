@@ -68,6 +68,9 @@ export function toolsFor(stage: StageName): string[] {
 
 // ---------------------------------------------------------------- the real process
 
+/** The exit code of a run that was killed for taking too long (the same number `timeout(1)` uses). */
+const TIMEOUT_EXIT_CODE = 124;
+
 /** A .cmd shim (an npm install of claude) can only start through the shell; quote every argument so `Bash(git add:*)` survives. */
 const quote = (s: string): string => `"${s.replace(/"/g, '\\"')}"`;
 
@@ -116,7 +119,7 @@ export const defaultSpawn: SpawnLike = (cmd, args, opts) =>
     child.stdin.on('error', () => { /* the process ended before reading everything; its exit code says what happened */ });
     child.on('error', (e) => finish({ exitCode: 127, stdout: '', stderr: e.message }));
     child.on('close', (code) => {
-      if (timedOut) finish({ exitCode: 124, stdout: '', stderr: `timed out after ${opts.timeoutMs} ms` });
+      if (timedOut) finish({ exitCode: TIMEOUT_EXIT_CODE, stdout: '', stderr: `timed out after ${opts.timeoutMs} ms` });
       else finish({ exitCode: code ?? 1, stdout, stderr });
     });
     child.stdin.end(opts.input);
@@ -153,14 +156,16 @@ export class RunBudget {
 /**
  * Trips after three consecutive empty failures: a non-zero exit and nothing said. That pattern means Claude itself is not
  * working (a stale path, a logged-out connector), so the whole worker stops instead of burning every issue's attempts.
- * A run that succeeded, or failed but said something, ends the streak; a run that was never started is ignored.
+ * A run that succeeded, or failed but said something, ends the streak. A run that was never started and a timeout are
+ * ignored (they neither count nor reset): three slow runs in a row say nothing about Claude being broken, and the
+ * per-issue attempt cap already parks an issue that keeps timing out.
  */
 export class CircuitBreaker {
   static readonly LIMIT = 3;
   private empty = 0;
 
   record(r: RunResult): void {
-    if (r.notRun) return;
+    if (r.notRun || r.exitCode === TIMEOUT_EXIT_CODE) return;
     if (r.exitCode !== 0 && r.text.trim() === '') this.empty++;
     else this.empty = 0;
   }
@@ -211,13 +216,18 @@ export class StageResultError extends Error {
   }
 }
 
-/** The JSON inside the last `<result>…</result>` block of a stage's output. */
+/**
+ * The JSON inside the last `<result>…</result>` block of a stage's output. Models often wrap it in a markdown code fence,
+ * so one surrounding fence (``` or ```json) is tolerated; anything else that is not JSON throws.
+ */
 export function parseStageResult<T>(text: string): T {
   const blocks = [...text.matchAll(/<result>([\s\S]*?)<\/result>/g)];
   const last = blocks[blocks.length - 1];
   if (!last) throw new StageResultError('no <result> block in the stage output');
+  const body = last[1]!.trim();
+  const fenced = /^```(?:json)?[ \t]*\r?\n?([\s\S]*?)\r?\n?[ \t]*```$/i.exec(body);
   try {
-    return JSON.parse(last[1]!) as T;
+    return JSON.parse(fenced ? fenced[1]! : body) as T;
   } catch (e) {
     throw new StageResultError(`the last <result> block is not valid JSON: ${(e as Error).message}`);
   }

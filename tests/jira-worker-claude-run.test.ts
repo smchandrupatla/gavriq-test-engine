@@ -61,6 +61,21 @@ test('parseStageResult throws StageResultError when the last block is not valid 
   );
 });
 
+test('parseStageResult accepts a result block wrapped in a json code fence', () => {
+  const want = { verdict: 'ready', n: 2 };
+  const json = '{"verdict": "ready", "n": 2}';
+  for (const body of [
+    '```json\n' + json + '\n```',
+    '```\n' + json + '\n```',
+    '\n  ```json\r\n' + json + '\r\n```  \n',
+    '```json' + json + '```',
+  ]) {
+    assert.deepEqual(parseStageResult(`Done.\n<result>${body}</result>`), want, JSON.stringify(body));
+  }
+  assert.throws(() => parseStageResult('<result>```json\n{not json}\n```</result>'), StageResultError, 'a fenced body that is not JSON still throws');
+  assert.throws(() => parseStageResult('<result>```json\n```</result>'), StageResultError, 'an empty fence still throws');
+});
+
 // ---------------------------------------------------------------- circuit breaker
 
 test('the breaker trips on three empty failures in a row and resets after a success', () => {
@@ -94,6 +109,28 @@ test('a failure that still produced text, and a run that was never started, do n
   c.record(failed('Error: max budget reached', 1));
   c.record(failed());
   assert.equal(c.tripped, false, 'Claude did answer once, so the run of empty failures was broken');
+});
+
+test('the breaker ignores timeouts: three exit-124 results in a row do not trip it', () => {
+  const timeout: RunResult = { ok: false, text: '', exitCode: 124 };
+  const b = new CircuitBreaker();
+  b.record(timeout);
+  b.record(timeout);
+  b.record(timeout);
+  assert.equal(b.tripped, false);
+
+  // A timeout neither counts nor resets, exactly like a run that was never started.
+  b.record(failed());
+  b.record(failed());
+  b.record(timeout);
+  assert.equal(b.tripped, false);
+  b.record(failed());
+  assert.equal(b.tripped, true, 'the timeout between them did not reset the empty failures');
+
+  // A command that could not start (127) is still an empty failure.
+  const c = new CircuitBreaker();
+  for (let i = 0; i < 3; i++) c.record({ ok: false, text: '', exitCode: 127 });
+  assert.equal(c.tripped, true);
 });
 
 // ---------------------------------------------------------------- tool lists
