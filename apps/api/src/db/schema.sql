@@ -572,6 +572,14 @@ CREATE INDEX IF NOT EXISTS idx_execution_results_case ON execution_results(test_
 CREATE INDEX IF NOT EXISTS idx_execution_results_case_created ON execution_results(test_case_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_execution_results_created ON execution_results(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_executions_created ON executions(created_at DESC);
+-- "The latest runs of this application" (the console's live feed, polled by every open tab): without it every execution's metadata,
+-- which carries the run's whole SLA plan, was unpacked on each poll (24k rows, 73k pages, 3-5 s).
+CREATE INDEX IF NOT EXISTS idx_executions_app_created ON executions((metadata->>'application_key'), created_at DESC);
+-- The claim's work-spreading check runs on every worker poll: what a worker has running, and when anything last started or finished.
+-- Without these each poll read the whole executions table three times.
+CREATE INDEX IF NOT EXISTS idx_executions_worker_active ON executions(worker_id) WHERE status IN ('running','preparing');
+CREATE INDEX IF NOT EXISTS idx_executions_started ON executions(started_at DESC) WHERE started_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_executions_finished_started ON executions(finished_at DESC) WHERE started_at IS NOT NULL AND finished_at IS NOT NULL;
 -- "Every execution that included this case" (the case's linked runs), whether or
 -- not the case has reported a result in it yet.
 CREATE INDEX IF NOT EXISTS idx_executions_case_ids ON executions USING GIN (test_case_ids);
