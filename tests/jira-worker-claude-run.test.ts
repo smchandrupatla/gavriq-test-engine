@@ -1,0 +1,271 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  CircuitBreaker,
+  RunBudget,
+  StageResultError,
+  defaultSpawn,
+  makeRunner,
+  parseStageResult,
+  toolsFor,
+  type RunResult,
+  type SpawnLike,
+  type StageName,
+} from '../apps/jira-worker/src/claude-run.js';
+
+const ATL = 'mcp__claude_ai_Atlassian_MCP__';
+const READS = [`${ATL}searchJiraIssuesUsingJql`, `${ATL}getJiraIssue`, `${ATL}listJiraIssueComments`];
+const ALL_STAGES: StageName[] = ['pick', 'review', 'claim', 'implement', 'diff-review', 'record', 'close', 'read-back'];
+
+const failed = (text = '', exitCode = 1): RunResult => ({ ok: false, text, exitCode });
+const passed = (text = 'done'): RunResult => ({ ok: true, text, exitCode: 0 });
+
+interface Call { cmd: string; args: string[]; opts: { cwd?: string; timeoutMs: number; input: string } }
+
+function fakeSpawn(reply: { exitCode?: number; stdout?: string; stderr?: string } = {}): { spawn: SpawnLike; calls: Call[] } {
+  const calls: Call[] = [];
+  const spawn: SpawnLike = async (cmd, args, opts) => {
+    calls.push({ cmd, args, opts });
+    return { exitCode: reply.exitCode ?? 0, stdout: reply.stdout ?? '', stderr: reply.stderr ?? '' };
+  };
+  return { spawn, calls };
+}
+
+// ---------------------------------------------------------------- parseStageResult
+
+test('parseStageResult reads the last result block', () => {
+  const text = [
+    'Thinking it over. An example of the format is <result>{"verdict":"example"}</result> but that is not my answer.',
+    'Final answer:',
+    '<result>',
+    '{"verdict": "ready", "labels": ["worker-reviewed"], "n": 2}',
+    '</result>',
+  ].join('\n');
+  assert.deepEqual(parseStageResult<{ verdict: string; labels: string[]; n: number }>(text), {
+    verdict: 'ready',
+    labels: ['worker-reviewed'],
+    n: 2,
+  });
+});
+
+test('parseStageResult throws StageResultError when there is none', () => {
+  assert.throws(() => parseStageResult('all done, no block here'), StageResultError);
+  assert.throws(() => parseStageResult(''), StageResultError);
+  assert.throws(() => parseStageResult('<result>{"unfinished": true}'), StageResultError);
+});
+
+test('parseStageResult throws StageResultError when the last block is not valid JSON, even if an earlier one was', () => {
+  assert.throws(
+    () => parseStageResult('<result>{"fine": true}</result> then <result>{not json}</result>'),
+    (e: unknown) => e instanceof StageResultError && e instanceof Error,
+  );
+});
+
+// ---------------------------------------------------------------- circuit breaker
+
+test('the breaker trips on three empty failures in a row and resets after a success', () => {
+  const b = new CircuitBreaker();
+  assert.equal(b.tripped, false);
+  b.record(failed());
+  b.record(failed('   \n'));
+  assert.equal(b.tripped, false, 'two are not enough');
+  b.record(passed());
+  b.record(failed());
+  b.record(failed());
+  assert.equal(b.tripped, false, 'the success started the count again');
+  b.record(failed());
+  assert.equal(b.tripped, true);
+  b.record(passed());
+  assert.equal(b.tripped, false, 'any success resets');
+});
+
+test('a failure that still produced text, and a run that was never started, do not count as empty failures', () => {
+  const b = new CircuitBreaker();
+  b.record(failed());
+  b.record(failed());
+  b.record({ ok: false, text: '', exitCode: -1, notRun: true });
+  assert.equal(b.tripped, false, 'a not-run result neither counts nor resets');
+  b.record(failed());
+  assert.equal(b.tripped, true, 'the not-run result did not reset the two before it');
+
+  const c = new CircuitBreaker();
+  c.record(failed());
+  c.record(failed());
+  c.record(failed('Error: max budget reached', 1));
+  c.record(failed());
+  assert.equal(c.tripped, false, 'Claude did answer once, so the run of empty failures was broken');
+});
+
+// ---------------------------------------------------------------- tool lists
+
+test('implement has no mcp tool and pick has no write tool', () => {
+  assert.equal(toolsFor('implement').some((t) => t.startsWith('mcp__')), false);
+  assert.equal(toolsFor('diff-review').some((t) => t.startsWith('mcp__')), false);
+  for (const stage of ['pick', 'read-back'] as const) {
+    assert.deepEqual(toolsFor(stage), READS);
+    assert.equal(toolsFor(stage).some((t) => /editJiraIssue|addOrEditJiraIssueComment|transitionJiraIssue/.test(t)), false);
+  }
+});
+
+test('every stage gets exactly its tool list', () => {
+  assert.deepEqual(toolsFor('pick'), READS);
+  assert.deepEqual(toolsFor('read-back'), READS);
+  assert.deepEqual(toolsFor('review'), [...READS, `${ATL}editJiraIssue`, `${ATL}addOrEditJiraIssueComment`]);
+  for (const stage of ['claim', 'record', 'close'] as const) {
+    assert.deepEqual(toolsFor(stage), [...READS, `${ATL}addOrEditJiraIssueComment`, `${ATL}transitionJiraIssue`]);
+  }
+  assert.deepEqual(toolsFor('implement'), [
+    'Read', 'Edit', 'Write', 'Grep', 'Glob',
+    'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git log:*)',
+    'Bash(npm:*)', 'Bash(npx:*)', 'Bash(node:*)',
+  ]);
+  assert.deepEqual(toolsFor('diff-review'), ['Read', 'Grep', 'Glob', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git show:*)']);
+});
+
+test('no stage can push, call gh or docker, and the code stages cannot reach Jira', () => {
+  for (const stage of ALL_STAGES) {
+    for (const t of toolsFor(stage)) {
+      assert.doesNotMatch(t, /git push|Bash\(gh|docker/, `${stage}: ${t}`);
+    }
+  }
+});
+
+test('toolsFor hands out a copy, so a caller cannot change the list for the next run', () => {
+  toolsFor('pick').push('Bash(rm:*)');
+  assert.deepEqual(toolsFor('pick'), READS);
+});
+
+// ---------------------------------------------------------------- the runner
+
+test('makeRunner passes the prompt on stdin and the allowed tools as flags', async () => {
+  const { spawn, calls } = fakeSpawn({ stdout: '  all good\n<result>{"ok":true}</result>\n\n', stderr: 'noise' });
+  const run = makeRunner({ spawn, lookup: () => '/opt/claude' });
+  const res = await run({ stage: 'review', prompt: 'Review KAN-7 please', cwd: '/work/tree', budgetUsd: 2.5, timeoutMs: 90_000 });
+
+  assert.equal(calls.length, 1);
+  const call = calls[0]!;
+  assert.equal(call.cmd, '/opt/claude');
+  assert.equal(call.opts.input, 'Review KAN-7 please');
+  assert.equal(call.opts.cwd, '/work/tree');
+  assert.equal(call.opts.timeoutMs, 90_000);
+  assert.deepEqual(call.args, [
+    '-p',
+    '--permission-mode', 'dontAsk',
+    '--allowedTools', ...toolsFor('review'),
+    '--max-budget-usd', '2.5',
+  ]);
+  assert.equal(call.args.includes('Review KAN-7 please'), false, 'the prompt is never on the command line');
+  assert.deepEqual(res, { ok: true, text: 'all good\n<result>{"ok":true}</result>', exitCode: 0 });
+});
+
+test('makeRunner adds one --add-dir per directory', async () => {
+  const { spawn, calls } = fakeSpawn();
+  const run = makeRunner({ spawn, lookup: () => 'claude' });
+  await run({ stage: 'implement', prompt: 'p', addDirs: ['D:/a b', 'D:/c'], budgetUsd: 5, timeoutMs: 1000 });
+  const args = calls[0]!.args;
+  assert.deepEqual(args.slice(-4), ['--add-dir', 'D:/a b', '--add-dir', 'D:/c']);
+  assert.equal(args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--max-budget-usd')).join(' '), toolsFor('implement').join(' '));
+});
+
+test('a non-zero exit is a failed result that keeps its output, and a spawn that throws is a failed result too', async () => {
+  const { spawn } = fakeSpawn({ exitCode: 2, stdout: 'partial\n' });
+  const r1 = await makeRunner({ spawn, lookup: () => 'claude' })({ stage: 'pick', prompt: 'p', budgetUsd: 1, timeoutMs: 1000 });
+  assert.deepEqual(r1, { ok: false, text: 'partial', exitCode: 2 });
+
+  const boom: SpawnLike = async () => { throw new Error('spawn exploded'); };
+  const r2 = await makeRunner({ spawn: boom, lookup: () => 'claude' })({ stage: 'pick', prompt: 'p', budgetUsd: 1, timeoutMs: 1000 });
+  assert.equal(r2.ok, false);
+  assert.equal(r2.text, '');
+  assert.notEqual(r2.exitCode, 0);
+  assert.notEqual(r2.notRun, true);
+});
+
+test('makeRunner looks the binary up on every call', async () => {
+  const { spawn, calls } = fakeSpawn();
+  let looked = 0;
+  const lookup = () => `/ext/claude-${++looked}`;
+  const run = makeRunner({ spawn, lookup });
+  await run({ stage: 'pick', prompt: 'a', budgetUsd: 1, timeoutMs: 1000 });
+  await run({ stage: 'pick', prompt: 'b', budgetUsd: 1, timeoutMs: 1000 });
+  assert.equal(looked, 2);
+  assert.deepEqual(calls.map((c) => c.cmd), ['/ext/claude-1', '/ext/claude-2']);
+});
+
+// ---------------------------------------------------------------- the budget
+
+test('the budget refuses the 21st run inside an hour and allows it after the hour', () => {
+  let now = new Date('2026-12-23T10:00:00Z');
+  const b = new RunBudget(20, () => now);
+  for (let i = 0; i < 20; i++) {
+    assert.equal(b.allow(), true, `run ${i + 1}`);
+    b.note();
+  }
+  assert.equal(b.allow(), false, 'the 21st');
+  now = new Date('2026-12-23T10:59:59Z');
+  assert.equal(b.allow(), false, 'still inside the hour');
+  now = new Date('2026-12-23T11:00:00Z');
+  assert.equal(b.allow(), true, 'the first twenty have aged out');
+});
+
+test('the budget is a rolling hour: runs leave one at a time', () => {
+  let now = new Date('2026-12-23T10:00:00Z');
+  const b = new RunBudget(2, () => now);
+  b.note();
+  now = new Date('2026-12-23T10:30:00Z');
+  b.note();
+  assert.equal(b.allow(), false);
+  now = new Date('2026-12-23T11:00:00Z');
+  assert.equal(b.allow(), true, 'only the 10:30 run is still in the window');
+  b.note();
+  assert.equal(b.allow(), false);
+});
+
+test('when the budget is spent the runner returns a not-run result without spawning or noting a run', async () => {
+  class Counting extends RunBudget {
+    notes = 0;
+    override note(): void { this.notes++; super.note(); }
+  }
+  let now = new Date('2026-12-23T10:00:00Z');
+  const budget = new Counting(1, () => now);
+  const { spawn, calls } = fakeSpawn({ stdout: 'hi' });
+  const run = makeRunner({ spawn, lookup: () => 'claude', budget });
+
+  const first = await run({ stage: 'pick', prompt: 'a', budgetUsd: 1, timeoutMs: 1000 });
+  assert.equal(first.ok, true);
+  assert.equal(budget.notes, 1);
+
+  const second = await run({ stage: 'pick', prompt: 'b', budgetUsd: 1, timeoutMs: 1000 });
+  assert.deepEqual(second, { ok: false, text: '', exitCode: -1, notRun: true });
+  assert.equal(calls.length, 1, 'no second process');
+  assert.equal(budget.notes, 1, 'a refused run is not noted');
+
+  now = new Date('2026-12-23T11:00:01Z');
+  assert.equal((await run({ stage: 'pick', prompt: 'c', budgetUsd: 1, timeoutMs: 1000 })).ok, true);
+  assert.equal(calls.length, 2);
+});
+
+// ---------------------------------------------------------------- the real process helper (a node child, never claude)
+
+const node = process.execPath;
+
+test('defaultSpawn writes the input to stdin and returns exit code, stdout and stderr', async () => {
+  const script = "let s='';process.stdin.setEncoding('utf8');process.stdin.on('data',d=>s+=d).on('end',()=>{process.stdout.write(s.toUpperCase());process.stderr.write('warn');process.exit(3)})";
+  const r = await defaultSpawn(node, ['-e', script], { timeoutMs: 20_000, input: 'hello (with) *glob* chars' });
+  assert.equal(r.exitCode, 3);
+  assert.equal(r.stdout, 'HELLO (WITH) *GLOB* CHARS');
+  assert.equal(r.stderr, 'warn');
+});
+
+test('defaultSpawn kills a process that runs past its timeout and reports exit code 124 with no text', async () => {
+  const started = Date.now();
+  const r = await defaultSpawn(node, ['-e', "process.stdout.write('late');setTimeout(()=>{},60000)"], { timeoutMs: 400, input: '' });
+  assert.equal(r.exitCode, 124);
+  assert.equal(r.stdout, '');
+  assert.ok(Date.now() - started < 15_000, 'it did not wait for the 60 s sleep');
+});
+
+test('defaultSpawn turns a command that cannot start into a failed result instead of throwing', async () => {
+  const r = await defaultSpawn('definitely-not-a-real-command-xyz', ['-p'], { timeoutMs: 20_000, input: 'x' });
+  assert.notEqual(r.exitCode, 0);
+  assert.equal(r.stdout.trim(), '');
+});
