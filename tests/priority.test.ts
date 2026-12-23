@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { PRIORITY_TIER_SQL, TIER_LABEL, tierOf } from "../apps/api/src/priority.ts";
+import { FIRST_IN_TIER_SQL, PRIORITY_TIER_SQL, TIER_LABEL, tierOf } from "../apps/api/src/priority.ts";
 
 const src = (p: string) => readFileSync(p, "utf8");
 
@@ -27,8 +27,13 @@ test("the SQL tier is the same answer as the code, read from the execution's met
 
 test("the claim takes the lowest tier first, before the suite spread and the queue order", () => {
   const claim = src("apps/api/src/routes/executions.ts");
-  assert.match(claim, /ORDER BY \$\{PRIORITY_TIER_SQL\('q'\)\}, \(/);
-  assert.match(claim, /import \{ PRIORITY_TIER_SQL \} from '\.\.\/priority\.js'/);
+  assert.match(claim, /ORDER BY \$\{PRIORITY_TIER_SQL\('q'\)\}, \$\{FIRST_IN_TIER_SQL\('q'\)\}, \(/);
+  assert.match(claim, /import \{ FIRST_IN_TIER_SQL, PRIORITY_TIER_SQL \} from '\.\.\/priority\.js'/);
+});
+
+test("inside a tier the fix loop's runs are taken first (owner decision 2026-12-23)", () => {
+  const sql = FIRST_IN_TIER_SQL("q");
+  assert.match(sql, /q\.trigger_source IN \('fix-case-loop','auto-fix-loop'\) THEN 0 ELSE 1 END/);
 });
 
 test("the fix loop is tier 1, the quality loop and its filler tier 3 (its stability mode tier 2), and the sweep names a tier per chunk", () => {

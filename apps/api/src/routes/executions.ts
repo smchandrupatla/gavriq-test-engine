@@ -14,7 +14,7 @@ import { PREEMPT_AFTER_SECONDS, PREEMPT_CHECK_EVERY_MS, PREEMPT_FILLER_SQL } fro
 import { LANES_EXHAUSTED_SQL, PUBLIC_READ_SQL, refusals, sitMayOverlapSql } from '../allocation.js';
 import { dealCases, parallelSlots, shardCountFor } from '../run-planner.js';
 import { AGED_AFTER_MS, AGED_OVERSHOOT, admits, capacityNow, executionWeightSql, weightClassOf } from '../capacity.js';
-import { PRIORITY_TIER_SQL } from '../priority.js';
+import { FIRST_IN_TIER_SQL, PRIORITY_TIER_SQL } from '../priority.js';
 
 /** "<case name> — <timestamp>" for a single case, "<suite name> — <timestamp>" for many, else "Run — <timestamp>". */
 function runName(caseNames: string[], suiteName: string | null, at: Date): string {
@@ -751,7 +751,7 @@ export async function executionRoutes(app: FastifyInstance) {
              AND (NOT $2::boolean
                   OR COALESCE((q.metadata->>'weight')::int, 1) <= $3::int
                   OR (q.created_at < now() - make_interval(secs => $5::double precision) AND COALESCE((q.metadata->>'weight')::int, 1) <= $4::int))
-           ORDER BY ${PRIORITY_TIER_SQL('q')}, (
+           ORDER BY ${PRIORITY_TIER_SQL('q')}, ${FIRST_IN_TIER_SQL('q')}, (
              SELECT count(*) FROM executions active
              WHERE active.environment_id IS NOT DISTINCT FROM q.environment_id
                AND active.test_suite_id IS NOT DISTINCT FROM q.test_suite_id
