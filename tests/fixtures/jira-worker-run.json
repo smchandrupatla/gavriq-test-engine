@@ -1,0 +1,241 @@
+{
+  "_note": "Real responses captured 2026-12-23 from the live engine (GET /api/v1/runs/:id and GET /api/v1/runs/:id/evidence) for two completed single-case runs. The run detail has totals, executions and problems (failed/inconclusive cases only, max 100) but NO per-case list for passed or skipped cases; the per-case status of every result is in /evidence data.cases[].status. run state is one of queued, running, stalled, completed, cancelled.",
+  "passed": {
+    "detail": {
+      "data": {
+        "run_id": "run-mxztq1pv-c2227b",
+        "application": "sand-bench",
+        "environment_id": "a0c08833-0cfe-43dd-b0d3-6a4855415f69",
+        "environment": "sand-bench-local",
+        "trigger_source": "fix-case-loop",
+        "requested_by": "fix-case-loop",
+        "reason": null,
+        "state": "completed",
+        "verdict": "pass",
+        "exit_criteria": {
+          "met": true,
+          "gate": "report",
+          "all_cases_reported": true,
+          "evidence_complete": true,
+          "all_passed": true
+        },
+        "totals": {
+          "cases": 1,
+          "reported": 1,
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0,
+          "inconclusive": 0,
+          "without_evidence": 0,
+          "evidence_items": 2
+        },
+        "workers_online": 20,
+        "created_at": "2026-12-23T07:41:07.528Z",
+        "started_at": "2026-12-23T07:41:10.969Z",
+        "finished_at": "2026-12-23T07:42:11.238Z",
+        "executions": [
+          {
+            "id": "f5b379fc-6a79-45c2-9446-491cde817f25",
+            "key": "exec-mxztq1pv-37204b58",
+            "suite_key": "sb-e2e-gui",
+            "status": "passed",
+            "worker_id": "worker-11e2d1249502",
+            "cases": 1,
+            "reported": 1,
+            "passed": 1,
+            "failed": 0,
+            "started_at": "2026-12-23T07:41:10.969Z",
+            "finished_at": "2026-12-23T07:42:11.238Z",
+            "progress": null
+          }
+        ],
+        "links": {
+          "self": "/api/v1/runs/run-mxztq1pv-c2227b",
+          "evidence": "/api/v1/runs/run-mxztq1pv-c2227b/evidence"
+        },
+        "problems": [],
+        "missing_evidence": [],
+        "sla": {
+          "plan": {
+            "on_track": true,
+            "total_cases": 1,
+            "cases_in_sla": 1,
+            "sla_target_s": 600,
+            "target_workers": 1,
+            "learning_applied": "rate derived from last 5 runs",
+            "available_workers": 20,
+            "projected_finish_at": "2026-12-23T07:41:08.356Z",
+            "cases_excluded_count": 0,
+            "projected_wall_clock_s": 1,
+            "worker_max_concurrency": 1,
+            "observed_rate_cases_per_slot_s": 0.05
+          },
+          "started_at": "2026-12-23T07:41:07.507Z",
+          "elapsed_s": 63,
+          "projected_finish_at": "2026-12-23T07:41:08.507Z",
+          "deadline_at": "2026-12-23T07:51:07.507Z",
+          "on_track": true,
+          "breached": false,
+          "breach_reason": null,
+          "actual_finish_at": "2026-12-23T07:42:11.000Z"
+        }
+      }
+    },
+    "evidence": {
+      "data": {
+        "run_id": "run-mxztq1pv-c2227b",
+        "evidence_items": 2,
+        "cases": [
+          {
+            "case_key": "SB-E2E-GUI-RESP-ULT-CFG-ONBOARDING-WK",
+            "name": "Configuration · Onboarding journey renders at 2560x1440 (QHD ultrawide) in WebKit",
+            "method": "playwright",
+            "status": "passed",
+            "evidence": [
+              {
+                "id": "705847e5-e631-453b-8e9e-d55800990a0f",
+                "type": "screenshot",
+                "content_type": "image/png",
+                "size_bytes": "36069",
+                "sha256": "dbf31c0131f7eeaba8d1d7766d5dbe6cc344919396b8948486f09bc19996f10d",
+                "redacted": false,
+                "created_at": "2026-12-23T07:42:10.836Z",
+                "url": "/api/v1/evidence/file?key=evidence%2Ff5b379fc-6a79-45c2-9446-491cde817f25%2Fpass-1798011730020-bbc0ea.png"
+              },
+              {
+                "id": "2c293245-0830-4caf-83f0-aa8fa1307159",
+                "type": "log",
+                "content_type": "application/json",
+                "size_bytes": "3607",
+                "sha256": "04a4285d9636f9eb68e74d36331e83cfe0863ff992034bcc0664177bcecc9996",
+                "redacted": true,
+                "created_at": "2026-12-23T07:42:10.836Z",
+                "url": "/api/v1/evidence/file?key=evidence%2Ff5b379fc-6a79-45c2-9446-491cde817f25%2Fplaywright-steps-1798011730085-aee005.json"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "failed": {
+    "detail": {
+      "data": {
+        "run_id": "run-mxzvkvfb-0e9413",
+        "application": "sand-bench",
+        "environment_id": "a0c08833-0cfe-43dd-b0d3-6a4855415f69",
+        "environment": "sand-bench-local",
+        "trigger_source": "fix-case-loop",
+        "requested_by": "fix-case-loop",
+        "reason": null,
+        "state": "completed",
+        "verdict": "fail",
+        "exit_criteria": {
+          "met": false,
+          "gate": "report",
+          "all_cases_reported": true,
+          "evidence_complete": true,
+          "all_passed": false
+        },
+        "totals": {
+          "cases": 1,
+          "reported": 1,
+          "passed": 0,
+          "failed": 1,
+          "skipped": 0,
+          "inconclusive": 0,
+          "without_evidence": 0,
+          "evidence_items": 1
+        },
+        "workers_online": 20,
+        "created_at": "2026-12-23T08:33:05.308Z",
+        "started_at": "2026-12-23T08:38:08.146Z",
+        "finished_at": "2026-12-23T08:38:09.497Z",
+        "executions": [
+          {
+            "id": "d084d8dc-74a9-4941-979e-55bbe9b85c87",
+            "key": "exec-mxzvkvfd-31c668b2",
+            "suite_key": "unassigned",
+            "status": "failed",
+            "worker_id": "worker-35ebf6b393de",
+            "cases": 1,
+            "reported": 1,
+            "passed": 0,
+            "failed": 1,
+            "started_at": "2026-12-23T08:38:08.146Z",
+            "finished_at": "2026-12-23T08:38:09.497Z",
+            "progress": null
+          }
+        ],
+        "links": {
+          "self": "/api/v1/runs/run-mxzvkvfb-0e9413",
+          "evidence": "/api/v1/runs/run-mxzvkvfb-0e9413/evidence"
+        },
+        "problems": [
+          {
+            "result_id": "f67ef746-4940-425c-9de8-093cc6617dff",
+            "case_key": "SIT-241_SFS_SANCTIONS_DECISION_ROUND_TRIP-A-PAYMENT-SENT-OVER-KAFKA-IS-DECIDED-BY-SFS-AND-THE-DECISION-COMES-BACK-ON-THE",
+            "name": "A payment sent over Kafka is decided by SFS and the decision comes back on the decisions topic",
+            "method": "http",
+            "status": "failed",
+            "classification": null,
+            "message": "GET http://host.docker.internal:8080 → 404",
+            "evidence_count": 1,
+            "evidence_url": "/api/v1/execution-results/f67ef746-4940-425c-9de8-093cc6617dff/evidence"
+          }
+        ],
+        "missing_evidence": [],
+        "sla": {
+          "plan": {
+            "on_track": true,
+            "total_cases": 1,
+            "cases_in_sla": 1,
+            "sla_target_s": 600,
+            "target_workers": 1,
+            "learning_applied": "rate derived from last 5 runs",
+            "available_workers": 20,
+            "projected_finish_at": "2026-12-23T08:33:06.273Z",
+            "cases_excluded_count": 0,
+            "projected_wall_clock_s": 1,
+            "worker_max_concurrency": 1,
+            "observed_rate_cases_per_slot_s": 0.05
+          },
+          "started_at": "2026-12-23T08:33:05.305Z",
+          "elapsed_s": 304,
+          "projected_finish_at": "2026-12-23T08:33:06.305Z",
+          "deadline_at": "2026-12-23T08:43:05.305Z",
+          "on_track": true,
+          "breached": false,
+          "breach_reason": null,
+          "actual_finish_at": "2026-12-23T08:38:09.000Z"
+        }
+      }
+    },
+    "evidence": {
+      "data": {
+        "run_id": "run-mxzvkvfb-0e9413",
+        "evidence_items": 1,
+        "cases": [
+          {
+            "case_key": "SIT-241_SFS_SANCTIONS_DECISION_ROUND_TRIP-A-PAYMENT-SENT-OVER-KAFKA-IS-DECIDED-BY-SFS-AND-THE-DECISION-COMES-BACK-ON-THE",
+            "name": "A payment sent over Kafka is decided by SFS and the decision comes back on the decisions topic",
+            "method": "http",
+            "status": "failed",
+            "evidence": [
+              {
+                "id": "eed2ec75-9bee-4c04-b5d2-52deed66ac55",
+                "type": "http_transcript",
+                "content_type": "application/json",
+                "size_bytes": "1357",
+                "sha256": "2728730e72e1484d1b2f190ce2711d4821065b1ae3a6f24e5271366047c7629f",
+                "redacted": true,
+                "created_at": "2026-12-23T08:38:09.410Z",
+                "url": "/api/v1/evidence/file?key=evidence%2Fd084d8dc-74a9-4941-979e-55bbe9b85c87%2Fhttp-1798015089282-75284d.json"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
