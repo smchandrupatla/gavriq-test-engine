@@ -184,6 +184,7 @@ export async function testCaseRoutes(app: FastifyInstance) {
               lr.status AS last_run_status, lr.created_at AS last_run_at, lr.duration_ms AS last_run_duration_ms,
               lr.environment_key AS last_run_environment, lr.execution_id AS last_run_execution_id, lr.id AS last_run_id,
               COALESCE(recent.total, 0)::int AS recent_run_count, COALESCE(recent.failed, 0)::int AS recent_failed_count,
+              COALESCE(verd.runs, 0)::int AS recent_verdict_runs, COALESCE(verd.passes, 0)::int AS recent_passes,
               COALESCE(m.suite_ids, '{}') AS suite_ids
        FROM test_cases tc
        LEFT JOIN LATERAL (
@@ -198,6 +199,15 @@ export async function testCaseRoutes(app: FastifyInstance) {
                WHERE er.test_case_id = tc.id AND ($${envParam}::uuid IS NULL OR ex.environment_id = $${envParam}::uuid)
                ORDER BY er.created_at DESC LIMIT 10) r
        ) recent ON true
+       -- Passes among the last 10 runs that ended in a verdict, counted the way the Overview's "How many of the
+       -- last 10 runs passed" chart counts them, so a link from that chart opens exactly the cases it counted.
+       LEFT JOIN LATERAL (
+         SELECT count(*) AS runs, count(*) FILTER (WHERE r.status = 'passed') AS passes
+         FROM (SELECT er.status FROM execution_results er JOIN executions ex ON ex.id = er.execution_id
+               WHERE er.test_case_id = tc.id AND ($${envParam}::uuid IS NULL OR ex.environment_id = $${envParam}::uuid)
+                 AND er.status IN ('passed','failed','error','timed_out')
+               ORDER BY er.created_at DESC LIMIT 10) r
+       ) verd ON true
        LEFT JOIN LATERAL (
          SELECT array_agg(s.test_suite_id::text ORDER BY s.sort_order) AS suite_ids FROM test_case_suites s WHERE s.test_case_id = tc.id
        ) m ON true

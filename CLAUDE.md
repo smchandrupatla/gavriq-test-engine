@@ -12,6 +12,6 @@ Related code: `apps/api/src/catalog/types.ts` (CaseDef), `apps/api/src/catalog/p
 
 ## Execution priority: skipped first, then failing, then run passing cases to 10 (standing instruction)
 
-Owner decision, 2026-12-20. Whatever runs work, in whichever loop: **(0) cases not run or skipped go first**; once that bucket is clear, **(1) failing cases**; once those are clear, **(2) passing cases are run again until each has 10 runs, and the flaky ones are fixed**; improvement work (rewrites, fillers) uses what is left. A skipped case is not finished: re-run it, and if it skips again find what it waits for and record that.
+Owner decision, 2026-12-20. Whatever runs work, in whichever loop: **(0) cases not run or skipped go first**; once that bucket is clear, **(1) failing cases**; once those are clear, **(2) passing cases are run again until each has 10 runs, and the flaky ones are fixed**; improvement work (rewrites, fillers) uses what is left. A skipped case is not finished: re-run it, and if it skips again find what it waits for and record that. **Update 2026-12-23:** the loops take failing, then skipped, then never-run, then passing cases with the fewest passes among their last 10 runs first; a case whose last 10 runs all passed is not re-run automatically, only on request.
 
 Rules and enforcement: `docs/EXECUTION-PRIORITY.md`, `apps/api/src/priority.ts` (the claim order), `tests/priority.test.ts`. Callers set `metadata.priority_tier` (0, 1, 2 or 3) on the runs they queue.
