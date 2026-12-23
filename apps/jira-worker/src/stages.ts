@@ -78,9 +78,21 @@ export interface StageOptions {
   timeouts?: Partial<Record<StageName, number>>;
   /** Today's date, YYYY-MM-DD, for the review heading. */
   today?: () => string;
-  /** Code checkouts the review may read (its tools cannot edit files). */
+  /**
+   * The empty folder every Jira stage (pick, review, claim, note, record, read-back, close) is started in, so a run that
+   * reads Jira text finds no file beside it. Required: without it a run would start in the worker's own folder, the
+   * engine checkout, with its `.env` and logs.
+   */
+  scratchDir: string;
+  /**
+   * Code folders the review may read (its tools cannot edit files): the clean Sand Bench worktree and the engine
+   * reference worktree, both at origin/main. Never a live checkout.
+   */
   dirs?: { sandBench?: string; engine?: string };
 }
+
+/** The stages that talk to Jira: they start in the scratch folder, never in a checkout or a worktree. */
+const JIRA_STAGES: ReadonlySet<StageName> = new Set<StageName>(['pick', 'review', 'claim', 'note', 'record', 'read-back', 'close']);
 
 // ---------------------------------------------------------------- pure checks
 
@@ -339,13 +351,21 @@ const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 export function makeStages(run: Runner, o: StageOptions) {
   const today = o.today ?? ((): string => new Date().toISOString().slice(0, 10));
   const cloudId = o.cloudId;
+  if (typeof o.scratchDir !== 'string' || o.scratchDir.trim() === '') {
+    throw new Error('the stages need a scratch folder: every Jira stage starts in it, so that it can read no file of a checkout');
+  }
+  const scratchDir = o.scratchDir;
 
-  /** One run of a stage, and its parsed result. No retries: a refused run, a failed run and a bad result all throw. */
+  /**
+   * One run of a stage, and its parsed result. No retries: a refused run, a failed run and a bad result all throw. A Jira
+   * stage always starts in the scratch folder, whatever folder it is handed; a code stage starts in its worktree.
+   */
   async function call(stage: StageName, prompt: string, where: { cwd?: string; addDirs?: string[] } = {}): Promise<unknown> {
+    const cwd = JIRA_STAGES.has(stage) ? scratchDir : where.cwd;
     const r = await run({
       stage,
       prompt,
-      ...(where.cwd ? { cwd: where.cwd } : {}),
+      ...(cwd ? { cwd } : {}),
       ...(where.addDirs && where.addDirs.length ? { addDirs: where.addDirs } : {}),
       budgetUsd: o.budgets[stage],
       timeoutMs: o.timeouts?.[stage] ?? STAGE_TIMEOUT_MS[stage],

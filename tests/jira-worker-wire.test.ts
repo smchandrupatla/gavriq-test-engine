@@ -17,6 +17,7 @@ import {
   realPath,
   feedBreaker,
   issueWorktreeExec,
+  makeEngineReference,
   makeImpStatus,
   makeKnownDefects,
   makeLog,
@@ -580,9 +581,10 @@ function buildWorld(dryRun: boolean) {
     if (cmd === 'git' && args[0] === 'rev-parse' && args.includes('--verify')) throw Object.assign(new Error('no'), { status: 1 });
     if (cmd === 'git' && args[0] === 'show') return LISTED;
     if (cmd === 'git' && args[0] === 'worktree' && args[1] === 'add') {
-      const wt = args.includes('-b') ? args[4]! : args[2]!;
+      const wt = args.includes('-b') ? args[4]! : args.includes('--detach') ? args[3]! : args[2]!;
       fs.mkdirSync(path.join(wt, 'scripts'), { recursive: true });
       fs.writeFileSync(path.join(wt, 'scripts', 'link-known-defects.mjs'), LISTED);
+      fs.writeFileSync(path.join(wt, '.git'), 'gitdir: elsewhere\n');
     }
     if (cmd === 'git' && args[0] === 'rev-list') return '1';
     if (cmd === 'gh' && args[1] === 'list') return '[]';
@@ -594,7 +596,9 @@ function buildWorld(dryRun: boolean) {
   const quickExec: Exec = (cmd, args) => { touched.push(`quick ${cmd} ${args[0]}`); return cmd === 'docker' ? 'SET\n0\n' : ''; };
   const dexec = deployExec((cmd, args) => { touched.push(`docker ${args.join(' ')}`); return ''; });
   const spawns: string[][] = [];
-  const spawn: SpawnLike = async (_c, args) => { spawns.push(args); touched.push('claude'); return { exitCode: 1, stdout: '', stderr: '' }; };
+  /** The folder each claude run was started in. */
+  const cwds: Array<string | undefined> = [];
+  const spawn: SpawnLike = async (_c, args, opts) => { spawns.push(args); cwds.push(opts.cwd); touched.push('claude'); return { exitCode: 1, stdout: '', stderr: '' }; };
   const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     touched.push(`fetch ${init?.method ?? 'GET'} ${url}`);
@@ -611,7 +615,10 @@ function buildWorld(dryRun: boolean) {
     engineRoot, paths, engineBase: 'http://127.0.0.1:8797', dryRun, storiesAuto: false, runCeiling: 20, proofGapMin: 0, mergeWaitMin: 45,
     secrets: ['very-secret-value'], stopRequested: () => false,
   };
-  return { root, engineRoot, io, config, touched, spawns, built: buildDeps(config, io) };
+  const built = buildDeps(config, io);
+  // A dry run's scratch folder is a temporary one of its own: removed with the other folders of this file.
+  if (dryRun) made.push(built.scratchDir);
+  return { root, engineRoot, io, config, touched, spawns, cwds, built };
 }
 
 const CAND: Candidate = { key: 'KAN-12', type: 'Bug', priority: 'High', created: '2026-12-01', labels: [], summary: 'Broken page' };
@@ -795,4 +802,111 @@ test('importing worker.ts starts nothing; isEntryPoint matches only the module i
     fs.unlinkSync(link); // the link only, never the source folder it points at
   }
   assert.ok(fs.existsSync(file));
+});
+
+// ---------------------------------------------------------------- final fix wave: where the Jira stages run (R76)
+
+/** A fake git for the engine reference worktree: `worktree add` makes the folder with a `.git` file in it. */
+function referenceWorld(o: { failOn?: (line: string) => boolean } = {}) {
+  const root = tmp();
+  const engineRoot = path.join(root, 'gavriq-test-engine');
+  fs.mkdirSync(engineRoot, { recursive: true });
+  const calls: string[] = [];
+  const logs: string[] = [];
+  const exec: Exec = (cmd, args, cwd) => {
+    const line = `${cmd} ${args.join(' ')}`;
+    calls.push(`${cwd} :: ${line}`);
+    if (o.failOn?.(line)) throw new Error(`fatal: ${line} failed`);
+    if (cmd === 'git' && args[0] === 'worktree' && args[1] === 'add') {
+      fs.mkdirSync(args[3]!, { recursive: true });
+      fs.writeFileSync(path.join(args[3]!, '.git'), 'gitdir: elsewhere\n');
+    }
+    return '';
+  };
+  const ref = makeEngineReference({ exec, engineRoot, log: (l) => logs.push(l) });
+  return { root, engineRoot, calls, logs, ref };
+}
+
+test('the engine reference worktree is made detached at origin/main when missing and refreshed before each review, never the live checkout (R76)', () => {
+  const w = referenceWorld();
+  const ref = path.join(w.root, 'gte-jw-reference');
+  assert.equal(w.ref.path, ref, 'beside the engine checkout');
+  assert.notEqual(path.resolve(w.ref.path), path.resolve(w.engineRoot));
+  w.ref.prepare();
+  assert.deepEqual(w.calls, [
+    `${w.engineRoot} :: git fetch origin main`,
+    `${w.engineRoot} :: git worktree prune`,
+    `${w.engineRoot} :: git worktree add --detach ${ref} origin/main`,
+  ]);
+  w.calls.length = 0;
+  w.ref.prepare();
+  w.ref.prepare();
+  const refresh = [`${ref} :: git fetch origin main`, `${ref} :: git checkout --detach origin/main`];
+  assert.deepEqual(w.calls, [...refresh, ...refresh], 'fetch and a detached checkout of origin/main, in the reference worktree only');
+  // Nothing is ever checked out, merged, reset or cleaned in the live engine checkout.
+  assert.ok(!w.calls.some((c) => c.startsWith(`${w.engineRoot} :: `)));
+});
+
+test('the engine reference worktree: a failed fetch uses the last fetched main; a failed checkout or a worktree that cannot be made fails the review (R76)', () => {
+  const noNet = referenceWorld({ failOn: (l) => l === 'git fetch origin main' });
+  noNet.ref.prepare(); // made from the last fetched main
+  assert.ok(fs.existsSync(path.join(noNet.ref.path, '.git')));
+  noNet.ref.prepare();
+  assert.equal(noNet.logs.filter((l) => /fetch/.test(l) && /last fetched main/.test(l)).length, 2);
+  assert.ok(noNet.calls.some((c) => c.endsWith('git checkout --detach origin/main')));
+
+  const stuck = referenceWorld({ failOn: (l) => l.startsWith('git checkout') });
+  stuck.ref.prepare();
+  assert.throws(() => stuck.ref.prepare(), /reference worktree .*could not be brought to origin\/main/);
+
+  const cannot = referenceWorld({ failOn: (l) => l.startsWith('git worktree add') });
+  assert.throws(() => cannot.ref.prepare(), /reference worktree .*could not be made/);
+  assert.ok(!fs.existsSync(cannot.ref.path));
+});
+
+test('buildDeps: every Jira stage starts in an empty scratch folder beside the state file, and the review reads only the clean Sand Bench worktree and the engine reference (R76)', async () => {
+  const w = buildWorld(false);
+  const scratch = path.join(w.engineRoot, 'logs', 'jira-worker.scratch');
+  assert.equal(w.config.paths.scratchDir, scratch);
+  assert.deepEqual(fs.readdirSync(scratch), [], 'made at set-up, and empty');
+  const d = w.built.deps;
+  await assert.rejects(d.stages.pick());
+  await assert.rejects(d.stages.review(CAND));
+  await assert.rejects(d.stages.note(CAND, { comment: 'x', addLabels: [] }));
+  assert.deepEqual(w.cwds, [scratch, scratch, scratch], 'pick, review and note all start in the scratch folder');
+  const review = w.spawns[1]!;
+  const added = review.flatMap((a, i) => (a === '--add-dir' ? [review[i + 1]!] : []));
+  const reference = path.join(w.root, 'gte-jw-reference');
+  assert.deepEqual(added, [path.join(w.root, 'sbe-local-stack'), reference]);
+  assert.ok(!added.some((dir) => path.resolve(dir) === path.resolve(w.engineRoot)), 'never the live engine checkout, which holds .env and logs');
+  assert.ok(fs.existsSync(path.join(reference, '.git')), 'the reference worktree was made for the review');
+  assert.ok(w.touched.some((t) => t === `exec git worktree add --detach ${reference} origin/main`), w.touched.join('\n'));
+  for (const other of [w.spawns[0]!, w.spawns[2]!]) assert.equal(other.includes('--add-dir'), false, 'pick and note get no folder');
+  // The second review refreshes the reference instead of making it again.
+  w.touched.length = 0;
+  await assert.rejects(d.stages.review(CAND));
+  assert.deepEqual(w.touched.filter((t) => t.startsWith('exec git')), ['exec git fetch origin main', 'exec git checkout --detach origin/main']);
+  assert.deepEqual(fs.readdirSync(scratch), [], 'still empty');
+});
+
+test('buildDeps refuses to start when the scratch folder holds anything: a Jira run must find no file to read (R76)', () => {
+  const w = buildWorld(false);
+  const scratch = w.config.paths.scratchDir;
+  fs.writeFileSync(path.join(scratch, 'notes.txt'), 'left here by hand');
+  assert.throws(() => buildDeps(w.config, w.io), /scratch folder .* is not empty/);
+  fs.rmSync(path.join(scratch, 'notes.txt'));
+  buildDeps(w.config, w.io);
+});
+
+test('buildDeps in a dry run writes nothing under the engine checkout: its Jira runs start in an empty folder of the system temp folder (R76)', async () => {
+  const w = buildWorld(true);
+  const before = fs.readdirSync(w.engineRoot).sort();
+  await assert.rejects(w.built.deps.stages.pick());
+  assert.deepEqual(fs.readdirSync(w.engineRoot).sort(), before, 'no logs folder, no scratch folder');
+  assert.equal(w.cwds.length, 1);
+  const cwd = w.cwds[0]!;
+  assert.ok(path.resolve(cwd).toLowerCase().startsWith(fs.realpathSync(os.tmpdir()).toLowerCase()) || path.resolve(cwd).toLowerCase().startsWith(path.resolve(os.tmpdir()).toLowerCase()), cwd);
+  assert.ok(!path.resolve(cwd).toLowerCase().startsWith(path.resolve(w.root).toLowerCase()), 'not inside the checkouts');
+  assert.deepEqual(fs.readdirSync(cwd), []);
+  assert.equal(cwd, w.built.scratchDir);
 });

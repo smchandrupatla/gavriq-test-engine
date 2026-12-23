@@ -204,6 +204,12 @@ export function reviewPrompt(c: Candidate, o: { cloudId: string; today: string; 
     `2. Understand the problem or request: read the related code${code.length ? ' in the folders below' : ''}, and any test`,
     '   results the issue or its comments link to or quote (engine runs and case results).',
     ...code.map((l) => `   ${l}`),
+    ...(code.length
+      ? [
+          '   You can read files only inside these folders, with Read, Grep and Glob (both are copies of origin/main). You',
+          '   have no shell, cannot write files and cannot fetch web pages; .env files, logs, keys and .git are not readable.',
+        ]
+      : ['   You have no file tools in this run: work from what Jira holds.']),
     `3. Check the description against the checklist for a ${dataField(c.type, 40)}: ${checklist.join('; ')}.`,
     '4. ONLY IF parts are missing or too thin to work from, write them into the description, in this exact form: the',
     '   current description unchanged (every character, in its order), then a blank line, then the heading',

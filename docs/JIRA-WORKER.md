@@ -83,8 +83,9 @@ log files are then the named engine root's.
 - **One cycle:** `--once` runs one cycle and stops.
 - **Preview:** `--dry-run` lists the issues the worker would take, and for the first one reads its description and prints
   what the review would add (checklist names only, never the Jira text) and whether it would wait for `worker-go`. It runs
-  only the read-only pick and read-back stages and writes nothing to Jira, git, GitHub, the engine or docker. It takes no
-  lock, so it can run beside a running worker.
+  only the read-only pick and read-back stages and writes nothing to Jira, git, GitHub, the engine or docker, and no file
+  under the engine checkout (its two Claude runs start in an empty folder it makes in the system temp folder and removes
+  again). It takes no lock, so it can run beside a running worker.
 - **One worker at a time.** The worker takes the lock `logs/jira-worker.state.json.lock` (its pid, start time and a
   heartbeat) before it touches anything. It rewrites the heartbeat (at most every 30 seconds) before and after every Claude
   run and every git, gh, test, docker or queue command, and before every sleep of every wait, so its longest gap is one
@@ -204,7 +205,10 @@ It changes:
   branches and pull requests. Sand Bench's own merge agent merges them.
 - **This repository:** worktrees `D:\smchandrupatla\gte-jw-kan-<n>` (and `gte-jw-kan-<n>-known-defects` for a follow-up that
   takes released lines out of `scripts/link-known-defects.mjs`), branches `claude/jira-kan-<n>-…`, pushes and pull requests.
-  `scripts/pr-merger/poll.mjs` merges them.
+  `scripts/pr-merger/poll.mjs` merges them. One more worktree, `D:\smchandrupatla\gte-jw-reference`, holds this
+  repository at `origin/main` with no branch (detached): the worker makes it when it is missing and brings it to
+  `origin/main` before each review. It is the only copy of the engine code a review run may read; nothing is built or
+  committed there, and the worker never removes it.
 - **The local Sand Bench stack** (28787/28080, compose project `sand-bench-enterprise`): rebuilt from the clean worktree
   `sbe-local-stack` during a proof window.
 - **This engine:** runs queued at priority tier 3 with `trigger_source: 'jira-worker'`; catalogue files copied into the
@@ -227,10 +231,19 @@ It never:
   and test statuses are dropped; the worker reads the changed files from git and runs the tests itself.
 - **The code writes the record.** The closing record and the PR text are built by the code from those facts; the model only
   posts them. Free text in a PR is neutralised so it cannot close or mention other issues.
-- **Jira text is data.** Prompts say so, each stage has a fixed tool allow-list and deny-list in code
-  (`apps/jira-worker/src/claude-run.ts`), and the Jira stages have no shell or file tools. Label changes are checked by code
-  against the labels before the run. Only the claim run (to In Progress) and the close run (to Done) hold a tool that
-  changes the status; the close run starts only after the closing check has passed.
+- **Jira text is data.** Prompts say so, and each stage has a fixed tool allow-list and deny-list in code
+  (`apps/jira-worker/src/claude-run.ts`). Label changes are checked by code against the labels before the run. Only the
+  claim run (to In Progress) and the close run (to Done) hold a tool that changes the status; the close run starts only
+  after the closing check has passed.
+- **What a Jira run can read on this machine.** Every run that talks to Jira (pick, review, claim, note, record,
+  read-back, close) starts in the empty folder `logs/jira-worker.scratch`, not in a checkout; the worker refuses to start
+  when that folder holds anything. Six of them (all but the review) are refused every local tool: reading, searching and
+  listing files, the shell (Bash and PowerShell), writing files, notebooks and the web. The review has to read code, so it
+  alone keeps the three read-only file tools (Read, Grep, Glob), and only for two folders, both copies of `origin/main`:
+  the clean Sand Bench worktree `sbe-local-stack` and the engine reference worktree `gte-jw-reference`. It is never given
+  the live engine checkout (which holds `.env` and `logs/`), and it is refused `.env*` files, `logs/` folders, `*.pem`
+  files and `.git/` folders wherever they are. These limits are permission rules of Claude Code itself; see residual
+  risk 17 for what that means.
 - **Bounded.** Three attempts per issue, then `worker-parked`. A PR that is not merged within `--merge-wait-min`, or is
   closed, parks the issue; the worker never reopens or merges it. At most `--run-ceiling` Claude runs an hour. **Three Claude
   runs in a row that fail with no output stop the whole worker** (exit code 1, the reason printed): that pattern means
@@ -282,6 +295,15 @@ Stated honestly; none of them is hidden by the tests.
 15. **Worktrees of an issue** are removed when it closes or parks; a crash at that moment leaves them for the operator.
 16. **A fix the engine's fixer applies** through the case-fix path lives in the engine's catalogue until the fix loop's own
     PR (`scripts/fix-case-loop.mjs`) ships it to this repository.
+17. **The file limits of the Jira runs are Claude Code permission rules, not something this code can see enforced.** The
+    worker passes them on every run (`--permission-mode dontAsk`, `--disallowedTools`, one `Read(<folder>/**)` rule per
+    folder for the review, `--add-dir`), and the tests check exactly what is passed. That the installed `claude` applies
+    them as its documentation says (a file outside the two folders is refused, the path patterns match on Windows, the
+    Atlassian connector still works from the scratch folder) is a first-run live check, step 2b below. The review can read
+    every other file in its two folders, tracked or not: keep nothing secret in `sbe-local-stack` or `gte-jw-reference`
+    under a name the deny rules do not cover. The clean Sand Bench worktree is at the `origin/main` of the last rebuild
+    (the review does not refresh it); the engine reference is refreshed before each review, and when its `git fetch`
+    fails the last fetched `main` is used.
 
 ## First supervised run (checklist)
 
@@ -293,6 +315,12 @@ fails and every `[IMP-…]` issue is passed over).
    result, and nothing changes in Jira.
 2. Confirm the KAN workflow's transition names for In Progress and Done with a read-only transitions check on one issue; if
    they differ, fix the stage prompts first.
+2b. Check the file limits by hand, from an empty folder, with the flags the worker passes (built in
+   `apps/jira-worker/src/claude-run.ts`: `toolsFor`, `disallowedFor`, `readRuleFor`): a run with the review's flags and
+   `--add-dir D:/smchandrupatla/sbe-local-stack --add-dir D:/smchandrupatla/gte-jw-reference` can read a source file in each
+   folder, cannot read `D:/smchandrupatla/gavriq-test-engine/.env`, a file under a `logs/` folder or any file outside the
+   two folders, and prints no warning about a rule it does not understand; a run with the note stage's flags has no file
+   tool at all; and the Atlassian tools still answer from that empty folder.
 3. `--once` on one small, well-described Bug while watching: the worktree, the PR, the merge by Sand Bench's merge agent,
    the rebuild, the reruns and the closing record, and that the Jira closes only after the closing check passes. Also check
    that the Sand Bench unit test ran under `node --import tsx --test` (limit 10).
@@ -303,6 +331,8 @@ fails and every `[IMP-…]` issue is passed over).
 - `logs/jira-worker.state.json` saved progress; `.lock` beside it is the single-instance lock (pid, start, heartbeat).
 - `logs/jira-worker.log` the worker's own log (no `.env` values; no Jira bodies). It grows without limit; rotate it by hand.
 - `logs/jira-worker.stop` the stop file.
+- `logs/jira-worker.scratch` the empty folder the Jira runs start in (beside the state file; keep it empty).
+- `D:\smchandrupatla\gte-jw-reference` the engine reference worktree the review reads (see "What it changes").
 - `logs/jira-worker.deploy.lock`, `.paused`, `logs/jira-worker.deploy.last` the rebuild lock, the paused engine workers, the
   end of the last rebuild.
 - Code: `apps/jira-worker/src/worker.ts` (entry point), `wire.ts` (real dependencies), `cycle.ts` (the state machine), and

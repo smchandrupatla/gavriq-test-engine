@@ -13,9 +13,14 @@
  * - The case-fix path is the engine's own auto-fix loop (`metadata.auto_fix` on, as scripts/fix-case-loop.mjs queues it);
  *   what the cycle then reads is a fresh run of the same cases, with the fixer off.
  * - The cycle's own `exec` runs only git and test commands, and only inside an issue worktree (`sbe-wt-<key>`, `gte-jw-<key>`).
+ * - Every Jira stage starts in an empty scratch folder beside the state file (in a dry run: an empty folder of the system
+ *   temp folder), and the review reads code only in the clean Sand Bench worktree and in the engine reference worktree
+ *   `gte-jw-reference` (detached at origin/main, made when missing, refreshed before each review): never the live engine
+ *   checkout, which holds `.env` and the logs.
  * - A dry run refuses every writer here, before it touches anything, on top of worker.ts never calling one.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { resolveClaudeBin } from '../../fixer-agent/src/claude-bin.js';
 import { CircuitBreaker, RunBudget, defaultSpawn, makeRunner, parseStageResult, type Runner, type SpawnLike, type StageName } from './claude-run.js';
@@ -127,6 +132,8 @@ export interface WorkerPaths {
   deployLockFile: string;
   deployLastFile: string;
   mergerLog: string;
+  /** The empty folder the Jira stages are started in: `jira-worker.scratch` beside the state file. */
+  scratchDir: string;
   sandBenchReal: string;
   /** The clean Sand Bench worktree the local stack is built from (`sbe-local-stack`). */
   sandBenchClean: string;
@@ -157,6 +164,7 @@ export function pathsFor(
     deployLockFile: path.join(root, 'logs', 'jira-worker.deploy.lock'),
     deployLastFile: path.join(root, 'logs', 'jira-worker.deploy.last'),
     mergerLog: path.join(root, 'logs', 'pr-merger', 'poll.log'),
+    scratchDir: path.join(path.dirname(stateFile), 'jira-worker.scratch'),
     sandBenchReal: beside(files.sandBenchReal, 'sand-bench-enterprise'),
     sandBenchClean: beside(files.sandBenchClean, 'sbe-local-stack'),
   };
@@ -676,6 +684,88 @@ export function issueWorktreeExec(exec: Exec, p: RepoPaths): Exec {
   };
 }
 
+// ---------------------------------------------------------------- where the Jira stages run
+
+/**
+ * Makes the scratch folder when it is missing and checks that it is empty. The Jira stages start in it so that a run
+ * which reads Jira text has no file beside it; anything found there (left by hand, or by a tool) is a reason not to start.
+ * The worker itself never writes into it and never deletes from it.
+ */
+export function ensureScratch(dir: string): string {
+  fs.mkdirSync(dir, { recursive: true });
+  const found = fs.readdirSync(dir);
+  if (found.length) {
+    throw new Error(`the scratch folder ${dir} is not empty (${found.slice(0, 5).join(', ')}${found.length > 5 ? ', …' : ''}): the Jira runs start there so that they find no file to read. Empty it and start again.`);
+  }
+  return dir;
+}
+
+/** A dry run writes nothing under the engine checkout: its scratch folder is a new empty folder of the system temp folder. */
+function dryRunScratch(io: Pick<WorkerIo, 'onExit'>): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jira-worker-dry-'));
+  io.onExit(() => {
+    try {
+      fs.rmdirSync(dir); // only when still empty: never a recursive delete
+    } catch {
+      // left for the system's own clean-up
+    }
+  });
+  return dir;
+}
+
+export interface EngineReference {
+  /** `gte-jw-reference` beside the engine checkout. */
+  path: string;
+  /** Makes the worktree when it is missing, otherwise brings it to origin/main. Called before every review. */
+  prepare(): void;
+}
+
+/**
+ * The engine code the review may read: a worktree of this repository of its own, detached at origin/main, beside the
+ * engine checkout (`gte-jw-reference`; the name is not an issue worktree's, so the cycle's exec and `removeWorktree` both
+ * refuse it). The live engine checkout is never given to a Jira run: it holds `.env` and the logs.
+ *
+ * `prepare()` runs exactly these commands and nothing else. Missing: `git fetch origin main`, `git worktree prune` and
+ * `git worktree add --detach <path> origin/main`, in the engine checkout (none of them touches its files). There already:
+ * `git fetch origin main` and `git checkout --detach origin/main`, in the reference worktree. A fetch that fails is logged
+ * and the last fetched main is used; a worktree that cannot be made or brought to origin/main throws, so the review does
+ * not run on a folder in an unknown state.
+ */
+export function makeEngineReference(o: { exec: Exec; engineRoot: string; log(line: string): void }): EngineReference {
+  const root = path.resolve(o.engineRoot);
+  const ref = path.join(path.dirname(root), 'gte-jw-reference');
+  if (samePath(ref, root)) throw new Error(`the engine checkout ${root} cannot itself be the reference worktree`);
+  const first = (e: unknown): string => (e instanceof Error ? e.message : String(e)).split('\n')[0] ?? '';
+  const fetch = (cwd: string): void => {
+    try {
+      o.exec('git', ['fetch', 'origin', 'main'], cwd);
+    } catch (e) {
+      o.log(`engine reference: git fetch in ${cwd} failed (${first(e)}); using the last fetched main`);
+    }
+  };
+  return {
+    path: ref,
+    prepare(): void {
+      if (!fs.existsSync(path.join(ref, '.git'))) {
+        fetch(root);
+        try {
+          o.exec('git', ['worktree', 'prune'], root);
+          o.exec('git', ['worktree', 'add', '--detach', ref, 'origin/main'], root);
+        } catch (e) {
+          throw new Error(`the engine reference worktree ${ref} could not be made (git worktree add --detach, from origin/main): ${first(e)}`);
+        }
+        return;
+      }
+      fetch(ref);
+      try {
+        o.exec('git', ['checkout', '--detach', 'origin/main'], ref);
+      } catch (e) {
+        throw new Error(`the engine reference worktree ${ref} could not be brought to origin/main (git checkout --detach): ${first(e)}`);
+      }
+    },
+  };
+}
+
 // ---------------------------------------------------------------- the log
 
 /**
@@ -756,6 +846,8 @@ export interface Built {
   readDescription(c: Candidate): Promise<string>;
   engineReachable(): Promise<boolean>;
   log(line: string): void;
+  /** The empty folder the Jira stages start in (in a dry run: a temporary one, removed again when the dry run ends). */
+  scratchDir: string;
 }
 
 const refuse = (what: string) => (): never => {
@@ -804,12 +896,24 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
     (io.deployExec as { honoursEnvAndTimeout?: unknown } | null)?.honoursEnvAndTimeout === true
       ? deployExec((cmd, args, cwd, env, timeoutMs) => around(() => io.deployExec(cmd, args, cwd, env, timeoutMs)))
       : io.deployExec;
-  const stages = makeStages(runner, {
+  // Where the Jira stages start: an empty folder, so a run that reads Jira text has no file beside it.
+  const scratchDir = config.dryRun ? dryRunScratch(io) : ensureScratch(p.scratchDir);
+  // The engine code the review reads: a reference worktree at origin/main, never this live checkout.
+  const reference = makeEngineReference({ exec, engineRoot, log });
+  const made = makeStages(runner, {
     cloudId: CLOUD_ID,
     budgets: { ...STAGE_BUDGETS_USD },
     today: () => io.now().toISOString().slice(0, 10),
-    dirs: { sandBench: p.sandBenchClean, engine: engineRoot },
+    scratchDir,
+    dirs: { sandBench: p.sandBenchClean, engine: reference.path },
   });
+  const stages: typeof made = {
+    ...made,
+    review: async (...args) => {
+      reference.prepare();
+      return made.review(...args);
+    },
+  };
   const repoPaths: RepoPaths = { sandBenchReal: p.sandBenchReal, sandBenchClean: p.sandBenchClean, engineRoot };
   const quietQueue = makeQuietQueue(quickExec, engineRoot, DB_CONTAINER);
   /** Every wait sleeps through this, so the lock's heartbeat stays fresh during long engine runs and rebuild waits. */
@@ -842,7 +946,7 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
   const impStatus = makeImpStatus({ exec: quickExec, cleanWorktree: p.sandBenchClean, now: () => io.now(), fetch: !config.dryRun, log });
 
   const readDescription = async (c: Candidate): Promise<string> => {
-    const r = await runner({ stage: 'read-back', prompt: readBackPrompt(c, { cloudId: CLOUD_ID }), budgetUsd: STAGE_BUDGETS_USD['read-back'], timeoutMs: STAGE_TIMEOUT_MS['read-back'] });
+    const r = await runner({ stage: 'read-back', prompt: readBackPrompt(c, { cloudId: CLOUD_ID }), cwd: scratchDir, budgetUsd: STAGE_BUDGETS_USD['read-back'], timeoutMs: STAGE_TIMEOUT_MS['read-back'] });
     if (r.notRun) throw new StageNotRunError('read-back');
     if (!r.ok) throw new Error(`the read-back run failed with exit code ${r.exitCode}${r.stderr ? `: ${r.stderr}` : ''}`);
     const out = parseStageResult<{ description?: unknown } | null>(r.text);
@@ -911,5 +1015,6 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
       }
     },
     log,
+    scratchDir,
   };
 }

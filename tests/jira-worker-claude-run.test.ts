@@ -8,6 +8,7 @@ import {
   disallowedFor,
   makeRunner,
   parseStageResult,
+  readRuleFor,
   toolsFor,
   type RunResult,
   type SpawnLike,
@@ -224,10 +225,61 @@ test('implement refuses the npm install family, because a worktree node_modules 
   for (const must of NPM_WRITES) assert.ok(d.includes(must), must);
 });
 
-test('Jira stages disallow Bash, Edit and Write', () => {
-  for (const stage of ['pick', 'review', 'claim', 'record', 'close', 'read-back', 'note'] as const) {
-    assert.deepEqual(disallowedFor(stage), ['Bash', 'Edit', 'Write'], stage);
+const NO_LOCAL = ['Read', 'Grep', 'Glob', 'Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch'];
+const SECRET_READS = [
+  'Read(**/.env*)', 'Read(//**/.env*)',
+  'Read(logs/**)', 'Read(//**/logs/**)',
+  'Read(**/*.pem)', 'Read(//**/*.pem)',
+  'Read(**/.git/**)', 'Read(//**/.git/**)',
+];
+
+test('the six Jira stages that do not review refuse every local tool: no file read, no shell, no write, no web (R76)', () => {
+  for (const stage of ['pick', 'claim', 'record', 'close', 'read-back', 'note'] as const) {
+    assert.deepEqual(disallowedFor(stage), NO_LOCAL, stage);
+    // And none of them is given a local tool: only the Atlassian connector.
+    assert.equal(toolsFor(stage).every((t) => t.startsWith(ATL)), true, stage);
   }
+});
+
+test('the review keeps Read, Grep and Glob only: shell, writes and the web are refused, and so are secrets, logs, keys and .git wherever they are (R76)', () => {
+  const d = disallowedFor('review');
+  assert.deepEqual(d, ['Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch', ...SECRET_READS]);
+  for (const kept of ['Read', 'Grep', 'Glob']) assert.equal(d.includes(kept), false, `${kept} is not refused outright`);
+  // No bare file tool on the allow-list: a bare name there would pre-approve reads outside the working folders too.
+  for (const bare of ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash']) assert.equal(toolsFor('review').includes(bare), false, bare);
+  assert.equal(toolsFor('review').every((t) => t.startsWith(ATL)), true);
+});
+
+test('readRuleFor writes a folder as an absolute Read rule, drive letter and all, and refuses what cannot be one (R76)', () => {
+  assert.equal(readRuleFor('D:\\smchandrupatla\\sbe-local-stack'), 'Read(//d/smchandrupatla/sbe-local-stack/**)');
+  assert.equal(readRuleFor('D:/smchandrupatla/gte-jw-reference/'), 'Read(//d/smchandrupatla/gte-jw-reference/**)');
+  assert.equal(readRuleFor('c:/Users/Dell/x y'), 'Read(//c/Users/Dell/x y/**)');
+  assert.equal(readRuleFor('/srv/checkouts/engine'), 'Read(//srv/checkouts/engine/**)');
+  // Not absolute, a whole drive or the root, or a pattern character in the path: no rule (the folder is still passed with --add-dir).
+  for (const bad of ['', 'relative/path', './x', 'D:/', 'D:', '/', 'D:/a/*/b', 'D:/a/b?', 'D:/a/[b]', 'D:/a/!b', 'D:/a/../b', '\\\\server\\share\\x', '//server/share']) {
+    assert.equal(readRuleFor(bad), null, JSON.stringify(bad));
+  }
+});
+
+test('the runner gives the review one Read rule per added folder and gives no other stage one (R76)', async () => {
+  const { spawn, calls } = fakeSpawn();
+  const run = makeRunner({ spawn, lookup: () => 'claude' });
+  const dirs = ['D:/smchandrupatla/sbe-local-stack', 'D:\\smchandrupatla\\gte-jw-reference'];
+  await run({ stage: 'review', prompt: 'p', cwd: 'D:/logs/jira-worker.scratch', addDirs: dirs, budgetUsd: 5, timeoutMs: 1000 });
+  const args = calls[0]!.args;
+  const allowed = args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--disallowedTools'));
+  assert.deepEqual(allowed, [...toolsFor('review'), 'Read(//d/smchandrupatla/sbe-local-stack/**)', 'Read(//d/smchandrupatla/gte-jw-reference/**)']);
+  assert.deepEqual(args.slice(-4), ['--add-dir', dirs[0], '--add-dir', dirs[1]]);
+  assert.equal(calls[0]!.opts.cwd, 'D:/logs/jira-worker.scratch');
+  // The review with no folder gets no rule; another Jira stage never gets one, whatever it is handed.
+  await run({ stage: 'review', prompt: 'p', budgetUsd: 5, timeoutMs: 1000 });
+  await run({ stage: 'note', prompt: 'p', addDirs: dirs, budgetUsd: 1, timeoutMs: 1000 });
+  for (const c of calls.slice(1)) {
+    const a = c.args.slice(c.args.indexOf('--allowedTools') + 1, c.args.indexOf('--disallowedTools'));
+    assert.equal(a.some((t) => t.startsWith('Read')), false, a.join(' '));
+  }
+  // A Jira stage other than the review never gets a folder added, even when a caller passes one.
+  assert.equal(calls[2]!.args.includes('--add-dir'), false, 'note gets no added folder');
 });
 
 test('toolsFor hands out a copy, so a caller cannot change the list for the next run', () => {

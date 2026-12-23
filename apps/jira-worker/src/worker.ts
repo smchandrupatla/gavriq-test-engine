@@ -484,6 +484,13 @@ export async function run(argv: string[], io: WorkerIo, defaultEngineRoot: strin
       } catch (e) {
         io.printErr(`dry run failed: ${oneLine((e as Error).message, 800)}`);
         return 1;
+      } finally {
+        // The dry run's own temporary scratch folder: removed only while it is still empty, never recursively.
+        try {
+          fs.rmdirSync(built.scratchDir);
+        } catch {
+          // left for the system's own clean-up
+        }
       }
     }
     try {

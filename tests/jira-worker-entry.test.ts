@@ -246,7 +246,7 @@ after(() => {
 });
 
 interface Call { cmd: string; args: string[]; cwd: string }
-interface SpawnCall { args: string[]; input: string; tools: string[] }
+interface SpawnCall { args: string[]; input: string; tools: string[]; cwd: string | undefined }
 
 const WRITE_TOOLS = /editJiraIssue|addOrEditJiraIssueComment|transitionJiraIssue|^Edit$|^Write$|git commit/;
 
@@ -298,7 +298,7 @@ function world(o: { spawn?: (input: string, n: number) => { exitCode: number; st
   let n = 0;
   const spawn: SpawnLike = async (_cmd, args, opts) => {
     n++;
-    spawns.push({ args, input: opts.input, tools: toolsOf(args) });
+    spawns.push({ args, input: opts.input, tools: toolsOf(args), cwd: opts.cwd });
     events.push(`claude ${n}`);
     const r = o.spawn?.(opts.input, n) ?? { exitCode: 0, stdout: '<result>{"issues": []}</result>' };
     return { exitCode: r.exitCode, stdout: r.stdout, stderr: '' };
@@ -360,6 +360,12 @@ test('--dry-run is the only mode that skips Jira writes', async () => {
   assert.ok(dry.requests.every((r) => r.method === 'GET'), 'the engine is only asked, never written to');
   assert.ok(!fs.existsSync(dry.paths.stateFile), 'no state written');
   assert.ok(!fs.existsSync(dry.paths.lockFile), 'no instance lock taken');
+  // R76: its two runs started in an empty temporary folder outside the checkouts, which is gone again.
+  assert.ok(!fs.existsSync(dry.paths.scratchDir), 'no scratch folder made under the engine checkout');
+  for (const s of dry.spawns) {
+    assert.ok(typeof s.cwd === 'string' && !path.resolve(s.cwd).toLowerCase().startsWith(path.resolve(dry.root).toLowerCase()), `started in ${s.cwd}`);
+    assert.ok(!fs.existsSync(s.cwd), 'the temporary folder is removed when the dry run ends');
+  }
   const out = dry.printed.join('\n');
   assert.match(out, /KAN-11/);
   assert.match(out, /would add/i);
@@ -373,6 +379,10 @@ test('--dry-run is the only mode that skips Jira writes', async () => {
   assert.ok(live.spawns.length >= 2);
   assert.ok(live.spawns.slice(1).some((s) => s.tools.some((t) => /editJiraIssue/.test(t))), 'the review run holds the Jira writer');
   assert.ok(fs.existsSync(live.paths.stateFile), 'progress is saved');
+  // R76: every Jira run of a working mode starts in the empty scratch folder beside the state file.
+  assert.equal(live.paths.scratchDir, path.join(live.engineRoot, 'logs', 'jira-worker.scratch'));
+  assert.ok(live.spawns.every((s) => s.cwd === live.paths.scratchDir), live.spawns.map((s) => s.cwd).join('\n'));
+  assert.deepEqual(fs.readdirSync(live.paths.scratchDir), []);
 });
 
 test('run(): recoverPaused runs once, after the lock and before the first cycle', async () => {

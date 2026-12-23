@@ -7,7 +7,8 @@ import { resolveClaudeBin } from '../../fixer-agent/src/claude-bin.js';
  * The worker itself holds no Jira credentials: Jira is reached only through the claude.ai Atlassian connector, from inside
  * a Claude run. So every stage that touches Jira or code is one `claude -p` process, and what that process may do is fixed
  * here by `toolsFor(stage)` and `disallowedFor(stage)`, not by anything written in a prompt (and so never by text that
- * came from a Jira issue).
+ * came from a Jira issue). The Jira stages have no local tool at all; the review alone may read files, and only in the
+ * two code folders it is given.
  *
  * Everything that starts a process or reads the clock is injectable, so no test starts a real Claude.
  */
@@ -105,19 +106,58 @@ const NPM_WRITES = [
   'Bash(npm clean-install:*)', 'Bash(npm ic:*)', 'Bash(npm install-clean:*)', 'Bash(npm isntall-clean:*)',
   'Bash(npm clean-install-test:*)', 'Bash(npm sit:*)', 'Bash(npm ddp:*)', 'Bash(npm rb:*)', 'Bash(npm audit fix:*)',
 ];
+/**
+ * The Jira stages read untrusted Jira text and (all but pick and read-back) hold Jira write tools, so they must not be able
+ * to read a local file: in `dontAsk` mode file reads inside the working folders need no approval, and a read-only shell
+ * command (`cat`, `Get-Content`) does not either. A bare tool name in a deny rule removes the tool from the run entirely.
+ * These stages also start in an empty scratch folder (stages.ts), so there is nothing beside them to read in any case.
+ */
+const NO_LOCAL_TOOLS = ['Read', 'Grep', 'Glob', 'Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch'];
+/**
+ * Paths no file tool of the review may read, wherever they are: `.env` files, log folders, private keys and git's own
+ * folder. Each is given twice: relative (any depth under the folders the run may read) and from the file system root on
+ * every drive (`//**`), so the rule holds whatever folder the run starts in. A Read rule also covers Grep and Glob.
+ */
+const SECRET_READS = [
+  'Read(**/.env*)', 'Read(//**/.env*)',
+  'Read(logs/**)', 'Read(//**/logs/**)',
+  'Read(**/*.pem)', 'Read(//**/*.pem)',
+  'Read(**/.git/**)', 'Read(//**/.git/**)',
+];
 const DENIED: Record<StageName, readonly string[]> = {
   implement: [...CODE_DENIED, ...NPM_WRITES],
   // `git diff --output=<file>` writes a file, which a read-only review must not do.
   'diff-review': [...CODE_DENIED, 'Bash(git diff --output:*)'],
-  // The Jira stages only talk to Jira; they get no shell and no file writes.
-  pick: ['Bash', 'Edit', 'Write'],
-  review: ['Bash', 'Edit', 'Write'],
-  claim: ['Bash', 'Edit', 'Write'],
-  record: ['Bash', 'Edit', 'Write'],
-  close: ['Bash', 'Edit', 'Write'],
-  'read-back': ['Bash', 'Edit', 'Write'],
-  note: ['Bash', 'Edit', 'Write'],
+  pick: NO_LOCAL_TOOLS,
+  claim: NO_LOCAL_TOOLS,
+  record: NO_LOCAL_TOOLS,
+  close: NO_LOCAL_TOOLS,
+  'read-back': NO_LOCAL_TOOLS,
+  note: NO_LOCAL_TOOLS,
+  // The review must read code, so it keeps Read, Grep and Glob (and nothing else local): only in the folders the runner
+  // adds for it (the clean Sand Bench worktree and the engine reference worktree), and never the paths above.
+  review: ['Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch', ...SECRET_READS],
 };
+
+/** The Jira stages that get no folder at all: the runner drops any `addDirs` handed to them. */
+const NO_FOLDERS: ReadonlySet<StageName> = new Set<StageName>(['pick', 'claim', 'record', 'close', 'read-back', 'note']);
+
+/**
+ * The Read allow rule for one folder the review may read: `Read(//d/path/to/folder/**)` (an absolute path from the file
+ * system root; a Windows drive letter becomes its lower-case first segment, as Claude Code normalises paths). The review's
+ * allow-list holds no bare `Read`, `Grep` or `Glob`: a bare name would pre-approve reads outside the working folders too.
+ * Null when the folder is not an absolute local path, is a whole drive, or holds a character a path pattern reads as
+ * special: then no rule is written (the folder is still passed with `--add-dir`).
+ */
+export function readRuleFor(dir: string): string | null {
+  if (typeof dir !== 'string') return null;
+  const p = dir.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  if (p === '' || p.startsWith('//') || /[*?[\]!{}]/.test(p) || p.split('/').includes('..')) return null;
+  const drive = /^([A-Za-z]):\/(.+)$/.exec(p);
+  if (drive) return `Read(//${drive[1]!.toLowerCase()}/${drive[2]}/**)`;
+  if (/^\/[^/]/.test(p)) return `Read(/${p}/**)`;
+  return null;
+}
 
 /** The tools a stage is explicitly refused, as a fresh array each time. */
 export function disallowedFor(stage: StageName): string[] {
@@ -255,13 +295,16 @@ export function makeRunner(
   return async ({ stage, prompt, cwd, addDirs, budgetUsd, timeoutMs }) => {
     if (o.budget && !o.budget.allow()) return { ok: false, text: '', exitCode: -1, notRun: true };
     o.budget?.note();
+    // Only the review and the code stages are given folders; the review also gets one Read rule per folder.
+    const dirs = NO_FOLDERS.has(stage) ? [] : (addDirs ?? []);
+    const readRules = stage === 'review' ? dirs.map(readRuleFor).filter((r): r is string => r !== null) : [];
     const args = [
       '-p',
       '--permission-mode', 'dontAsk',
-      '--allowedTools', ...toolsFor(stage),
+      '--allowedTools', ...toolsFor(stage), ...readRules,
       '--disallowedTools', ...disallowedFor(stage),
       '--max-budget-usd', String(budgetUsd),
-      ...(addDirs ?? []).flatMap((d) => ['--add-dir', d]),
+      ...dirs.flatMap((d) => ['--add-dir', d]),
     ];
     try {
       const r = await spawn(lookup(), args, { cwd, timeoutMs, input: prompt });

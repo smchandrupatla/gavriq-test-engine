@@ -71,8 +71,10 @@ function fake(replies: Partial<Record<StageName, Reply | Reply[]>>): { run: Runn
 }
 
 const res = (v: unknown): string => `Some words first.\n<result>\n${JSON.stringify(v)}\n</result>`;
+/** The empty folder every Jira stage is started in (R76). */
+const SCRATCH = 'D:/engine/logs/jira-worker.scratch';
 const stages = (run: Runner, extra: Partial<Parameters<typeof makeStages>[1]> = {}) =>
-  makeStages(run, { cloudId: CLOUD, budgets: BUDGETS, today: () => TODAY, ...extra });
+  makeStages(run, { cloudId: CLOUD, budgets: BUDGETS, today: () => TODAY, scratchDir: SCRATCH, ...extra });
 
 const withLabels = (c: Candidate, ...add: string[]): string[] => [...c.labels, ...add];
 
@@ -330,8 +332,38 @@ test('review passes the code checkouts as read-only added dirs', async () => {
   const { run, calls } = fake({ review: reviewReply(), 'read-back': readBackReply(COMPLETE_MD) });
   await stages(run, { dirs: { sandBench: 'D:/sand-bench', engine: 'D:/engine' } }).review(BUG);
   assert.deepEqual(calls[0]!.addDirs, ['D:/sand-bench', 'D:/engine']);
-  assert.equal(calls[0]!.cwd, undefined);
+  assert.equal(calls[0]!.cwd, SCRATCH, 'the review starts in the empty scratch folder, not in a checkout');
   assert.equal(calls[1]!.addDirs, undefined, 'the read-back needs no code');
+  assert.match(calls[0]!.prompt, /only inside (?:these|the) (?:two )?folders/i);
+  assert.match(calls[0]!.prompt, /no shell/i);
+});
+
+test('every Jira stage starts in the empty scratch folder and only the review is given code folders (R76)', async () => {
+  const { run, calls } = everyStage();
+  await callEveryMethod(stages(run, { dirs: { sandBench: 'D:/sand-bench', engine: 'D:/engine-reference' } }), BUG);
+  const jira: StageName[] = ['pick', 'review', 'claim', 'record', 'close', 'read-back', 'note'];
+  for (const c of calls) {
+    if (jira.includes(c.stage)) {
+      assert.equal(c.cwd, SCRATCH, `${c.stage} runs in the scratch folder`);
+      if (c.stage === 'review') assert.deepEqual(c.addDirs, ['D:/sand-bench', 'D:/engine-reference']);
+      else assert.equal(c.addDirs, undefined, `${c.stage} gets no folder at all`);
+    } else {
+      assert.ok(typeof c.cwd === 'string' && c.cwd.startsWith('D:/wt/'), `${c.stage} runs in its worktree`);
+      assert.notEqual(c.cwd, SCRATCH);
+    }
+  }
+  for (const s of jira) assert.ok(calls.some((c) => c.stage === s), s);
+});
+
+test('the stages cannot be built without a scratch folder, so no Jira stage can start in a checkout by default (R76)', () => {
+  const { run } = everyStage();
+  for (const bad of [undefined, '', '   ']) {
+    assert.throws(
+      () => makeStages(run, { cloudId: CLOUD, budgets: BUDGETS, scratchDir: bad as unknown as string }),
+      /scratch folder/,
+      JSON.stringify(bad),
+    );
+  }
 });
 
 test('ReviewResult validation names each bad field', async () => {
@@ -536,7 +568,7 @@ test('the runner is called with the stage name so tool lists apply', async () =>
   for (const c of calls) {
     assert.equal(c.budgetUsd, BUDGETS[c.stage], c.stage);
     assert.equal(c.timeoutMs, c.stage === 'implement' ? 1234 : STAGE_TIMEOUT_MS[c.stage], c.stage);
-    if (c.stage !== 'implement' && c.stage !== 'diff-review') assert.equal(c.cwd, undefined, `${c.stage} runs in the worker's own directory`);
+    if (c.stage !== 'implement' && c.stage !== 'diff-review') assert.equal(c.cwd, SCRATCH, `${c.stage} runs in the scratch folder, never the worker's own directory`);
   }
   assert.deepEqual(STAGE_TIMEOUT_MS, {
     pick: 300_000, review: 1_200_000, claim: 300_000, implement: 2_700_000, 'diff-review': 900_000,
