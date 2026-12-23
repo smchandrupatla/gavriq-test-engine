@@ -304,6 +304,12 @@ test("EXT26 Send dummy message reaches a registered API route", async (sess) => 
   assert.notEqual(res.status, 404, `POST /send answered ${res.status}`);
 });
 
+// The old defect these cases guard against: the page printed the server's raw 404 for an
+// unregistered /send or /probe route ("Route POST:/api/v1/... not found", "Cannot POST ...").
+// A plain-words outcome that happens to contain "not found" -- e.g. 'The Kafka gateway answered
+// but the topic "sit.dummy" was not found.' -- is a valid visible result, not that defect.
+const RAW_ROUTE_ERROR = /Route (?:GET|POST|PUT|DELETE)[: ]|Cannot (?:GET|POST|PUT|DELETE) \/|"error":\s*"Not Found"/i;
+
 test("EXT27 after Send dummy message the row's result does not claim it fired when the call failed", async (sess) => {
   await openConnections(sess, browser, "ftp");
   await clickRowAction(sess, "ext_ftp", "Send dummy message");
@@ -332,7 +338,7 @@ test("EXT29 Test connection on a row shows a visible Healthy or Unhealthy result
   // Since KAN-2696 (2026-12-09) a check reads "Passed (<time>): ..." or "Failed (<time>): ...";
   // "Healthy"/"Unhealthy" is the older wording, still accepted.
   assert.match(shown, /^(Passed|Failed)\b|Healthy|Unhealthy|Test failed/);
-  assert.doesNotMatch(shown, /not found|Route POST/i, `the row shows a raw routing error: ${shown}`);
+  assert.doesNotMatch(shown, RAW_ROUTE_ERROR, `the row shows a raw routing error: ${shown}`);
 });
 
 test("EXT30 the Kafka screen has a Check broker connectivity card, separate from per-row Test connection/Send dummy", async (sess) => {
@@ -368,10 +374,10 @@ test("EXT32 Send dummy message and Test connection on a Kafka row give a visible
   const id = (await findByName(name))!.id;
   await clickRowAction(sess, id, "Send dummy message");
   const dummy = await waitFor(async () => { const t = await lastCheckCell(sess, id); return t && !/^(Sending…|Not checked)$/.test(t) ? t : null; }, { message: "the dummy result" });
-  assert.doesNotMatch(dummy, /not found|Route POST/i, `the Kafka row shows a raw routing error: ${dummy}`);
+  assert.doesNotMatch(dummy, RAW_ROUTE_ERROR, `the Kafka row shows a raw routing error: ${dummy}`);
   await clickRowAction(sess, id, "Test connection");
   const probe = await waitFor(async () => { const t = await lastCheckCell(sess, id); return t && !/^(Testing…|Not checked)$/.test(t) && !/^(Dummy message sent|Send failed)/.test(t) ? t : null; }, { message: "the probe result" });
-  assert.doesNotMatch(probe, /not found|Route POST/i, `the Kafka row shows a raw routing error: ${probe}`);
+  assert.doesNotMatch(probe, RAW_ROUTE_ERROR, `the Kafka row shows a raw routing error: ${probe}`);
 });
 
 test("EXT33 a connections dashboard shows every connection with its channel and health", { todo: "IMP-CONN002 scope gap: external-systems.html's 'connected external systems status' dashboard was not carried over to connections.html -- product decision needed, not a code defect in this rewrite" }, async (sess) => {
