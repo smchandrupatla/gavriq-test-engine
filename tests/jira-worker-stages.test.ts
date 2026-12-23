@@ -966,3 +966,95 @@ test('the review prompt counts descriptionStart in Unicode code points (R44b)', 
   await stages(run).review(BUG);
   assert.match(calls[0]!.prompt, /EXACTLY the first 400 characters \(Unicode code points\)/);
 });
+
+// ---------------------------------------------------------------- fix round 3 (re-review 2 of c7416aa)
+
+/** The text of a markdown line outside its code spans, read the CommonMark way: a run of N backticks closes at the next run of exactly N. */
+function outsideCodeSpans(line: string): string {
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== '`') {
+      out += line[i++];
+      continue;
+    }
+    let n = 0;
+    while (line[i + n] === '`') n++;
+    const close = new RegExp(`(?<!\`)\`{${n}}(?!\`)`, 'g');
+    close.lastIndex = i + n;
+    const m = close.exec(line);
+    if (!m) {
+      out += line.slice(i, i + n);
+      i += n;
+      continue;
+    }
+    i = m.index + n;
+  }
+  return out;
+}
+
+test('a path cannot break out of its code span in the PR body (R45)', () => {
+  const pr = buildPrText(BUG, 'sand-bench', {
+    summary: 's',
+    tests: [{ name: 't', kind: 'unit', path: 'tests/a``b @owner closes #12.test.ts' }],
+    changedFiles: ['src/x``y @owner fixes #7.ts', '`', ' lead and trail ', 'a```b'],
+  });
+  for (const line of pr.body.split('\n')) {
+    const out = outsideCodeSpans(line);
+    assert.equal(/@owner|fixes #7|closes #12/.test(out), false, `outside a span: ${out}`);
+  }
+  // A normal path is byte-exact inside a single-backtick span.
+  const plain = buildPrText(BUG, 'sand-bench', { tests: [], changedFiles: ['packages/@types/fix/x.d.ts'] });
+  assert.ok(plain.body.includes('- `packages/@types/fix/x.d.ts`'));
+});
+
+test('a claimed path with a backtick is refused (R45)', async () => {
+  for (const changedFiles of [['src/x``y @owner fixes #7.ts'], ['a`b.ts']]) {
+    await assert.rejects(stages(fake({ implement: res({ changedFiles, tests: [] }) }).run).implementProduction(BUG, { sandBench: 'D:/a' }, PLAN), StageResultError);
+  }
+  await assert.rejects(
+    stages(fake({ implement: res({ changedFiles: [], tests: [{ name: 'n', kind: 'unit', path: 'tests/a``b @owner closes #12.test.ts' }] }) }).run).implementProduction(BUG, { sandBench: 'D:/a' }, PLAN),
+    StageResultError,
+  );
+});
+
+test('a start cut at the slash of a self-closing tag still matches a true append (M1)', () => {
+  const html = `<p>${'Words about the saved report page. '.repeat(12)}</p>`;
+  for (const tail of ['<br/', '<br /', '<hr/', '<img src="a.png" /']) {
+    const start = (html + tail).slice(-400);
+    assert.equal([...start].length, 400);
+    const doc = `${start}><p>more</p>`;
+    assert.equal(appendOnly(start, `${doc}<h3>Added by Jira worker, ${TODAY}</h3>`), true, `true append after ${tail}`);
+    assert.equal(appendOnly(start, `<p>Words about something else.</p>${tail}>`), false, `rewrite before ${tail}`);
+  }
+});
+
+test('the raw comparison applies only to visible text without words, not to markup-only descriptions (M2)', () => {
+  const section = `<h3>Added by Jira worker, ${TODAY}</h3><p>Goal: x</p>`;
+  assert.equal(appendOnly('🔥🔥🔥', section), false, 'emoji-only wiped');
+  assert.equal(appendOnly('<p></p>', section), true, 'an empty paragraph, section appended without it');
+  assert.equal(appendOnly('<p><img src="a.png"></p>', `<p><img src="a.png" /></p>${section}`), true, 'a screenshot re-rendered');
+  assert.equal(appendOnly('<p><img src="a.png"></p>', section), false, 'a screenshot dropped');
+});
+
+test('a test name with no readable characters is refused and never passes the record check (M3)', async () => {
+  await assert.rejects(
+    stages(fake({ implement: res({ changedFiles: [], tests: [{ name: '\u200b\u200d', kind: 'unit', path: 't.ts' }] }) }).run).implementProduction(BUG, { sandBench: 'D:/a' }, PLAN),
+    /invisible/,
+  );
+  const real: TestRecord = { name: 'real test', kind: 'unit', path: 't.ts', status: 'passed' };
+  const ghost: TestRecord = { name: '\u200b', kind: 'unit', path: 't.ts', status: 'passed' };
+  const problems = validateRecord(buildRecordText(BUG, { ...FACTS, tests: [real] }), { prs: PRS, tests: [real, ghost] });
+  assert.equal(problems.length, 1);
+  assert.match(problems[0]!, /no readable name/);
+});
+
+test('long names and fields are cut by code points, never inside a surrogate pair (M4)', () => {
+  const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+  const astral: TestRecord = { name: `a${'𝐀'.repeat(300)}`, kind: 'unit', path: 't.ts', status: 'passed' };
+  const rec = buildRecordText({ ...BUG, summary: '𝐀'.repeat(300) }, { ...FACTS, tests: [astral], summary: '𝐁'.repeat(400), verifiedOn: '𝐂'.repeat(250) });
+  assert.equal(LONE.test(rec), false, 'no lone surrogate in the record');
+  assert.deepEqual(validateRecord(rec, { prs: PRS, tests: [astral] }), []);
+  const pr = buildPrText({ ...BUG, summary: '𝐀'.repeat(300) }, 'engine', { summary: '𝐁'.repeat(700), tests: [astral], changedFiles: [] });
+  assert.equal(LONE.test(pr.title) || LONE.test(pr.body), false, 'no lone surrogate in the PR text');
+});

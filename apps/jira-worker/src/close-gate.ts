@@ -93,19 +93,24 @@ export function noMarkers(text: string): string {
 const ZERO_WIDTH = /[\u200b\u200c\u200d\ufeff]/g;
 export const withoutZeroWidth = (text: string): string => text.replace(ZERO_WIDTH, '');
 
+/** The first `n` characters (Unicode code points) of `text`: never half of a surrogate pair. */
+export const firstChars = (text: string, n: number): string => [...text].slice(0, Math.max(0, n)).join('');
+/** The length of `text` in characters (Unicode code points). */
+export const charCount = (text: string): number => [...text].length;
+
 const RECORD_NAME_MAX = 200;
 const RECORD_NAME_KEEP = 190;
 
 /**
  * A test name as the closing record writes it and as `validateRecord` looks for it: control and zero-width characters out,
- * white space collapsed, block markers neutralised. A name over 200 characters becomes its first 190, `~` and the first 8
+ * white space collapsed, block markers neutralised. Lengths count code points. A name over 200 characters becomes its first 190, `~` and the first 8
  * hex digits of the SHA-256 of the whole normalised name, so two long names that share a start stay distinct. One function
  * for both sides, so they cannot disagree. (No GitHub neutralising here: the record is a Jira comment.)
  */
 export function recordName(name: unknown): string {
   const text = noMarkers(withoutZeroWidth((typeof name === 'string' ? name : '').replace(CONTROL_CHARS, ' ')).replace(/\s+/g, ' ').trim());
-  if (text.length <= RECORD_NAME_MAX) return text;
-  return `${text.slice(0, RECORD_NAME_KEEP).trimEnd()}~${createHash('sha256').update(text).digest('hex').slice(0, 8)}`;
+  if (charCount(text) <= RECORD_NAME_MAX) return text;
+  return `${firstChars(text, RECORD_NAME_KEEP).trimEnd()}~${createHash('sha256').update(text).digest('hex').slice(0, 8)}`;
 }
 
 /**
@@ -238,6 +243,11 @@ export function validateRecord(body: string, facts: Pick<GateFacts, 'prs' | 'tes
   for (const t of facts.tests) {
     // The record writes each name through recordName, so the match uses it too: the two can never disagree.
     const name = recordName(t.name).toLowerCase();
+    if (name === '') {
+      // An empty name would be found on every line, so it proves nothing.
+      problems.push('A test has no readable name (it is empty, or only invisible characters), so the closing record cannot name it.');
+      continue;
+    }
     const status = t.status;
     if (lines.some((line) => line.includes(name) && (status === undefined || line.includes(status)))) continue;
     problems.push(

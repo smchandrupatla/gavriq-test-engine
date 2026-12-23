@@ -1,5 +1,5 @@
 import { appendReviewSection, checklistFor } from './completeness.js';
-import { CONTROL_CHARS, RECORD_HEADINGS, noMarkers, recordName } from './close-gate.js';
+import { CONTROL_CHARS, RECORD_HEADINGS, charCount, firstChars, noMarkers, recordName } from './close-gate.js';
 import type { Candidate } from './pick.js';
 import type { PrRecord, RepoName, TestRecord } from './state.js';
 
@@ -60,13 +60,13 @@ export function oneLine(value: unknown, max: number): string {
     .replace(CONTROL, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return text.length > max ? `${text.slice(0, Math.max(0, max - 1)).trimEnd()}…` : text;
+  return charCount(text) > max ? `${firstChars(text, max - 1).trimEnd()}…` : text;
 }
 
 /** Untrusted text that may keep its line breaks: CRLF to LF, other control characters out, at most `max` characters. */
 export function multiLine(value: unknown, max: number): string {
   const text = (typeof value === 'string' ? value : '').replace(/\r\n?/g, '\n').replace(CONTROL_EXCEPT_NEWLINE, ' ').replace(/\n{3,}/g, '\n\n').trim();
-  return text.length > max ? `${text.slice(0, Math.max(0, max - 1)).trimEnd()}…` : text;
+  return charCount(text) > max ? `${firstChars(text, max - 1).trimEnd()}…` : text;
 }
 
 /** Escaped for a data block: no `<` or `>` survives, so the text cannot close the block or open a result. */
@@ -86,7 +86,7 @@ export function issueKey(c: Pick<Candidate, 'key'>): string {
 /** One escaped line of a data block, at most `max` characters as shown (an entity cut in half at the end is dropped). */
 function dataField(value: unknown, max: number): string {
   const escaped = escapeData(oneLine(value, max));
-  return escaped.length <= max ? escaped : `${escaped.slice(0, max - 1).replace(/&[#a-z0-9]*$/i, '').trimEnd()}…`;
+  return charCount(escaped) <= max ? escaped : `${firstChars(escaped, max - 1).replace(/&[#a-z0-9]*$/i, '').trimEnd()}…`;
 }
 
 function issueData(c: Candidate): string {
@@ -504,12 +504,20 @@ export function noGithubRefs(text: string): string {
 /** Prose for a pull request: one line, capped, no marker, no GitHub reference. */
 const prose = (value: unknown, max: number): string => noGithubRefs(field(value, max));
 
-/** A path or command for a pull request, as a markdown code span (GitHub links nothing inside one), byte for byte. */
-function codeSpan(value: unknown, max: number): string {
+/**
+ * A path or command for a pull request, as a markdown code span (GitHub links nothing inside one), byte for byte. The fence
+ * is one backtick longer than the longest run of backticks in the text, so the text can never close the span early (a
+ * CommonMark span opened with N backticks closes only at a run of exactly N), and it is padded with a space on each side
+ * when the text starts or ends with a backtick or a space (CommonMark strips one such space from each side).
+ */
+export function codeSpan(value: unknown, max: number): string {
   const text = field(value, max);
   if (text === '') return '';
-  const fence = text.includes('`') ? '`` ' : '`';
-  return `${fence}${text}${fence.split('').reverse().join('')}`;
+  let longest = 0;
+  for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
+  const fence = '`'.repeat(longest + 1);
+  const pad = /^[` ]|[` ]$/.test(text) ? ' ' : '';
+  return `${fence}${pad}${text}${pad}${fence}`;
 }
 
 /** Even the shortest form of the closing record does not fit in one Jira comment. */
@@ -658,7 +666,7 @@ export function buildPrText(
     const text = compose(t, 0);
     if (text.length <= PR_BODY_MAX) return { title, body: text };
   }
-  return { title, body: `${head.slice(0, PR_BODY_MAX - PR_CLOSING.length - 2)}\n\n${PR_CLOSING}` };
+  return { title, body: `${firstChars(head, PR_BODY_MAX - PR_CLOSING.length - 2)}\n\n${PR_CLOSING}` };
 }
 
 export { RECORD_HEADINGS, noMarkers };

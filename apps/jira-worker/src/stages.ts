@@ -1,6 +1,6 @@
 import { StageResultError, parseStageResult, type Runner, type StageName } from './claude-run.js';
 import { assess } from './completeness.js';
-import { MAX_TAG_LENGTH, RECORD_HEADINGS, isTagNamePrefix, stripTags, validateRecord } from './close-gate.js';
+import { MAX_TAG_LENGTH, RECORD_HEADINGS, charCount, isTagNamePrefix, recordName, stripTags, validateRecord } from './close-gate.js';
 import { buildPickJql, type Candidate } from './pick.js';
 import {
   COMMENT_MAX,
@@ -95,11 +95,15 @@ const NOT_TEXT = /[^\p{L}\p{M}\p{N}]/gu;
  * and digits count; spaces, punctuation and emoji do not). Linear in the length of the text.
  */
 function textStream(text: string): string {
-  const plain = stripTags(text).replace(ENTITY, (_m, dec: string | undefined, hex: string | undefined) => {
+  return visibleText(text).normalize('NFKC').toLowerCase().replace(NOT_TEXT, '');
+}
+
+/** The text with real tags removed and entities decoded (named ones become a space): what a reader sees, unfiltered. */
+function visibleText(text: string): string {
+  return stripTags(text).replace(ENTITY, (_m, dec: string | undefined, hex: string | undefined) => {
     const code = dec !== undefined ? Number.parseInt(dec, 10) : hex !== undefined ? Number.parseInt(hex, 16) : NaN;
     return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ' ';
   });
-  return plain.normalize('NFKC').toLowerCase().replace(NOT_TEXT, '');
 }
 
 const WORKER_HEADING = textStream('Added by Jira worker');
@@ -116,11 +120,12 @@ function mediaCount(text: string): number {
 
 /**
  * The end of a start cut part-way through a real tag: `<` or `</`, then a lower-case name of up to 12 characters, then
- * attributes that each have a value, then at most one unfinished attribute (`href`, `href=`, `href="https://x`). Prose such
+ * attributes that each have a value, then at most one unfinished attribute (`href`, `href=`, `href="https://x`), then maybe
+ * the `/` of a self-closing tag (`<br/`, `<img src="a.png" /`). Prose such
  * as `<b the list is empty` does not fit: a bare word followed by more text is not the start of an attribute.
  */
 const CUT_TAG =
-  /^<\/?(?:[a-z][a-z0-9]{0,11}(?:\s+[a-zA-Z_:][-\w:.]*=(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<>=`]+))*(?:\s+(?:[a-zA-Z_:][-\w:.]*(?:=(?:"[^"<>]*|'[^'<>]*|[^\s"'<>=`]*))?)?)?)?$/;
+  /^<\/?(?:[a-z][a-z0-9]{0,11}(?:\s+[a-zA-Z_:][-\w:.]*=(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<>=`]+))*(?:\s+(?:[a-zA-Z_:][-\w:.]*(?:=(?:"[^"<>]*|'[^'<>]*|[^\s"'<>=`]*))?)?)?(?:\s*\/)?)?$/;
 
 /**
  * A start cut at the cap may end inside a real tag (`…<stro`, `…<a href="x`) or an entity; only that broken end is
@@ -155,8 +160,9 @@ export function appendOnly(before: string, after: string): boolean {
   // Characters as the prompt counts them: Unicode code points, not UTF-16 units.
   const whole = [...before].length < DESCRIPTION_START;
   const b = textStream(whole ? before : withoutCutEnd(before));
-  // An original with no words at all (only emoji or punctuation) has an empty stream, so it is compared as raw text.
-  if (b === '' && before.trim() !== '' && !after.startsWith(before.trimEnd())) return false;
+  // An original whose visible text has no words (only emoji or punctuation) has an empty stream, so it is compared as raw
+  // text. One that is only markup or images (`<p></p>`, a screenshot) has no visible text and relies on the media count.
+  if (b === '' && visibleText(before).trim() !== '' && !after.startsWith(before.trimEnd())) return false;
   const a = textStream(after);
   if (!a.startsWith(b)) return false;
   if (!whole) return true;
@@ -273,7 +279,8 @@ function validateReadBack(r: Obj): { description: string; comments: string[]; la
   return { description: r.description, comments: r.comments.filter((x): x is string => typeof x === 'string'), labels: r.labels };
 }
 
-const UNSAFE_PATH_CHAR = /[\u0000-\u001f\u007f]/;
+/** Control characters, and the backtick (no real path in either repository has one; it could break out of a code span). */
+const UNSAFE_PATH_CHAR = /[\u0000-\u001f\u007f`]/;
 
 /** A path a code run reports: relative to its worktree, forward slashes, no `..`, not absolute, not starting with `-`. */
 function safePath(v: unknown, field: string): string {
@@ -295,7 +302,8 @@ function claimedTests(r: Obj, kinds: readonly TestRecord['kind'][]): TestRecord[
     if (t === null || typeof t !== 'object' || Array.isArray(t)) throw bad('implement', 'tests', 'each test must be an object');
     const o = t as Obj;
     const name = typeof o.name === 'string' ? oneLine(o.name, 1000) : '';
-    if (name === '' || name.length > 200) throw bad('implement', 'tests', 'each test needs a name of 1 to 200 characters');
+    if (name === '' || charCount(name) > 200) throw bad('implement', 'tests', 'each test needs a name of 1 to 200 characters');
+    if (recordName(name) === '') throw bad('implement', 'tests', 'a test name made only of invisible characters cannot be named in the record');
     if (typeof o.kind !== 'string' || !(kinds as readonly string[]).includes(o.kind)) {
       throw bad('implement', 'tests', `the test "${name}" has kind ${JSON.stringify(oneLine(o.kind, 20))}; this stage reports ${kinds.join(' or ')} tests`);
     }
