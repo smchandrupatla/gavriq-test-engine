@@ -24,6 +24,11 @@
  *   names are written to `<lockFile>.paused` before the pause, so a crash between pause and unpause is repaired by
  *   `recoverPaused()` (which registerCatalogue runs first). Only containers named `gavriq-test-engine-test-engine-worker-*`
  *   are ever paused or unpaused.
+ * - Before registerCatalogue pauses or copies anything it saves what the engine container holds in its catalogue folder to
+ *   `<lockFile>.catalogue-backup/catalog` (emptied first, kept afterwards) and checks every relative import of the `.ts` files
+ *   it is about to copy: each must name a file the container already has or one of the files being copied, or nothing is
+ *   copied. When the engine does not answer or the seed fails after the copy, the saved files are copied back, the engine
+ *   is restarted and waited for again, and only then are the workers released and the reason thrown.
  * - Rebuilds are serialised by an exclusive lock file (taken over atomically when stale, refreshed while held) and spaced by a
  *   gap that counts from the END of the last attempt, so a failing rebuild does not fire again on the next cycle.
  *
@@ -224,6 +229,24 @@ const errorCode = (err: unknown): string | undefined => (err as NodeJS.ErrnoExce
 
 const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * The relative specifiers (`./x.js`, `../y`) a TypeScript source imports, each once, in the order met: `from '...'`
+ * clauses (imports and re-exports), bare `import '...'`, dynamic `import('...')` and `require('...')`. Lines that are a
+ * comment from their first character (`//`, or `*` inside a block comment) are skipped; text inside any other comment or
+ * string still counts, so a doubtful source is refused rather than passed. Package and `node:` imports are not listed.
+ */
+export function relativeImports(source: string): string[] {
+  const code = String(source)
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*(?:\/\/|\*)/.test(line))
+    .join('\n');
+  const found: Array<{ at: number; spec: string }> = [];
+  for (const re of [/\bfrom\s*(['"])(\.{1,2}\/[^'"\n]+)\1/g, /\bimport\s*(['"])(\.{1,2}\/[^'"\n]+)\1/g, /\b(?:import|require)\s*\(\s*(['"])(\.{1,2}\/[^'"\n]+)\1/g]) {
+    for (const m of code.matchAll(re)) found.push({ at: m.index ?? 0, spec: m[2] as string });
+  }
+  return unique(found.sort((a, b) => a.at - b.at).map((x) => x.spec));
+}
+
 async function readText(res: Response): Promise<string> {
   try {
     return await res.text();
@@ -233,7 +256,7 @@ async function readText(res: Response): Promise<string> {
 }
 
 /** The file operations the lock, the gap file, the paused-workers file and `.env` use; tests inject their own to stage races. */
-export type DeployFs = Pick<typeof fs, 'readFileSync' | 'writeFileSync' | 'renameSync' | 'rmSync' | 'statSync' | 'mkdirSync'>;
+export type DeployFs = Pick<typeof fs, 'readFileSync' | 'writeFileSync' | 'renameSync' | 'rmSync' | 'statSync' | 'mkdirSync' | 'readdirSync'>;
 
 // -------------------------------------------------------------------------------------------------------- the deployer
 
@@ -313,10 +336,13 @@ export interface Deployer {
    */
   deployLocal(changedFiles: string[]): Promise<DeployResult>;
   /**
-   * Rolls catalogue files into the running engine: repairs an earlier crash (`recoverPaused`), pauses the workers, copies the
-   * files, restarts the engine, seeds (retrying a failed seed), unpauses the workers whatever happened, then confirms every key
-   * in `caseKeys` exists. `files` are paths under `apps/api/src/catalog/` relative to `sourceRoot`, the checkout that holds
-   * the merged files; it may not be the real Sand Bench checkout. An empty `files` does nothing.
+   * Rolls catalogue files into the running engine: repairs an earlier crash (`recoverPaused`), saves the container's own
+   * catalogue files and checks the imports of the files to copy (refusing before anything is paused or copied), pauses the
+   * workers, copies the files, restarts the engine, seeds (retrying a failed seed), unpauses the workers whatever happened,
+   * then confirms every key in `caseKeys` exists. When the copy, the restart, the wait for the engine or the seed fails, the
+   * saved files are copied back and the engine restarted and waited for again before the reason is thrown. `files` are
+   * paths under `apps/api/src/catalog/` relative to `sourceRoot`, the checkout that holds the merged files; it may not be
+   * the real Sand Bench checkout. An empty `files` does nothing.
    */
   registerCatalogue(files: string[], caseKeys: string[], sourceRoot: string): Promise<void>;
   /**
@@ -351,6 +377,9 @@ export function makeDeployer(o: DeployerOptions): Deployer {
   const sandBenchReal = o.sandBenchReal ?? path.resolve(engineRoot, '..', 'sand-bench-enterprise');
   const { cleanWorktree, lockFile, lastFile } = o;
   const pausedFile = `${lockFile}.paused`;
+  /** What the engine container held before the last roll-in: its catalogue folder under `catalog`, single looked-up files under `probe`. */
+  const backupDir = `${lockFile}.catalogue-backup`;
+  const savedCatalogue = path.join(backupDir, 'catalog');
   const engineContainer = o.engineContainer ?? ENGINE_CONTAINER;
   const workerPrefix = o.workerPrefix ?? WORKER_PREFIX;
   const engineBase = (o.engineBase ?? 'http://127.0.0.1:8797').replace(/\/+$/, '');
@@ -779,6 +808,102 @@ export function makeDeployer(o: DeployerOptions): Deployer {
     }
   };
 
+  // ------------------------------------------------------------------ registerCatalogue: save, check, put back
+
+  const containerPath = (rel: string): string => `${engineContainer}:${CONTAINER_APP_DIR}/${rel}`;
+  const savedPath = (rel: string): string => path.join(savedCatalogue, path.posix.basename(rel));
+
+  /** Saves the container's catalogue folder to an emptied `<lockFile>.catalogue-backup/catalog`; returns the file names saved. */
+  const saveContainerCatalogue = (): Set<string> => {
+    fsx.rmSync(backupDir, { recursive: true, force: true });
+    fsx.mkdirSync(savedCatalogue, { recursive: true });
+    run("docker cp (saving the engine's catalogue files)", 'docker', ['cp', containerPath(`${CATALOGUE_DIR}/.`), savedCatalogue], engineRoot, DOCKER_QUICK_MS, dockerEnv);
+    return new Set(fsx.readdirSync(savedCatalogue).map(String));
+  };
+
+  /** The files a relative specifier can stand for in this TypeScript tree (`./x.js` is `x.ts`), most likely first. */
+  const importCandidates = (target: string): string[] => {
+    const ext = path.posix.extname(target).toLowerCase();
+    if (ext === '.js') return [`${target.slice(0, -3)}.ts`, `${target.slice(0, -3)}.tsx`, target];
+    if (ext === '.mjs') return [`${target.slice(0, -4)}.mts`, target];
+    if (ext === '.cjs') return [`${target.slice(0, -4)}.cts`, target];
+    if (['.ts', '.tsx', '.mts', '.cts', '.json'].includes(ext)) return [target];
+    return [`${target}.ts`, `${target}.tsx`, `${target}.js`, `${target}.json`, `${target}/index.ts`, `${target}/index.js`, target];
+  };
+
+  /**
+   * Throws, naming each one, when a `.ts` file about to be copied imports a relative file that the container would not
+   * have after the copy: the engine would not start. A file in the catalogue folder is looked up in the save just made
+   * (exact names: the container's file system tells upper from lower case); any other is asked of the container itself.
+   */
+  const assertImportsResolve = (relFiles: string[], sourceRoot: string, saved: Set<string>): void => {
+    const copying = new Set(relFiles);
+    const known = new Map<string, boolean>();
+    const inContainer = (rel: string): boolean => {
+      if (path.posix.dirname(rel) === CATALOGUE_DIR) return saved.has(path.posix.basename(rel));
+      const probeDir = path.join(backupDir, 'probe');
+      fsx.mkdirSync(probeDir, { recursive: true });
+      try {
+        exec('docker', ['cp', containerPath(rel), path.join(probeDir, `${known.size}-${path.posix.basename(rel)}`)], engineRoot, dockerEnv, DOCKER_QUICK_MS);
+        return true;
+      } catch (err) {
+        // docker says so when the container has no such file; anything else is docker itself failing.
+        if (/could not find the file|no such container:path|no such file or directory/i.test(`${errorText(err)}\n${outputOf(err)}`)) return false;
+        throw failed('docker cp (looking for an imported file in the engine container)', err);
+      }
+    };
+    const problems: string[] = [];
+    for (const rel of relFiles.filter((r) => r.toLowerCase().endsWith('.ts'))) {
+      let source: string;
+      try {
+        source = String(fsx.readFileSync(path.resolve(sourceRoot, rel), 'utf8'));
+      } catch (err) {
+        throw new Error(`the catalogue file ${rel} could not be read to check what it imports (${errorText(err)}); nothing was copied`);
+      }
+      for (const spec of relativeImports(source)) {
+        const shown = JSON.stringify(spec.slice(0, 200));
+        const target = path.posix.normalize(path.posix.join(path.posix.dirname(rel), spec));
+        if (target === '..' || target.startsWith('../') || path.posix.isAbsolute(target)) {
+          problems.push(`${rel} imports ${shown}, which is outside the repository`);
+          continue;
+        }
+        const met = importCandidates(target).some((candidate) => {
+          if (copying.has(candidate)) return true;
+          if (!known.has(candidate)) known.set(candidate, inContainer(candidate));
+          return known.get(candidate) === true;
+        });
+        if (!met) problems.push(`${rel} imports ${shown}`);
+      }
+    }
+    if (problems.length) {
+      const listed = problems.slice(0, 10).join('; ') + (problems.length > 10 ? `; and ${problems.length - 10} more` : '');
+      throw new Error(
+        `the engine would not start with these catalogue files, so nothing was copied: each imports a file that is neither in the engine container nor among the files being rolled in: ${listed}. The engine image may be older than main (rebuild it from main).`,
+      );
+    }
+  };
+
+  /**
+   * After a roll-in that failed once the copy had begun: the saved files back into the container, a restart, and the wait
+   * for the engine. Never throws; returns the sentence that goes into the error.
+   */
+  const putBack = async (attempted: string[], saved: Set<string>): Promise<string> => {
+    const back = attempted.filter((rel) => saved.has(path.posix.basename(rel)));
+    const fresh = attempted.filter((rel) => !saved.has(path.posix.basename(rel)));
+    const left = fresh.length ? ` Files that were new to the container stay there, unused: ${fresh.join(', ')}.` : '';
+    try {
+      for (const rel of back) run('docker cp (putting a saved file back)', 'docker', ['cp', savedPath(rel), containerPath(rel)], engineRoot, DOCKER_QUICK_MS, dockerEnv);
+      run('docker restart', 'docker', ['restart', engineContainer], engineRoot, DOCKER_QUICK_MS, dockerEnv);
+      await waitForEngine();
+      log(`registerCatalogue: the roll-in failed; ${back.length} saved catalogue files were put back and the engine answers again`);
+      return back.length
+        ? `The engine's earlier catalogue files were put back (${back.length} from ${backupDir}) and it was restarted and answers again.${left}`
+        : `None of the copied files was in the engine before, so there was nothing to put back; the engine was restarted and answers again.${left}`;
+    } catch (err) {
+      return `The engine's earlier catalogue files could not be put back (${errorText(err)}), so the engine may be down: they are saved in ${backupDir}; copy them to ${containerPath(CATALOGUE_DIR)}/ and restart it, and see docker logs ${engineContainer}.${left}`;
+    }
+  };
+
   async function registerCatalogue(files: string[], caseKeys: string[], sourceRoot: string): Promise<void> {
     const relFiles = unique(files.map(catalogueFile));
     if (typeof sourceRoot !== 'string' || sourceRoot.trim() === '') {
@@ -794,9 +919,15 @@ export function makeDeployer(o: DeployerOptions): Deployer {
       if (!exists(path.resolve(sourceRoot, rel))) throw new Error(`catalogue file not found: ${rel} (looked in ${sourceRoot})`);
     }
 
+    // Before anything is paused or copied: what the container holds now is saved, and the files to copy must load there.
+    const saved = saveContainerCatalogue();
+    assertImportsResolve(relFiles, sourceRoot, saved);
+
     let paused: string[] = [];
     let original: unknown;
     let didFail = false;
+    let putBackNote = '';
+    const attempted: string[] = [];
     try {
       // Docker pauses only running containers, and a worker that was restarting may be running again a moment later: look twice.
       for (let round = 0; round < 2; round++) {
@@ -809,7 +940,8 @@ export function makeDeployer(o: DeployerOptions): Deployer {
       }
       log(`registerCatalogue: ${paused.length} workers paused`);
       for (const rel of relFiles) {
-        run('docker cp', 'docker', ['cp', path.resolve(sourceRoot, rel), `${engineContainer}:${CONTAINER_APP_DIR}/${rel}`], engineRoot, DOCKER_QUICK_MS, dockerEnv);
+        attempted.push(rel);
+        run('docker cp', 'docker', ['cp', path.resolve(sourceRoot, rel), containerPath(rel)], engineRoot, DOCKER_QUICK_MS, dockerEnv);
       }
       run('docker restart', 'docker', ['restart', engineContainer], engineRoot, DOCKER_QUICK_MS, dockerEnv);
       await waitForEngine();
@@ -817,15 +949,19 @@ export function makeDeployer(o: DeployerOptions): Deployer {
     } catch (err) {
       didFail = true;
       original = err;
+      // The container may hold a mix of old and new files, or new files it cannot start or seed with: back to what it had.
+      if (attempted.length) putBackNote = await putBack(attempted, saved);
     }
     // Always, and before anything else is reported: a worker left paused stalls the whole engine.
     const stillPaused = unpauseWorkers(paused);
     if (!stillPaused) forgetPaused();
     if (didFail) {
+      const reason = putBackNote ? `${errorText(original)}. ${putBackNote}` : errorText(original);
       if (stillPaused) {
         log(stillPaused);
-        throw new Error(`${errorText(original)} (also: ${stillPaused})`);
+        throw new Error(`${reason} (also: ${stillPaused})`);
       }
+      if (putBackNote) throw new Error(reason);
       throw original;
     }
     if (stillPaused) throw new Error(stillPaused);

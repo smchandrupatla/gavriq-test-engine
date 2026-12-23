@@ -9,6 +9,7 @@ import {
   makeDeployExec,
   makeDeployer,
   rebuildTargets,
+  relativeImports,
   undeployable,
   type DeployExec,
   type DeployFs,
@@ -149,6 +150,16 @@ const SEED = 'POST /api/v1/ops/seed-sandbench';
 const caseLookup = (key: string) => `GET /api/v1/test-cases?q=${encodeURIComponent(key)}&limit=5`;
 const found = (...keys: string[]): Make => json({ data: keys.map((key) => ({ key })) });
 
+/**
+ * Most tests here take the catalogue files to roll in as given (`exists: () => true`) and never write them: such a file
+ * reads as a source that imports nothing. The tests that are about the imports and the saved files (R79) use real files.
+ */
+const fsWithAssumedSources: DeployFs = {
+  ...fs,
+  readFileSync: ((p: fs.PathOrFileDescriptor, options?: unknown) =>
+    typeof p === 'string' && /[\\/]catalog[\\/][^\\/]+\.ts$/.test(p) && !fs.existsSync(p) ? '' : fs.readFileSync(p, options as never)) as typeof fs.readFileSync,
+};
+
 function make(f: Fixture, clk: Clock, exec: DeployExec, extra: Partial<DeployerOptions> = {}) {
   return makeDeployer({
     engineRoot: f.engineRoot,
@@ -162,6 +173,7 @@ function make(f: Fixture, clk: Clock, exec: DeployExec, extra: Partial<DeployerO
     quietQueue: async () => true,
     baseEnv: {},
     exists: () => true,
+    fsImpl: fsWithAssumedSources,
     ...extra,
   });
 }
@@ -183,6 +195,10 @@ function catalogueSetup(t: TestContext, table: Table, handler?: (c: Call) => str
 
 const FILE_A = `${CATALOGUE}/sandbench-new-a-cases.ts`;
 const FILE_B = `${CATALOGUE}/sandbench-new-b-cases.ts`;
+/** The first command of every roll-in (R79): the container's catalogue folder is saved beside the lock file. */
+const saveLine = (f: Fixture): string => `exec docker cp ${ENGINE}:/app/${CATALOGUE}/. ${path.join(`${f.lockFile}.catalogue-backup`, 'catalog')}`;
+/** A recorded event that is a copy INTO the engine container (the save copies out of it). */
+const isCopyIn = (e: string): boolean => e.startsWith('exec docker cp ') && !e.startsWith(`exec docker cp ${ENGINE}:`);
 
 // ------------------------------------------------------------------------------------------------------ rebuildTargets
 
@@ -771,6 +787,7 @@ test('registerCatalogue pauses the workers, copies the files, restarts the engin
   await d.registerCatalogue([FILE_A, FILE_B], ['SB-NEW-1']);
   const host = (file: string) => path.resolve(f.engineRoot, file);
   assert.deepEqual(events, [
+    saveLine(f), // R79: what the container holds is saved before anything is paused or copied
     `exec docker ps --filter name=${WORKER_PREFIX} --filter status=running --format {{.Names}}`,
     `exec docker pause ${WORKERS.join(' ')}`,
     `exec docker ps --filter name=${WORKER_PREFIX} --filter status=running --format {{.Names}}`, // none came up meanwhile
@@ -857,7 +874,8 @@ test('registerCatalogue unpauses the workers when the seed fails', async (t) => 
 });
 
 test('registerCatalogue unpauses the workers when a copy or the restart fails', async (t) => {
-  for (const [what, match] of [['cp', (c: Call) => c.args[0] === 'cp'], ['restart', (c: Call) => c.args[0] === 'restart']] as const) {
+  // 'cp' here is a copy into the container (the save before it copies out, and is covered by its own test).
+  for (const [what, match] of [['cp', (c: Call) => c.args[0] === 'cp' && (c.args[2] ?? '').startsWith(`${ENGINE}:`)], ['restart', (c: Call) => c.args[0] === 'restart']] as const) {
     const { events, d } = catalogueSetup(t, {}, (c) => { if (match(c)) throw failure(`Command failed: docker ${what}`, `Error response from daemon: ${what} went wrong`); });
     await assert.rejects(() => d.registerCatalogue([FILE_A]), new RegExp(`${what} went wrong`));
     assert.ok(events.includes(`exec docker unpause ${WORKERS.join(' ')}`), what);
@@ -871,7 +889,7 @@ test('registerCatalogue unpauses the workers when pausing itself failed midway',
   });
   await assert.rejects(() => d.registerCatalogue([FILE_A]), /is not running/);
   assert.ok(events.includes(`exec docker unpause ${WORKERS.join(' ')}`), 'every worker that may have been paused is released');
-  assert.equal(events.some((e) => e.startsWith('exec docker cp')), false, 'nothing is copied after a failed pause');
+  assert.equal(events.some(isCopyIn), false, 'nothing is copied after a failed pause');
   assert.equal(events.some((e) => e.startsWith('exec docker restart')), false);
 });
 
@@ -946,7 +964,7 @@ test('registerCatalogue refuses a file that does not exist on this machine befor
 test('registerCatalogue copies each file once', async (t) => {
   const { events, d } = catalogueSetup(t, {});
   await d.registerCatalogue([FILE_A, `./${FILE_A}`, FILE_A]);
-  assert.equal(events.filter((e) => e.startsWith('exec docker cp')).length, 1);
+  assert.equal(events.filter(isCopyIn).length, 1);
 });
 
 test('registerCatalogue names every missing key and only those', async (t) => {
@@ -985,7 +1003,9 @@ test('the wait for the restarted engine is bounded and the workers are released 
   const { clk, events, d } = catalogueSetup(t, { 'GET /health': text('starting', 503) }, undefined, { healthWaitMin: 2, healthPollMs: 5000 });
   await assert.rejects(() => d.registerCatalogue([FILE_A]), /health.*2 minutes/);
   const waited = clk.sleeps.reduce((a, b) => a + b, 0);
-  assert.ok(waited >= 2 * MIN && waited <= 2 * MIN + 5000, `waited ${waited} ms`);
+  // R79: two bounded waits, one after the copy and one after the earlier files were put back and the engine restarted again.
+  assert.ok(waited >= 4 * MIN && waited <= 4 * MIN + 10_000, `waited ${waited} ms`);
+  assert.equal(events.filter((e) => e === `exec docker restart ${ENGINE}`).length, 2);
   assert.equal(events.includes(`fetch ${SEED}`), false, 'no seed against an engine that is not up');
   assert.ok(events.includes(`exec docker unpause ${WORKERS.join(' ')}`));
 });
@@ -995,6 +1015,257 @@ test('the restarted engine may refuse connections for a while before it answers'
   await d.registerCatalogue([FILE_A]);
   assert.equal(srv.count('GET /health'), 4);
   assert.deepEqual(clk.sleeps, [5000, 5000, 5000]);
+});
+
+// ------------------------------------------------------------------- registerCatalogue: save, check, put back (R79)
+
+const REGISTRY = `${CATALOGUE}/sandbench-catalog.ts`;
+const backupDirOf = (f: Fixture): string => `${f.lockFile}.catalogue-backup`;
+const savedFile = (f: Fixture, rel: string): string => path.join(backupDirOf(f), 'catalog', path.basename(rel));
+
+/**
+ * A roll-in against a faked docker whose `cp` really moves text: the "container" is a map of its files under /app, the
+ * files to roll in are real files in the fixture's engine checkout, and what the deployer saves lands in the fixture's
+ * state folder. `sources` and `container` map repository paths to file text.
+ */
+function rollSetup(
+  t: TestContext,
+  o: { sources: Record<string, string>; container: Record<string, string>; table?: Table; fail?: (c: Call) => string | undefined; extra?: Partial<DeployerOptions> },
+) {
+  const f = fixture(t);
+  const clk = clock();
+  const events: string[] = [];
+  const container = new Map(Object.entries(o.container));
+  for (const [rel, textOf] of Object.entries(o.sources)) {
+    fs.mkdirSync(path.dirname(path.join(f.engineRoot, rel)), { recursive: true });
+    fs.writeFileSync(path.join(f.engineRoot, rel), textOf);
+  }
+  const inContainer = (arg: string): string | null => (arg.startsWith(`${ENGINE}:/app/`) ? arg.slice(`${ENGINE}:/app/`.length) : null);
+  const rec = recorder((c) => {
+    const why = o.fail?.(c);
+    if (why) throw failure(`Command failed: ${c.line}`, why);
+    if (c.cmd !== 'docker') return '';
+    if (c.args[0] === 'ps') return `${WORKERS.join('\n')}\n`;
+    if (c.args[0] !== 'cp') return '';
+    const from = inContainer(c.args[1]!);
+    const to = inContainer(c.args[2]!);
+    if (from !== null) {
+      if (from.endsWith('/.')) {
+        // a folder's contents, into a folder that exists
+        const dir = from.slice(0, -2);
+        assert.ok(fs.statSync(c.args[2]!).isDirectory(), 'the folder the contents go into exists');
+        for (const [p, textOf] of container) if (path.posix.dirname(p) === dir) fs.writeFileSync(path.join(c.args[2]!, path.posix.basename(p)), textOf);
+        return '';
+      }
+      if (!container.has(from)) throw failure(`Command failed: ${c.line}`, `Error response from daemon: Could not find the file /app/${from} in container ${ENGINE}`);
+      fs.writeFileSync(c.args[2]!, container.get(from)!);
+      return '';
+    }
+    assert.ok(to !== null, `a copy the fake does not know: ${c.line}`);
+    container.set(to, fs.readFileSync(c.args[1]!, 'utf8'));
+    return '';
+  }, events);
+  const srv = server({ 'GET /health': text('{"ok":true}'), [SEED]: json({ data: { ok: true } }), ...(o.table ?? {}) }, events);
+  const d = make(f, clk, rec.exec, { engineBase: BASE, fetchFn: srv.fetchFn, exists: fs.existsSync, fsImpl: fs, ...(o.extra ?? {}) });
+  const roll = (files: string[], keys: string[] = []): Promise<void> => d.registerCatalogue(files, keys, f.engineRoot);
+  /** The copies into the container, as the container paths they wrote. */
+  const copiedIn = (): string[] => rec.calls.filter((c) => c.args[0] === 'cp' && inContainer(c.args[2] ?? '') !== null).map((c) => inContainer(c.args[2]!)!);
+  return { f, clk, events, rec, srv, d, roll, container, copiedIn };
+}
+
+const OLD_REGISTRY = "import { A } from './sandbench-new-a-cases.js';\nexport const ALL = [...A];\n";
+const NEW_REGISTRY = "import { A } from './sandbench-new-a-cases.js';\nimport { B } from './sandbench-new-b-cases.js';\nexport const ALL = [...A, ...B];\n";
+const CASES_A = "import type { CaseDef } from './types.js';\nexport const A: CaseDef[] = [];\n";
+const CASES_B = "import type { CaseDef } from './types.js';\nimport { kit } from './engine-case-kit';\nexport const B: CaseDef[] = [kit()];\n";
+const RUNNING = { [REGISTRY]: OLD_REGISTRY, [FILE_A]: CASES_A, [`${CATALOGUE}/types.ts`]: 'export interface CaseDef {}\n', [`${CATALOGUE}/engine-case-kit.ts`]: 'export const kit = () => ({});\n' };
+
+test('registerCatalogue saves the container\'s catalogue files before it pauses or copies anything, and keeps them after a good roll-in (R79)', async (t) => {
+  const { f, events, roll, container, copiedIn } = rollSetup(t, { sources: { [REGISTRY]: NEW_REGISTRY, [FILE_B]: CASES_B }, container: RUNNING });
+  await roll([REGISTRY, FILE_B]);
+  const save = events.findIndex((e) => e.startsWith(`exec docker cp ${ENGINE}:/app/${CATALOGUE}/. `));
+  const pause = events.findIndex((e) => e.startsWith('exec docker pause'));
+  const firstIn = events.findIndex((e) => e.startsWith('exec docker cp') && e.endsWith(`${ENGINE}:/app/${REGISTRY}`));
+  assert.ok(save >= 0 && save < pause && pause < firstIn, events.join('\n'));
+  assert.equal(events[save], `exec docker cp ${ENGINE}:/app/${CATALOGUE}/. ${path.join(backupDirOf(f), 'catalog')}`);
+  assert.deepEqual(copiedIn(), [REGISTRY, FILE_B]);
+  assert.equal(container.get(REGISTRY), NEW_REGISTRY);
+  assert.equal(container.get(FILE_B), CASES_B);
+  // What the container held before is still on this machine, under the state folder.
+  assert.equal(fs.readFileSync(savedFile(f, REGISTRY), 'utf8'), OLD_REGISTRY);
+  assert.equal(fs.existsSync(savedFile(f, FILE_B)), false, 'a file the container did not have has no saved copy');
+  assert.ok(backupDirOf(f).startsWith(path.dirname(f.lockFile)), 'beside the lock file, in the state folder');
+
+  // The next roll-in starts from an empty folder: an old saved file can never be put back as if it were current.
+  fs.writeFileSync(path.join(backupDirOf(f), 'catalog', 'stale-from-an-earlier-run.ts'), 'old');
+  await roll([REGISTRY]);
+  assert.equal(fs.existsSync(path.join(backupDirOf(f), 'catalog', 'stale-from-an-earlier-run.ts')), false);
+  assert.equal(fs.readFileSync(savedFile(f, REGISTRY), 'utf8'), NEW_REGISTRY, 'the save is of what the container holds now');
+});
+
+test('when the engine does not come back after the copy, the saved files are put back, the engine restarted and waited for again, and the reason is thrown (R79)', async (t) => {
+  const down = text('starting', 503);
+  const { f, clk, events, roll, container } = rollSetup(t, {
+    sources: { [REGISTRY]: NEW_REGISTRY, [FILE_B]: CASES_B },
+    container: RUNNING,
+    // one minute of waiting is three looks (0 s, 30 s, 60 s); after the old files are back the engine answers
+    table: { 'GET /health': [down, down, down, text('{"ok":true}')] },
+    extra: { healthWaitMin: 1, healthPollMs: 30_000 },
+  });
+  let message = '';
+  await roll([REGISTRY, FILE_B], ['SB-NEW-1']).catch((e: Error) => { message = e.message; });
+  assert.match(message, /did not answer \/health within 1 minutes/, 'the reason');
+  assert.match(message, /put back/i);
+  assert.match(message, /sandbench-new-b-cases\.ts/, 'the file that was new to the container is named: it stays there, unused');
+  assert.equal(container.get(REGISTRY), OLD_REGISTRY, 'the container runs its earlier registry again');
+  const lines = events.filter((e) => e.startsWith('exec docker') && !e.startsWith('exec docker ps'));
+  assert.deepEqual(lines, [
+    `exec docker cp ${ENGINE}:/app/${CATALOGUE}/. ${path.join(backupDirOf(f), 'catalog')}`,
+    `exec docker pause ${WORKERS.join(' ')}`,
+    `exec docker cp ${path.resolve(f.engineRoot, REGISTRY)} ${ENGINE}:/app/${REGISTRY}`,
+    `exec docker cp ${path.resolve(f.engineRoot, FILE_B)} ${ENGINE}:/app/${FILE_B}`,
+    `exec docker restart ${ENGINE}`,
+    `exec docker cp ${savedFile(f, REGISTRY)} ${ENGINE}:/app/${REGISTRY}`,
+    `exec docker restart ${ENGINE}`,
+    `exec docker unpause ${WORKERS.join(' ')}`,
+  ]);
+  assert.equal(events.filter((e) => e === 'fetch GET /health').length, 4, 'waited for again after the second restart');
+  assert.deepEqual(clk.sleeps, [30_000, 30_000]);
+  assert.equal(events.includes(`fetch ${SEED}`), false, 'no seed in either direction');
+  assert.equal(events.some((e) => e.startsWith('fetch GET /api/v1/test-cases')), false);
+});
+
+test('a seed that fails for good puts the saved files back too, and the workers are released after that (R79)', async (t) => {
+  const { events, roll, container } = rollSetup(t, {
+    sources: { [REGISTRY]: NEW_REGISTRY, [FILE_B]: CASES_B },
+    container: RUNNING,
+    table: { [SEED]: text('{"error":"relation \\"x\\" does not exist"}', 500) },
+  });
+  await assert.rejects(() => roll([REGISTRY, FILE_B]), (e: Error) => /relation/.test(e.message) && /put back/i.test(e.message));
+  assert.equal(container.get(REGISTRY), OLD_REGISTRY);
+  const restarts = events.flatMap((e, i) => (e === `exec docker restart ${ENGINE}` ? [i] : []));
+  assert.equal(restarts.length, 2);
+  const unpause = events.indexOf(`exec docker unpause ${WORKERS.join(' ')}`);
+  assert.ok(unpause > restarts[1]!, 'the workers stay paused until the earlier files run again');
+  assert.equal(events.filter((e) => e === 'fetch GET /health').length, 2);
+});
+
+test('when putting the files back fails as well, the error says both and where the saved files are (R79)', async (t) => {
+  let restarts = 0;
+  const { f, roll, events } = rollSetup(t, {
+    sources: { [REGISTRY]: NEW_REGISTRY, [FILE_B]: CASES_B },
+    container: RUNNING,
+    table: { [SEED]: text('{"error":"out of memory"}', 500) },
+    fail: (c) => (c.args[0] === 'restart' && ++restarts === 2 ? 'Error response from daemon: restart went wrong' : undefined),
+  });
+  let message = '';
+  await roll([REGISTRY, FILE_B]).catch((e: Error) => { message = e.message; });
+  assert.match(message, /out of memory/, 'the first reason comes first');
+  assert.match(message, /restart went wrong/);
+  assert.match(message, /could not be put back|may be down/i);
+  assert.ok(message.includes(backupDirOf(f)), 'the folder with the saved files is named');
+  assert.ok(events.includes(`exec docker unpause ${WORKERS.join(' ')}`), 'the workers are released whatever happened');
+});
+
+test('registerCatalogue refuses, before pausing or copying anything, a file whose import is neither in the container nor among the files copied (R79)', async (t) => {
+  // Main's registry also lists cases another pull request added since the engine image was built.
+  const ahead = `${NEW_REGISTRY}import { C } from './sandbench-other-cases.js';\n`;
+  const { events, roll, container } = rollSetup(t, { sources: { [REGISTRY]: ahead, [FILE_B]: CASES_B }, container: RUNNING });
+  let message = '';
+  await roll([REGISTRY, FILE_B]).catch((e: Error) => { message = e.message; });
+  assert.match(message, /sandbench-catalog\.ts/);
+  assert.match(message, /\.\/sandbench-other-cases\.js/);
+  assert.match(message, /nothing was copied/i);
+  assert.equal(message.includes('sandbench-new-b-cases'), false, 'an import that the copy itself brings is fine');
+  assert.deepEqual(events.filter((e) => /docker (pause|unpause|restart)/.test(e)), []);
+  assert.equal(events.some((e) => e.startsWith('fetch')), false);
+  assert.equal(container.get(REGISTRY), OLD_REGISTRY);
+  assert.equal(container.has(FILE_B), false);
+});
+
+test('an import is met by the container or by the copy itself: .js names a .ts file, a bare name and a json file count, comment lines do not (R79)', async (t) => {
+  const source = [
+    "import type { CaseDef } from './types.js';",
+    "import { kit } from './engine-case-kit';",
+    "import baseline from './sandbench-route-baseline.json' with { type: 'json' };",
+    "export * from './sandbench-new-a-cases.js';",
+    "const later = () => import('./sandbench-new-b-cases.js');",
+    "// import { gone } from './removed-long-ago.js';",
+    " * see also: import x from './only-in-a-comment.js'",
+    "import path from 'node:path';",
+    "import { z } from 'zod';",
+    'export const B: CaseDef[] = [kit(baseline, later, path, z)];',
+  ].join('\n');
+  const { roll, copiedIn } = rollSetup(t, {
+    sources: { [REGISTRY]: source, [FILE_B]: CASES_B },
+    container: { ...RUNNING, [`${CATALOGUE}/sandbench-route-baseline.json`]: '{}' },
+  });
+  await roll([REGISTRY, FILE_B]);
+  assert.deepEqual(copiedIn(), [REGISTRY, FILE_B]);
+
+  // Each of these alone is a refusal.
+  for (const line of ["import { x } from './nowhere.js';", "export { y } from './nowhere';", "const z = await import('./nowhere.json');", "const r = require('./nowhere');", "import './nowhere.js';"]) {
+    const bad = rollSetup(t, { sources: { [FILE_B]: `${CASES_B}${line}\n` }, container: RUNNING });
+    await assert.rejects(() => bad.roll([FILE_B]), /nowhere/, line);
+    assert.deepEqual(bad.copiedIn(), [], line);
+  }
+});
+
+test('an import that leaves the catalogue folder is looked up in the container by itself; one that leaves the repository is refused (R79)', async (t) => {
+  const outside = "import { sign } from '../lib/sign-in.js';\nexport const B = [sign];\n";
+  const has = rollSetup(t, { sources: { [FILE_B]: outside }, container: { ...RUNNING, 'apps/api/src/lib/sign-in.ts': 'export const sign = 1;\n' } });
+  await has.roll([FILE_B]);
+  assert.ok(has.events.some((e) => e.startsWith(`exec docker cp ${ENGINE}:/app/apps/api/src/lib/sign-in.ts `)), has.events.join('\n'));
+  assert.deepEqual(has.copiedIn(), [FILE_B]);
+
+  const lacks = rollSetup(t, { sources: { [FILE_B]: outside }, container: RUNNING });
+  await assert.rejects(() => lacks.roll([FILE_B]), /\.\.\/lib\/sign-in\.js/);
+  assert.deepEqual(lacks.copiedIn(), []);
+  assert.equal(lacks.events.some((e) => /docker (pause|restart)/.test(e)), false);
+
+  const climbs = rollSetup(t, { sources: { [FILE_B]: "import { x } from '../../../../../etc/x.js';\n" }, container: RUNNING });
+  await assert.rejects(() => climbs.roll([FILE_B]), /outside the repository/);
+  assert.deepEqual(climbs.copiedIn(), []);
+
+  // docker failing for another reason is not "the file is missing": it is reported as it is, and nothing is copied.
+  const broken = rollSetup(t, {
+    sources: { [FILE_B]: outside },
+    container: RUNNING,
+    fail: (c) => (c.args[0] === 'cp' && (c.args[1] ?? '').endsWith('sign-in.ts') ? 'Error response from daemon: the daemon is not running' : undefined),
+  });
+  await assert.rejects(() => broken.roll([FILE_B]), /daemon is not running/);
+  assert.deepEqual(broken.copiedIn(), []);
+});
+
+test('a save that fails stops the roll-in before anything is paused or copied (R79)', async (t) => {
+  const { roll, events, copiedIn } = rollSetup(t, {
+    sources: { [FILE_B]: CASES_B },
+    container: RUNNING,
+    fail: (c) => (c.args[0] === 'cp' && (c.args[1] ?? '').startsWith(`${ENGINE}:`) ? `Error response from daemon: No such container: ${ENGINE}` : undefined),
+  });
+  await assert.rejects(() => roll([FILE_B]), /No such container/);
+  assert.deepEqual(copiedIn(), []);
+  assert.deepEqual(events.filter((e) => /docker (ps|pause|unpause|restart)/.test(e)), []);
+});
+
+test('relativeImports lists the relative specifiers of a source, each once, and nothing from packages or whole-line comments (R79)', () => {
+  const source = [
+    "import a from './a.js';",
+    'import {',
+    '  b,',
+    "} from \"../b\";",
+    "export * from './a.js';",
+    "export { c } from './c.json';",
+    "const d = await import( './d.js' );",
+    "const e = require('./e');",
+    "import './f.js';",
+    "import fs from 'node:fs';",
+    "import { z } from 'zod';",
+    "  // import g from './g.js';",
+    "   * import h from './h.js'",
+    "const text = 'no import here';",
+  ].join('\r\n');
+  assert.deepEqual(relativeImports(source), ['./a.js', '../b', './c.json', './d.js', './e', './f.js']);
+  assert.deepEqual(relativeImports(''), []);
 });
 
 // ------------------------------------------------------------------------------------------------------- checkCatalogue
@@ -1377,6 +1648,7 @@ test('workers that came back up while the others were being paused are paused to
   assert.equal(ps, 2);
   const shortName = (e: string): string => e.replace(/ --filter.*/, '');
   assert.deepEqual(events.filter((e) => /docker (ps|pause|unpause|cp)/.test(e)).map(shortName), [
+    saveLine(f),
     'exec docker ps',
     `exec docker pause ${WORKERS.join(' ')}`,
     'exec docker ps',
@@ -1493,7 +1765,8 @@ test('registerCatalogue repairs an earlier crash first, before it looks at the w
   fs.writeFileSync(pausedFileOf(f), JSON.stringify([WORKERS[1]]));
   await d.registerCatalogue([FILE_A]);
   assert.equal(events[0], `exec docker unpause ${WORKERS[1]}`);
-  assert.ok(events[1]!.startsWith('exec docker ps'));
+  assert.equal(events[1], saveLine(f));
+  assert.ok(events[2]!.startsWith('exec docker ps'));
   assert.equal(fs.existsSync(pausedFileOf(f)), false);
 });
 

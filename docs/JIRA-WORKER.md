@@ -188,8 +188,9 @@ the way `scripts/fix-case-loop.mjs` reads it); a query that fails counts as not 
 together: the clean Sand Bench worktree `D:\smchandrupatla\sbe-local-stack` is brought to Sand Bench `origin/main`, only `api`
 and `web` are rebuilt (`docker compose -p sand-bench-enterprise … up -d --build --no-deps`, ports 28787 and 28080 from the
 engine's `.env`), and the database migration runs after an api rebuild. New catalogue cases are then rolled into the engine:
-the engine workers are paused, the files copied, the engine restarted and seeded (retried on deadlocks), and the workers
-unpaused whatever happened. Then the cases are rerun and the closing check runs.
+the engine's own catalogue files are saved and the imports of the new files checked, the engine workers are paused, the
+files copied, the engine restarted and seeded (retried on deadlocks), and the workers unpaused whatever happened. Then the
+cases are rerun and the closing check runs.
 
 - Rebuilds are serialised by the lock `logs/jira-worker.deploy.lock`. A lock older than **150 minutes** is stale and taken
   over; a live rebuild refreshes it after each long step. The end time of the last rebuild is in
@@ -197,6 +198,19 @@ unpaused whatever happened. Then the cases are rerun and the closing check runs.
 - Before pausing engine workers the names are written to `logs/jira-worker.deploy.lock.paused`. If the worker dies between
   pause and unpause, the next start (`recoverPaused`, before the first cycle) and the next roll-out unpause them. If that
   unpause fails the worker stops at start-up and says so: unpause them by hand (`docker unpause <names>`) and start again.
+- **A roll-in that would break the engine is refused, and one that does break it is undone.** Before anything is paused
+  or copied, the catalogue folder the engine container holds is copied out to
+  `logs/jira-worker.deploy.lock.catalogue-backup/catalog` (emptied at the start of each roll-in, kept afterwards), and
+  every relative import (`./x.js`, `./x`) of the `.ts` files about to be copied is checked: it must name a file the
+  container already has or one of the files being copied. If one does not, nothing is paused or copied and the reason
+  names the file and the import. The usual cause is an engine image older than `main` (the registry on `main` imports
+  case files from pull requests the running engine never got): rebuild the engine image from `main`, then the issue's
+  next proof attempt goes through. When the copy, the restart, the wait for the engine or the seed fails after a copy
+  began, the saved files are copied back, the engine is restarted and waited for again, and only then are the workers
+  released and the reason reported; the reason says whether the engine answers again. If the put-back fails too, the
+  reason says the engine may be down and where the saved files are: copy them back by hand
+  (`docker cp logs/jira-worker.deploy.lock.catalogue-backup/catalog/. gavriq-test-engine-test-engine-1:/app/apps/api/src/catalog/`)
+  and restart the engine.
 - The owner said yes on 2026-12-23 to this worker rebuilding the local Sand Bench and rolling cases into this engine
   unattended (Sand Bench's `AGENTS.md` otherwise reserves redeploying the shared stack for the operator's session). It
   applies to the local Sand Bench and this engine only.
@@ -224,8 +238,8 @@ It changes:
 - **The local Sand Bench stack** (28787/28080, compose project `sand-bench-enterprise`): rebuilt from the clean worktree
   `sbe-local-stack` during a proof window.
 - **This engine:** runs queued at priority tier 3 with `trigger_source: 'jira-worker'`; catalogue files copied into the
-  running engine container, the engine restarted and seeded, its workers paused and unpaused; the triage of a case that
-  waited on a fixed issue cleared.
+  running engine container (after its own copies were saved, see "The proof window"), the engine restarted and seeded, its
+  workers paused and unpaused; the triage of a case that waited on a fixed issue cleared.
 
 It never:
 - merges anything, force-pushes, or uses `--admin` or `--auto`;
@@ -341,6 +355,14 @@ Stated honestly; none of them is hidden by the tests.
     under a name the deny rules do not cover. The clean Sand Bench worktree is at the `origin/main` of the last rebuild
     (the review does not refresh it); the engine reference is refreshed before each review, and when its `git fetch`
     fails the last fetched `main` is used.
+18. **What the put-back after a failed roll-in does not do.** It copies back the files the container had before; a file
+    that was new to the container cannot be taken out again with `docker cp` and stays there, unused (the reason names
+    it). No seed is run after the put-back, so the database keeps whatever the failed seed wrote. The import check reads
+    `import`, `export … from` and `require` lines only: a file a case reads at run time by another route (for example
+    `new URL('./x.json', import.meta.url)`) is not checked, and text inside a block comment or a string that looks like
+    an import is checked as if it were one (so a doubtful file is refused, not passed). The check cannot tell a file that
+    merely exists from one that loads: a case file with a mistake inside it still gets copied, fails the restart, and is
+    undone by the put-back. That `docker cp` accepts the Windows path of the backup folder is a first-run live check.
 
 ## First supervised run (checklist)
 
@@ -372,5 +394,7 @@ fails and every `[IMP-…]` issue is passed over).
 - `D:\smchandrupatla\gte-jw-reference` the engine reference worktree the review reads (see "What it changes").
 - `logs/jira-worker.deploy.lock`, `.paused`, `logs/jira-worker.deploy.last` the rebuild lock, the paused engine workers, the
   end of the last rebuild.
+- `logs/jira-worker.deploy.lock.catalogue-backup` the engine container's catalogue files as they were before the last
+  roll-in (`catalog/`), and single files looked up for the import check (`probe/`). Replaced at each roll-in.
 - Code: `apps/jira-worker/src/worker.ts` (entry point), `wire.ts` (real dependencies), `cycle.ts` (the state machine), and
   the modules it names. Tests: `tests/jira-worker-*.test.ts`.
