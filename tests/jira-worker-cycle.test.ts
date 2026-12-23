@@ -2903,3 +2903,106 @@ test('R84: a failure reason is masked like the log before it goes to Jira or int
   await runCycle(plain.deps());
   assert.ok(plain.notes.some((n) => n.comment.includes(SECRET)));
 });
+
+// ---------------------------------------------------------------- R90: a step the machine stopped is not the issue's failed attempt
+
+const REFERENCE_FAULT =
+  'the engine reference worktree D:/smchandrupatla/gte-jw-reference could not be brought to origin/main (git checkout --detach): ' +
+  "fatal: Unable to create 'D:/smchandrupatla/gavriq-test-engine/.git/worktrees/gte-jw-reference/index.lock': File exists. No review was started. " +
+  'By hand: remove the lock file git names if no git command is running, or remove the folder D:/smchandrupatla/gte-jw-reference and run "git worktree prune" in D:/smchandrupatla/gavriq-test-engine; the worker makes the folder again.';
+
+test('R90: a review the machine stopped (the engine reference worktree) counts no attempt: the issue stays picked, the cycle waits, and the same issue is reviewed again', async () => {
+  let broken = true;
+  const w = new World({ review: (c) => (broken ? new EnvironmentFault(REFERENCE_FAULT) : defaultReview(c)) });
+  w.addIssue({ key: 'KAN-160' });
+  w.addIssue({ key: 'KAN-161', type: 'Task' });
+  const d = w.deps();
+  assert.equal(await runCycle(d), 'idle');
+  assert.equal(stageOf(w, 'KAN-160'), 'picked', 'the issue stays where it was');
+  assert.equal(w.rec('KAN-160').attempts, 0, 'ZERO attempts');
+  assert.equal(proofAttempts(w, 'KAN-160'), 0);
+  assert.equal(w.notes.length, 0, 'nothing is said on the issue: it did nothing wrong');
+  assert.deepEqual(w.issue('KAN-160').labels, [], 'and no label is put on it');
+  assert.equal(w.state.env?.faults, 1);
+  assert.equal(w.state.env?.backoffUntil, new Date(w.clock + 5 * MIN).toISOString());
+  assert.match(w.state.env?.reason ?? '', /KAN-160 .*the machine's and not the issue's: the engine reference worktree .* could not be brought to origin\/main/);
+  assert.equal(JSON.parse(w.saves[w.saves.length - 1]!).env.faults, 1, 'the wait is in the saved file');
+  assert.ok(w.logs.some((l) => /environment fault 1 of 5 \(no attempt is counted against an issue\).*reference worktree.*Waiting 5 minutes/.test(l)));
+
+  // While the wait runs nothing at all is tried, also after a restart.
+  const calls = w.calls.length;
+  w.clock += 4 * MIN;
+  assert.equal(await runCycle(d), 'idle');
+  assert.equal(await runCycle(w.restart()), 'idle');
+  assert.equal(w.calls.length, calls);
+  // When it is over the same issue is reviewed again, not the next one, and a second fault doubles the wait.
+  w.clock += 2 * MIN;
+  assert.equal(await runCycle(w.deps()), 'idle');
+  assert.equal(w.times('review KAN-160'), 2);
+  assert.equal(w.state.env?.faults, 2);
+  assert.equal(backoffLeftMs(w.state, new Date(w.clock)), 10 * MIN);
+  assert.equal(stageOf(w, 'KAN-161'), 'not picked');
+  // The owner has put the folder right: the review runs and the work goes on, still with no attempt counted.
+  w.clock += 10 * MIN;
+  broken = false;
+  assert.equal(await runCycle(w.deps()), 'worked');
+  assert.equal(w.times('review KAN-160'), 3);
+  assert.equal(stageOf(w, 'KAN-160'), 'merged');
+  assert.equal(w.rec('KAN-160').attempts, 0);
+  assert.ok(!w.notes.some((n) => /attempt \d of 3/.test(n.comment)), 'no "attempt N of 3" comment was ever posted');
+  // The run of faults is the environment's: it ends when a rebuild works, as for every other environment fault.
+  assert.equal(w.state.env?.faults, 2);
+  assert.equal(await runCycle(w.deps()), 'worked');
+  assert.equal(stageOf(w, 'KAN-160'), 'closed');
+  assert.equal(w.state.env, undefined);
+});
+
+test('R90: five such faults in a row stop the worker with the reason; no issue is parked and no attempt was counted', async () => {
+  const w = new World({ review: () => new EnvironmentFault(REFERENCE_FAULT) });
+  w.addIssue({ key: 'KAN-162' });
+  const d = w.deps();
+  const waits: number[] = [];
+  let last = '';
+  for (let i = 0; i < 5; i++) {
+    last = await runCycle(d);
+    if (last !== 'idle') break;
+    const left = backoffLeftMs(w.state, new Date(w.clock));
+    waits.push(left / MIN);
+    w.clock += left;
+  }
+  assert.deepEqual(waits, [5, 10, 20, 40]);
+  assert.equal(last, 'halted');
+  assert.equal(w.times('review KAN-162'), 5);
+  assert.match(w.state.env?.halted?.reason ?? '', /^5 environment faults in a row, so the worker stops until the owner has looked\. No attempt was counted against an issue\. The last fault: .*KAN-162 .*reference worktree .*By hand: /);
+  assert.equal(stageOf(w, 'KAN-162'), 'picked', 'the issue is not parked');
+  assert.equal(w.rec('KAN-162').attempts, 0);
+  assert.equal(w.notes.length, 0);
+  assert.deepEqual(w.issue('KAN-162').labels, []);
+  assert.equal(Object.values(w.state.issues).filter((r) => r.stage === 'parked').length, 0);
+});
+
+test('R90: the same holds for any step, an ordinary error is still the issue\'s failed attempt, and a secret in the reason is masked', async () => {
+  // A later step (the claim) throwing an EnvironmentFault: the issue stays at its stage and nothing is counted.
+  let fault = true;
+  const w = new World({ claimError: () => (fault ? new EnvironmentFault('the machine was not ready; token hunter2-secret') : undefined) });
+  w.addIssue({ key: 'KAN-163' });
+  const d = { ...w.deps(), mask: (t: string) => t.split('hunter2-secret').join('***') };
+  assert.equal(await runCycle(d), 'idle');
+  assert.equal(stageOf(w, 'KAN-163'), 'reviewed');
+  assert.equal(w.rec('KAN-163').attempts, 0);
+  assert.equal(w.state.env?.faults, 1);
+  assert.ok(!JSON.stringify(w.state).includes('hunter2-secret'), 'the saved reason carries no secret');
+  assert.match(w.state.env?.reason ?? '', /token \*\*\*$/);
+  fault = false;
+  w.clock += 5 * MIN;
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-163'), 'merged');
+
+  // An ordinary error in the review is what it always was: a counted attempt with a comment on the issue.
+  const plain = new World({ review: () => new Error('the review run returned no result') });
+  plain.addIssue({ key: 'KAN-164' });
+  assert.equal(await runCycle(plain.deps()), 'worked');
+  assert.equal(plain.rec('KAN-164').attempts, 1);
+  assert.equal(plain.state.env, undefined);
+  assert.ok(plain.notes.some((n) => /attempt 1 of 3/.test(n.comment)));
+});

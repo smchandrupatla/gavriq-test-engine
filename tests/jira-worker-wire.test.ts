@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CircuitBreaker, type RunResult, type Runner, type SpawnLike } from '../apps/jira-worker/src/claude-run.js';
-import { deployExec } from '../apps/jira-worker/src/deploy.js';
+import { EnvironmentFault, deployExec } from '../apps/jira-worker/src/deploy.js';
 import { makeEngine } from '../apps/jira-worker/src/engine.js';
 import type { Candidate } from '../apps/jira-worker/src/pick.js';
 import { makeDefaultExec, type Exec } from '../apps/jira-worker/src/repos.js';
@@ -880,7 +880,7 @@ test('the engine reference worktree is made detached at origin/main when missing
   assert.ok(!w.calls.some((c) => c.startsWith(`${w.engineRoot} :: `)));
 });
 
-test('the engine reference worktree: a failed fetch uses the last fetched main; a failed checkout or a worktree that cannot be made fails the review (R76)', () => {
+test('the engine reference worktree: a failed fetch uses the last fetched main; a failed checkout or a worktree that cannot be made is the machine\'s fault, not the issue\'s (R76, R90)', () => {
   const noNet = referenceWorld({ failOn: (l) => l === 'git fetch origin main' });
   noNet.ref.prepare(); // made from the last fetched main
   assert.ok(fs.existsSync(path.join(noNet.ref.path, '.git')));
@@ -888,13 +888,73 @@ test('the engine reference worktree: a failed fetch uses the last fetched main; 
   assert.equal(noNet.logs.filter((l) => /fetch/.test(l) && /last fetched main/.test(l)).length, 2);
   assert.ok(noNet.calls.some((c) => c.endsWith('git checkout --detach origin/main')));
 
+  /** What prepare() threw, or null. */
+  const thrown = (w: ReturnType<typeof referenceWorld>): unknown => {
+    try {
+      w.ref.prepare();
+      return null;
+    } catch (e) {
+      return e;
+    }
+  };
+  // An EnvironmentFault, so the cycle counts no attempt against the issue under review (R90). It names the folder, what
+  // git said, and what to do by hand; the worker itself removes nothing.
   const stuck = referenceWorld({ failOn: (l) => l.startsWith('git checkout') });
   stuck.ref.prepare();
-  assert.throws(() => stuck.ref.prepare(), /reference worktree .*could not be brought to origin\/main/);
+  const notMoved = thrown(stuck);
+  assert.ok(notMoved instanceof EnvironmentFault, String(notMoved));
+  assert.equal(notMoved.name, 'EnvironmentFault');
+  assert.match(notMoved.message, /reference worktree .*could not be brought to origin\/main/);
+  assert.ok(notMoved.message.includes(stuck.ref.path), 'the folder is named');
+  assert.ok(notMoved.message.includes('fatal: git checkout --detach origin/main failed'), 'what git said');
+  assert.match(notMoved.message, /By hand: /);
+  assert.match(notMoved.message, /git worktree prune/);
+  assert.ok(notMoved.message.includes(stuck.engineRoot), 'where to run it: the engine checkout');
+  assert.ok(!/[\r\n]/.test(notMoved.message), 'one line');
 
   const cannot = referenceWorld({ failOn: (l) => l.startsWith('git worktree add') });
-  assert.throws(() => cannot.ref.prepare(), /reference worktree .*could not be made/);
+  const notMade = thrown(cannot);
+  assert.ok(notMade instanceof EnvironmentFault, String(notMade));
+  assert.match(notMade.message, /reference worktree .*could not be made/);
+  assert.ok(notMade.message.includes(cannot.ref.path), 'the folder is named');
+  assert.ok(notMade.message.includes('fatal: git worktree add --detach'), 'what git said');
+  assert.match(notMade.message, /By hand: /);
+  assert.match(notMade.message, /git worktree prune/);
+  assert.ok(notMade.message.includes(cannot.engineRoot));
+  assert.ok(!/[\r\n]/.test(notMade.message), 'one line');
   assert.ok(!fs.existsSync(cannot.ref.path));
+  // A failing `git worktree prune` (a lock in the engine checkout's git folder) is the same fault.
+  const noPrune = referenceWorld({ failOn: (l) => l === 'git worktree prune' });
+  assert.ok(thrown(noPrune) instanceof EnvironmentFault);
+  // Nothing is removed, reset or cleaned by the worker to repair it: the commands are the same ones as before.
+  for (const w of [stuck, cannot, noPrune]) {
+    assert.ok(w.calls.every((c) => / :: git (fetch origin main|worktree prune|worktree add --detach .* origin\/main|checkout --detach origin\/main)$/.test(c)), w.calls.join('\n'));
+  }
+});
+
+test('buildDeps: a review whose reference worktree cannot be prepared rejects with that EnvironmentFault, unwrapped, before any run starts (R90)', async () => {
+  const w = buildWorld(false);
+  const real = w.io.exec;
+  let fail: 'add' | 'checkout' | null = 'add';
+  w.io.exec = (cmd, args, cwd) => {
+    if (cmd === 'git' && fail === 'add' && args[0] === 'worktree' && args[1] === 'add' && args.includes('--detach')) throw new Error('fatal: could not create work tree dir\nhint: more');
+    if (cmd === 'git' && fail === 'checkout' && args[0] === 'checkout' && args.includes('--detach')) throw new Error("fatal: Unable to create 'index.lock': File exists.");
+    return real(cmd, args, cwd);
+  };
+  const d = w.built.deps;
+  const first = await d.stages.review(CAND).then(() => null, (e: unknown) => e);
+  assert.ok(first instanceof EnvironmentFault, String(first));
+  assert.match(first.message, /could not be made .*fatal: could not create work tree dir/);
+  assert.equal(w.spawns.length, 0, 'no review run was started on a folder in an unknown state');
+  // Made once it works, then a checkout that fails is the same kind of fault.
+  fail = null;
+  await assert.rejects(d.stages.review(CAND)); // the faked claude run fails; the worktree is there now
+  assert.equal(w.spawns.length, 1);
+  fail = 'checkout';
+  const second = await d.stages.review(CAND).then(() => null, (e: unknown) => e);
+  assert.ok(second instanceof EnvironmentFault, String(second));
+  assert.match(second.message, /could not be brought to origin\/main .*index\.lock/);
+  assert.equal(w.spawns.length, 1, 'again no run');
 });
 
 test('buildDeps: every Jira stage starts in an empty scratch folder beside the state file, and the review reads only the clean Sand Bench worktree and the engine reference (R76)', async () => {

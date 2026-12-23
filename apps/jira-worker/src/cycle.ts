@@ -261,9 +261,11 @@ function halt(d: WorkerDeps, reason: string): CycleResult {
 }
 
 /**
- * The proof environment failed (a refused rebuild, the engine or the local Sand Bench down, an engine image behind main):
- * nothing is counted against an issue. The cycle waits (5 minutes, doubled for each further fault in a row, at most 60)
- * and the fifth fault in a row stops the worker with the reason.
+ * The machine failed, not an issue: the proof environment (a refused rebuild, the engine or the local Sand Bench down, an
+ * engine image behind main), or a step that threw an `EnvironmentFault` (the review's engine reference worktree). Nothing
+ * is counted against an issue. The cycle waits (5 minutes, doubled for each further fault in a row, at most 60) and the
+ * fifth fault in a row stops the worker with the reason. One count for all of them: it ends when a rebuild works or a
+ * rerun reaches `proved` (`environmentWorked`), not when the step that failed works again.
  */
 function environmentFault(d: WorkerDeps, why: string): CycleResult {
   const faults = (d.state.env?.faults ?? 0) + 1;
@@ -387,6 +389,11 @@ async function failure(d: WorkerDeps, key: string, e: unknown, where: string): P
   if (e instanceof StageNotRunError) return 'idle'; // the hourly limit: try later, count nothing
   if (d.breaker.tripped) return 'tripped'; // Claude itself is not working: not this issue's attempt
   if (e instanceof StageOutageError) return outage(d, e); // one run that said nothing: wait, count nothing
+  // The machine was not ready for the step (the review's engine reference worktree could not be made or brought to
+  // origin/main): the issue stays at its stage with nothing counted, and the wait and the fifth-in-a-row stop apply.
+  if (e instanceof EnvironmentFault) {
+    return environmentFault(d, masked(d, `the work on ${key} (at "${where}") could not go on, for a reason that is the machine's and not the issue's: ${errText(e)}`));
+  }
   if (e instanceof DescriptionChangedError) {
     return park(
       d,

@@ -25,7 +25,7 @@ import path from 'node:path';
 import { resolveClaudeBin } from '../../fixer-agent/src/claude-bin.js';
 import { CircuitBreaker, RunBudget, defaultSpawn, makeRunner, parseStageResult, type Runner, type SpawnLike, type StageName } from './claude-run.js';
 import type { KnownDefects, WorkerDeps } from './cycle.js';
-import { deployExec, makeDeployExec, makeDeployer, type DeployExec } from './deploy.js';
+import { EnvironmentFault, deployExec, makeDeployExec, makeDeployer, type DeployExec } from './deploy.js';
 import { makeEngine } from './engine.js';
 import { casesWaitingOn, removeIssue } from './known-defects.js';
 import type { Candidate, ImpStatus } from './pick.js';
@@ -729,13 +729,17 @@ export interface EngineReference {
  * `git worktree add --detach <path> origin/main`, in the engine checkout (none of them touches its files). There already:
  * `git fetch origin main` and `git checkout --detach origin/main`, in the reference worktree. A fetch that fails is logged
  * and the last fetched main is used; a worktree that cannot be made or brought to origin/main throws, so the review does
- * not run on a folder in an unknown state.
+ * not run on a folder in an unknown state. What it throws is an `EnvironmentFault`: a stale `index.lock`, a half-made
+ * folder or a checkout git refuses is the machine's trouble, so the cycle counts no attempt against the issue under
+ * review. The message says what to do by hand; nothing here removes a lock, a folder or a file to repair it.
  */
 export function makeEngineReference(o: { exec: Exec; engineRoot: string; log(line: string): void }): EngineReference {
   const root = path.resolve(o.engineRoot);
   const ref = path.join(path.dirname(root), 'gte-jw-reference');
   if (samePath(ref, root)) throw new Error(`the engine checkout ${root} cannot itself be the reference worktree`);
-  const first = (e: unknown): string => (e instanceof Error ? e.message : String(e)).split('\n')[0] ?? '';
+  /** The first line of what git said, kept short so the line about what to do by hand is never cut off behind it. */
+  const first = (e: unknown): string => ((e instanceof Error ? e.message : String(e)).split(/\r?\n/)[0] ?? '').trim().slice(0, 300);
+  const byHand = `No review was started. By hand: remove the lock file git names if no git command is running, or remove the folder ${ref} and run "git worktree prune" in ${root}; the worker makes the folder again.`;
   const fetch = (cwd: string): void => {
     try {
       o.exec('git', ['fetch', 'origin', 'main'], cwd);
@@ -752,7 +756,7 @@ export function makeEngineReference(o: { exec: Exec; engineRoot: string; log(lin
           o.exec('git', ['worktree', 'prune'], root);
           o.exec('git', ['worktree', 'add', '--detach', ref, 'origin/main'], root);
         } catch (e) {
-          throw new Error(`the engine reference worktree ${ref} could not be made (git worktree add --detach, from origin/main): ${first(e)}`);
+          throw new EnvironmentFault(`the engine reference worktree ${ref} could not be made (git worktree add --detach, from origin/main): ${first(e)}. ${byHand}`);
         }
         return;
       }
@@ -760,7 +764,7 @@ export function makeEngineReference(o: { exec: Exec; engineRoot: string; log(lin
       try {
         o.exec('git', ['checkout', '--detach', 'origin/main'], ref);
       } catch (e) {
-        throw new Error(`the engine reference worktree ${ref} could not be brought to origin/main (git checkout --detach): ${first(e)}`);
+        throw new EnvironmentFault(`the engine reference worktree ${ref} could not be brought to origin/main (git checkout --detach): ${first(e)}. ${byHand}`);
       }
     },
   };

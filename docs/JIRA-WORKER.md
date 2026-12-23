@@ -272,11 +272,14 @@ cases are rerun and the closing check runs.
 - **Trouble that is the machine's is not an issue's failed attempt.** A rebuild that is refused before anything was built
   (a port setting missing from `.env`, the rebuild lock held for 60 minutes, the engine queue not quiet within 45 minutes,
   the clean worktree not brought to `origin/main`, the running image not kept), an engine or a local Sand Bench that does
-  not answer when the reruns are due, and a roll-in refused because the engine image is behind `main` are environment
+  not answer when the reruns are due, a roll-in refused because the engine image is behind `main`, and a review that
+  could not start because the engine reference worktree `gte-jw-reference` could not be made or brought to `origin/main`
+  (a stale `index.lock`, a half-made folder; the issue stays at `picked`) are environment
   faults. Nothing is counted against an issue and nothing is posted on it. The worker does nothing at all for 5 minutes,
   then takes the same step again; each further fault in a row doubles the wait (10, 20, 40 minutes, at most 60), and the
   **fifth fault in a row stops the worker** with the last reason. The wait is saved, so a restart does not shorten it.
-  The count starts again when a rebuild works or an issue's reruns get through. A build that itself fails (`docker
+  The count starts again when a rebuild works or an issue's reruns get through; it is one count for all these faults,
+  and a review that works again does not end it. A build that itself fails (`docker
   compose up --build`) is not an environment fault: it costs every issue of that pass one proof attempt, as before.
 - **Before anything is rerun the worker asks whether the engine and the local Sand Bench answer** (the engine's
   `/health`, the local api's `/health` and the local web's `/`; what does not answer is named in the log). It asks once
@@ -323,7 +326,12 @@ It changes:
   only** (see "What an engine pull request may change" below). One more worktree, `D:\smchandrupatla\gte-jw-reference`, holds this
   repository at `origin/main` with no branch (detached): the worker makes it when it is missing and brings it to
   `origin/main` before each review. It is the only copy of the engine code a review run may read; nothing is built or
-  committed there, and the worker never removes it.
+  committed there, and the worker never removes it. When git cannot make it or bring it to `origin/main`, no review is
+  started and nothing is counted against the issue: it is an environment fault (see "The proof window"). The log
+  line "environment fault N of 5" names the folder, what git said, and what to do by hand (`--status` shows the first
+  400 characters of it): remove the lock file git names if no git command is running, or remove the folder and run
+  `git worktree prune` in the engine checkout; the worker then makes the folder again. The worker itself removes no
+  lock and no folder to repair it.
 - **The local Sand Bench stack** (28787/28080, compose project `sand-bench-enterprise`): rebuilt from the clean worktree
   `sbe-local-stack` during a proof window. Two image tags, `sand-bench-enterprise-api:jira-worker-previous` and
   `sand-bench-enterprise-web:jira-worker-previous`, hold what ran before the rebuild that is under way; each rebuild
@@ -504,7 +512,10 @@ Stated honestly; none of them is hidden by the tests.
 20. **The environment check is a look at three addresses**, not a test of the stack: the engine's `/health`, the local
     api's `/health` and the local web's `/`. It is asked before the reruns, not before the rebuild, and not on every
     cycle; the spec's "check everything each cycle and back off under load" is not built. A fault that comes and goes
-    (four refusals, one good rebuild, four more) never reaches five in a row.
+    (four refusals, one good rebuild, four more) never reaches five in a row. The count is one for every kind of
+    environment fault, and only a rebuild that works or a rerun that reaches `proved` ends it: a review that runs again
+    after a reference worktree fault does not. Faults that lie days apart can so add up to five when no proof passed in
+    between; the worker then stops although nothing is wrong any more, and starting it again is all it needs.
 21. **`--retry` trusts the saved progress.** It changes the state file only. The labels in Jira are the owner's to put
     right first; the worker checks them with its first comment and parks the issue again when they differ. The issue's
     worktrees are made again on the local branches it already has (parking removes a worktree, not its branch; work that
