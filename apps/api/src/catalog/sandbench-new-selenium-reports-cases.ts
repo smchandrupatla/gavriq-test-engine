@@ -41,7 +41,7 @@ export const SB_NEW_SEL_RPT_SUITE: SuiteDef = {
   category: 'qa',
 };
 
-type Step = NonNullable<CaseDef['steps']>[number];
+type Step = Record<string, unknown>;
 type Cleanup = NonNullable<CaseDef['cleanupSteps']>[number];
 
 const W = 45000;
