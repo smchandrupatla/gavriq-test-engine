@@ -404,10 +404,12 @@ test('stripTags removes only real tags: known lower-case names with valued attri
   assert.equal(stripTags('a<b and c>d'), 'a<b and c>d', 'a bare word is not an attribute');
   assert.equal(stripTags('Option<A> and List<string>'), 'Option<A> and List<string>');
   assert.equal(stripTags('<b>bold</b> <a href="u">l</a>'), 'bold l');
+  // The limit is wide so a busy machine does not fail it; the inputs are three times what they were, so work that grew
+  // with the square of the length would still be far over it.
   const started = Date.now();
-  stripTags('<x'.repeat(50_000) + '>');
-  stripTags('<p a=b '.repeat(20_000) + '>');
-  assert.ok(Date.now() - started < 1000);
+  stripTags('<x'.repeat(150_000) + '>');
+  stripTags('<p a=b '.repeat(60_000) + '>');
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
 });
 
 test('validateRecord matches a test by recordName, the same normaliser the record builder uses', () => {
@@ -513,10 +515,11 @@ test('a long name written with its hash still matches, and only whole', () => {
 
 test('a line of many near-matches still validates quickly', () => {
   // The first "export" is a whole name; every "passed" after it is a "not passed"; then 20,000 names that are not whole.
-  const line = `- export: ${'not passed '.repeat(10_000)}${'export  '.repeat(20_000)}`;
+  // A wide limit for a busy machine, and three times the input it had, so quadratic work would still be far over it.
+  const line = `- export: ${'not passed '.repeat(30_000)}${'export  '.repeat(60_000)}`;
   const started = Date.now();
   assert.equal(problemsFor([line], [unit('export'), unit('export export')]).length, 2);
-  assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
 });
 
 // ---------------------------------------------------------------- what was done (final fix wave, R83)

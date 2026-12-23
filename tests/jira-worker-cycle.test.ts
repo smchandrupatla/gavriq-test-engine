@@ -2849,3 +2849,57 @@ test('R83: a linked case counts as a check of the build only when it passed ther
     assert.match(w.records[0]!.text, new RegExp(`LINKED-CASE-R83 ${status}`), 'the note still says what the linked case did');
   }
 });
+
+// ---------------------------------------------------------------- minors of the final fix wave (R84)
+
+test('R84: a failure reason is masked like the log before it goes to Jira or into the saved state', async () => {
+  const SECRET = 'hunter22-demo-password';
+  const w = new World({ production: () => new Error(`sign-in failed: SB_DEMO_PASSWORD=${SECRET} was refused`) });
+  w.addIssue({ key: 'KAN-201' });
+  const d = w.deps();
+  d.mask = (text) => text.split(SECRET).join('***');
+  await runCycle(d);
+  assert.equal(w.rec('KAN-201').attempts, 1);
+  const first = w.notes.find((n) => /attempt 1 of 3/.test(n.comment));
+  assert.ok(first, w.notes.map((n) => n.comment).join(' | '));
+  assert.match(first.comment, /SB_DEMO_PASSWORD=\*\*\* was refused/, 'the reason is still told, without the value');
+  await w.runUntil(d, () => stageOf(w, 'KAN-201') === 'parked', 6);
+  assert.equal(stageOf(w, 'KAN-201'), 'parked');
+  assert.ok(w.notes.some((n) => /has stopped working on KAN-201/.test(n.comment) && /SB_DEMO_PASSWORD=\*\*\*/.test(n.comment)));
+  assert.match(w.rec('KAN-201').parkedReason ?? '', /SB_DEMO_PASSWORD=\*\*\*/);
+  for (const n of w.notes) assert.equal(n.comment.includes(SECRET), false, n.comment);
+  assert.equal(w.issue('KAN-201').comments.join('\n').includes(SECRET), false, 'no comment in Jira holds the value');
+  assert.equal(JSON.stringify(w.state).includes(SECRET), false, 'nor does the saved state (--status prints from it)');
+
+  // A reason given to park directly (not through a failed attempt) is masked the same way.
+  const p = new World({
+    review: () => ({ kind: 'no-action', repos: [], complete: true, added: {}, scope: 'small', linkedCases: [], plan: `The settings page shows ${SECRET} in clear text.` }),
+  });
+  p.addIssue({ key: 'KAN-202' });
+  const dp = p.deps();
+  dp.mask = (text) => text.split(SECRET).join('***');
+  await runCycle(dp);
+  assert.equal(stageOf(p, 'KAN-202'), 'parked');
+  assert.equal(p.rec('KAN-202').attempts, 0, 'parked at once, not after failed attempts');
+  assert.ok(p.notes.some((n) => /The settings page shows \*\*\* in clear text/.test(n.comment)), p.notes.map((n) => n.comment).join(' | '));
+  assert.match(p.rec('KAN-202').parkedReason ?? '', /shows \*\*\* in clear text/);
+  assert.equal(p.issue('KAN-202').comments.join('\n').includes(SECRET), false);
+
+  // A mask that fails must not let the text through as it is: the comment then says only that the reason is in the log.
+  const broken = new World({ production: () => new Error(`refused ${SECRET}`) });
+  broken.addIssue({ key: 'KAN-205' });
+  const db = broken.deps();
+  db.mask = () => {
+    throw new Error('the mask broke');
+  };
+  await runCycle(db);
+  assert.equal(broken.rec('KAN-205').attempts, 1, 'the attempt is still counted');
+  assert.ok(broken.notes.some((n) => /could not be cleared of secrets/.test(n.comment)), broken.notes.map((n) => n.comment).join(' | '));
+  assert.equal(broken.notes.some((n) => n.comment.includes(SECRET)), false);
+
+  // Without a mask (as in every other test here) the reason goes out as it is.
+  const plain = new World({ production: () => new Error(`refused ${SECRET}`) });
+  plain.addIssue({ key: 'KAN-204' });
+  await runCycle(plain.deps());
+  assert.ok(plain.notes.some((n) => n.comment.includes(SECRET)));
+});

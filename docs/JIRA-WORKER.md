@@ -172,11 +172,13 @@ claude binary is otherwise found again on every run by `apps/fixer-agent/src/cla
 Save this filter in Jira:
 
 ```
-project = KAN AND labels in (needs-go-ahead, needs-owner) AND statusCategory != Done
+project = KAN AND labels in (needs-go-ahead, needs-owner, worker-parked) AND statusCategory != Done
 ```
 
 `needs-go-ahead`: read the plan comment and add `worker-go` (or not). `needs-owner`: read the worker's comment; it asks a
-question or says why it will not do the work. Parked issues (`worker-parked`) are listed by `--status` with the reason.
+question or says why it will not do the work. `worker-parked`: the worker gave up after three attempts or a bounded wait
+(a pull request that was closed or not merged in time, a record too long to post); its last comment gives the reason,
+and so does `--status`. When the cause is put right, see "Try a parked issue again".
 
 ## The labels
 
@@ -185,7 +187,7 @@ question or says why it will not do the work. Parked issues (`worker-parked`) ar
 | `worker-reviewed` | worker | The review ran; any parts it added are below the original description. |
 | `jira-worker` | worker | The worker claimed the issue (In Progress) and is working on it. |
 | `needs-go-ahead` | worker | A plan is posted; the issue waits for `worker-go`. |
-| `worker-go` | **you** | Go ahead with the posted plan. The worker never adds it, and a run that adds it is rejected by the code. |
+| `worker-go` | **you** | Go ahead with the posted plan. The worker never adds it: the code refuses to ask a run for it, and a run that adds it anyway is rejected by the code. |
 | `needs-owner` | worker | Only you can settle it (a question, cannot reproduce, duplicate, works as designed, not code work, the description is still missing named parts after two reviews, the description may have changed under the review, or the issue was already Done before the worker's closing check ran). The worker leaves it alone. |
 | `worker-parked` | worker | The worker gave up after 3 attempts or a bounded wait; the reason is in the last comment and in `--status`. |
 | `worker-done` | worker | The closing check passed and the worker moved the issue to Done. |
@@ -347,6 +349,12 @@ It never:
   (`apps/jira-worker/src/claude-run.ts`). Label changes are checked by code against the labels before the run. Only the
   claim run (to In Progress) and the close run (to Done) hold a tool that changes the status; the close run starts only
   after the closing check has passed.
+- **No `.env` value in a failure comment.** The reason of a failed attempt or of a park often quotes what a command or a
+  run printed. Before it is posted to Jira or saved in the state file, every value of the engine's `.env` of 6 characters
+  or more, and the seed token, is replaced by `***`: the rule the log uses. A value that is an ordinary word (for example
+  `production`) is replaced wherever it stands, so a reason can show `***` in the middle of a sentence. The plan comment
+  and the closing record are not masked: they come from the review's plan and from facts (file names, test names), not
+  from what a command printed.
 - **What an engine pull request may change.** `scripts/pr-merger/poll.mjs` merges this repository's clean pull requests
   without a person, so the code, not the model, decides what the worker's pull request here may hold. One list for every
   kind of work (`engineFileRefusal` in `apps/jira-worker/src/repos.ts`): case files directly inside
@@ -517,7 +525,16 @@ fails and every `[IMP-…]` issue is passed over).
    the search and its order. Run it once more with a saved state that holds at least one skipped or in-work key (after
    step 3), so the `key not in (…)` part is checked too; the line then says how many were left out.
 2. Confirm the KAN workflow's transition names for In Progress and Done with a read-only transitions check on one issue; if
-   they differ, fix the stage prompts first.
+   they differ, fix the stage prompts first. Two things in the claim and close prompts are known to be unproven and
+   are left as they are until this check has shown what the connector takes (`apps/jira-worker/src/prompts.ts`,
+   `claimPrompt` and `closePrompt`; the tool list is in `apps/jira-worker/src/claude-run.ts`):
+   - both prompts and the tool list name `listJiraIssueTransitions`, and the Atlassian connector did not offer a tool of
+     that name when the branch was reviewed. If it has none, a run cannot list the transitions and must move the issue
+     with `transitionJiraIssue` and the status name alone: see whether that works, and correct the name if the connector
+     has the tool under another one;
+   - the close prompt says to pass `fields {"resolution": {"name": "Done"}}` when Jira asks for a resolution. The
+     connector's tool may want `fields` as a list, not an object: see what a transition to Done needs on this workflow
+     and what shape the tool accepts.
 2b. Check the file limits by hand, from an empty folder, with the flags the worker passes (built in
    `apps/jira-worker/src/claude-run.ts`: `toolsFor`, `disallowedFor`, `readRuleFor`): a run with the review's flags and
    `--add-dir D:/smchandrupatla/sbe-local-stack --add-dir D:/smchandrupatla/gte-jw-reference` can read a source file in each

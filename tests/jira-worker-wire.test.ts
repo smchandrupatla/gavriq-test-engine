@@ -21,6 +21,7 @@ import {
   makeImpStatus,
   makeKnownDefects,
   makeLog,
+  makeMask,
   makeQueueCaseFix,
   makeQuietQueue,
   pathsFor,
@@ -941,4 +942,19 @@ test('buildDeps in a dry run writes nothing under the engine checkout: its Jira 
   assert.ok(!path.resolve(cwd).toLowerCase().startsWith(path.resolve(w.root).toLowerCase()), 'not inside the checkouts');
   assert.deepEqual(fs.readdirSync(cwd), []);
   assert.equal(cwd, w.built.scratchDir);
+});
+
+// ---------------------------------------------------------------- minors of the final fix wave (R84)
+
+test('R84: the cycle gets the same mask the log uses, so a reason posted to Jira never carries a value of the .env', () => {
+  // The shorter value is given first: the longer one must still be taken out whole, not left as "***-password".
+  const mask = makeMask(['abc', 'hunter22', 'hunter22-password', '']);
+  assert.equal(mask('signed in with hunter22-password, then hunter22 again; abc stays'), 'signed in with ***, then *** again; abc stays');
+  assert.equal(mask('nothing to hide'), 'nothing to hide');
+  assert.equal(makeMask([])('hunter22-password'), 'hunter22-password');
+  // The wiring hands the cycle a mask built from the same values as the log's.
+  const w = buildWorld(false);
+  assert.equal(typeof w.built.deps.mask, 'function');
+  assert.equal(w.built.deps.mask!('the seed answered very-secret-value'), 'the seed answered ***');
+  assert.equal(buildWorld(true).built.deps.mask!('very-secret-value'), '***', 'in a dry run too');
 });

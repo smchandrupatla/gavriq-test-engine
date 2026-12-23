@@ -546,7 +546,10 @@ export function makeStages(run: Runner, o: StageOptions) {
       return { approve, notes: notes.join('\n') };
     },
 
-    /** Posts a worker comment and changes labels (only the worker's seven). Everything is checked before the run. */
+    /**
+     * Posts a worker comment and changes labels (only the worker's own; `worker-go` can be taken off but never added: it is
+     * the owner's). Everything is checked before the run.
+     */
     async note(c: Candidate, n: { comment: string; addLabels: string[]; removeLabels?: string[] }): Promise<{ labels: string[] }> {
       issueKey(c);
       const add = unique(n.addLabels ?? []);
@@ -554,6 +557,9 @@ export function makeStages(run: Runner, o: StageOptions) {
       for (const label of [...add, ...remove]) {
         if (!(WORKER_LABELS as readonly string[]).includes(label)) throw new Error(`note: "${oneLine(label, 60)}" is not one of the worker's labels (${WORKER_LABELS.join(', ')})`);
       }
+      // The owner's go-ahead for a planned issue. It is in the list above only so that it is known as a worker label
+      // when a run's label list is checked: no code path of the worker may ever ask for it.
+      if (add.includes('worker-go')) throw new Error("note: worker-go is the owner's label, the worker never adds it");
       const both = add.filter((l) => remove.includes(l));
       if (both.length) throw new Error(`note: the label ${both.join(', ')} cannot be both added and removed`);
       let text = noMarkers(multiLine(n.comment, COMMENT_MAX + 1000));

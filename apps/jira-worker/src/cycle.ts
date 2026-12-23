@@ -107,6 +107,11 @@ export interface WorkerDeps {
   /** Time between two looks at the PRs. Default 5 minutes. */
   mergePollMs?: number;
   log?(line: string): void;
+  /**
+   * Takes the values of the engine's `.env` out of a text (the rule the log uses). Every reason for a failed attempt or
+   * a park goes through it before it is posted to Jira or saved. Default: the text as it is.
+   */
+  mask?(text: string): string;
 }
 
 const MAX_ATTEMPTS = 3;
@@ -302,12 +307,24 @@ async function environmentOk(d: WorkerDeps): Promise<boolean> {
 
 // ---------------------------------------------------------------- failures and parking
 
+/** `text` without the secrets the wiring knows (the log's rule); a mask that fails leaves nothing of the text to post. */
+function masked(d: WorkerDeps, text: string): string {
+  if (!d.mask) return text;
+  try {
+    return d.mask(text);
+  } catch {
+    return 'the reason could not be cleared of secrets, so it is not given here; see the worker log';
+  }
+}
+
 /**
  * Parks the issue: a comment and the label(s), then the stage `parked` and the worktrees removed. The park is saved as
  * pending first, so a refused comment run retries the park itself next time, not the work before it. A comment that fails
  * otherwise does not keep the issue in flight: it is parked here anyway and the reason says the comment is missing.
  */
-async function park(d: WorkerDeps, key: string, reason: string, labels: WorkerLabel[]): Promise<CycleResult> {
+async function park(d: WorkerDeps, key: string, why: string, labels: WorkerLabel[]): Promise<CycleResult> {
+  // A reason often quotes what a command or a run printed: no `.env` value may reach Jira or the saved state with it.
+  const reason = masked(d, why);
   const r = put(d, key, recOf(d, key).stage, {}, { pendingPark: { reason, labels } });
   // A note while the issue is at 'picked' may follow a review run that already added worker-reviewed.
   const add = unique([...labels, ...(r.stage === 'picked' ? (['worker-reviewed'] as const) : [])]);
@@ -342,7 +359,8 @@ async function park(d: WorkerDeps, key: string, reason: string, labels: WorkerLa
  * merge leave it all three for the proof. `bag` carries what the next attempt needs (for example the notes for the next
  * implement round).
  */
-async function failAttempt(d: WorkerDeps, key: string, reason: string, stage?: Stage, bag: Partial<Saved> = {}): Promise<CycleResult> {
+async function failAttempt(d: WorkerDeps, key: string, why: string, stage?: Stage, bag: Partial<Saved> = {}): Promise<CycleResult> {
+  const reason = masked(d, why);
   const before = recOf(d, key);
   const to = stage ?? before.stage;
   const proof = PROOF_STAGES.has(to);

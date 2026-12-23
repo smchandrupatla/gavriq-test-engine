@@ -769,13 +769,22 @@ export function makeEngineReference(o: { exec: Exec; engineRoot: string; log(lin
 // ---------------------------------------------------------------- the log
 
 /**
+ * Every secret of 6 or more characters becomes `***` (shorter values would hit ordinary words), the longest first, so a
+ * secret that holds another one is taken out whole. One rule for the log and for the reasons the cycle posts to Jira.
+ */
+export function makeMask(secrets: string[]): (text: string) => string {
+  const known = secrets.filter((s) => typeof s === 'string' && s.length >= 6).sort((a, b) => b.length - a.length);
+  return (text) => known.reduce((t, s) => t.split(s).join('***'), String(text));
+}
+
+/**
  * One timestamped line to stdout and, when `file` is given, to the log file. Line breaks become " | " and every secret of
  * 6 or more characters becomes `***`, so a `.env` value that reached an error message never reaches the log.
  */
 export function makeLog(o: { print(line: string): void; file?: string; now(): Date; secrets: string[] }): (line: string) => void {
-  const secrets = o.secrets.filter((s) => s.length >= 6).sort((a, b) => b.length - a.length);
+  const mask = makeMask(o.secrets);
   return (line) => {
-    const masked = secrets.reduce((text, s) => text.split(s).join('***'), String(line));
+    const masked = mask(String(line));
     const one = masked.replace(/\r?\n|\r/g, ' | ');
     const text = `${o.now().toISOString()} ${one.length > 4000 ? `${one.slice(0, 3999)}…` : one}`;
     o.print(text);
@@ -1018,6 +1027,7 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
     stopRequested: config.stopRequested,
     breaker,
     now: () => io.now(),
+    mask: makeMask(config.secrets),
     mergeWaitMin: config.mergeWaitMin,
     waitMs,
     storiesAuto: config.storiesAuto,

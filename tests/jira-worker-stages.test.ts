@@ -940,11 +940,12 @@ test('appendOnly: a < that is not a real tag is text and cannot hide a rewrite (
   assert.equal(appendOnly('Try a<b and c>d now', 'Try a<b and X>d now'), false, 'a bare word is not an attribute');
   assert.equal(appendOnly('Returns Option<A> here', 'Returns Option<B> here'), false, 'an upper-case name is not a tag');
   assert.equal(appendOnly('<p>first<br/>second</p><p class="x">third</p>', 'first second third'), true, 'real tags are stripped');
-  const run = '<x'.repeat(50_000);
+  // A wide limit for a busy machine, and three times the input it had, so quadratic work would still be far over it.
+  const run = '<x'.repeat(150_000);
   const started = Date.now();
   appendOnly(run, run + '>');
-  appendOnly(`<p>${'<p a=b '.repeat(15_000)}`, 'x');
-  assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
+  appendOnly(`<p>${'<p a=b '.repeat(45_000)}`, 'x');
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
 });
 
 test('appendOnly: a short start is the whole description, so only the worker section may follow it (I5)', () => {
@@ -1605,4 +1606,20 @@ test('R83: a review must write a plan of at least 20 visible characters, unless 
   await stages(run).review(BUG);
   assert.match(calls[0]!.prompt, /closing record/);
   assert.match(calls[0]!.prompt, /at least 20 characters/);
+});
+
+// ---------------------------------------------------------------- minors of the final fix wave (R84)
+
+test("R84: note never adds worker-go, the owner's label, whatever asks for it; nothing is run", async () => {
+  const { run, calls } = fake({ note: res({ done: true, labels: withLabels(BUG, 'worker-go') }) });
+  const s = stages(run);
+  await assert.rejects(s.note(BUG, { comment: 'x', addLabels: ['worker-go'] }), /worker-go is the owner's label/);
+  await assert.rejects(s.note(BUG, { comment: 'x', addLabels: ['needs-owner', 'worker-go'] }), /worker-go is the owner's label/);
+  await assert.rejects(s.note(BUG, { comment: 'x', addLabels: ['worker-go', 'worker-go'], removeLabels: ['needs-go-ahead'] }), /worker-go is the owner's label/);
+  // Also when the owner already put it on the issue: adding it is never the worker's to ask for.
+  await assert.rejects(s.note({ ...BUG, labels: [...BUG.labels, 'worker-go'] }, { comment: 'x', addLabels: ['worker-go'] }), /worker-go is the owner's label/);
+  assert.equal(calls.length, 0, 'refused before any run');
+  // The other six labels are still the worker's to add.
+  const ok = fake({ note: res({ done: true, labels: withLabels(BUG, 'needs-go-ahead') }) });
+  assert.deepEqual((await stages(ok.run).note(BUG, { comment: 'x', addLabels: ['needs-go-ahead'] })).labels, withLabels(BUG, 'needs-go-ahead'));
 });
