@@ -8,6 +8,7 @@ import { destination } from '../gpw-confluence.js';
 import { authorize, statusOf } from '../gpw-context.js';
 import { roles } from '../../../worker/src/gpw-roles.js';
 import { computeOverviewInsights } from '../overview-insights.js';
+import { sharedRead, type SharedCache } from '../lib/shared-read.js';
 
 /**
  * Lean read models for the unified console (apps/api/public/catalog).
@@ -194,6 +195,9 @@ export async function getClassifyCache(appKey: string): Promise<ClassifyCache> {
   return fresh;
 }
 
+/** Run-history answers kept briefly (see /api/v1/ui/run-groups): the live progress of a run comes from /api/v1/ui/live, not from here. */
+const RUN_GROUPS_TTL_MS = 20_000, RUN_FACETS_TTL_MS = 5 * 60_000;
+const runGroupsCache: SharedCache = new Map(), runFacetsCache: SharedCache = new Map();
 export async function uiRoutes(app: FastifyInstance) {
   // Catalog counts — the single source of truth for the sidebar, Overview tiles
   // and every "how many of X" badge. Payload is tiny (a few KB) regardless of
@@ -520,8 +524,11 @@ export async function uiRoutes(app: FastifyInstance) {
                   max(created_at) AS last_at
            FROM execution_results WHERE execution_id = e.id
          ) r ON true
-         WHERE (e.status IN ${ACTIVE}
-            OR e.id IN (SELECT id FROM executions WHERE ($2::uuid IS NULL OR environment_id = $2::uuid) AND metadata->>'application_key' = $3 ORDER BY created_at DESC LIMIT $1))
+         -- The active runs and the latest $1 as two index lookups joined by UNION: written as "status IN ... OR id IN (...)" the
+         -- planner read every execution row (24k rows, 2-4 s a poll, for each open console tab).
+         WHERE e.id IN (SELECT id FROM executions WHERE status IN ${ACTIVE}
+                        UNION
+                        SELECT id FROM (SELECT id FROM executions WHERE ($2::uuid IS NULL OR environment_id = $2::uuid) AND metadata->>'application_key' = $3 ORDER BY created_at DESC LIMIT $1) latest)
             AND ($2::uuid IS NULL OR e.environment_id = $2::uuid)
             AND e.metadata->>'application_key' = $3
          ORDER BY e.created_at DESC`,
@@ -901,19 +908,21 @@ export async function uiRoutes(app: FastifyInstance) {
       ELSE 'passed'
     END`;
 
-    // The main grouped SELECT: use COALESCE(run_group, id) as the group key
-    // so a solo execution still appears as one row. Case-level counts come
-    // from execution_results joined back to the group's execution ids.
-    const baseSelect = `WITH exec AS (
+    // The main grouped SELECT: use COALESCE(run_group, id) as the group key so a solo execution still appears as one row.
+    // Each execution's metadata (about 3 kB compressed: it carries the run's SLA plan) is unpacked ONCE (jsonb_to_record) instead of once per
+    // field, the case-level counts are summed only for the groups on the requested page, and the total counts groups without the results:
+    // the old form summed every result of the application twice per call (21 s with 24k executions).
+    const mWhere = where.replace(/e\.metadata->>'application_key'/g, 'm.application_key').replace(/e\.metadata->>'application_version'/g, 'm.application_version');
+    const execCte = `WITH exec AS (
       SELECT e.id, e.environment_id,
-             COALESCE(e.metadata->>'run_group', e.id::text) AS group_id,
+             COALESCE(m.run_group, e.id::text) AS group_id,
              COALESCE(e.name, e.key) AS name, e.key, e.status, e.trigger_source,
              e.created_at, e.started_at, e.finished_at,
              cardinality(e.test_case_ids)::int AS planned_cases,
-             e.metadata->>'application_key' AS application_key,
-             e.metadata->>'application_version' AS application_version
+             m.application_key, m.application_version
         FROM executions e
-       WHERE ${where}
+        CROSS JOIN LATERAL jsonb_to_record(e.metadata) AS m(run_group text, application_key text, application_version text)
+       WHERE ${mWhere}
     ),
     groups AS (
       SELECT group_id,
@@ -931,17 +940,26 @@ export async function uiRoutes(app: FastifyInstance) {
              ${groupStatus} AS status
         FROM exec
        GROUP BY group_id
+    )`;
+
+    const whereFilter = status ? `WHERE g.status = $${params.length + 1}` : '';
+    if (status) params.push(status);
+    const sql = `${execCte},
+    paged AS (
+      SELECT g.* FROM groups g
+      ${whereFilter}
+      ORDER BY (g.status = 'running') DESC, g.created_at DESC
+      LIMIT ${limit} OFFSET ${offset}
     ),
     results AS (
-      SELECT COALESCE(e.metadata->>'run_group', e.id::text) AS group_id,
+      SELECT x.group_id,
              count(*)::int AS done,
              count(*) FILTER (WHERE er.status = 'passed')::int AS passed,
              count(*) FILTER (WHERE er.status IN ('failed','error','timed_out'))::int AS failed,
              count(*) FILTER (WHERE er.status NOT IN ('passed','failed','error','timed_out'))::int AS other
-        FROM execution_results er
-        JOIN executions e ON e.id = er.execution_id
-       WHERE e.metadata->>'application_key' = $1
-       GROUP BY group_id
+        FROM exec x JOIN execution_results er ON er.execution_id = x.id
+       WHERE x.group_id IN (SELECT group_id FROM paged)
+       GROUP BY x.group_id
     )
     SELECT g.group_id AS id, g.key, g.name, g.status, g.trigger_source,
            g.environment_id, env.name AS environment_name,
@@ -955,40 +973,39 @@ export async function uiRoutes(app: FastifyInstance) {
            GREATEST(0, g.planned_cases - COALESCE(r.done, 0)) AS queued,
            COALESCE(app.name, g.application_key) AS application_name,
            g.application_version
-      FROM groups g
+      FROM paged g
       LEFT JOIN results r ON r.group_id = g.group_id
       LEFT JOIN environments env ON env.id = g.environment_id
-      LEFT JOIN applications app ON app.key = g.application_key`;
+      LEFT JOIN applications app ON app.key = g.application_key
+      ORDER BY (g.status = 'running') DESC, g.created_at DESC`;
+    const countSql = `${execCte} SELECT count(*)::int AS c FROM groups g ${whereFilter}`;
 
-    const whereFilter = status ? `WHERE g.status = $${params.length + 1}` : '';
-    if (status) params.push(status);
-    const sql = `${baseSelect}
-      ${whereFilter}
-      ORDER BY (g.status = 'running') DESC, g.created_at DESC
-      LIMIT ${limit} OFFSET ${offset}`;
-    const countSql = `${baseSelect}
-      ${whereFilter}`;
-
-    const [rows, totalRows, facets] = await Promise.all([
-      query(sql, params),
-      query(`SELECT count(*)::int AS c FROM (${countSql}) t`, params),
-      query(
-        `SELECT array_agg(DISTINCT e.trigger_source) FILTER (WHERE e.trigger_source IS NOT NULL) AS triggers,
-                array_agg(DISTINCT e.metadata->>'application_version') FILTER (WHERE e.metadata ? 'application_version') AS versions
-         FROM executions e WHERE e.metadata->>'application_key' = $1`,
-        [appKey]
-      ),
-    ]);
-
-    return reply.send({
-      data: rows.rows,
-      total: totalRows.rows[0]?.c ?? 0,
-      limit, offset,
-      facets: {
-        triggers: facets.rows[0]?.triggers || [],
-        versions: facets.rows[0]?.versions || [],
-      },
+    // Identical calls within RUN_GROUPS_TTL_MS share one answer (every open console tab asks the same question), and a call that arrives while
+    // the same one is being computed waits for it instead of starting another. The facet lists change rarely and are kept for 5 minutes.
+    const cacheKey = JSON.stringify(params) + '|' + limit + '|' + offset;
+    const body = await sharedRead(runGroupsCache, cacheKey, RUN_GROUPS_TTL_MS, async () => {
+      const [rows, totalRows, facets] = await Promise.all([
+        query(sql, params),
+        query(countSql, params),
+        sharedRead(runFacetsCache, appKey, RUN_FACETS_TTL_MS, async () => (await query(
+          `SELECT array_agg(DISTINCT e.trigger_source) FILTER (WHERE e.trigger_source IS NOT NULL) AS triggers,
+                  array_agg(DISTINCT m.application_version) FILTER (WHERE m.application_version IS NOT NULL) AS versions
+           FROM executions e CROSS JOIN LATERAL jsonb_to_record(e.metadata) AS m(application_key text, application_version text)
+           WHERE m.application_key = $1`,
+          [appKey]
+        )).rows[0] || {}),
+      ]);
+      return {
+        data: rows.rows,
+        total: totalRows.rows[0]?.c ?? 0,
+        limit, offset,
+        facets: {
+          triggers: (facets as any).triggers || [],
+          versions: (facets as any).versions || [],
+        },
+      };
     });
+    return reply.send(body);
   });
 
   // Delete executions in bulk. Hard-delete: execution_results and remarks
