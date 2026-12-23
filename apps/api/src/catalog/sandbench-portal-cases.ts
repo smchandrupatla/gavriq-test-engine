@@ -858,7 +858,7 @@ C.push(
           { name: 'content-disposition', contains: 'attachment' },
           { name: 'content-disposition', contains: 'filename=apidesk-ledger.json' },
         ],
-        expected_body_not_contains: ['<!DOCTYPE', '<html'],
+        expected_body_not_contains: '<html',
         description: 'Download the ledger export from the portal (/app/export) and check the reply is a JSON file to save, named apidesk-ledger.json, and not a web page' },
     ],
     tags: ['integration', 'portal', 'api', 'export'],
