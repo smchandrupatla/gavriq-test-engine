@@ -18,6 +18,13 @@ export interface PerfRunInput {
    * fixed request count (endurance cases). Capped at 15 minutes.
    */
   durationSeconds?: number;
+  /**
+   * Pacing: the most requests started per second, counted across all concurrent senders together
+   * (case field `requests_per_second`). Requests are spaced evenly, 1000 / requestsPerSecond ms apart;
+   * the waits are not part of any timing. Unset (or not a positive number) = no pause, as before.
+   * Capped at 1000.
+   */
+  requestsPerSecond?: number;
   timeoutSeconds?: number;
   headers?: Record<string, string>;
   body?: unknown;
@@ -207,10 +214,31 @@ export async function runPerformance(input: PerfRunInput): Promise<PerfRunResult
     return status === want;
   };
 
+  // Pacing: one shared schedule of start times, so the rate holds across all senders together.
+  const rps = Number(input.requestsPerSecond);
+  const gapMs = Number.isFinite(rps) && rps > 0 ? 1000 / Math.min(rps, 1000) : 0;
+  let nextSlot = start;
+  /** Waits for this request's turn; false when the run ends (deadline or cancel) before it comes. */
+  async function waitTurn(): Promise<boolean> {
+    const slot = Math.max(Date.now(), nextSlot);
+    nextSlot = slot + gapMs;
+    if (deadline && slot >= deadline) return false;
+    const wait = slot - Date.now();
+    if (wait > 0) {
+      await new Promise<void>((resolve) => {
+        const done = () => { clearTimeout(timer); input.signal?.removeEventListener('abort', done); resolve(); };
+        const timer = setTimeout(done, wait);
+        input.signal?.addEventListener('abort', done, { once: true });
+      });
+    }
+    return !input.signal?.aborted;
+  }
+
   let next = 0;
   async function worker() {
     while (next < limit && (!deadline || Date.now() < deadline) && !input.signal?.aborted) {
       next++;
+      if (gapMs && !(await waitTurn())) { next--; break; }
       const t0 = Date.now();
       try {
         const signal = input.signal ? AbortSignal.any([AbortSignal.timeout(timeout), input.signal]) : AbortSignal.timeout(timeout);
@@ -279,7 +307,7 @@ export async function runPerformance(input: PerfRunInput): Promise<PerfRunResult
 
   // Only diagnose a uniform rejection when every request failed the case's status check.
   const told = [
-    `Sent ${total} requests, ${concurrency} at a time, to ${method} ${url}${soakMs ? ` over ${Math.round(duration / 1000)} seconds` : ''}.`,
+    `Sent ${total} requests, ${concurrency} at a time, to ${method} ${url}${soakMs ? ` over ${Math.round(duration / 1000)} seconds` : ''}${gapMs ? `, spaced out to at most ${Math.round((1000 / gapMs) * 100) / 100} per second (the waits are not counted in the timings)` : ''}.`,
     `${success} succeeded, ${failed} failed (${metrics.error_rate_pct}% failure rate), ${metrics.rps} requests per second.`,
     `Half of the answers arrived within ${metrics.latency_p50_ms} ms; 95 out of 100 within ${metrics.latency_p95_ms} ms; the slowest took ${metrics.latency_max_ms} ms.`,
   ];

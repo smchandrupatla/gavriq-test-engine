@@ -750,9 +750,11 @@ export function performanceStep(rules: Record<string, any>): HumanStep {
   const what = describePath(path);
   const conc = Number(rules.concurrency) || 5;
   const sla = rules.sla || {};
+  const rps = Number(rules.requests_per_second);
+  const paced = rps > 0 ? `, spaced out to at most ${rps === 1 ? 'one request a second' : `${rps} requests a second`}` : '';
   const text = Number(rules.duration_seconds) > 0
-    ? `Keep sending requests for ${what} to ${who} for ${Math.round(Number(rules.duration_seconds) / 60) || 1} minute(s), ${conc} at a time, and record every response time`
-    : `Send ${Number(rules.requests) || 20} requests for ${what} to ${who}, ${conc} at a time, and record every response time`;
+    ? `Keep sending requests for ${what} to ${who} for ${Math.round(Number(rules.duration_seconds) / 60) || 1} minute(s), ${conc} at a time${paced}, and record every response time`
+    : `Send ${Number(rules.requests) || 20} requests for ${what} to ${who}, ${conc} at a time${paced}, and record every response time`;
   const checks: string[] = [];
   if (sla.p95_ms !== undefined) checks.push(`95 out of 100 answers arrive within ${Number(sla.p95_ms) >= 1000 ? (Number(sla.p95_ms) / 1000) + ' s' : sla.p95_ms + ' ms'}`);
   if (sla.error_rate_pct !== undefined) checks.push(sla.error_rate_pct === 0 ? 'no request fails' : `no more than ${sla.error_rate_pct}% of requests fail`);
@@ -928,6 +930,12 @@ export function screenFields(c: CaseDef, suite: SuiteDef | undefined, ctx: AppCo
   const runnerMatches = new Set(['assert_text', 'assert_title', 'assert_selector_text']);
   const steps = ((c.steps || []) as Step[]).map((s, i) => {
     const narrated = narrateStep(s, i);
+    // sign_in carries its password template in expected ({{admin_password}}). The worker reads
+    // step.password first, so the template moves there before the screen sentence replaces expected:
+    // otherwise a step with expected_text signs in with that sentence as the password and is refused.
+    if (s.action === 'sign_in' && s.password === undefined && typeof s.expected === 'string' && /\{\{\s*[\w.-]+\s*\}\}/.test(s.expected)) {
+      return { ...s, ...narrated, password: s.expected.match(/\{\{\s*[\w.-]+\s*\}\}/)![0] } as Step & HumanStep;
+    }
     if (runnerMatches.has(s.action) && typeof s.expected === 'string' && s.must_contain === undefined) {
       return { ...s, ...narrated, must_contain: s.expected } as Step & HumanStep;
     }
