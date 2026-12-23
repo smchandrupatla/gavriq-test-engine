@@ -27,6 +27,16 @@ export function tierOf(metadata: Record<string, unknown> | null | undefined): Pr
   return n === 1 || n === 2 || n === 3 ? n : 0;
 }
 
+/**
+ * Inside a tier, the fix loop's own runs go first (owner decision 2026-12-23): each is one failing case a fixer agent is waiting on, and
+ * queued behind a batch of the sweep's failing-case reruns it ran out of its 45 minutes before it started. The fixer's check reruns
+ * (auto-fix-loop) name no tier, so they are tier 0 already.
+ */
+export const FIRST_IN_TIER_SOURCES = ['fix-case-loop', 'auto-fix-loop'] as const;
+export function FIRST_IN_TIER_SQL(alias: string): string {
+  return `(CASE WHEN ${alias}.trigger_source IN (${FIRST_IN_TIER_SOURCES.map((s) => `'${s}'`).join(',')}) THEN 0 ELSE 1 END)`;
+}
+
 /** SQL for the tier of the execution row `alias`, the same answer as tierOf. */
 export function PRIORITY_TIER_SQL(alias: string): string {
   return `(CASE WHEN ${alias}.metadata->>'priority_tier' IN ('1','2','3') THEN (${alias}.metadata->>'priority_tier')::int ELSE 0 END)`;
