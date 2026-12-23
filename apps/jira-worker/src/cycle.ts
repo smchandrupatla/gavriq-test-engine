@@ -3,7 +3,7 @@ import { StageResultError } from './claude-run.js';
 import { DeployStopError, EnvironmentFault, rebuildTargets, undeployable, type Deployer } from './deploy.js';
 import type { CaseStatus, Engine } from './engine.js';
 import { casesWaitingOn } from './known-defects.js';
-import { isEligible, needsGoAhead, rank, type Candidate, type ImpStatus } from './pick.js';
+import { PICK_TIERS, TIER_WORDS, isEligible, knownKeys, needsGoAhead, rank, type Candidate, type ImpStatus, type PickTier } from './pick.js';
 import type { WorkerLabel } from './prompts.js';
 import { ENGINE_FILES_RULE, engineFileRefusal, sanitizeSlug, type Exec, type PrStatus } from './repos.js';
 import {
@@ -526,17 +526,60 @@ export async function runCycle(d: WorkerDeps): Promise<CycleResult> {
   return pickNext(d);
 }
 
+/**
+ * The next issue: Bugs first, then Tasks, then every other type. Each tier is one search that Jira orders (High before Low,
+ * oldest first) and that leaves out the issues the worker already holds; a later tier is searched only when the page of
+ * the one before it held nothing the worker can take. A tier whose search fails ends the pick: a later tier never jumps
+ * ahead of one that could not be read.
+ */
 async function pickNext(d: WorkerDeps): Promise<CycleResult> {
-  let candidates: Candidate[];
-  try {
-    candidates = await d.stages.pick();
-  } catch (e) {
+  for (const tier of PICK_TIERS) {
+    if (tier !== PICK_TIERS[0]) {
+      if (d.stopRequested()) return 'stopped';
+      if (d.breaker.tripped) return 'tripped';
+    }
+    const page = await pickPage(d, tier);
+    if (!Array.isArray(page)) return page;
+    const out = await takeFirst(d, page);
+    if (out) return out;
+  }
+  return 'idle';
+}
+
+/** One tier's page, or how the cycle ends when it cannot be read. */
+async function pickPage(d: WorkerDeps, tier: PickTier): Promise<Candidate[] | CycleResult> {
+  const known = knownKeys(d.state, tier);
+  const ended = (e: unknown): CycleResult | null => {
     if (e instanceof StageNotRunError) return 'idle';
     if (d.breaker.tripped) return 'tripped';
     if (e instanceof StageOutageError) return outage(d, e);
+    return null;
+  };
+  try {
+    return await d.stages.pick(tier, known);
+  } catch (e) {
+    const end = ended(e);
+    if (end) return end;
+    if (!known.length) {
+      log(d, `pick failed: ${errText(e)}`);
+      return 'idle';
+    }
+    // The list of known keys is the one part of the search that can stop being valid (Jira refuses a search that names an
+    // issue which was deleted or moved): asked once more without it, so one stale key cannot stop every pick for good.
+    log(d, `pick: the search for ${TIER_WORDS[tier]} failed with ${known.length} known key${known.length === 1 ? '' : 's'} left out (${errText(e)}); asking again without that list`);
+  }
+  try {
+    return await d.stages.pick(tier, []);
+  } catch (e) {
+    const end = ended(e);
+    if (end) return end;
     log(d, `pick failed: ${errText(e)}`);
     return 'idle';
   }
+}
+
+/** Takes the first issue of the page the worker may work on (ranked in code as well); null when the page holds none. */
+async function takeFirst(d: WorkerDeps, candidates: Candidate[]): Promise<CycleResult | null> {
   for (const c of rank(candidates)) {
     const known = d.state.issues[c.key];
     // Only a planned issue comes back through a pick: when the owner has said go (or the rules no longer ask for it).
@@ -562,7 +605,7 @@ async function pickNext(d: WorkerDeps): Promise<CycleResult> {
     log(d, `${c.key}: picked`);
     return continueAfterStep(d, c.key);
   }
-  return 'idle';
+  return null;
 }
 
 /** The pick was a step: honour a stop or a trip before the issue's first stage runs. */

@@ -1,9 +1,11 @@
 /**
  * Which Jira issue the worker takes next, and which ones must wait.
  *
- * Pure rules, no Jira or engine calls: the caller fetches candidates with `buildPickJql()`, then `rank` orders them,
- * `isEligible` drops the ones the worker must not touch, and `needsGoAhead` says whether the owner has to say yes first.
- * Issue text is only ever matched against fixed words here; it is never read as an instruction.
+ * Pure rules, no Jira or engine calls. The caller searches tier by tier with `buildPickJql(tier, knownKeys)`: Bugs, then
+ * Tasks, then every other type, each search ordered by Jira (High before Low, oldest first) and without the issues the
+ * worker already holds (`knownKeys`). `rank` orders a page again in code, `isEligible` drops the ones the worker must not
+ * touch, and `needsGoAhead` says whether the owner has to say yes first. Issue text is only ever matched against fixed
+ * words here; it is never read as an instruction.
  */
 
 export interface Candidate {
@@ -57,15 +59,72 @@ function hasLabel(c: Candidate, label: string): boolean {
   return labelsOf(c).some((l) => norm(l) === label);
 }
 
-/** The search sent to Jira. Ordering is applied in code by `rank`. */
-export function buildPickJql(): string {
+/** The three searches of a pick, in the order they are made: 1 Bugs, 2 Tasks, 3 every other type. */
+export type PickTier = 1 | 2 | 3;
+export const PICK_TIERS: readonly PickTier[] = [1, 2, 3];
+/** What a tier holds, in words for the log and the dry run. */
+export const TIER_WORDS: Readonly<Record<PickTier, string>> = { 1: 'Bugs', 2: 'Tasks', 3: 'issues of every other type' };
+const TIER_CLAUSE: Readonly<Record<PickTier, string>> = {
+  1: 'issuetype = "Bug"',
+  2: 'issuetype = "Task"',
+  3: 'issuetype not in ("Bug", "Task")',
+};
+/**
+ * The most keys one search leaves out by name. The list is text inside the JQL and inside the prompt that carries it (a
+ * model run copies it into the tool call), so it stays short: 100 keys are about 1,000 characters.
+ */
+export const MAX_EXCLUDED_KEYS = 100;
+/** Exactly a KAN issue key: the only text of the known keys that may reach the search. */
+const PICK_KEY = /^KAN-(\d{1,9})$/;
+const keyNumber = (key: string): number => Number(PICK_KEY.exec(key)?.[1] ?? Number.MAX_SAFE_INTEGER);
+
+/** The tier a type name belongs to: the same split `rank` and the searches use. */
+export function tierOf(type: string | null | undefined): PickTier {
+  return (typeRank(type) + 1) as PickTier;
+}
+
+/**
+ * The search sent to Jira for one tier: open KAN issues of the tier's type, without the labels that take an issue out of the
+ * worker's hands, without the keys the worker already knows, High before Low and oldest first. Jira orders, so the page it
+ * returns is the front of the tier and not an arbitrary 50. `knownKeys`: anything that is not exactly a KAN key is
+ * dropped, repeats are dropped, and at most `MAX_EXCLUDED_KEYS` are named: the first ones given (see `knownKeys`).
+ */
+export function buildPickJql(tier: PickTier, knownKeys: readonly string[] = []): string {
+  if (!PICK_TIERS.includes(tier)) throw new Error(`not a pick tier: ${JSON.stringify(tier)} (1 Bugs, 2 Tasks, 3 every other type)`);
   const excluded = EXCLUDED_LABELS.map((l) => `"${l}"`).join(', ');
-  return [
+  const keys = [...new Set((Array.isArray(knownKeys) ? knownKeys : []).filter((k): k is string => typeof k === 'string' && PICK_KEY.test(k)))]
+    .slice(0, MAX_EXCLUDED_KEYS)
+    .sort((a, b) => keyNumber(a) - keyNumber(b));
+  const where = [
     'project = KAN',
     'statusCategory != Done',
+    TIER_CLAUSE[tier],
     `(labels is EMPTY OR labels not in (${excluded}))`,
     `(labels is EMPTY OR labels not in ("${GO_AHEAD_LABEL}") OR labels = "${GO_LABEL}")`,
+    ...(keys.length ? [`key not in (${keys.join(', ')})`] : []),
   ].join(' AND ');
+  return `${where} ORDER BY priority DESC, created ASC`;
+}
+
+/** Stages in which Jira's own labels or status already keep the issue out of the search in most cases. */
+const PARKED_OR_CLOSED = ['parked', 'closed'];
+
+/**
+ * The keys a search for `tier` need not return, most useful first (the search names only the first `MAX_EXCLUDED_KEYS`):
+ * the recorded issues of the tier's type that are in work, then every issue the worker set aside (their type is not
+ * recorded, so they are left out of every tier), then the tier's parked and closed issues (Jira's labels and status keep
+ * most of those out anyway). Never a planned issue: it comes back through a pick once the owner has added `worker-go`.
+ */
+export function knownKeys(
+  state: { issues: Record<string, { stage: string; type: string }>; skipped: Record<string, string> },
+  tier: PickTier,
+): string[] {
+  const byNumber = (keys: string[]): string[] => keys.filter((k) => PICK_KEY.test(k)).sort((a, b) => keyNumber(a) - keyNumber(b));
+  const mine = Object.entries(state.issues).filter(([, r]) => r.stage !== 'planned' && tierOf(r.type) === tier);
+  const inWork = mine.filter(([, r]) => !PARKED_OR_CLOSED.includes(r.stage)).map(([k]) => k);
+  const parked = mine.filter(([, r]) => r.stage === 'parked').map(([k]) => k);
+  const closed = mine.filter(([, r]) => r.stage === 'closed').map(([k]) => k);
+  return [...new Set([...byNumber(inWork), ...byNumber(Object.keys(state.skipped)), ...byNumber(parked), ...byNumber(closed)])];
 }
 
 /** The `IMP-…` reference in a leading `[IMP-…]` of the title, or undefined. */

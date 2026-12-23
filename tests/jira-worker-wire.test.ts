@@ -718,7 +718,7 @@ test('buildDeps: the environment check asks the engine and the local Sand Bench 
 test('buildDeps feeds every stage run into the one breaker the cycle reads', async () => {
   const w = buildWorld(false);
   const d = w.built.deps;
-  for (let i = 0; i < 3; i++) await assert.rejects(d.stages.pick());
+  for (let i = 0; i < 3; i++) await assert.rejects(d.stages.pick(1));
   assert.equal(d.breaker.tripped, true, 'three empty failed pick runs trip the breaker runCycle is given');
   assert.ok(d.breaker instanceof CircuitBreaker);
 });
@@ -768,7 +768,7 @@ test('buildDeps: a Claude run or a synchronous command that takes past 3 hours s
     mark = clock;
     assert.throws(() => takeInstanceLock(lockFile, { pid: 5555, isAlive: () => true, now: () => new Date(clock) }), InstanceLockError, `refused at ${new Date(clock).toISOString()}`);
   };
-  await assert.rejects(built.deps.stages.pick());
+  await assert.rejects(built.deps.stages.pick(1));
   secondStart(); // after a Claude run
   await Promise.resolve().then(() => built.deps.repos.create('engine', 'KAN-12', 'x')).catch(() => {});
   secondStart(); // after a git command
@@ -800,7 +800,7 @@ test('buildDeps: the run ceiling counts the hour; past it a run is not started',
   const w = buildWorld(false);
   const built = buildDeps({ ...w.config, runCeiling: 2 }, w.io);
   w.spawns.length = 0;
-  for (let i = 0; i < 3; i++) await assert.rejects(built.deps.stages.pick());
+  for (let i = 0; i < 3; i++) await assert.rejects(built.deps.stages.pick(1));
   assert.equal(w.spawns.length, 2);
   assert.equal(built.deps.breaker.tripped, false, 'refused runs do not trip the breaker');
 });
@@ -902,7 +902,7 @@ test('buildDeps: every Jira stage starts in an empty scratch folder beside the s
   assert.equal(w.config.paths.scratchDir, scratch);
   assert.deepEqual(fs.readdirSync(scratch), [], 'made at set-up, and empty');
   const d = w.built.deps;
-  await assert.rejects(d.stages.pick());
+  await assert.rejects(d.stages.pick(1));
   await assert.rejects(d.stages.review(CAND));
   await assert.rejects(d.stages.note(CAND, { comment: 'x', addLabels: [] }));
   assert.deepEqual(w.cwds, [scratch, scratch, scratch], 'pick, review and note all start in the scratch folder');
@@ -933,7 +933,7 @@ test('buildDeps refuses to start when the scratch folder holds anything: a Jira 
 test('buildDeps in a dry run writes nothing under the engine checkout: its Jira runs start in an empty folder of the system temp folder (R76)', async () => {
   const w = buildWorld(true);
   const before = fs.readdirSync(w.engineRoot).sort();
-  await assert.rejects(w.built.deps.stages.pick());
+  await assert.rejects(w.built.deps.stages.pick(1));
   assert.deepEqual(fs.readdirSync(w.engineRoot).sort(), before, 'no logs folder, no scratch folder');
   assert.equal(w.cwds.length, 1);
   const cwd = w.cwds[0]!;

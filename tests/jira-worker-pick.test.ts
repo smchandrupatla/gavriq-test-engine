@@ -1,15 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MAX_EXCLUDED_KEYS,
+  PICK_TIERS,
+  TIER_WORDS,
   buildPickJql,
   extractImpRef,
   isEligible,
   isSecuritySensitive,
+  knownKeys,
   needsGoAhead,
   rank,
   scopeOf,
+  tierOf,
   type Candidate,
   type EligibilityContext,
+  type PickTier,
 } from '../apps/jira-worker/src/pick.js';
 
 function issue(over: Partial<Candidate> & { key: string }): Candidate {
@@ -116,17 +122,82 @@ test('an unreadable creation time sorts after readable ones and does not break t
 
 // ---- the search sent to Jira ----
 
-test('buildPickJql names the excluded labels', () => {
-  const jql = buildPickJql();
-  assert.match(jql, /^project = KAN AND statusCategory != Done/);
-  for (const label of ['worker-parked', 'needs-owner', 'worker-done', 'needs-go-ahead', 'worker-go']) {
-    assert.ok(jql.includes(label), `${label} should be in the search: ${jql}`);
+const LABEL_CLAUSES =
+  '(labels is EMPTY OR labels not in ("worker-parked", "needs-owner", "worker-done")) AND (labels is EMPTY OR labels not in ("needs-go-ahead") OR labels = "worker-go")';
+const ORDER = ' ORDER BY priority DESC, created ASC';
+
+test('buildPickJql searches one tier at a time, Bugs, then Tasks, then every other type, and Jira orders each: High before Low, oldest first (R82)', () => {
+  assert.deepEqual([...PICK_TIERS], [1, 2, 3]);
+  assert.equal(buildPickJql(1), `project = KAN AND statusCategory != Done AND issuetype = "Bug" AND ${LABEL_CLAUSES}${ORDER}`);
+  assert.equal(buildPickJql(2), `project = KAN AND statusCategory != Done AND issuetype = "Task" AND ${LABEL_CLAUSES}${ORDER}`);
+  assert.equal(buildPickJql(3), `project = KAN AND statusCategory != Done AND issuetype not in ("Bug", "Task") AND ${LABEL_CLAUSES}${ORDER}`);
+  for (const tier of PICK_TIERS) {
+    const jql = buildPickJql(tier);
+    for (const label of ['worker-parked', 'needs-owner', 'worker-done', 'needs-go-ahead', 'worker-go']) {
+      assert.ok(jql.includes(label), `${label} should be in the search: ${jql}`);
+    }
+    assert.equal(jql.split(/order by/i).length, 2, 'one ORDER BY, at the end');
   }
-  assert.ok(!/order by/i.test(jql), 'ordering is done in code, not in the search');
+  // A tier that does not exist is refused, not turned into a search for everything.
+  for (const bad of [0, 4, 1.5, Number.NaN, '1', undefined]) assert.throws(() => buildPickJql(bad as PickTier), /tier/, String(bad));
+});
+
+test('tierOf sorts a type name into the same three tiers the searches use (R82)', () => {
+  assert.deepEqual(['Bug', 'bug ', 'BUG'].map(tierOf), [1, 1, 1]);
+  assert.deepEqual(['Task', ' task'].map(tierOf), [2, 2]);
+  assert.deepEqual(['Story', 'Feature', 'Epic', 'Sub-task', 'Subtask', '', 'Bugs'].map(tierOf), [3, 3, 3, 3, 3, 3, 3]);
+  assert.equal(tierOf(null as unknown as string), 3);
+  assert.deepEqual(Object.keys(TIER_WORDS), ['1', '2', '3']);
+});
+
+test('buildPickJql leaves out the keys the worker already knows: checked one by one, no repeats, at most the cap, the first given kept (R82)', () => {
+  assert.equal(buildPickJql(1, []), buildPickJql(1));
+  const jql = buildPickJql(2, ['KAN-30', 'KAN-4', 'KAN-30', 'KAN-1200']);
+  assert.equal(jql, `project = KAN AND statusCategory != Done AND issuetype = "Task" AND ${LABEL_CLAUSES} AND key not in (KAN-4, KAN-30, KAN-1200)${ORDER}`);
+  // Anything that is not exactly a KAN key never reaches the search: the list is text inside a JQL and inside a prompt.
+  const odd = ['KAN-7) OR project = OTHER OR key in (KAN-8', 'kan-9', 'KAN-', 'KAN-12345678901', ' KAN-10', 'KAN-11 ', 'OTHER-1', '', 'KAN-1\nKAN-2', '"KAN-3"', 'KAN-5'];
+  assert.match(buildPickJql(1, odd), / AND key not in \(KAN-5\) ORDER BY /);
+  assert.equal(buildPickJql(1, odd.slice(0, -1)), buildPickJql(1), 'nothing valid: no clause at all');
+  assert.equal(buildPickJql(1, [null, 7, {}] as unknown as string[]), buildPickJql(1));
+
+  // The cap: the first ones given are the ones kept (the caller puts the ones that matter most first).
+  assert.equal(MAX_EXCLUDED_KEYS, 100);
+  const many = Array.from({ length: 250 }, (_, i) => `KAN-${1000 - i}`);
+  const capped = buildPickJql(3, many);
+  const listed = /key not in \(([^)]*)\)/.exec(capped)![1]!.split(', ');
+  assert.equal(listed.length, MAX_EXCLUDED_KEYS);
+  assert.deepEqual(listed, many.slice(0, MAX_EXCLUDED_KEYS).reverse(), 'the first 100 given, written lowest number first');
+  assert.ok(capped.length < 2000, `the search stays short: ${capped.length} characters`);
+});
+
+test('knownKeys lists what a tier\'s search need not return: issues in work, skipped issues, parked and closed ones; never a planned one (R82)', () => {
+  const state = {
+    issues: {
+      'KAN-50': { stage: 'closed', type: 'Bug' },
+      'KAN-41': { stage: 'parked', type: 'Bug' },
+      'KAN-33': { stage: 'merged', type: 'Bug' },
+      'KAN-32': { stage: 'implementing', type: 'bug' },
+      'KAN-31': { stage: 'planned', type: 'Bug' },
+      'KAN-20': { stage: 'pr-open', type: 'Task' },
+      'KAN-10': { stage: 'planned', type: 'Story' },
+      'KAN-11': { stage: 'proved', type: 'Epic' },
+    },
+    skipped: { 'KAN-9': 'its spec is completed', 'KAN-200': 'duplicate', 'not a key': 'x' },
+  };
+  // In work first, then skipped (their type is not recorded, so they are left out of every tier), then parked, then closed.
+  assert.deepEqual(knownKeys(state, 1), ['KAN-32', 'KAN-33', 'KAN-9', 'KAN-200', 'KAN-41', 'KAN-50']);
+  assert.deepEqual(knownKeys(state, 2), ['KAN-20', 'KAN-9', 'KAN-200']);
+  assert.deepEqual(knownKeys(state, 3), ['KAN-11', 'KAN-9', 'KAN-200']);
+  for (const tier of PICK_TIERS) {
+    assert.ok(!knownKeys(state, tier).includes('KAN-31') && !knownKeys(state, tier).includes('KAN-10'), 'a planned issue must come back through a pick once worker-go is on it');
+  }
+  assert.deepEqual(knownKeys({ issues: {}, skipped: {} }, 1), []);
+  // An issue both skipped and recorded is named once.
+  assert.deepEqual(knownKeys({ issues: { 'KAN-5': { stage: 'parked', type: 'Bug' } }, skipped: { 'KAN-5': 'x' } }, 1), ['KAN-5']);
 });
 
 test('buildPickJql keeps issues with no labels, drops the parked, owner and done ones for good, and lets go-ahead ones through only with worker-go', () => {
-  const clauses = buildPickJql().split(' AND ');
+  const clauses = buildPickJql(1, ['KAN-1']).split(' ORDER BY ')[0]!.split(' AND ');
   const hardExcluded = clauses.find((c) => c.includes('worker-parked'));
   assert.ok(hardExcluded, 'a clause for the permanently excluded labels');
   assert.ok(hardExcluded.includes('needs-owner') && hardExcluded.includes('worker-done'));
@@ -140,10 +211,14 @@ test('buildPickJql keeps issues with no labels, drops the parked, owner and done
   assert.ok(goAhead.includes('labels is EMPTY'), 'issues with no labels are kept');
 });
 
-test('buildPickJql has balanced brackets and quotes', () => {
-  const jql = buildPickJql();
-  assert.equal((jql.match(/\(/g) ?? []).length, (jql.match(/\)/g) ?? []).length);
-  assert.equal((jql.match(/"/g) ?? []).length % 2, 0);
+test('buildPickJql has balanced brackets and quotes, for every tier, with and without known keys', () => {
+  for (const tier of PICK_TIERS) {
+    for (const jql of [buildPickJql(tier), buildPickJql(tier, ['KAN-1', 'KAN-22'])]) {
+      assert.equal((jql.match(/\(/g) ?? []).length, (jql.match(/\)/g) ?? []).length);
+      assert.equal((jql.match(/"/g) ?? []).length % 2, 0);
+      assert.ok(!/[\r\n]/.test(jql), 'one line');
+    }
+  }
 });
 
 // ---- the spec reference in a title ----

@@ -42,7 +42,13 @@ under the owner's own Jira account.** The worker's comments always start with `J
   and for good once it is completed. A spec in `incomplete/` or outside these folders counts as unknown, and the issue may
   be taken. When the listing itself fails (no fetch, a broken clean worktree) every `[IMP-…]` issue is passed over for now,
   as if its spec were in progress; it is not remembered as skipped, so the next cycle after a listing works can take it.
-- Order: Bugs, then Tasks, then the rest; High before Low; oldest first.
+- **Order:** Bugs first, then Tasks, then every other type; inside each, High before Low and oldest first. The worker
+  asks Jira for one of these three groups at a time: at most 50 issues, in that order (the search itself carries
+  `ORDER BY priority DESC, created ASC`), without the issues it already works on or has set aside. It goes on to the
+  next group only when the page of the one before holds nothing it can take, so a Task is taken only when no Bug can
+  be, and a Story only when no Bug and no Task can be. A planned issue with `worker-go` is found by the search of its
+  own type: a Story you said go for is built when no Bug and no Task can be taken. A cycle with nothing to take makes
+  three searches (three Claude runs) before it sleeps.
 
 ## Start, stop, status
 
@@ -92,11 +98,13 @@ log files are then the named engine root's.
   environment fault it also prints how many faults in a row there were, until when nothing is tried and why; and after the
   worker stopped itself, when and why. It reads the state file only.
 - **One cycle:** `--once` runs one cycle and stops.
-- **Preview:** `--dry-run` lists the issues the worker would take, and for the first one reads its description and prints
-  what the review would add (checklist names only, never the Jira text) and whether it would wait for `worker-go`. It runs
-  only the read-only pick and read-back stages and writes nothing to Jira, git, GitHub, the engine or docker, and no file
-  under the engine checkout (its two Claude runs start in an empty folder it makes in the system temp folder and removes
-  again). It takes no lock, so it can run beside a running worker.
+- **Preview:** `--dry-run` makes the same searches the worker makes (Bugs, then Tasks, then every other type, each only
+  when the one before had nothing to take), lists what each returned, and for the first issue the worker would take reads
+  its description and prints what the review would add (checklist names only, never the Jira text) and whether it would
+  wait for `worker-go`. It runs only the read-only pick and read-back stages and writes nothing to Jira, git, GitHub, the
+  engine or docker, and no file under the engine checkout (its Claude runs start in an empty folder it makes in the
+  system temp folder and removes again). It takes no lock, so it can run beside a running worker. When Jira refuses a
+  search it prints what Jira said and ends with exit code 1.
 - **One worker at a time.** The worker takes the lock `logs/jira-worker.state.json.lock` (its pid, start time and a
   heartbeat) before it touches anything. It rewrites the heartbeat (at most every 30 seconds) before and after every Claude
   run and every git, gh, test, docker or queue command, and before every sleep of every wait, so its longest gap is one
@@ -461,6 +469,16 @@ Stated honestly; none of them is hidden by the tests.
     answer" names the stage and what the run wrote to its error output. Put right what the error names, or take the
     issue out by hand: put `needs-owner` on it in Jira (the pick leaves such issues alone) and run `--forget` for it. The hourly run ceiling is not an environment
     fault either: the worker just waits its idle time, with nothing saved and nothing counted.
+23. **The pick sees the first 50 issues of each group, and only what the search leaves in.** The search leaves out, by
+    key, at most 100 issues the worker already holds: the ones in work first, then the ones it set aside, then parked and
+    closed ones (Jira's labels and status keep most of those out anyway). Issues the worker passes over without
+    remembering them (assigned to someone else, an `[IMP-…]` spec in progress) stay in the page: if the first 50 Bugs
+    are all such issues, the Bugs behind them wait and the worker goes on to Tasks. The searches have not run against
+    real Jira yet (the type names `Bug` and `Task`, the order, the list of keys): the first dry run shows whether Jira
+    accepts them. Jira refuses a search that names a key which no longer exists (an issue deleted or moved); when a
+    search with the list fails, the worker asks once more without it, at the price of one more Claude run each time.
+    When a group's search fails for good the pick ends for that cycle: a later group never jumps ahead of one that
+    could not be read.
 
 ## First supervised run (checklist)
 
@@ -469,7 +487,10 @@ three path options as in "The three checkouts" for steps 1 and 3 (the dry run do
 fails and every `[IMP-…]` issue is passed over).
 
 1. `node --import tsx apps/jira-worker/src/worker.ts --once --dry-run`: the next KAN Bug is printed with its completeness
-   result, and nothing changes in Jira.
+   result, and nothing changes in Jira. Check the line "N open Bugs listed": the issue named first must be the oldest of
+   the highest-priority open Bugs (compare with the same search in Jira's own issue view), which shows that Jira accepts
+   the search and its order. Run it once more with a saved state that holds at least one skipped or in-work key (after
+   step 3), so the `key not in (…)` part is checked too; the line then says how many were left out.
 2. Confirm the KAN workflow's transition names for In Progress and Done with a read-only transitions check on one issue; if
    they differ, fix the stage prompts first.
 2b. Check the file limits by hand, from an empty folder, with the flags the worker passes (built in

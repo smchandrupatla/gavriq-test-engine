@@ -4,11 +4,12 @@ import { backoffLeftMs, retryParked, runCycle, type Stages, type WorkerDeps } fr
 import { StageResultError } from '../apps/jira-worker/src/claude-run.js';
 import { DeployStopError, EnvironmentFault } from '../apps/jira-worker/src/deploy.js';
 import type { CaseResult, CaseStatus } from '../apps/jira-worker/src/engine.js';
-import type { Candidate, ImpStatus } from '../apps/jira-worker/src/pick.js';
+import { MAX_EXCLUDED_KEYS, tierOf, type Candidate, type ImpStatus, type PickTier } from '../apps/jira-worker/src/pick.js';
 import { sanitizeSlug } from '../apps/jira-worker/src/repos.js';
 import type { PrRecord, RepoName, TestRecord, WorkerState } from '../apps/jira-worker/src/state.js';
 import {
   DescriptionChangedError,
+  PickSearchError,
   RecordTooLargeError,
   StageNotRunError,
   StageOutageError,
@@ -39,7 +40,13 @@ interface Issue {
   labels: string[];
   status: string;
   comments: string[];
+  assignee?: string | null;
 }
+
+const PRIORITIES = ['highest', 'high', 'medium', 'low', 'lowest'];
+/** Jira's `ORDER BY priority DESC, created ASC`. */
+const jiraOrder = (a: Issue, b: Issue): number =>
+  PRIORITIES.indexOf(a.priority.toLowerCase()) - PRIORITIES.indexOf(b.priority.toLowerCase()) || Date.parse(a.created) - Date.parse(b.created);
 
 /** `renamed`: [old path, new path] pairs, committed as renames (git's rename detection sees them as one change). */
 interface ProductionSpec { commit: string[]; claimFiles?: string[]; deleted?: string[]; renamed?: Array<[string, string]>; tests: TestRecord[] }
@@ -92,6 +99,10 @@ interface Config {
   /** What the environment check answers (the engine and the local Sand Bench are up), by the number of the ask. */
   envOk: (n: number) => boolean;
   registerError?: () => Error | undefined;
+  /** What a pick run fails with, by its tier and the keys it was told to leave out. */
+  pickError?: (tier: PickTier, known: string[]) => Error | undefined;
+  /** How many issues one search returns at most (Jira's page). */
+  pageSize: number;
 }
 
 const sha = (n: number): string => n.toString(16).padStart(40, 'c');
@@ -170,6 +181,7 @@ class World {
     ffFails: false,
     ffNoop: false,
     envOk: () => true,
+    pageSize: 50,
   };
   calls: string[] = new CallLog();
   jira = new Map<string, Issue>();
@@ -198,6 +210,8 @@ class World {
   queueRuns: Array<{ id: string; keys: string[] }> = [];
   waitRuns: Array<{ id: string; timeoutMin: number; keys: string[] | undefined }> = [];
   caseFixes: string[][] = [];
+  /** Every pick run: its tier and the keys it was told to leave out. */
+  picks: Array<{ tier: PickTier; known: string[] }> = [];
   triage: string[] = [];
   releases: string[] = [];
   created: Array<{ repo: RepoName; key: string; slug: string; path: string }> = [];
@@ -268,13 +282,21 @@ class World {
 
   stages(): Stages {
     return {
-      pick: async () => {
+      // The search as Jira runs it (R82): one tier, the known keys left out, High before Low and oldest first, one page.
+      pick: async (tier, knownKeys = []) => {
         this.calls.push('pick');
+        this.picks.push({ tier, known: [...knownKeys] });
+        const err = this.cfg.pickError?.(tier, [...knownKeys]);
+        if (err) throw err;
         return [...this.jira.values()]
           .filter((i) => i.status !== 'Done')
+          .filter((i) => tierOf(i.type) === tier)
+          .filter((i) => !knownKeys.includes(i.key))
           .filter((i) => !i.labels.some((l) => WORKER_ONLY_LABELS.includes(l)))
           .filter((i) => !i.labels.includes('needs-go-ahead') || i.labels.includes('worker-go'))
-          .map((i) => ({ key: i.key, type: i.type, priority: i.priority, created: i.created, summary: i.summary, labels: [...i.labels], assignee: null }));
+          .sort(jiraOrder)
+          .slice(0, this.cfg.pageSize)
+          .map((i) => ({ key: i.key, type: i.type, priority: i.priority, created: i.created, summary: i.summary, labels: [...i.labels], assignee: i.assignee ?? null }));
       },
       review: async (c, o) => {
         this.calls.push(`review ${c.key}`);
@@ -2575,4 +2597,128 @@ test('R80: a linked case that was skipped or has no result is not sent to the fi
 // StageResultError is what the label check throws; the retry step reads it by its words.
 test('R81: the label check\'s error is the one the retry step looks for', () => {
   assert.throws(() => checkLabels([], [], [], ['worker-parked']), (e: unknown) => e instanceof StageResultError && /label list lost/.test((e as Error).message));
+});
+
+// ---------------------------------------------------------------- R82: the pick searches tier by tier
+
+const tiers = (w: World): PickTier[] => w.picks.map((p) => p.tier);
+
+test('R82: Bugs are searched first; Tasks only when no Bug can be taken, every other type only after that', async () => {
+  const w = new World();
+  w.addIssue({ key: 'KAN-160', type: 'Story', priority: 'Highest', summary: 'Export drill runs as a CSV file', created: '2026-01-01T10:00:00.000+0000' });
+  w.addIssue({ key: 'KAN-161', type: 'Task', priority: 'Highest', created: '2026-01-02T10:00:00.000+0000' });
+  w.addIssue({ key: 'KAN-162', type: 'Bug', priority: 'Low', created: '2026-06-01T10:00:00.000+0000' });
+  w.addIssue({ key: 'KAN-163', type: 'Bug', priority: 'High', created: '2026-07-01T10:00:00.000+0000' });
+  w.addIssue({ key: 'KAN-164', type: 'Bug', priority: 'High', created: '2026-05-01T10:00:00.000+0000' });
+  const d = w.deps();
+  const order: string[] = [];
+  // Each issue takes two cycles: picked and worked to merged, then closed by the proof pass (which comes before a pick).
+  for (let i = 0; i < 12 && order.length < 5; i++) {
+    await runCycle(d);
+    order.push(...Object.keys(w.state.issues).filter((k) => !order.includes(k)));
+  }
+  // The Bugs in Jira's order (High before Low, the older High one first), then the Task, then the Story.
+  assert.deepEqual(order, ['KAN-164', 'KAN-163', 'KAN-162', 'KAN-161', 'KAN-160']);
+  assert.deepEqual(tiers(w), [1, 1, 1, 1, 2, 1, 2, 3], 'a later tier is searched only after the one before it had nothing to take');
+});
+
+test('R82: a page with nothing the worker can take moves on to the next tier in the same cycle', async () => {
+  const w = new World();
+  w.addIssue({ key: 'KAN-165', type: 'Bug', assignee: 'someone-else' });
+  w.addIssue({ key: 'KAN-166', type: 'Task' });
+  assert.equal(await runCycle(w.deps()), 'worked');
+  assert.deepEqual(tiers(w), [1, 2]);
+  assert.equal(w.state.issues['KAN-165'], undefined, 'the Bug held by another person is passed over, not recorded');
+  assert.notEqual(stageOf(w, 'KAN-166'), 'not picked');
+
+  // Nothing anywhere: three searches, then idle.
+  const none = new World();
+  none.addIssue({ key: 'KAN-167', type: 'Bug', assignee: 'someone-else' });
+  assert.equal(await runCycle(none.deps()), 'idle');
+  assert.deepEqual(tiers(none), [1, 2, 3]);
+});
+
+test('R82: each search leaves out the issues the worker already holds and the ones it set aside, but never a planned one', async () => {
+  const w = new World({ imp: { 'IMP-9': 'completed' } });
+  w.addIssue({ key: 'KAN-170', type: 'Bug' });
+  w.addIssue({ key: 'KAN-171', type: 'Bug', summary: '[IMP-9] Tidy the export' });
+  w.addIssue({ key: 'KAN-172', type: 'Story', summary: 'Export drill runs as a CSV file' });
+  w.addIssue({ key: 'KAN-173', type: 'Task' });
+  const d = w.deps();
+  await runCycle(d); // KAN-170 to merged
+  assert.deepEqual(w.picks[0], { tier: 1, known: [] });
+  await runCycle(d); // KAN-170 closes in its proof pass; nothing is picked in that cycle
+  await runCycle(d); // the next pick: KAN-171 is set aside for good (its spec is completed), then the Task is taken
+  assert.ok(w.state.skipped['KAN-171']);
+  const second = w.picks.slice(1);
+  assert.deepEqual(second[0], { tier: 1, known: ['KAN-170'] }, 'the closed Bug is left out of the Bug search');
+  assert.deepEqual(second[1], { tier: 2, known: ['KAN-171'] }, 'the skipped issue is left out of every tier; the Bug record is not named in the Task search');
+  await w.runUntil(d, () => stageOf(w, 'KAN-172') === 'planned', 8);
+  assert.equal(stageOf(w, 'KAN-172'), 'planned');
+  // The owner says go: the planned Story must come back through a pick, so no search may leave it out.
+  w.issue('KAN-172').labels.push('worker-go');
+  const before = w.picks.length;
+  await runCycle(d);
+  const later = w.picks.slice(before);
+  assert.ok(later.length > 0 && later.every((p) => !p.known.includes('KAN-172')), JSON.stringify(later));
+  assert.deepEqual(later.map((p) => p.tier), [1, 2, 3]);
+  assert.notEqual(stageOf(w, 'KAN-172'), 'planned', 'it is being built from the saved plan');
+});
+
+test('R82: when the search fails with its list of known keys, the same tier is asked once more without the list', async () => {
+  const w = new World({ pickError: (_t, known) => (known.length ? new PickSearchError(1, "An issue with key 'KAN-180' does not exist for field 'key'.") : undefined) });
+  w.addIssue({ key: 'KAN-181', type: 'Bug' });
+  w.state.skipped['KAN-180'] = 'duplicate';
+  assert.equal(await runCycle(w.deps()), 'worked');
+  assert.deepEqual(w.picks, [{ tier: 1, known: ['KAN-180'] }, { tier: 1, known: [] }]);
+  assert.notEqual(stageOf(w, 'KAN-181'), 'not picked');
+  assert.ok(w.logs.some((l) => /search for Bugs failed with 1 known keys? left out .*KAN-180.* does not exist.*asking again without/.test(l)), w.logs.join(' | '));
+
+  // A search that fails without a list is not asked again, and a later tier does not jump ahead of a tier that failed.
+  const broken = new World({ pickError: (tier) => (tier === 1 ? new Error('The pick run failed with exit code 1') : undefined) });
+  broken.addIssue({ key: 'KAN-182', type: 'Task' });
+  assert.equal(await runCycle(broken.deps()), 'idle');
+  assert.deepEqual(tiers(broken), [1]);
+  assert.equal(stageOf(broken, 'KAN-182'), 'not picked');
+  // Both tries fail: still one retry only, then idle.
+  const twice = new World({ pickError: () => new Error('no result block') });
+  twice.state.skipped['KAN-183'] = 'duplicate';
+  assert.equal(await runCycle(twice.deps()), 'idle');
+  assert.deepEqual(twice.picks.map((p) => p.known.length), [1, 0]);
+});
+
+test('R82: a refused run, a silent run and a stop between two tiers end the pick without a further search', async () => {
+  const refused = new World({ pickError: () => new StageNotRunError('pick') });
+  refused.state.skipped['KAN-184'] = 'duplicate';
+  assert.equal(await runCycle(refused.deps()), 'idle');
+  assert.equal(refused.picks.length, 1, 'the hourly ceiling is not answered with a second run');
+
+  const silent = new World({ pickError: () => new StageOutageError('pick', 1) });
+  silent.state.skipped['KAN-185'] = 'duplicate';
+  assert.equal(await runCycle(silent.deps()), 'idle');
+  assert.equal(silent.picks.length, 1);
+  assert.ok(backoffLeftMs(silent.state, new Date(silent.clock)) > 0, 'Claude said nothing: the wait is saved');
+
+  const stop = new World();
+  stop.addIssue({ key: 'KAN-186', type: 'Task' });
+  stop.stopWhen = () => stop.picks.length >= 1;
+  assert.equal(await runCycle(stop.deps()), 'stopped');
+  assert.deepEqual(tiers(stop), [1]);
+  assert.equal(stageOf(stop, 'KAN-186'), 'not picked');
+});
+
+test('R82: more known keys than one search may name: the issues in work are named first, and the page still moves on', async () => {
+  // The proof window stays shut, so KAN-190 is still in work (merged) when the next pick is made.
+  const w = new World({ window: () => false });
+  for (let i = 0; i < MAX_EXCLUDED_KEYS + 20; i++) w.state.skipped[`KAN-${5000 + i}`] = 'duplicate';
+  w.addIssue({ key: 'KAN-190', type: 'Bug' });
+  w.addIssue({ key: 'KAN-191', type: 'Bug' });
+  const d = w.deps();
+  await runCycle(d); // KAN-190 to merged
+  await runCycle(d); // KAN-191 is picked
+  const withWork = w.picks.find((p) => p.tier === 1 && p.known.includes('KAN-190'));
+  assert.ok(withWork, JSON.stringify(w.picks.map((p) => p.known.slice(0, 3))));
+  assert.equal(withWork.known[0], 'KAN-190', 'the issue in work comes before the skipped ones, so the cap cannot cut it');
+  assert.equal(withWork.known.length, MAX_EXCLUDED_KEYS + 21, 'the cycle hands over all it knows; buildPickJql applies the cap');
+  assert.notEqual(stageOf(w, 'KAN-191'), 'not picked');
 });

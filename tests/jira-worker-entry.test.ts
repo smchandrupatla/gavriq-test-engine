@@ -389,6 +389,46 @@ test('--dry-run is the only mode that skips Jira writes', async () => {
   assert.deepEqual(fs.readdirSync(live.paths.scratchDir), []);
 });
 
+test('--dry-run searches tier by tier like the worker: Tasks only when no Bug can be taken, and the keys the worker holds are left out (R82)', async () => {
+  const page = (issues: unknown[]): string => `<result>${JSON.stringify({ issues })}</result>`;
+  const task = { key: 'KAN-12', type: 'Task', priority: 'High', created: '2026-12-01T10:00:00.000+0000', labels: [], summary: 'Tidy the export page', assignee: null };
+  const w = world({
+    spawn: (input) => {
+      if (!/list the open issues/.test(input)) return { exitCode: 0, stdout: `<result>${JSON.stringify({ description: bugDescription, comments: [], labels: [] })}</result>` };
+      if (input.includes('issuetype = "Bug"')) return { exitCode: 0, stdout: page([]) };
+      if (input.includes('issuetype = "Task"')) return { exitCode: 0, stdout: page([task]) };
+      throw new Error('the third tier is not searched once an issue was found');
+    },
+  });
+  // Saved progress: one issue set aside, one in work, one planned (never left out: it comes back with worker-go).
+  fs.mkdirSync(path.dirname(w.paths.stateFile), { recursive: true });
+  fs.writeFileSync(w.paths.stateFile, JSON.stringify({ version: 1, issues: { 'KAN-6': rec('KAN-6', 'planned'), 'KAN-7': rec('KAN-7', 'merged') }, skipped: { 'KAN-5': 'duplicate' } }));
+  const before = fs.readFileSync(w.paths.stateFile, 'utf8');
+  assert.equal(await run(['--dry-run'], w.io, w.engineRoot), 0, w.printed.join('\n'));
+  assert.equal(w.spawns.length, 3, 'two searches and one read-back');
+  assert.match(w.spawns[0]!.input, /issuetype = "Bug" AND .* AND key not in \(KAN-5, KAN-7\) ORDER BY priority DESC, created ASC/);
+  assert.match(w.spawns[1]!.input, /issuetype = "Task" AND .* AND key not in \(KAN-5\) ORDER BY priority DESC, created ASC/);
+  assert.ok(w.spawns.every((s) => !s.input.includes('KAN-6')), 'the planned issue is not left out of any search');
+  assert.match(w.spawns[2]!.input, /read Jira issue KAN-12 back exactly/);
+  const out = w.printed.join('\n');
+  assert.match(out, /dry run: 0 open Bugs listed \(2 the worker already holds or set aside were left out of the search\)/);
+  assert.match(out, /dry run: 1 open Tasks listed \(1 the worker already holds/);
+  assert.match(out, /KAN-12 \(Task, High\): the worker would take this one/);
+  assert.equal(fs.readFileSync(w.paths.stateFile, 'utf8'), before, 'the dry run changes nothing');
+
+  // Nothing in any tier: three searches, and it says so.
+  const none = world({ spawn: () => ({ exitCode: 0, stdout: page([]) }) });
+  assert.equal(await run(['--dry-run'], none.io, none.engineRoot), 0, none.printed.join('\n'));
+  assert.equal(none.spawns.length, 3);
+  assert.match(none.printed.join('\n'), /0 open Bugs listed[\s\S]*0 open Tasks listed[\s\S]*0 open issues of every other type listed[\s\S]*no issue the worker would take now/);
+
+  // A search Jira refuses is shown, with exit code 1: the dry run is where a wrong search is found.
+  const refused = world({ spawn: () => ({ exitCode: 0, stdout: `<result>${JSON.stringify({ error: 'The value \'Bug\' does not exist for the field \'issuetype\'.' })}</result>` }) });
+  assert.equal(await run(['--dry-run'], refused.io, refused.engineRoot), 1);
+  assert.match(refused.printed.join('\n'), /dry run failed: Jira refused the search for Bugs: The value 'Bug' does not exist for the field 'issuetype'\./);
+  assert.equal(refused.spawns.length, 1, 'no further search after a refused one');
+});
+
 test('run(): recoverPaused runs once, after the lock and before the first cycle', async () => {
   const w = world();
   fs.writeFileSync(`${w.paths.deployLockFile}.paused`, JSON.stringify(['gavriq-test-engine-test-engine-worker-3']));

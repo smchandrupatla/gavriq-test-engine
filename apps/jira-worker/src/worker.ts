@@ -19,7 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checklistFor, assess } from './completeness.js';
 import { backoffLeftMs, retryParked, runCycle, type CycleResult, type WorkerDeps } from './cycle.js';
-import { isEligible, needsGoAhead, rank } from './pick.js';
+import { PICK_TIERS, TIER_WORDS, isEligible, knownKeys, needsGoAhead, rank } from './pick.js';
 import { mergerFresh } from './repos.js';
 import { loadState, saveState, type Stage, type WorkerState } from './state.js';
 import {
@@ -294,32 +294,37 @@ export async function runLoop(d: WorkerDeps, o: LoopOptions): Promise<{ code: nu
 // ---------------------------------------------------------------- the dry run
 
 /**
- * Pick, then a read-only look at the first issue the worker would take: the checklist for its type, what `assess` finds
- * missing (what the review would add) and whether it would wait for worker-go. Prints keys and checklist names only, never
- * Jira text. Writes nothing.
+ * The pick as the worker makes it (Bugs, then Tasks, then every other type; a later tier only when the one before it has
+ * nothing to take), then a read-only look at the first issue the worker would take: the checklist for its type, what
+ * `assess` finds missing (what the review would add) and whether it would wait for worker-go. Prints keys and checklist
+ * names only, never Jira text. Writes nothing. A search that fails ends the dry run with its error (exit code 1 from the
+ * caller): this is where a search Jira refuses shows first.
  */
 export async function dryRunPass(b: Built, print: (line: string) => void, storiesAuto: boolean): Promise<number> {
   const d = b.deps;
-  const candidates = rank(await d.stages.pick());
-  print(`dry run: ${candidates.length} open issues listed`);
-  for (const c of candidates) {
-    const known = d.state.issues[c.key];
-    if (known && known.stage !== 'planned') {
-      print(`  ${c.key}: already ${known.stage} in the saved progress`);
-      continue;
+  for (const tier of PICK_TIERS) {
+    const known = knownKeys(d.state, tier);
+    const candidates = rank(await d.stages.pick(tier, known));
+    print(`dry run: ${candidates.length} open ${TIER_WORDS[tier]} listed${known.length ? ` (${known.length} the worker already holds or set aside were left out of the search)` : ''}`);
+    for (const c of candidates) {
+      const held = d.state.issues[c.key];
+      if (held && held.stage !== 'planned') {
+        print(`  ${c.key}: already ${held.stage} in the saved progress`);
+        continue;
+      }
+      const e = isEligible(c, { impStatus: (ref) => d.impStatus(ref), skipped: d.state.skipped, ...(d.me !== undefined ? { me: d.me } : {}) });
+      if (!e.ok) {
+        print(`  ${c.key} (${oneLine(c.type, 30)}): passed over (${e.reason ?? 'not eligible'})`);
+        continue;
+      }
+      print(`  ${c.key} (${oneLine(c.type, 30)}, ${oneLine(c.priority, 20) || 'no priority'}): the worker would take this one`);
+      const description = await b.readDescription(c);
+      const a = assess(description, c.type);
+      print(`  checklist for ${oneLine(c.type, 30)}: ${checklistFor(c.type).join(', ')}`);
+      print(a.complete ? '  the description is complete: the review would add nothing' : `  the review would add: ${a.missing.join(', ')}`);
+      print(needsGoAhead(c, storiesAuto) ? '  it would then wait for the owner\'s worker-go (plan only)' : '  it would then be built without waiting');
+      return 0;
     }
-    const e = isEligible(c, { impStatus: (ref) => d.impStatus(ref), skipped: d.state.skipped, ...(d.me !== undefined ? { me: d.me } : {}) });
-    if (!e.ok) {
-      print(`  ${c.key} (${oneLine(c.type, 30)}): passed over (${e.reason ?? 'not eligible'})`);
-      continue;
-    }
-    print(`  ${c.key} (${oneLine(c.type, 30)}, ${oneLine(c.priority, 20) || 'no priority'}): the worker would take this one`);
-    const description = await b.readDescription(c);
-    const a = assess(description, c.type);
-    print(`  checklist for ${oneLine(c.type, 30)}: ${checklistFor(c.type).join(', ')}`);
-    print(a.complete ? '  the description is complete: the review would add nothing' : `  the review would add: ${a.missing.join(', ')}`);
-    print(needsGoAhead(c, storiesAuto) ? '  it would then wait for the owner\'s worker-go (plan only)' : '  it would then be built without waiting');
-    return 0;
   }
   print('dry run: no issue the worker would take now');
   return 0;

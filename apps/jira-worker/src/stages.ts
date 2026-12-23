@@ -1,7 +1,7 @@
 import { StageResultError, isEmptyFailure, parseStageResult, type Runner, type StageName } from './claude-run.js';
 import { assess } from './completeness.js';
 import { MAX_TAG_LENGTH, RECORD_HEADINGS, charCount, isTagNamePrefix, recordName, stripTags, validateRecord } from './close-gate.js';
-import { buildPickJql, type Candidate } from './pick.js';
+import { TIER_WORDS, buildPickJql, type Candidate, type PickTier } from './pick.js';
 import {
   COMMENT_MAX,
   COMMENT_PREFIX,
@@ -70,6 +70,17 @@ export class StageOutageError extends Error {
   constructor(readonly stage: StageName, readonly exitCode: number, readonly stderr?: string) {
     super(`The ${stage} run failed with exit code ${exitCode} and said nothing${stderr ? `: ${stderr}` : ''}`);
     this.name = 'StageOutageError';
+  }
+}
+
+/**
+ * Jira refused the pick's search and the run said so (a key in the list of known keys that no longer exists, a type name
+ * the project does not have). Kept apart from an empty page, which would silently send the pick on to the next tier.
+ */
+export class PickSearchError extends Error {
+  constructor(readonly tier: PickTier, said: string) {
+    super(`Jira refused the search for ${TIER_WORDS[tier]}: ${oneLine(said, 300)}`);
+    this.name = 'PickSearchError';
   }
 }
 
@@ -400,9 +411,14 @@ export function makeStages(run: Runner, o: StageOptions) {
   }
 
   return {
-    /** Open KAN issues the worker may take, at most 50; malformed entries are dropped, duplicates removed. */
-    async pick(): Promise<Candidate[]> {
-      const r = asObject(await call('pick', pickPrompt({ cloudId, jql: buildPickJql() })), 'pick');
+    /**
+     * One page (at most 50) of the open KAN issues of one tier (1 Bugs, 2 Tasks, 3 every other type) that the worker may
+     * take, as Jira orders them, without `knownKeys` (see `buildPickJql`). Malformed entries are dropped, duplicates
+     * removed. A search Jira refused throws `PickSearchError`.
+     */
+    async pick(tier: PickTier, knownKeys: readonly string[] = []): Promise<Candidate[]> {
+      const r = asObject(await call('pick', pickPrompt({ cloudId, jql: buildPickJql(tier, knownKeys) })), 'pick');
+      if (typeof r.error === 'string' && r.error.trim() !== '') throw new PickSearchError(tier, r.error);
       if (!Array.isArray(r.issues)) throw bad('pick', 'issues', 'it must be a list');
       const seen = new Set<string>();
       const out: Candidate[] = [];
