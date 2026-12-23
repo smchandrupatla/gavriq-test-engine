@@ -426,3 +426,95 @@ test('noGithubRefs breaks mentions, issue references and closing keywords but ke
   assert.equal(/@[a-z]|#\d|\b(fixes|closes|resolved)\b/i.test(out), false);
   assert.ok(out.includes('fixture'), 'only whole closing keywords are touched');
 });
+
+// ---------------------------------------------------------------- whole names and whole status words (stages fix round 4)
+
+/** A record with the six headings and the given lines under "Tests". */
+const withTestLines = (...testLines: string[]): string =>
+  ['## Problem or request', 'x', '## Root cause or design', 'x', '## What changed', 'x', '## Tests', ...testLines, '## Pull requests', 'x', '## Verified on', 'x'].join('\n');
+const unit = (name: string, status: NonNullable<TestRecord['status']> = 'passed'): TestRecord => ({ name, kind: 'unit', path: 't.ts', status });
+const unitNoStatus = (name: string): TestRecord => ({ name, kind: 'unit', path: 't.ts' });
+const problemsFor = (lines: string[], tests: TestRecord[]): string[] => validateRecord(withTestLines(...lines), { prs: [], tests });
+
+test('a test name is matched whole: a longer name that contains it does not stand in for it', () => {
+  // The record leaves out "ab c" and lists only "ab cd".
+  const short = problemsFor(['- ab cd (unit, t.ts): passed'], [unit('ab c'), unit('ab cd')]);
+  assert.equal(short.length, 1, short.join(' | '));
+  assert.ok(short[0]?.includes('the test "ab c"'), short[0]);
+  assert.deepEqual(problemsFor(['- ab c (unit, t.ts): passed', '- ab cd (unit, t.ts): passed'], [unit('ab c'), unit('ab cd')]), []);
+
+  // One line "Export CSV: passed" no longer answers for both "Export" and "Export CSV", nor does "CSV Export".
+  const both = [unit('Export'), unit('Export CSV')];
+  const one = problemsFor(['Export CSV: passed'], both);
+  assert.equal(one.length, 1, one.join(' | '));
+  assert.ok(one[0]?.includes('the test "Export"'), one[0]);
+  assert.deepEqual(problemsFor(['Export: passed', 'Export CSV: passed'], both), []);
+  assert.equal(problemsFor(['- CSV Export (unit, t.ts): passed'], [unit('Export')]).length, 1, 'a word in front makes it another name');
+  assert.equal(problemsFor(['- Export passed'], [unit('Export')]).length, 1, 'a word straight after the name reads as a longer name');
+
+  // Letters and digits of any script count, a whole code point at a time.
+  assert.equal(problemsFor(['- test 12: passed'], [unit('test 1')]).length, 1, 'a digit');
+  assert.equal(problemsFor(['- reexport: passed'], [unit('export')]).length, 1, 'a letter in front');
+  assert.equal(problemsFor(['- отчеты: passed'], [unit('отчет')]).length, 1, 'Cyrillic');
+  assert.equal(problemsFor(['- 报告打开了: passed'], [unit('报告打开')]).length, 1, 'CJK');
+  assert.equal(problemsFor(['- export𝐀: passed'], [unit('export')]).length, 1, 'a letter outside the basic plane, after');
+  assert.equal(problemsFor(['- 𝐀export: passed'], [unit('export')]).length, 1, 'a letter outside the basic plane, before');
+  assert.deepEqual(problemsFor(['- отчет: passed', '- 报告打开 (unit, t.ts): passed', '- 🔥export🔥: passed'], [unit('отчет'), unit('报告打开'), unit('export')]), []);
+});
+
+test('a name still matches next to punctuation, a dash, a colon, a bracket, markup or the end of the line', () => {
+  const lines = [
+    '- Export (unit, t.ts): passed',
+    '- Export — passed',
+    '- Export - passed',
+    'Export: passed',
+    '- Export, passed',
+    '- Export. passed',
+    '- "Export" passed',
+    '* **Export**: passed',
+    '<li>Export: passed</li>',
+    '| Export | passed |',
+    '1. Export (unit): passed',
+    'passed: Export',
+    '  Export   :   PASSED  ',
+  ];
+  for (const line of lines) assert.deepEqual(problemsFor([line], [unit('Export')]), [], line);
+  // A name that itself starts and ends with punctuation.
+  assert.deepEqual(problemsFor(['- (a) [b] (unit, t.ts): failed'], [unit('(a) [b]', 'failed')]), []);
+  // A test with no status needs only its name, still whole.
+  assert.deepEqual(problemsFor(['- Export (unit, t.ts): status not recorded'], [unitNoStatus('Export')]), []);
+  assert.equal(problemsFor(['- Export CSV (unit, t.ts): status not recorded'], [unitNoStatus('Export')]).length, 1);
+});
+
+test('the status is matched as a whole word, and "not passed" is not "passed"', () => {
+  const exportPassed = [unit('Export')];
+  for (const line of ['- Export (unit, t.ts): not passed', '- Export (unit, t.ts): NOT   PASSED', '- Export: bypassed', '- Export: passedx', '- Export: surpassed', '- Export: passed2', '- Export: failed']) {
+    const problems = problemsFor([line], exportPassed);
+    assert.equal(problems.length, 1, line);
+    assert.ok(problems[0]?.includes('together with its result "passed"'), problems[0]);
+  }
+  for (const line of ['- Export: passed', '- Export: passed.', '- Export: (passed)', '- Export: **passed**', '- Export: not skipped, passed', '- Export (logged in or not): passed', '- Export: knot passed']) {
+    assert.deepEqual(problemsFor([line], exportPassed), [], line);
+  }
+  assert.equal(problemsFor(['- Export: not failed'], [unit('Export', 'failed')]).length, 1);
+  assert.equal(problemsFor(['- Export: unskipped'], [unit('Export', 'skipped')]).length, 1);
+  assert.deepEqual(problemsFor(['- Export: deferred'], [unit('Export', 'deferred')]), []);
+});
+
+test('a long name written with its hash still matches, and only whole', () => {
+  const long = unit(`${'n'.repeat(120)} ${'m'.repeat(120)}`);
+  const written = recordName(long.name);
+  assert.match(written, /~[0-9a-f]{8}$/);
+  assert.deepEqual(problemsFor([`- ${written} (unit, t.ts): passed`], [long]), []);
+  assert.deepEqual(problemsFor([`- ${written} — passed`], [long]), []);
+  assert.equal(problemsFor([`- ${written}0 (unit, t.ts): passed`], [long]).length, 1, 'a longer hash is another name');
+  assert.equal(problemsFor([`- ${long.name.slice(0, 190)} (unit, t.ts): passed`], [long]).length, 1, 'the cut name without its hash');
+});
+
+test('a line of many near-matches still validates quickly', () => {
+  // The first "export" is a whole name; every "passed" after it is a "not passed"; then 20,000 names that are not whole.
+  const line = `- export: ${'not passed '.repeat(10_000)}${'export  '.repeat(20_000)}`;
+  const started = Date.now();
+  assert.equal(problemsFor([line], [unit('export'), unit('export export')]).length, 2);
+  assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
+});

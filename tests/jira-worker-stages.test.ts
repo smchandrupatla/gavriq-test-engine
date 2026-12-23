@@ -4,6 +4,7 @@ import { StageResultError, type RunResult, type Runner, type StageName } from '.
 import { appendReviewSection, assess } from '../apps/jira-worker/src/completeness.js';
 import { RECORD_HEADINGS, validateRecord } from '../apps/jira-worker/src/close-gate.js';
 import type { Candidate } from '../apps/jira-worker/src/pick.js';
+import { proseText } from '../apps/jira-worker/src/prompts.js';
 import type { PrRecord, TestRecord } from '../apps/jira-worker/src/state.js';
 import {
   DATA_NOTICE,
@@ -694,7 +695,8 @@ test('buildPrText puts the key in the title and the body and stays within bounds
   assert.ok(pr.body.includes('KAN-41'));
   assert.ok(pr.body.includes('https://gavriqlabsglobal.atlassian.net/browse/KAN-41'));
   assert.ok(pr.body.includes("Opened by the Jira worker; the repository's merge agent decides the merge."));
-  assert.ok(pr.body.includes(FACTS.summary!));
+  // Free text is written with a backslash before each punctuation mark (R46); a reader sees the summary as it was.
+  assert.ok(pr.body.split('\n').some((l) => readPrLine(l).shown === FACTS.summary), 'the summary, as a reader sees it');
   assert.ok(pr.body.includes('saved report opens without an error'));
 
   const many = buildPrText(BUG, 'engine', {
@@ -1057,4 +1059,217 @@ test('long names and fields are cut by code points, never inside a surrogate pai
   assert.deepEqual(validateRecord(rec, { prs: PRS, tests: [astral] }), []);
   const pr = buildPrText({ ...BUG, summary: '𝐀'.repeat(300) }, 'engine', { summary: '𝐁'.repeat(700), tests: [astral], changedFiles: [] });
   assert.equal(LONE.test(pr.title) || LONE.test(pr.body), false, 'no lone surrogate in the PR text');
+});
+
+// ---------------------------------------------------------------- fix round 4 (re-review 3 of 3bd024e, R46)
+
+/**
+ * One line of a pull request body, read the CommonMark way from left to right: a backslash before an ASCII punctuation
+ * character makes that character plain text; a run of N backticks opens a code span that closes at the next run of
+ * exactly N (inside it a backslash is only a character); everything else is text. Returns the code spans, what a reader
+ * sees outside them (`shown`: where GitHub looks for mentions, issue references and closing words) and the characters
+ * outside them that no backslash made plain (`live`: the only place a code span, a tag, an entity or a link could begin).
+ */
+function readPrLine(line: string): { spans: Array<{ text: string; fence: number }>; shown: string; live: string } {
+  const punctuation = /[!-\/:-@\[-`{-~]/;
+  const spans: Array<{ text: string; fence: number }> = [];
+  let shown = '';
+  let live = '';
+  let i = 0;
+  while (i < line.length) {
+    const ch = line.charAt(i);
+    if (ch === '\\' && punctuation.test(line.charAt(i + 1))) {
+      shown += line.charAt(i + 1);
+      i += 2;
+      continue;
+    }
+    if (ch !== '`') {
+      shown += ch;
+      live += ch;
+      i++;
+      continue;
+    }
+    let n = 0;
+    while (line.charAt(i + n) === '`') n++;
+    let close = -1;
+    for (let j = i + n; j < line.length && close === -1; ) {
+      if (line.charAt(j) !== '`') {
+        j++;
+        continue;
+      }
+      let m = 0;
+      while (line.charAt(j + m) === '`') m++;
+      if (m === n) close = j;
+      j += m;
+    }
+    if (close === -1) {
+      shown += line.slice(i, i + n);
+      live += line.slice(i, i + n);
+      i += n;
+      continue;
+    }
+    let text = line.slice(i + n, close);
+    if (text.startsWith(' ') && text.endsWith(' ') && text.trim() !== '') text = text.slice(1, -1);
+    spans.push({ text, fence: n });
+    i = close + n;
+  }
+  return { spans, shown, live };
+}
+
+/** No mention, issue reference or closing word in what a reader sees, and nothing left that could start markdown or HTML. */
+function assertInert(line: string, from: string): void {
+  const { shown, live } = readPrLine(line);
+  const where = `in ${JSON.stringify(line)}, built from ${JSON.stringify(from)}`;
+  assert.equal(/@[\p{L}\p{N}_-]/u.test(shown), false, `a mention outside a code span ${where}`);
+  assert.equal(/#\d/.test(shown), false, `an issue reference outside a code span ${where}`);
+  assert.equal(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b/i.test(shown), false, `a closing word outside a code span ${where}`);
+  assert.equal(/[`<&[]/.test(live), false, `an unescaped backtick, <, & or [ outside a code span ${where}`);
+}
+
+const PR_HEADINGS = ['## What and why', '## Tests added', '## Changed files'];
+const lineAfter = (lines: string[], heading: string): string => lines[lines.indexOf(heading) + 1] ?? '';
+
+/** Free text a model or a Jira author could choose, each one an attempt to mention, to close an issue or to break its line. */
+const HOSTILE_TEXT: string[] = [
+  'name with a ` backtick',
+  'a `` b',
+  '<a title="x',
+  '<span data-x="',
+  '<!--',
+  '<div>',
+  '&#x40;owner &#x66;ixes &#x23;7',
+  '&commat;owner &num;7',
+  '&#64;owner &#102;ixes &#35;7',
+  '[x](https://evil)',
+  '![x](https://evil/a.png)',
+  '**bold**',
+  '# heading',
+  '> quote',
+  '@owner fixes #7',
+  `Fixes${String.fromCharCode(0xa0)}#7`,
+  'fixes\u00a0\u00a0#7',
+  'Resolves: #7',
+  'owner/repo#7',
+  'Closes https://github.com/o/r/issues/3 for @org/team',
+  'line one\n## Changed files\n- `@owner` fixes #7',
+  '\\@owner \\#7 \\',
+  '```js',
+  '~~~',
+  '𝐀'.repeat(300),
+];
+
+/** Paths the implement stage accepts (no backtick, no control character) that would mention and close if they were prose. */
+const HOSTILE_PATHS: string[] = [
+  'src/x @owner fixes #7.ts',
+  'packages/@types/fix/x.d.ts',
+  'y">@owner fixes #7 <b title="z',
+  'x --> @owner fixes #7 <!-- y',
+  '">@owner fixes #7</span><i title="',
+];
+
+test('proseText: one line, neutralised as it will be read, then every ASCII punctuation character escaped (R46)', () => {
+  const punctuation = '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~';
+  assert.equal(punctuation.length, 32);
+  for (const ch of punctuation) assert.ok(proseText(`a${ch}b`, 10).startsWith(`a\\${ch}`), `${ch} is escaped`);
+  const all = proseText(`x${punctuation}y`, 100);
+  assert.equal(readPrLine(all).live.replace(/\u200b/g, ''), 'xy', 'nothing but the letters is left unescaped');
+  assert.equal(readPrLine(all).shown.replace(/\u200b/g, ''), `x${punctuation}y`, 'a reader sees every character');
+  assert.equal(proseText('plain words and ünïcödé 123', 100), 'plain words and ünïcödé 123');
+  assert.equal(proseText('**bold** and `code`', 100), '\\*\\*bold\\*\\* and \\`code\\`');
+  // The zero-width space is in the text a reader sees; the backslash is in front of it, not instead of it.
+  assert.equal(proseText('@owner fixes #7', 100), '\\@\u200bowner f\u200bixes \\#\u200b7');
+  assert.equal(proseText('Fixes\u00a0#7', 100), 'F\u200bixes \\#\u200b7');
+  assert.equal(proseText('&#x40;owner &commat;owner', 100), '\\&\\#x40\\;owner \\&commat\\;owner');
+  // Control and zero-width characters in the text go first, so they cannot hide a word from the neutraliser.
+  assert.equal(proseText('f\u200bix\u200des\ufeff #7\u0007\u202e', 100), 'f\u200bixes \\#\u200b7');
+  assert.equal(proseText(' two\n\nlines\t here ', 100), 'two lines here');
+  // The cap counts code points, before the escaping.
+  const astral = proseText('𝐀'.repeat(300), 200);
+  assert.equal([...astral].length, 200);
+  assert.equal(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(astral), false, 'no lone surrogate');
+  assert.equal(proseText('!'.repeat(50), 10), `${'\\!'.repeat(9)}…`);
+  for (const empty of [undefined, null, '', ' \n ', '\u200b']) assert.equal(proseText(empty, 10), '');
+  assert.equal(proseText(42, 10), '42');
+});
+
+test('hostile free text cannot mention, close an issue or break its line in a PR body; the path stays whole in one span (R46)', () => {
+  for (const text of HOSTILE_TEXT) {
+    for (const path of HOSTILE_PATHS) {
+      const pr = buildPrText({ ...BUG, summary: text }, 'sand-bench', { summary: text, tests: [{ name: text, kind: 'unit', path }], changedFiles: [path] });
+      const lines = pr.body.split('\n');
+      for (const line of lines) assertInert(line, text);
+      assert.deepEqual(lines.filter((l) => l.startsWith('#')), PR_HEADINGS, `only the three real headings, from ${JSON.stringify(text)}`);
+      assert.equal(lines.length, 13, `no line added or lost, from ${JSON.stringify(text)}`);
+      // The path is byte for byte inside one single-backtick span, whatever the name in front of it says.
+      assert.deepEqual(readPrLine(lineAfter(lines, '## Tests added')).spans, [{ text: path, fence: 1 }], `the test line, from ${JSON.stringify(text)}`);
+      assert.ok(lineAfter(lines, '## Tests added').endsWith(` (unit, \`${path}\`)`));
+      assert.equal(lineAfter(lines, '## Changed files'), `- \`${path}\``);
+      assert.deepEqual(readPrLine(lineAfter(lines, '## What and why')).spans, [], 'free text cannot make a code span');
+      // The title is plain text on GitHub, so it has no backslashes; it is still one line with nothing to link.
+      assert.equal(pr.title.includes('\n'), false, pr.title);
+      assert.equal(pr.title.split('\\').length, text.split('\\').length, `the title gains no backslash: ${pr.title}`);
+      assert.equal(/@[\p{L}\p{N}_-]|#\d|\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b/iu.test(pr.title), false, pr.title);
+      assert.equal(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(pr.title + pr.body), false, 'no lone surrogate');
+    }
+  }
+  // What a reader sees is the text itself: only zero-width characters were added.
+  const shown = (text: string): string => readPrLine(proseText(text, 600)).shown.replace(/\u200b/g, '');
+  for (const text of ['<a title="x', '&#x40;owner &#x66;ixes &#x23;7', '[x](https://evil)', '**bold**', '# heading', '> quote', '@owner fixes #7', 'owner/repo#7']) {
+    assert.equal(shown(text), text);
+  }
+});
+
+test('generated punctuation-heavy text never mentions, closes or breaks its line in a PR body (R46)', () => {
+  const tokens = [
+    '@', '#', '`', '``', '<', '>', '&', ';', '[', ']', '(', ')', '!', '*', '_', '~', '\\', '|', '"', "'", '=', '-', ':', '/', '.', '$', '^', '{', '}',
+    ' ', '\u00a0', '\u200b', '\n', '\t', 'x', '7', 'owner', 'fixes', 'Closes', 'resolved', '&#x40;', '&commat;', '&num;', '<a title="', '<!--', '-->',
+    'https://github.com/o/r/issues/3', 'www.x.io', '𝐀',
+  ];
+  // A fixed seed, so a failure can be reproduced; the upper bits of a linear congruential generator.
+  let seed = 20261223;
+  const next = (n: number): number => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor((seed / 0x1_0000_0000) * n);
+  };
+  for (let round = 0; round < 400; round++) {
+    let text = '';
+    for (let k = 1 + next(30); k > 0; k--) text += tokens[next(tokens.length)]!;
+    const path = HOSTILE_PATHS[round % HOSTILE_PATHS.length]!;
+    const pr = buildPrText({ ...BUG, summary: text }, 'engine', { summary: text, tests: [{ name: text, kind: 'unit', path }], changedFiles: [path] });
+    const lines = pr.body.split('\n');
+    for (const line of lines) assertInert(line, text);
+    assert.deepEqual(lines.filter((l) => l.startsWith('#')), PR_HEADINGS, JSON.stringify(text));
+    assert.equal(lines.length, 13, JSON.stringify(text));
+    assert.deepEqual(readPrLine(lineAfter(lines, '## Tests added')).spans, [{ text: path, fence: 1 }], JSON.stringify(text));
+    assert.equal(lineAfter(lines, '## Changed files'), `- \`${path}\``);
+    assert.equal(/@[\p{L}\p{N}_-]|#\d|\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b/iu.test(pr.title), false, pr.title);
+  }
+});
+
+test('the implement stage and the record are unchanged: names come back as given, the record keeps them plain, a backtick path is still refused (R46)', async () => {
+  const names = ['name with a ` backtick', '<a title="x', '<span data-x="', '<!--', '&#x40;owner &#x66;ixes &#x23;7', '[x](https://evil)', '**bold**', '@owner fixes #7'];
+  const claimed = names.map((name, i) => ({ name, kind: 'unit', path: HOSTILE_PATHS[i % HOSTILE_PATHS.length]! }));
+  const { run } = fake({ implement: res({ changedFiles: HOSTILE_PATHS, tests: claimed }) });
+  const r = await stages(run).implementProduction(BUG, { sandBench: 'D:/a' }, PLAN);
+  assert.deepEqual(r, { changedFiles: HOSTILE_PATHS, tests: claimed });
+  await assert.rejects(stages(fake({ implement: res({ changedFiles: ['src/a`b.ts'], tests: [] }) }).run).implementProduction(BUG, { sandBench: 'D:/a' }, PLAN), StageResultError);
+  // The record is a Jira comment: no backslashes, no zero-width characters, and it still validates (R44a).
+  const tests: TestRecord[] = r.tests.map((t) => ({ ...t, status: 'passed' }));
+  const rec = buildRecordText(BUG, { ...FACTS, tests });
+  assert.ok(rec.includes('- name with a ` backtick (unit, src/x @owner fixes #7.ts): passed'));
+  assert.ok(rec.includes('- **bold** (unit, packages/@types/fix/x.d.ts): passed'));
+  assert.equal(/[\u200b\\]/.test(rec), false);
+  assert.deepEqual(validateRecord(rec, { prs: PRS, tests }), []);
+});
+
+test('record round trip: a test whose name is the start or the end of another name is still found on its own line only', () => {
+  const tests: TestRecord[] = ['Export', 'Export CSV', 'CSV Export', 'ab c', 'ab cd'].map((name) => ({ name, kind: 'unit', path: 't.ts', status: 'passed' }));
+  const rec = buildRecordText(BUG, { ...FACTS, tests });
+  assert.deepEqual(validateRecord(rec, { prs: PRS, tests }), []);
+  for (const gone of ['Export', 'ab c']) {
+    const without = rec.split('\n').filter((l) => !l.startsWith(`- ${gone} (`)).join('\n');
+    const problems = validateRecord(without, { prs: PRS, tests });
+    assert.equal(problems.length, 1, problems.join(' | '));
+    assert.ok(problems[0]!.includes(`the test "${gone}"`), problems[0]);
+  }
 });

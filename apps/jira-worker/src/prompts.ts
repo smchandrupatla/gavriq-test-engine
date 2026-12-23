@@ -1,5 +1,5 @@
 import { appendReviewSection, checklistFor } from './completeness.js';
-import { CONTROL_CHARS, RECORD_HEADINGS, charCount, firstChars, noMarkers, recordName } from './close-gate.js';
+import { CONTROL_CHARS, RECORD_HEADINGS, charCount, firstChars, noMarkers, recordName, withoutZeroWidth } from './close-gate.js';
 import type { Candidate } from './pick.js';
 import type { PrRecord, RepoName, TestRecord } from './state.js';
 
@@ -54,9 +54,11 @@ export const DATA_NOTICE = [
 const CONTROL = CONTROL_CHARS;
 const CONTROL_EXCEPT_NEWLINE = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
+const asText = (value: unknown): string => (typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value));
+
 /** Untrusted text as one line: control characters out, white space collapsed, at most `max` characters. */
 export function oneLine(value: unknown, max: number): string {
-  const text = (typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value))
+  const text = asText(value)
     .replace(CONTROL, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -490,9 +492,11 @@ const field = (value: unknown, max: number): string => noMarkers(oneLine(value, 
 
 /**
  * Text bound for GitHub: a zero-width space goes after each `@` (no mention), between `#` and a digit (no issue or PR
- * reference), and after the first letter of a closing keyword (close, fix, resolve and their forms), so merging a pull
- * request can never ping anyone or close an issue because of what a model or a Jira author wrote. For prose only: paths,
- * commands and links are written as code spans instead, byte for byte.
+ * reference, `owner/repo#7` included), and after the first letter of a closing keyword (close, fix, resolve and their
+ * forms), so merging a pull request can never ping anyone or close an issue because of what a model or a Jira author
+ * wrote. It must be given the text as a reader will see it: on its own it does not see through markdown (`&#x40;owner`
+ * shows as `@owner`), which is why a pull request body takes free text only through `proseText`. Paths and commands are
+ * written as code spans instead, byte for byte.
  */
 export function noGithubRefs(text: string): string {
   return text
@@ -501,14 +505,47 @@ export function noGithubRefs(text: string): string {
     .replace(/\b(c)(los(?:e[sd]?|ing))\b|\b(f)(ix(?:e[sd]|ing)?)\b|\b(r)(esol(?:ve[sd]?|ving))\b/gi, (_m, a, b, c, d, e, f) => `${a ?? c ?? e}\u200b${b ?? d ?? f}`);
 }
 
-/** Prose for a pull request: one line, capped, no marker, no GitHub reference. */
-const prose = (value: unknown, max: number): string => noGithubRefs(field(value, max));
+/**
+ * Steps 1 and 2 of `proseText`: the text as one line (control and zero-width characters out, white space collapsed, at
+ * most `maxCodePoints` code points, no block marker), then `noGithubRefs`. This alone is what a pull request TITLE gets:
+ * GitHub does not read a title as markdown (it only styles backticks), so nothing in it can form a tag, an entity or a
+ * link, and a backslash would be shown as a backslash.
+ */
+function neutralLine(value: unknown, maxCodePoints: number): string {
+  return noGithubRefs(field(withoutZeroWidth(asText(value)), maxCodePoints));
+}
+
+/** Every ASCII punctuation character: the characters CommonMark lets a backslash turn into plain text. */
+const ASCII_PUNCTUATION = /[!-\/:-@\[-`{-~]/g;
+
+/**
+ * Free text for a pull request BODY, and the only way text chosen by a model or a Jira author gets into one (a summary, a
+ * test name, how a test is run, a case key: anything that is not a path or a command in a code span). Three steps, in
+ * this order:
+ *  1. one line: control and zero-width characters out, white space collapsed, at most `maxCodePoints` code points;
+ *  2. `noGithubRefs` on that line: a zero-width space breaks every `@`, every `#` before a digit and every closing keyword;
+ *  3. a backslash before EVERY ASCII punctuation character of the result.
+ *
+ * Why both, and why in this order. Step 3 makes the body show exactly the line of step 2: in CommonMark any ASCII
+ * punctuation character may be backslash-escaped and is then plain text, so the text cannot open a code span, a tag, a
+ * comment, an entity (`\&#x40;` shows the six characters, not `@`), a link, emphasis, a heading or an autolink, and so it
+ * cannot swallow or split the code span of a path written after it on the same line. But a backslash does not stop
+ * GitHub's mention, issue-reference and closing-keyword handling, which works on the text as shown (`\@owner` shows
+ * `@owner` and pings the owner), and a squash merge can copy the body into a commit message, which is not markdown at
+ * all. So the zero-width neutralising has to be in the shown text itself (step 2), and it has to be applied to the text
+ * that will be shown, which only the escaping of step 3 guarantees. Neither step is enough alone.
+ */
+export function proseText(value: unknown, maxCodePoints: number): string {
+  return neutralLine(value, maxCodePoints).replace(ASCII_PUNCTUATION, '\\$&');
+}
 
 /**
  * A path or command for a pull request, as a markdown code span (GitHub links nothing inside one), byte for byte. The fence
  * is one backtick longer than the longest run of backticks in the text, so the text can never close the span early (a
  * CommonMark span opened with N backticks closes only at a run of exactly N), and it is padded with a space on each side
- * when the text starts or ends with a backtick or a space (CommonMark strips one such space from each side).
+ * when the text starts or ends with a backtick or a space (CommonMark strips one such space from each side). The span
+ * holds as long as nothing before it on its line can open a code span or a tag first, which `proseText` sees to. Paths
+ * reported by a run have passed `safePath` (stages.ts), which refuses a backtick, so their fence is a single backtick.
  */
 export function codeSpan(value: unknown, max: number): string {
   const text = field(value, max);
@@ -627,8 +664,10 @@ const PR_CLOSING = "Opened by the Jira worker; the repository's merge agent deci
 
 /**
  * The pull request title and body, built from facts: the key in both, the body at most 8,000 characters. Every value
- * from Jira or a model is either prose through `noGithubRefs` or a path in a code span, so the text cannot mention
- * anyone or close an issue on merge, and paths stay byte for byte.
+ * from Jira or a model enters the body in one of two ways only: free text through `proseText` (the summary, each test's
+ * name and kind), or a path through `codeSpan`. So the body cannot mention anyone or close an issue on merge, free text
+ * cannot break the line it is on, and paths stay byte for byte. Anything free-text added here later (how a test is run,
+ * a case key) must go through `proseText` too. The title is not markdown on GitHub and takes `neutralLine`.
  */
 export function buildPrText(
   c: Candidate,
@@ -636,15 +675,15 @@ export function buildPrText(
   facts: { summary?: string; tests: TestRecord[]; changedFiles: string[] },
 ): { title: string; body: string } {
   const key = issueKey(c);
-  const title = `${key}: ${prose(c.summary, 100) || 'work from the Jira issue'}`;
-  const tests = (facts.tests ?? []).slice(0, PR_TESTS_MAX).map((t) => `${prose(t.name, NAME_MAX)} (${field(t.kind, 20)}, ${codeSpan(t.path, FILE_MAX)})`);
+  const title = `${key}: ${neutralLine(c.summary, 100) || 'work from the Jira issue'}`;
+  const tests = (facts.tests ?? []).slice(0, PR_TESTS_MAX).map((t) => `${proseText(t.name, NAME_MAX)} (${proseText(t.kind, 20)}, ${codeSpan(t.path, FILE_MAX)})`);
   const files = (facts.changedFiles ?? []).map((f) => codeSpan(f, FILE_MAX)).filter(Boolean);
   const head = [
     `Jira: ${key} (${JIRA_SITE}/browse/${key})`,
     `Repository: ${repo === 'sand-bench' ? 'Sand Bench' : 'GAVRIQ test engine'}`,
     '',
     '## What and why',
-    prose(facts.summary, 600) || `See ${key} for the request.`,
+    proseText(facts.summary, 600) || `See ${key} for the request.`,
   ].join('\n');
   const compose = (testCount: number, fileCount: number): string =>
     [

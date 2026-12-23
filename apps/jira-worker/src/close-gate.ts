@@ -12,7 +12,8 @@ import type { PrRecord, RepoName, TestRecord } from './state.js';
  *
  * `validateRecord` reads text nobody here controls, synchronously, so it must take linear time: lines are trimmed and
  * stripped in code (never a nested or lazy quantifier over the body), only lines of at most 200 characters are tested as
- * headings, and HTML tags are found with an indexOf scan that looks at each `>` once.
+ * headings, HTML tags are found with an indexOf scan that looks at each `>` once, and a test's name and result are found
+ * with indexOf and a look at the one character on each side.
  */
 
 export interface GateFacts {
@@ -69,6 +70,24 @@ const TAG_REST = /^(?:\s+[a-zA-Z_:][-\w:.]*=(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<>=`]+)
 
 const isAlnum = (ch: string): boolean => ch !== '' && /[a-z0-9]/i.test(ch);
 const isHex = (ch: string): boolean => ch !== '' && /[a-f0-9]/i.test(ch);
+/** A letter or a digit in any script: what makes two pieces of text one word. */
+const isWordChar = (ch: string): boolean => ch !== '' && /[\p{L}\p{N}]/u.test(ch);
+const isSpace = (ch: string): boolean => ch !== '' && /\s/.test(ch);
+
+/** The character (a whole code point) that ends just before `at`; '' at the start of the text. */
+function charBefore(text: string, at: number): string {
+  if (at <= 0) return '';
+  const low = text.charCodeAt(at - 1);
+  const high = at >= 2 ? text.charCodeAt(at - 2) : 0;
+  const pair = low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff;
+  return text.slice(at - (pair ? 2 : 1), at);
+}
+
+/** The character (a whole code point) that starts at `at`; '' at the end of the text. */
+function charFrom(text: string, at: number): string {
+  const code = text.codePointAt(at);
+  return code === undefined ? '' : String.fromCodePoint(code);
+}
 
 // ---------------------------------------------------------------------------
 // How a test name is written into the record (shared with the record builder)
@@ -211,9 +230,46 @@ function mentionsCommit(lowerBody: string, commit: string): boolean {
 }
 
 /**
+ * Does the (lower-case) line name the test as a whole name? White space aside, what stands before the name must be the
+ * start of the line or a character that is not a letter or a digit (in any script), and the same for what follows it. A
+ * word next to the name makes it a different, longer name: "ab c" is not found in "ab cd", nor "Export" in
+ * "Export CSV: passed" or in "CSV Export: passed". Punctuation next to it is fine: `- Export (unit, ...): passed`,
+ * `Export: passed`, `Export — passed` and `<li>Export</li>` all name "Export". (The white space is skipped because a
+ * name is followed by a space both in "Export CSV" and in "Export (unit"; the character after the space tells them apart.)
+ * Each stretch of white space is walked at most twice, so the scan stays linear in the line.
+ */
+function namesTest(line: string, name: string): boolean {
+  for (let at = line.indexOf(name); at !== -1; at = line.indexOf(name, at + 1)) {
+    let before = at;
+    while (before > 0 && isSpace(line.charAt(before - 1))) before--;
+    let after = at + name.length;
+    while (after < line.length && isSpace(line.charAt(after))) after++;
+    if (!isWordChar(charBefore(line, before)) && !isWordChar(charFrom(line, after))) return true;
+  }
+  return false;
+}
+
+/**
+ * Does the (lower-case) line give the result as a whole word? "passed" is not found in "bypassed" or "passedx", and a
+ * "passed" that directly follows the word "not" ("not passed") does not count. One good occurrence anywhere on the line
+ * is enough.
+ */
+function givesStatus(line: string, status: string): boolean {
+  if (status === '') return true;
+  for (let at = line.indexOf(status); at !== -1; at = line.indexOf(status, at + 1)) {
+    if (isWordChar(charBefore(line, at)) || isWordChar(charFrom(line, at + status.length))) continue;
+    let end = at;
+    while (end > 0 && isSpace(line.charAt(end - 1))) end--;
+    const negated = end < at && line.slice(Math.max(0, end - 3), end) === 'not' && !isWordChar(charBefore(line, end - 3));
+    if (!negated) return true;
+  }
+  return false;
+}
+
+/**
  * Problems with a closing record (empty when it is fine): a required heading missing, a pull request link missing, a
- * merge commit missing, a test not named together with its result. It checks what the record says against the facts it is
- * given; it never decides whether the facts are good.
+ * merge commit missing, a test not named (as a whole name) together with its result (as a whole word) on one line. It
+ * checks what the record says against the facts it is given; it never decides whether the facts are good.
  */
 export function validateRecord(body: string, facts: Pick<GateFacts, 'prs' | 'tests'>): string[] {
   if (typeof body !== 'string') return ['The closing record is missing or is not text.'];
@@ -249,7 +305,7 @@ export function validateRecord(body: string, facts: Pick<GateFacts, 'prs' | 'tes
       continue;
     }
     const status = t.status;
-    if (lines.some((line) => line.includes(name) && (status === undefined || line.includes(status)))) continue;
+    if (lines.some((line) => namesTest(line, name) && (status === undefined || givesStatus(line, status)))) continue;
     problems.push(
       status === undefined
         ? `The closing record does not name the test "${t.name}".`
