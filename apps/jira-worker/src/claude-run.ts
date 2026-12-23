@@ -12,7 +12,7 @@ import { resolveClaudeBin } from '../../fixer-agent/src/claude-bin.js';
  * Everything that starts a process or reads the clock is injectable, so no test starts a real Claude.
  */
 
-export type StageName = 'pick' | 'review' | 'claim' | 'implement' | 'diff-review' | 'record' | 'close' | 'read-back';
+export type StageName = 'pick' | 'review' | 'claim' | 'implement' | 'diff-review' | 'record' | 'close' | 'read-back' | 'note';
 
 export interface RunResult {
   ok: boolean;
@@ -46,13 +46,21 @@ const ATLASSIAN = 'mcp__claude_ai_Atlassian_MCP__';
 const JIRA_READ = ['searchJiraIssuesUsingJql', 'getJiraIssue', 'listJiraIssueComments'].map((t) => ATLASSIAN + t);
 const jira = (...writes: string[]): string[] => [...JIRA_READ, ...writes.map((t) => ATLASSIAN + t)];
 
+/**
+ * For the stages that change labels or the status. Labels are set only through `editJiraIssue`, which replaces the whole
+ * list (so the code checks the list each of these runs returns); `listJiraIssueTransitions` is read-only and tells the run
+ * which transitions exist and which fields (such as a resolution) they need.
+ */
+const STATUS_AND_LABELS = ['addOrEditJiraIssueComment', 'transitionJiraIssue', 'editJiraIssue', 'listJiraIssueTransitions'];
+
 const TOOLS: Record<StageName, readonly string[]> = {
   pick: jira(),
   'read-back': jira(),
   review: jira('editJiraIssue', 'addOrEditJiraIssueComment'),
-  claim: jira('addOrEditJiraIssueComment', 'transitionJiraIssue'),
+  claim: jira(...STATUS_AND_LABELS),
   record: jira('addOrEditJiraIssueComment', 'transitionJiraIssue'),
-  close: jira('addOrEditJiraIssueComment', 'transitionJiraIssue'),
+  close: jira(...STATUS_AND_LABELS),
+  note: jira(...STATUS_AND_LABELS),
   // The code stages never see Jira, never push, and have no gh or docker: only the loop opens pull requests.
   implement: [
     'Read', 'Edit', 'Write', 'Grep', 'Glob',
@@ -80,8 +88,15 @@ const CODE_DENIED = [
   'Bash(git push:*)', 'Bash(gh:*)', 'Bash(docker:*)', 'Bash(curl:*)', 'Bash(wget:*)', 'Bash(ssh:*)',
   'mcp__claude_ai_Atlassian_MCP',
 ];
+/**
+ * A Sand Bench worktree's node_modules is a junction to the real checkout's, so an install, removal or link run there
+ * would write through it into the real checkout. Only the implement stage may run npm at all.
+ */
+const NPM_WRITES = [
+  'Bash(npm install:*)', 'Bash(npm i:*)', 'Bash(npm ci:*)', 'Bash(npm uninstall:*)', 'Bash(npm update:*)', 'Bash(npm link:*)',
+];
 const DENIED: Record<StageName, readonly string[]> = {
-  implement: CODE_DENIED,
+  implement: [...CODE_DENIED, ...NPM_WRITES],
   // `git diff --output=<file>` writes a file, which a read-only review must not do.
   'diff-review': [...CODE_DENIED, 'Bash(git diff --output:*)'],
   // The Jira stages only talk to Jira; they get no shell and no file writes.
@@ -91,6 +106,7 @@ const DENIED: Record<StageName, readonly string[]> = {
   record: ['Bash', 'Edit', 'Write'],
   close: ['Bash', 'Edit', 'Write'],
   'read-back': ['Bash', 'Edit', 'Write'],
+  note: ['Bash', 'Edit', 'Write'],
 };
 
 /** The tools a stage is explicitly refused, as a fresh array each time. */

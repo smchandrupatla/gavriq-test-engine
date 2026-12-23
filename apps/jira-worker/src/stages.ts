@@ -1,0 +1,471 @@
+import { StageResultError, parseStageResult, type Runner, type StageName } from './claude-run.js';
+import { assess } from './completeness.js';
+import { RECORD_HEADINGS, validateRecord } from './close-gate.js';
+import { buildPickJql, type Candidate } from './pick.js';
+import {
+  COMMENT_MAX,
+  COMMENT_PREFIX,
+  WORKER_LABELS,
+  buildRecordText,
+  claimPrompt,
+  closePrompt,
+  diffReviewPrompt,
+  implementCataloguePrompt,
+  implementProductionPrompt,
+  issueKey,
+  multiLine,
+  noMarkers,
+  notePrompt,
+  oneLine,
+  pickPrompt,
+  readBackPrompt,
+  recordPrompt,
+  reviewPrompt,
+  type RecordFacts,
+  type ReviewResult,
+} from './prompts.js';
+import type { RepoName, TestRecord } from './state.js';
+
+export { DATA_NOTICE, buildPrText, buildRecordText, type RecordFacts, type ReviewResult } from './prompts.js';
+
+/**
+ * The Jira worker's stages: each one is one headless Claude run (two for the review), and the code here checks what the
+ * run claims before anything else relies on it.
+ *
+ * A stage result is a model's word, so: shapes are validated and a bad one throws `StageResultError` (never retried here);
+ * label changes are checked against the labels the issue had before (`checkLabels`); the review's description edit is
+ * checked against a separate read-back (`appendOnly`), and whether the description is complete is computed by `assess`, not
+ * taken from the model; test statuses a code run reports are dropped (the cycle runs the tests itself); the closing record
+ * and the pull request text are built by the code from facts. Nothing here reads the clock except through `o.today`.
+ */
+
+export const STAGE_TIMEOUT_MS: Readonly<Record<StageName, number>> = {
+  pick: 5 * 60_000,
+  review: 20 * 60_000,
+  claim: 5 * 60_000,
+  implement: 45 * 60_000,
+  'diff-review': 15 * 60_000,
+  record: 5 * 60_000,
+  close: 5 * 60_000,
+  'read-back': 5 * 60_000,
+  note: 5 * 60_000,
+};
+
+/** The run was refused (the hourly run ceiling): nothing happened, so the cycle can answer 'idle' and try later. */
+export class StageNotRunError extends Error {
+  constructor(readonly stage: StageName) {
+    super(`The ${stage} stage was not run: the hourly limit on Claude runs is reached.`);
+    this.name = 'StageNotRunError';
+  }
+}
+
+/** The review run changed what the author wrote in the Jira description, instead of only adding below it. */
+export class DescriptionChangedError extends Error {
+  constructor(message: string, readonly before: string, readonly after: string) {
+    super(message);
+    this.name = 'DescriptionChangedError';
+  }
+}
+
+export interface StageOptions {
+  cloudId: string;
+  budgets: Record<StageName, number>;
+  timeouts?: Partial<Record<StageName, number>>;
+  /** Today's date, YYYY-MM-DD, for the review heading. */
+  today?: () => string;
+  /** Code checkouts the review may read (its tools cannot edit files). */
+  dirs?: { sandBench?: string; engine?: string };
+}
+
+// ---------------------------------------------------------------- pure checks
+
+const WORKER_HEADING = 'addedbyjiraworker';
+const ALNUM = /^[a-z0-9]$/;
+const TAG_START = /[A-Za-z/!?]/;
+const ENTITY = /^&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z][a-z0-9]{1,31}));/i;
+
+/**
+ * The letters and digits of a description, lower case, with HTML tags and entities taken out: the text a reader sees,
+ * whatever the markup. One left-to-right scan; each `>` is looked up once. An unclosed tag at the end (a prefix cut off
+ * inside a tag) ends the text there.
+ */
+function alnumStream(text: string): string {
+  let out = '';
+  let gt = -1;
+  let i = 0;
+  while (i < text.length) {
+    const ch = text.charAt(i);
+    if (ch === '<' && TAG_START.test(text.charAt(i + 1))) {
+      if (gt <= i) gt = text.indexOf('>', i + 1);
+      if (gt === -1) break;
+      i = gt + 1;
+      continue;
+    }
+    if (ch === '&') {
+      const m = ENTITY.exec(text.slice(i, i + 40));
+      if (m) {
+        const code = m[1] !== undefined ? Number.parseInt(m[1], 10) : m[2] !== undefined ? Number.parseInt(m[2], 16) : NaN;
+        if (Number.isFinite(code) && code > 0 && code <= 0x10ffff) {
+          const decoded = String.fromCodePoint(code).toLowerCase();
+          if (ALNUM.test(decoded)) out += decoded;
+        }
+        i += m[0].length;
+        continue;
+      }
+    }
+    const lower = ch.toLowerCase();
+    if (ALNUM.test(lower)) out += lower;
+    i++;
+  }
+  return out;
+}
+
+/** How many images or media the text holds, in either form (HTML tags or markdown images). */
+function mediaCount(text: string): number {
+  const lower = text.toLowerCase();
+  let n = 0;
+  for (const needle of ['<img', '<media', '<ac:image', '![']) {
+    for (let at = lower.indexOf(needle); at !== -1; at = lower.indexOf(needle, at + needle.length)) n++;
+  }
+  return n;
+}
+
+/**
+ * True when `after` keeps `before` as its start: compared on letters and digits only (tags, entities, spacing and case do
+ * not matter, so the same text in HTML and in markdown matches), and no image or media of `before` is missing from `after`.
+ * An empty `before` passes only when `after` is empty too or begins with the worker's own "Added by Jira worker" heading,
+ * that is, when everything in it was added by the review.
+ */
+export function appendOnly(before: string, after: string): boolean {
+  if (typeof before !== 'string' || typeof after !== 'string') return false;
+  const b = alnumStream(before);
+  const a = alnumStream(after);
+  if (mediaCount(after) < mediaCount(before)) return false;
+  if (b === '') return a === '' || a.startsWith(WORKER_HEADING);
+  return a.startsWith(b);
+}
+
+/**
+ * Checks a label change: every label asked for is on the issue, every label asked to be removed is gone, and every label the
+ * issue had before that was not asked to be removed is still there (editJiraIssue replaces the whole list, so a run that
+ * sent only the new label wipes the others). Throws `StageResultError` ("label list lost: ...") otherwise.
+ */
+export function checkLabels(before: readonly string[], add: readonly string[], remove: readonly string[], after: unknown): void {
+  if (!Array.isArray(after) || after.some((l) => typeof l !== 'string')) {
+    throw new StageResultError('label list lost: what the run returned as the issue\'s labels is not a list of words, so the change cannot be checked.');
+  }
+  const have = new Set((after as string[]).map((l) => l.trim()));
+  const removing = new Set(remove);
+  const problems: string[] = [];
+  const missing = add.filter((l) => !have.has(l));
+  if (missing.length) problems.push(`the label${missing.length > 1 ? 's' : ''} ${missing.join(', ')} should have been added but ${missing.length > 1 ? 'are' : 'is'} not on the issue`);
+  const kept = remove.filter((l) => have.has(l));
+  if (kept.length) problems.push(`the label${kept.length > 1 ? 's' : ''} ${kept.join(', ')} should have been removed but ${kept.length > 1 ? 'are' : 'is'} still on the issue`);
+  const lost = (Array.isArray(before) ? before : []).filter((l): l is string => typeof l === 'string' && !removing.has(l) && !have.has(l.trim()));
+  if (lost.length) problems.push(`the label${lost.length > 1 ? 's' : ''} ${lost.join(', ')} ${lost.length > 1 ? 'were' : 'was'} on the issue before and ${lost.length > 1 ? 'are' : 'is'} gone (the full list must be sent back when labels change)`);
+  if (problems.length) throw new StageResultError(`label list lost: ${problems.join('; ')}.`);
+}
+
+// ---------------------------------------------------------------- result validation
+
+type Obj = Record<string, unknown>;
+
+function asObject(v: unknown, stage: string): Obj {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new StageResultError(`the ${stage} result is not a JSON object`);
+  return v as Obj;
+}
+
+function bad(stage: string, field: string, why: string): StageResultError {
+  return new StageResultError(`the ${stage} result has a bad "${field}": ${why}`);
+}
+
+function stringList(r: Obj, stage: string, field: string): string[] {
+  const v = r[field];
+  if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) throw bad(stage, field, 'it must be a list of strings');
+  return v as string[];
+}
+
+function optionalText(r: Obj, stage: string, field: string): string | undefined {
+  const v = r[field];
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== 'string') throw bad(stage, field, 'it must be a string');
+  const t = v.trim();
+  return t === '' ? undefined : t;
+}
+
+const unique = <T>(xs: T[]): T[] => [...new Set(xs)];
+
+const KINDS: ReadonlySet<string> = new Set(['change', 'test-only', 'test-fix', 'no-action']);
+const REPOS: ReadonlySet<string> = new Set(['sand-bench', 'engine']);
+
+function validateReview(r: Obj): ReviewResult & { descriptionStart: string; labels: string[] } {
+  const S = 'review';
+  const kind = r.kind;
+  if (typeof kind !== 'string' || !KINDS.has(kind)) throw bad(S, 'kind', 'it must be one of change, test-only, test-fix, no-action');
+  const reposRaw = stringList(r, S, 'repos');
+  if (reposRaw.some((x) => !REPOS.has(x))) throw bad(S, 'repos', 'only "sand-bench" and "engine" are repositories');
+  const repos = unique(reposRaw) as RepoName[];
+  if (kind === 'no-action' && repos.length) throw bad(S, 'repos', 'a no-action issue needs no repository');
+  if (kind !== 'no-action' && !repos.length) throw bad(S, 'repos', 'at least one repository is needed for this kind of work');
+  const scope = r.scope;
+  if (scope !== 'small' && scope !== 'large') throw bad(S, 'scope', 'it must be small or large');
+  const plan = optionalText(r, S, 'plan');
+  if (scope === 'large' && !plan) throw bad(S, 'plan', 'a large issue needs a written plan');
+  const question = optionalText(r, S, 'question');
+  const addedRaw = r.added;
+  if (addedRaw === null || typeof addedRaw !== 'object' || Array.isArray(addedRaw)) throw bad(S, 'added', 'it must be an object of label to text');
+  const added: Record<string, string> = {};
+  for (const [k, v] of Object.entries(addedRaw as Obj)) {
+    const label = oneLine(k, 100);
+    if (typeof v === 'string' && v.trim() !== '' && label !== '') added[label] = v.trim();
+  }
+  const linkedCases = unique(stringList(r, S, 'linkedCases').map((k) => oneLine(k, 200)).filter(Boolean));
+  if (typeof r.descriptionStart !== 'string') throw bad(S, 'descriptionStart', 'it must be the start of the description as it was, as a string');
+  const labels = stringList(r, S, 'labels');
+  return {
+    kind: kind as ReviewResult['kind'],
+    repos,
+    complete: false,
+    added,
+    ...(question !== undefined ? { question } : {}),
+    scope,
+    ...(plan !== undefined ? { plan } : {}),
+    linkedCases,
+    descriptionStart: r.descriptionStart,
+    labels,
+  };
+}
+
+function validateReadBack(r: Obj): { description: string; comments: string[]; labels: unknown } {
+  if (typeof r.description !== 'string') throw bad('read-back', 'description', 'it must be the description as a string');
+  if (!Array.isArray(r.comments)) throw bad('read-back', 'comments', 'it must be a list of comment bodies');
+  return { description: r.description, comments: r.comments.filter((x): x is string => typeof x === 'string'), labels: r.labels };
+}
+
+const UNSAFE_PATH_CHAR = /[\u0000-\u001f\u007f]/;
+
+/** A path a code run reports: relative to its worktree, forward slashes, no `..`, not absolute, not starting with `-`. */
+function safePath(v: unknown, field: string): string {
+  if (typeof v !== 'string') throw bad('implement', field, 'a path must be a string');
+  let p = v.trim().replace(/\\/g, '/');
+  while (p.startsWith('./')) p = p.slice(2);
+  if (p === '' || p.length > 300 || UNSAFE_PATH_CHAR.test(p)) throw bad('implement', field, `"${oneLine(p, 80)}" is not a usable path`);
+  if (p.startsWith('/') || /^[a-zA-Z]:/.test(p) || p.startsWith('~')) throw bad('implement', field, `"${oneLine(p, 80)}" is absolute; paths must be relative to the worktree`);
+  if (p.startsWith('-')) throw bad('implement', field, `"${oneLine(p, 80)}" starts with "-"`);
+  if (p.split('/').some((seg) => seg === '..')) throw bad('implement', field, `"${oneLine(p, 80)}" leaves the worktree`);
+  return p;
+}
+
+/** Tests a code run reports, as claims: the name, kind, path and how it is run are kept; any status is dropped. */
+function claimedTests(r: Obj, kinds: readonly TestRecord['kind'][]): TestRecord[] {
+  const v = r.tests;
+  if (!Array.isArray(v)) throw bad('implement', 'tests', 'it must be a list');
+  return v.map((t) => {
+    if (t === null || typeof t !== 'object' || Array.isArray(t)) throw bad('implement', 'tests', 'each test must be an object');
+    const o = t as Obj;
+    const name = typeof o.name === 'string' ? oneLine(o.name, 1000) : '';
+    if (name === '' || name.length > 200) throw bad('implement', 'tests', 'each test needs a name of 1 to 200 characters');
+    if (typeof o.kind !== 'string' || !(kinds as readonly string[]).includes(o.kind)) {
+      throw bad('implement', 'tests', `the test "${name}" has kind ${JSON.stringify(oneLine(o.kind, 20))}; this stage reports ${kinds.join(' or ')} tests`);
+    }
+    const how = typeof o.how === 'string' ? oneLine(o.how, 300) : '';
+    return { name, kind: o.kind as TestRecord['kind'], path: safePath(o.path, 'tests'), ...(how ? { how } : {}) };
+  });
+}
+
+// ---------------------------------------------------------------- the stages
+
+const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+
+export function makeStages(run: Runner, o: StageOptions) {
+  const today = o.today ?? ((): string => new Date().toISOString().slice(0, 10));
+  const cloudId = o.cloudId;
+
+  /** One run of a stage, and its parsed result. No retries: a refused run, a failed run and a bad result all throw. */
+  async function call(stage: StageName, prompt: string, where: { cwd?: string; addDirs?: string[] } = {}): Promise<unknown> {
+    const r = await run({
+      stage,
+      prompt,
+      ...(where.cwd ? { cwd: where.cwd } : {}),
+      ...(where.addDirs && where.addDirs.length ? { addDirs: where.addDirs } : {}),
+      budgetUsd: o.budgets[stage],
+      timeoutMs: o.timeouts?.[stage] ?? STAGE_TIMEOUT_MS[stage],
+    });
+    if (r.notRun) throw new StageNotRunError(stage);
+    if (!r.ok) {
+      const e = new Error(`The ${stage} run failed with exit code ${r.exitCode}${r.stderr ? `: ${r.stderr}` : ''}`);
+      throw Object.assign(e, { exitCode: r.exitCode, ...(r.stderr ? { stderr: r.stderr } : {}) });
+    }
+    return parseStageResult<unknown>(r.text);
+  }
+
+  const mustBeDone = (r: Obj, stage: string): void => {
+    if (r.done !== true) throw new StageResultError(`the ${stage} run did not report "done": true, so the change cannot be taken as made`);
+  };
+
+  async function readDescription(c: Candidate): Promise<{ description: string; comments: string[]; labels: unknown }> {
+    return validateReadBack(asObject(await call('read-back', readBackPrompt(c, { cloudId })), 'read-back'));
+  }
+
+  return {
+    /** Open KAN issues the worker may take, at most 50; malformed entries are dropped, duplicates removed. */
+    async pick(): Promise<Candidate[]> {
+      const r = asObject(await call('pick', pickPrompt({ cloudId, jql: buildPickJql() })), 'pick');
+      if (!Array.isArray(r.issues)) throw bad('pick', 'issues', 'it must be a list');
+      const seen = new Set<string>();
+      const out: Candidate[] = [];
+      for (const raw of r.issues) {
+        if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue;
+        const i = raw as Obj;
+        if (typeof i.key !== 'string' || !/^KAN-\d+$/.test(i.key) || seen.has(i.key)) continue;
+        if (typeof i.type !== 'string' || typeof i.summary !== 'string') continue;
+        if (!Array.isArray(i.labels) || i.labels.some((l) => typeof l !== 'string')) continue;
+        seen.add(i.key);
+        out.push({
+          key: i.key,
+          type: i.type,
+          priority: typeof i.priority === 'string' ? i.priority : '',
+          created: typeof i.created === 'string' ? i.created : '',
+          labels: [...(i.labels as string[])],
+          summary: i.summary,
+          ...(typeof i.assignee === 'string' || i.assignee === null ? { assignee: i.assignee } : {}),
+        });
+        if (out.length === 50) break;
+      }
+      return out;
+    },
+
+    /**
+     * Reviews the issue: the run may add missing parts below the description and adds `worker-reviewed`; a second run reads
+     * the description back. Throws `DescriptionChangedError` when the author's text was not kept as the start. `complete`
+     * is `assess` on the description now, and a claimed addition the description does not hold is dropped.
+     */
+    async review(c: Candidate): Promise<ReviewResult> {
+      const prompt = reviewPrompt(c, { cloudId, today: today(), ...(o.dirs ? { dirs: o.dirs } : {}) });
+      const addDirs = [o.dirs?.sandBench, o.dirs?.engine].filter((d): d is string => typeof d === 'string' && d !== '');
+      const r = validateReview(asObject(await call('review', prompt, { addDirs }), 'review'));
+      const back = await readDescription(c);
+      if (!appendOnly(r.descriptionStart, back.description)) {
+        throw new DescriptionChangedError(
+          `The review of ${c.key} changed the original Jira description instead of only adding below it; the original text must be restored by hand from the issue history.`,
+          r.descriptionStart,
+          back.description,
+        );
+      }
+      checkLabels(c.labels, ['worker-reviewed'], [], r.labels);
+      checkLabels(c.labels, ['worker-reviewed'], [], back.labels);
+      const now = alnumStream(back.description);
+      const added: Record<string, string> = {};
+      for (const [label, text] of Object.entries(r.added)) {
+        const start = alnumStream(text).slice(0, 30);
+        if (start !== '' && now.includes(start)) added[label] = text;
+      }
+      return {
+        kind: r.kind,
+        repos: r.repos,
+        complete: assess(back.description, c.type).complete,
+        added,
+        ...(r.question !== undefined ? { question: r.question } : {}),
+        scope: r.scope,
+        ...(r.plan !== undefined ? { plan: r.plan } : {}),
+        linkedCases: r.linkedCases,
+      };
+    },
+
+    /** In Progress, label `jira-worker`, and a comment naming the branch. */
+    async claim(c: Candidate, branch: string): Promise<void> {
+      issueKey(c);
+      if (typeof branch !== 'string' || !BRANCH.test(branch) || branch.includes('..')) throw new Error(`not a branch name the worker makes: ${JSON.stringify(oneLine(branch, 80))}`);
+      const r = asObject(await call('claim', claimPrompt(c, branch, { cloudId })), 'claim');
+      mustBeDone(r, 'claim');
+      checkLabels(c.labels, ['jira-worker'], [], r.labels);
+    },
+
+    async implementProduction(c: Candidate, wt: { sandBench: string }, plan: ReviewResult): Promise<{ changedFiles: string[]; tests: TestRecord[] }> {
+      const r = asObject(await call('implement', implementProductionPrompt(c, wt, plan, { cloudId }), { cwd: wt.sandBench }), 'implement');
+      if (!Array.isArray(r.changedFiles)) throw bad('implement', 'changedFiles', 'it must be a list of paths');
+      return { changedFiles: unique(r.changedFiles.map((f) => safePath(f, 'changedFiles'))), tests: claimedTests(r, ['unit', 'sit']) };
+    },
+
+    async implementCatalogue(c: Candidate, wt: { engine: string }, plan: ReviewResult): Promise<{ caseKeys: string[]; tests: TestRecord[] }> {
+      const r = asObject(await call('implement', implementCataloguePrompt(c, wt, plan, { cloudId }), { cwd: wt.engine }), 'implement');
+      const caseKeys = unique(stringList(r, 'implement', 'caseKeys').map((k) => oneLine(k, 200)));
+      if (caseKeys.some((k) => k === '')) throw bad('implement', 'caseKeys', 'a case key cannot be empty');
+      return { caseKeys, tests: claimedTests(r, ['catalogue']) };
+    },
+
+    /**
+     * A read-only review of each worktree's change, one run per worktree (each run can diff only its own directory).
+     * Fails closed: approved only when every run returned the boolean `true`.
+     */
+    async reviewDiff(c: Candidate, wt: { sandBench?: string; engine?: string }, plan?: ReviewResult): Promise<{ approve: boolean; notes: string }> {
+      issueKey(c);
+      const trees: Array<[RepoName, string, string | undefined]> = [];
+      if (wt.sandBench) trees.push(['sand-bench', wt.sandBench, wt.engine]);
+      if (wt.engine) trees.push(['engine', wt.engine, wt.sandBench]);
+      if (!trees.length) throw new Error(`reviewDiff for ${c.key} was given no worktree to review`);
+      let approve = true;
+      const notes: string[] = [];
+      for (const [repo, here, other] of trees) {
+        const prompt = diffReviewPrompt(c, { cloudId, repo, here, ...(other ? { other } : {}), ...(plan ? { plan } : {}) });
+        const r = asObject(await call('diff-review', prompt, { cwd: here, ...(other ? { addDirs: [other] } : {}) }), 'diff-review');
+        const yes = r.approve === true;
+        approve &&= yes;
+        const said = typeof r.notes === 'string' ? multiLine(r.notes, 4000) : '';
+        const note = said || (yes ? 'approved, no notes given' : 'no notes given');
+        const why = typeof r.approve === 'boolean' ? '' : ' (the reviewer gave no yes or no, so this counts as not approved)';
+        notes.push(trees.length > 1 ? `${repo}: ${note}${why}` : `${note}${why}`);
+      }
+      return { approve, notes: notes.join('\n') };
+    },
+
+    /** Posts a worker comment and changes labels (only the worker's seven). Everything is checked before the run. */
+    async note(c: Candidate, n: { comment: string; addLabels: string[]; removeLabels?: string[] }): Promise<void> {
+      issueKey(c);
+      const add = unique(n.addLabels ?? []);
+      const remove = unique(n.removeLabels ?? []);
+      for (const label of [...add, ...remove]) {
+        if (!(WORKER_LABELS as readonly string[]).includes(label)) throw new Error(`note: "${oneLine(label, 60)}" is not one of the worker's labels (${WORKER_LABELS.join(', ')})`);
+      }
+      const both = add.filter((l) => remove.includes(l));
+      if (both.length) throw new Error(`note: the label ${both.join(', ')} cannot be both added and removed`);
+      let text = noMarkers(multiLine(n.comment, COMMENT_MAX + 1000));
+      if (text.startsWith(COMMENT_PREFIX.trim())) text = text.slice(COMMENT_PREFIX.trim().length).trim();
+      if (text === '') throw new Error('note: the comment is empty');
+      text = COMMENT_PREFIX + text;
+      if (text.length > COMMENT_MAX) throw new Error(`note: the comment is ${text.length} characters, more than the 30,000 allowed`);
+      const r = asObject(await call('note', notePrompt(c, { cloudId, comment: text, add, remove })), 'note');
+      mustBeDone(r, 'note');
+      checkLabels(c.labels, add, remove, r.labels);
+    },
+
+    /** Posts the closing record, built by the code from facts; the run only posts it. */
+    async postRecord(c: Candidate, facts: RecordFacts): Promise<void> {
+      const r = asObject(await call('record', recordPrompt(c, buildRecordText(c, facts), { cloudId })), 'record');
+      if (r.posted !== true) throw new StageResultError('the record run did not report "posted": true');
+    },
+
+    /** The newest worker comment that is a closing record (or null), and whether the description is complete now. */
+    async readBack(c: Candidate): Promise<{ record: string | null; descriptionComplete: boolean }> {
+      const back = await readDescription(c);
+      const heading = `"${RECORD_HEADINGS[0]}"`;
+      let record: string | null = null;
+      for (let i = back.comments.length - 1; i >= 0 && record === null; i--) {
+        const body = back.comments[i]!;
+        if (!alnumStream(body.slice(0, 300)).startsWith('jiraworker')) continue;
+        if (!validateRecord(body, { prs: [], tests: [] }).some((p) => p.includes(heading))) record = body;
+      }
+      return { record, descriptionComplete: assess(back.description, c.type).complete };
+    },
+
+    /** Label `worker-done` and Done; the run must report the status Done and the full label list. */
+    async close(c: Candidate): Promise<void> {
+      const r = asObject(await call('close', closePrompt(c, { cloudId })), 'close');
+      mustBeDone(r, 'close');
+      if (typeof r.status !== 'string' || r.status.trim().toLowerCase() !== 'done') {
+        throw new StageResultError(`the close run reports the status ${JSON.stringify(oneLine(r.status, 40))}, not Done`);
+      }
+      checkLabels(c.labels, ['worker-done'], [], r.labels);
+    },
+  };
+}

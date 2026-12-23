@@ -16,7 +16,7 @@ import {
 
 const ATL = 'mcp__claude_ai_Atlassian_MCP__';
 const READS = [`${ATL}searchJiraIssuesUsingJql`, `${ATL}getJiraIssue`, `${ATL}listJiraIssueComments`];
-const ALL_STAGES: StageName[] = ['pick', 'review', 'claim', 'implement', 'diff-review', 'record', 'close', 'read-back'];
+const ALL_STAGES: StageName[] = ['pick', 'review', 'claim', 'implement', 'diff-review', 'record', 'close', 'read-back', 'note'];
 
 const failed = (text = '', exitCode = 1): RunResult => ({ ok: false, text, exitCode });
 const passed = (text = 'done'): RunResult => ({ ok: true, text, exitCode: 0 });
@@ -160,8 +160,14 @@ test('every stage gets exactly its tool list', () => {
   assert.deepEqual(toolsFor('pick'), READS);
   assert.deepEqual(toolsFor('read-back'), READS);
   assert.deepEqual(toolsFor('review'), [...READS, `${ATL}editJiraIssue`, `${ATL}addOrEditJiraIssueComment`]);
-  for (const stage of ['claim', 'record', 'close'] as const) {
-    assert.deepEqual(toolsFor(stage), [...READS, `${ATL}addOrEditJiraIssueComment`, `${ATL}transitionJiraIssue`]);
+  assert.deepEqual(toolsFor('record'), [...READS, `${ATL}addOrEditJiraIssueComment`, `${ATL}transitionJiraIssue`]);
+  // Labels are set only through editJiraIssue (the full list); listJiraIssueTransitions is read-only.
+  for (const stage of ['claim', 'close', 'note'] as const) {
+    assert.deepEqual(
+      toolsFor(stage),
+      [...READS, `${ATL}addOrEditJiraIssueComment`, `${ATL}transitionJiraIssue`, `${ATL}editJiraIssue`, `${ATL}listJiraIssueTransitions`],
+      stage,
+    );
   }
   assert.deepEqual(toolsFor('implement'), [
     'Read', 'Edit', 'Write', 'Grep', 'Glob',
@@ -181,18 +187,26 @@ test('no stage lists git push, gh or docker among its allowed tools', () => {
 
 const SERVER = 'mcp__claude_ai_Atlassian_MCP';
 const CODE_DENY = ['Bash(git push:*)', 'Bash(gh:*)', 'Bash(docker:*)', 'Bash(curl:*)', 'Bash(wget:*)', 'Bash(ssh:*)', SERVER];
+const NPM_WRITES = [
+  'Bash(npm install:*)', 'Bash(npm i:*)', 'Bash(npm ci:*)', 'Bash(npm uninstall:*)', 'Bash(npm update:*)', 'Bash(npm link:*)',
+];
 
 test('disallowedFor implement includes git push, gh and the Atlassian server', () => {
   const d = disallowedFor('implement');
   for (const must of ['Bash(git push:*)', 'Bash(gh:*)', SERVER]) assert.ok(d.includes(must), must);
-  assert.deepEqual(d, CODE_DENY);
+  assert.deepEqual(d, [...CODE_DENY, ...NPM_WRITES]);
   assert.deepEqual(disallowedFor('diff-review'), [...CODE_DENY, 'Bash(git diff --output:*)']);
   d.push('Bash(rm:*)');
-  assert.deepEqual(disallowedFor('implement'), CODE_DENY, 'a caller gets a copy');
+  assert.deepEqual(disallowedFor('implement'), [...CODE_DENY, ...NPM_WRITES], 'a caller gets a copy');
+});
+
+test('implement refuses the npm install family, because a worktree node_modules is a junction to the real checkout', () => {
+  const d = disallowedFor('implement');
+  for (const must of NPM_WRITES) assert.ok(d.includes(must), must);
 });
 
 test('Jira stages disallow Bash, Edit and Write', () => {
-  for (const stage of ['pick', 'review', 'claim', 'record', 'close', 'read-back'] as const) {
+  for (const stage of ['pick', 'review', 'claim', 'record', 'close', 'read-back', 'note'] as const) {
     assert.deepEqual(disallowedFor(stage), ['Bash', 'Edit', 'Write'], stage);
   }
 });
