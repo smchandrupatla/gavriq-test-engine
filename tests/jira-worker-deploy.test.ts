@@ -5,12 +5,17 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   composeProjectArgs,
+  deployExec,
   makeDeployExec,
   makeDeployer,
   rebuildTargets,
+  undeployable,
   type DeployExec,
+  type DeployFs,
   type DeployerOptions,
+  type Deployer,
 } from '../apps/jira-worker/src/deploy.js';
+import type { Exec } from '../apps/jira-worker/src/repos.js';
 
 // Nothing here runs docker or git, and nothing reaches a network. Every test hands makeDeployer a recording fake `exec`, a
 // fake `fetch` that answers with real `Response` objects, a fake clock and a sleep that only moves that clock. The lock,
@@ -89,15 +94,19 @@ interface Call {
   line: string;
 }
 
+/** Every command any test below ran, kept for the last test, which checks them all against the safety rules. */
+const EVERY_CALL: Call[] = [];
+
 /** A recording fake exec. `handler` may return the command's output or throw to make it fail. */
 function recorder(handler: (c: Call) => string | void = () => '', events?: string[]) {
   const calls: Call[] = [];
-  const exec: DeployExec = (cmd, args, cwd, env, timeoutMs) => {
+  const exec: DeployExec = deployExec((cmd, args, cwd, env, timeoutMs) => {
     const call: Call = { cmd, args, cwd, env, timeoutMs, line: [cmd, ...args].join(' ') };
     calls.push(call);
+    EVERY_CALL.push(call);
     events?.push(`exec ${call.line}`);
     return handler(call) ?? '';
-  };
+  });
   return { exec, calls, lines: () => calls.map((c) => c.line) };
 }
 
@@ -157,6 +166,9 @@ function make(f: Fixture, clk: Clock, exec: DeployExec, extra: Partial<DeployerO
   });
 }
 
+/** A deployer whose registerCatalogue copies from the engine checkout unless a test names another folder. */
+type TestDeployer = Omit<Deployer, 'registerCatalogue'> & { registerCatalogue(files: string[], keys?: string[], root?: string): Promise<void> };
+
 /** A deployer ready for registerCatalogue: a fake engine, the standard worker list, the files assumed to exist. */
 function catalogueSetup(t: TestContext, table: Table, handler?: (c: Call) => string | void, extra: Partial<DeployerOptions> = {}) {
   const f = fixture(t);
@@ -164,8 +176,9 @@ function catalogueSetup(t: TestContext, table: Table, handler?: (c: Call) => str
   const events: string[] = [];
   const rec = recorder((c) => handler?.(c) ?? (c.cmd === 'docker' && c.args[0] === 'ps' ? `${WORKERS.join('\r\n')}\r\n` : ''), events);
   const srv = server({ 'GET /health': text('{"ok":true}'), [SEED]: json({ data: { ok: true } }), ...table }, events);
-  const d = make(f, clk, rec.exec, { engineBase: BASE, fetchFn: srv.fetchFn, ...extra });
-  return { f, clk, events, rec, srv, d };
+  const real = make(f, clk, rec.exec, { engineBase: BASE, fetchFn: srv.fetchFn, ...extra });
+  const d: TestDeployer = { ...real, registerCatalogue: (files, keys = [], root = f.engineRoot) => real.registerCatalogue(files, keys, root) };
+  return { f, clk, events, rec, srv, d, real };
 }
 
 const FILE_A = `${CATALOGUE}/sandbench-new-a-cases.ts`;
@@ -183,11 +196,12 @@ test('api-only changes rebuild api only', () => {
 test('web-only changes rebuild web only', () => {
   assert.deepEqual(rebuildTargets(['apps/web/public/index.html']), ['web']);
   assert.deepEqual(rebuildTargets(['apps/web/nginx.conf.template', 'apps/web/src/schema-canvas-layout.ts']), ['web']);
-  assert.deepEqual(rebuildTargets(['public/site.css', 'static/page.html', 'static/app.js']), ['web'], 'static page files outside apps/api');
+  assert.deepEqual(rebuildTargets(['apps/web/public/x.js', 'apps/web/public/css/a.css']), ['web'], 'static files of the web app');
 });
 
 test('unknown paths rebuild both', () => {
-  for (const p of ['somewhere/new-thing.ts', 'package.json', 'package-lock.json', 'Dockerfile', 'docker-compose.yml', 'compose.e2e.yml', 'apps/dbviewer/src/server.ts', 'factory/business-domains.yaml', 'lib/slice.mjs', '.dockerignore']) {
+  // a .js/.css/.html file outside apps/web is not a page the web image holds: it is unknown, so both
+  for (const p of ['somewhere/new-thing.ts', 'package.json', 'package-lock.json', 'Dockerfile', 'docker-compose.yml', 'compose.e2e.yml', 'dev/seed.ts', 'factory/business-domains.yaml', 'lib/slice.mjs', '.dockerignore', 'static/page.html', 'public/site.css', 'scripts/tool.js', 'apps/tool.ts']) {
     assert.deepEqual(rebuildTargets([p]), ['api', 'web'], p);
   }
   assert.deepEqual(rebuildTargets(['apps/web/public/a.html', 'somewhere/new-thing.ts']), ['api', 'web'], 'one unknown path among web files');
@@ -212,6 +226,27 @@ test('docs/api holds the files the api serves at runtime, so only its markdown i
   assert.deepEqual(rebuildTargets(['docs/api/sand-bench-core-resources.openapi.json']), ['api']);
   assert.deepEqual(rebuildTargets(['docs/api/ERROR-CODES.md']), []);
   assert.deepEqual(rebuildTargets(['docs/superpowers/plans/x.json']), []);
+});
+
+test('files of the other Sand Bench apps are undeployable, not rebuilt, and never reported as deployed', () => {
+  const others = ['apps/app-assist/server.mjs', 'apps/app-assist/public/app.js', 'apps/dbviewer/src/server.ts', 'apps/testhub/index.html', 'apps/agentmonitor/Dockerfile', 'apps/deskmock/x/y.ts'];
+  for (const p of others) {
+    assert.deepEqual(rebuildTargets([p]), [], `${p} triggers no build`);
+    assert.deepEqual(undeployable([p]), [p]);
+  }
+  assert.deepEqual(rebuildTargets(['apps/api/src/a.ts', 'apps/app-assist/server.mjs']), ['api'], 'the deployable part is still built');
+  assert.deepEqual(undeployable(['apps/api/src/a.ts', 'apps/app-assist/server.mjs', 'apps/web/public/a.html']), ['apps/app-assist/server.mjs']);
+  assert.deepEqual(undeployable(['.\\apps\\dbviewer\\a.ts', 'apps/dbviewer/a.ts', 'Apps/Testhub/b.ts']), ['apps/dbviewer/a.ts', 'Apps/Testhub/b.ts'], 'normalised, without repeats, in input order');
+  assert.deepEqual(undeployable(['apps/app-assist/README.md', 'apps/app-assist/NOTES.MD', 'tests/a.test.ts', 'docs/guide.md', 'package.json', 'apps/api/x.ts', 'apps/web/x.html', 'docs/api/openapi.json']), [], 'only apps/<other>/ files, markdown excepted');
+  assert.deepEqual(undeployable([]), []);
+  assert.throws(() => undeployable(['../x']), /\.\./);
+});
+
+test('the other mappings the procedure relies on', () => {
+  assert.deepEqual(rebuildTargets(['apps/web/public/x.js']), ['web']);
+  assert.deepEqual(rebuildTargets(['docs/api/openapi.json']), ['api']);
+  assert.deepEqual(rebuildTargets(['docs/guide.md']), []);
+  assert.deepEqual(rebuildTargets(['package.json']), ['api', 'web']);
 });
 
 test('rebuildTargets reads Windows separators, a leading ./ and any letter case', () => {
@@ -248,7 +283,8 @@ test('deployLocal fetches main, builds both targets, migrates, and passes the en
   const clk = clock();
   const rec = recorder();
   const d = make(f, clk, rec.exec);
-  await d.deployLocal(['apps/api/src/a.ts', 'apps/web/public/a.html']);
+  const result = await d.deployLocal(['apps/api/src/a.ts', 'apps/web/public/a.html']);
+  assert.deepEqual(result, { deployed: ['api', 'web'], undeployable: [] });
 
   const rel = (p: string) => `../${path.basename(p)}`;
   const compose = ['compose', '-p', 'sand-bench-enterprise', '--project-directory', rel(f.cleanWorktree), '--env-file', `${rel(f.real)}/.env`,
@@ -318,12 +354,33 @@ test('an empty rebuild list builds nothing, takes no lock and writes no time', a
   const rec = recorder();
   let looked = 0;
   const d = make(f, clock(), rec.exec, { quietQueue: async () => { looked++; return true; } });
-  await d.deployLocal([]);
-  await d.deployLocal(['tests/a.test.ts', 'docs/x.md', 'sit/cases/1.sit.ts']);
+  assert.deepEqual(await d.deployLocal([]), { deployed: [], undeployable: [] });
+  assert.deepEqual(await d.deployLocal(['tests/a.test.ts', 'docs/x.md', 'sit/cases/1.sit.ts']), { deployed: [], undeployable: [] });
   assert.equal(rec.calls.length, 0);
   assert.equal(looked, 0, 'the queue was not even asked');
   assert.equal(fs.existsSync(f.lockFile), false);
   assert.equal(fs.existsSync(f.lastFile), false, 'a skipped deploy does not close the window');
+});
+
+test('a change in another app alone builds nothing and says so; mixed with api it builds api only and reports the rest', async (t) => {
+  const f = fixture(t);
+  const rec = recorder();
+  let looked = 0;
+  const d = make(f, clock(), rec.exec, { quietQueue: async () => { looked++; return true; } });
+  assert.deepEqual(await d.deployLocal(['apps/app-assist/server.mjs', 'apps/dbviewer/a.ts', 'apps/testhub/b.ts', 'apps/agentmonitor/c.ts']), {
+    deployed: [],
+    undeployable: ['apps/app-assist/server.mjs', 'apps/dbviewer/a.ts', 'apps/testhub/b.ts', 'apps/agentmonitor/c.ts'],
+  });
+  assert.equal(rec.calls.length, 0);
+  assert.equal(looked, 0);
+  assert.equal(fs.existsSync(f.lockFile), false);
+  assert.equal(fs.existsSync(f.lastFile), false, 'nothing was deployed, so the window does not close');
+
+  const result = await d.deployLocal(['apps/api/src/a.ts', 'apps/app-assist/server.mjs', 'apps/app-assist/public/app.js']);
+  assert.deepEqual(result, { deployed: ['api'], undeployable: ['apps/app-assist/server.mjs', 'apps/app-assist/public/app.js'] });
+  const up = rec.calls.find((c) => c.args.includes('--build'))!;
+  assert.ok(up.args.join(' ').endsWith('up -d --build --no-deps api'), 'only api is named in the build');
+  assert.equal(rec.lines().some((l) => l.includes('app-assist') || l.includes('dbviewer')), false);
 });
 
 test('a bad path throws before the lock and before any command', async (t) => {
@@ -415,10 +472,20 @@ test('two deployers on one lock file run one after the other', async (t) => {
   assert.equal(fs.existsSync(f.lockFile), false);
 });
 
-test('a lock older than 90 minutes is taken over', async (t) => {
+test('a lock 100 minutes old is still respected: a legitimate deploy can hold it that long', async (t) => {
   const f = fixture(t);
   const clk = clock();
-  fs.writeFileSync(f.lockFile, JSON.stringify({ pid: 1, at: new Date(NOW0 - 91 * MIN).toISOString() }));
+  fs.writeFileSync(f.lockFile, JSON.stringify({ pid: 1, at: new Date(NOW0 - 100 * MIN).toISOString() }));
+  const rec = recorder();
+  await assert.rejects(() => make(f, clk, rec.exec, { maxLockWaitMin: 1 }).deployLocal(['apps/api/src/a.ts']), /lock/);
+  assert.equal(rec.calls.length, 0);
+  assert.ok(fs.existsSync(f.lockFile));
+});
+
+test('a lock older than 150 minutes is taken over', async (t) => {
+  const f = fixture(t);
+  const clk = clock();
+  fs.writeFileSync(f.lockFile, JSON.stringify({ pid: 1, at: new Date(NOW0 - 151 * MIN).toISOString() }));
   const logs: string[] = [];
   const rec = recorder();
   await make(f, clk, rec.exec, { log: (m) => logs.push(m) }).deployLocal(['apps/api/src/a.ts']);
@@ -437,10 +504,10 @@ test('a lock younger than staleLockMin is respected, an unreadable one is aged b
   await assert.rejects(() => quick.deployLocal(['apps/api/src/a.ts']), /lock/);
   assert.equal(young.calls.length, 0);
   assert.ok(fs.existsSync(f.lockFile), 'a lock that is not ours is left alone');
-  clk.advance(91 * MIN);
+  clk.advance(151 * MIN);
   const rec = recorder();
   await make(f, clk, rec.exec).deployLocal(['apps/api/src/a.ts']);
-  assert.ok(rec.calls.length > 0, 'after 91 minutes the garbage lock counts as stale');
+  assert.ok(rec.calls.length > 0, 'after 151 minutes the garbage lock counts as stale');
 });
 
 test('maxLockWaitMin ends the wait with an error and leaves the other lock alone', async (t) => {
@@ -637,16 +704,18 @@ const ALLOWED_DOCKER = new Set(['ps', 'pause', 'unpause', 'cp', 'restart']);
 const FORBIDDEN_WORDS = new Set(['down', 'rm', 'volume', 'prune', 'stop', 'kill', 'rmi', 'system', 'network', 'run', 'create', '--force']);
 
 /** Every rule over a set of recorded commands that must hold for ANY procedure in deploy.ts. */
-function assertSafe(calls: Call[], root: string): void {
-  const scrub = (s: string): string => s.split(root).join('<root>').split(root.replace(/\\/g, '/')).join('<root>');
+function assertSafe(calls: Call[]): void {
+  // the random folder of a test's fixture is not part of what is checked (its 6 letters could spell a port)
+  const scrub = (s: string): string => s.replace(/jw-deploy-[A-Za-z0-9]{6}/g, '<root>');
   for (const c of calls) {
     assert.doesNotMatch(scrub(c.line), OTHER_STACK, `command names the other project: ${c.line}`);
     for (const [k, v] of Object.entries(c.env ?? {})) assert.doesNotMatch(scrub(`${k}=${v}`), OTHER_STACK, `env ${k} names the other project`);
     assert.ok(['docker', 'git', 'node'].includes(c.cmd), `unexpected program ${c.cmd}`);
     if (c.cmd === 'git') {
-      assert.deepEqual(c.args.slice(0, 2), ['-C', c.args[1]]);
-      assert.ok(['fetch', 'checkout'].includes(c.args[2] ?? ''), `git ${c.args[2]}`);
-      assert.ok(!c.args.some((a) => /force|--hard|push|reset|clean/.test(a)));
+      assert.equal(c.args[0], '-C');
+      assert.match(c.args[1] ?? '', /(^|[\\/])sbe-local-stack$/, 'git only ever runs in the clean worktree');
+      const verb = c.args.slice(2).join(' ');
+      assert.ok(verb === 'fetch origin main' || verb === 'checkout --detach origin/main', `git ${verb}`);
     }
     if (c.cmd === 'docker') {
       const sub = c.args[0] ?? '';
@@ -674,9 +743,9 @@ test('the compose command never names the other project\'s ports or stack', asyn
   const srv = server({ 'GET /health': text('ok'), [SEED]: json({ data: { ok: true } }), [caseLookup('SB-NEW-1')]: found('SB-NEW-1') }, events);
   const d = make(f, clock(), rec.exec, { engineBase: BASE, fetchFn: srv.fetchFn });
   await d.deployLocal(['apps/api/src/a.ts', 'apps/web/public/a.html']);
-  await d.registerCatalogue([FILE_A, FILE_B], ['SB-NEW-1']);
+  await d.registerCatalogue([FILE_A, FILE_B], ['SB-NEW-1'], f.engineRoot);
   d.checkCatalogue(f.engineRoot);
-  assertSafe(rec.calls, f.root);
+  assertSafe(rec.calls);
   // the engine's own base is not the other stack's either
   for (const c of srv.calls) assert.doesNotMatch(c.path, OTHER_STACK);
   assert.ok(rec.calls.filter(isCompose).length >= 2);
@@ -688,7 +757,7 @@ test('the docker commands carry a time limit, the build the longest', async (t) 
   const rec = recorder();
   const d = make(f, clock(), rec.exec, { engineBase: BASE, fetchFn: server({ 'GET /health': text('ok'), [SEED]: json({}) }).fetchFn });
   await d.deployLocal(['apps/api/src/a.ts']);
-  await d.registerCatalogue([FILE_A]);
+  await d.registerCatalogue([FILE_A], [], f.engineRoot);
   for (const c of rec.calls) assert.ok(typeof c.timeoutMs === 'number' && c.timeoutMs > 0, `no time limit on ${c.line}`);
   const build = rec.calls.find((c) => c.args.includes('--build'))!;
   assert.equal(build.timeoutMs, 30 * MIN);
@@ -704,6 +773,7 @@ test('registerCatalogue pauses the workers, copies the files, restarts the engin
   assert.deepEqual(events, [
     `exec docker ps --filter name=${WORKER_PREFIX} --filter status=running --format {{.Names}}`,
     `exec docker pause ${WORKERS.join(' ')}`,
+    `exec docker ps --filter name=${WORKER_PREFIX} --filter status=running --format {{.Names}}`, // none came up meanwhile
     `exec docker cp ${host(FILE_A)} ${ENGINE}:/app/${FILE_A}`,
     `exec docker cp ${host(FILE_B)} ${ENGINE}:/app/${FILE_B}`,
     `exec docker restart ${ENGINE}`,
@@ -751,7 +821,7 @@ test('registerCatalogue with no files does nothing', async (t) => {
 test('registerCatalogue retries on a deadlock and gives up after 5', async (t) => {
   const deadlock = text('{"error":"deadlock detected"}', 500);
   const { clk, events, srv, d, rec } = catalogueSetup(t, { [SEED]: deadlock });
-  await assert.rejects(() => d.registerCatalogue([FILE_A]), /deadlock detected/);
+  await assert.rejects(() => d.registerCatalogue([FILE_A]), (e: Error) => /deadlock detected/.test(e.message) && e.message.includes(`docker logs ${ENGINE}`));
   assert.equal(srv.count(SEED), 5, 'five tries, no more');
   assert.deepEqual(clk.sleeps, [10_000, 10_000, 10_000, 10_000], 'a 10 second pause between tries only');
   assert.ok(rec.lines().includes(`docker unpause ${WORKERS.join(' ')}`), 'the workers were released');
@@ -1008,4 +1078,450 @@ test('makeDeployExec: the per-call limit beats the default', () => {
     (e: { status?: number | null; code?: string }) => e.status === null || e.code === 'ETIMEDOUT',
   );
   assert.ok(Date.now() - started < 10_000);
+});
+
+// ----------------------------------------------------------------------------------------------- the exec brand (R55)
+
+const baseOptions = (f: Fixture) => ({
+  engineRoot: f.engineRoot,
+  cleanWorktree: f.cleanWorktree,
+  lockFile: f.lockFile,
+  lastFile: f.lastFile,
+  minGapMin: 0,
+  quietQueue: async () => true,
+  baseEnv: {},
+  exists: () => true,
+});
+
+test('an exec that does not honour env and the time limit is refused: a type error, and a throw at makeDeployer', (t) => {
+  const f = fixture(t);
+  // the shape of repos.ts's Exec: (cmd, args, cwd) with no env and its own 5 minute limit
+  const shared: Exec = () => '';
+  assert.throws(
+    () =>
+      makeDeployer({
+        ...baseOptions(f),
+        // @ts-expect-error a plain (cmd, args, cwd) function has no brand
+        exec: shared,
+      }),
+    /makeDeployExec\(\) or deployExec/,
+  );
+  assert.equal(makeDeployExec().honoursEnvAndTimeout, true);
+  assert.equal(deployExec(() => '').honoursEnvAndTimeout, true);
+  assert.doesNotThrow(() => makeDeployer(baseOptions(f)), 'with no exec given the default, branded one is used');
+});
+
+// ------------------------------------------------------------------------------------------ mask before the cut (R54)
+
+/** True when any 3 characters in a row of `secret` show up in `text`. */
+const leaksFragment = (text: string, secret: string): boolean => {
+  for (let i = 0; i + 3 <= secret.length; i++) if (text.includes(secret.slice(i, i + 3))) return true;
+  return false;
+};
+const STRADDLE = 'Zq7kR2mXw9vLp4';
+const straddleEnv = `SB_LOCAL_API_PORT=28787\r\nSB_LOCAL_WEB_PORT=28080\r\nSB_DEMO_PASSWORD=${STRADDLE}\r\n`;
+
+test('a secret that straddles the 2000 character cut of a command output never leaks, not even a fragment', async (t) => {
+  const f = fixture(t, straddleEnv);
+  // 10 + 14 + 1993 characters: the last 2000 start in the middle of the secret
+  const output = `${'.'.repeat(10)}${STRADDLE}${'.'.repeat(1993)}`;
+  const rec = recorder((c) => { if (isCompose(c) && c.args.includes('up')) throw failure('Command failed', output); });
+  let message = '';
+  await make(f, clock(), rec.exec).deployLocal(['apps/api/src/a.ts']).catch((e: Error) => { message = e.message; });
+  assert.ok(message.includes('docker compose up failed'));
+  assert.equal(leaksFragment(message, STRADDLE), false, 'a piece of the secret is in the error');
+  assert.ok(message.length <= 2100);
+});
+
+test('a secret that straddles the cut of the catalogue check output never leaks either', (t) => {
+  const f = fixture(t, straddleEnv);
+  const output = `${'.'.repeat(10)}${STRADDLE}${'.'.repeat(1993)}`;
+  const rec = recorder(() => { throw failure('Command failed', '', output); });
+  let message = '';
+  try { make(f, clock(), rec.exec).checkCatalogue(f.cleanWorktree); } catch (e) { message = (e as Error).message; }
+  assert.ok(message.includes('plain-language-catalog') && message.includes('check-catalog-syntax'));
+  assert.equal(leaksFragment(message, STRADDLE), false);
+});
+
+test('a secret that straddles the 300 character cut of the seed answer never leaks, refused or given up', async (t) => {
+  // the answer is cut after 300 characters: the secret sits at 293..307
+  const refused = `${'.'.repeat(293)}${STRADDLE}${'.'.repeat(50)}`;
+  const retryable = `seed exit 1${'.'.repeat(282)}${STRADDLE}${'.'.repeat(50)}`;
+  for (const body of [refused, retryable]) {
+    const f = fixture(t, straddleEnv);
+    const srv = server({ 'GET /health': text('ok'), [SEED]: text(body, 500) });
+    const d = make(f, clock(), recorder().exec, { engineBase: BASE, fetchFn: srv.fetchFn });
+    let message = '';
+    await d.registerCatalogue([FILE_A], [], f.engineRoot).catch((e: Error) => { message = e.message; });
+    assert.match(message, /seed/);
+    assert.equal(leaksFragment(message, STRADDLE), false, message);
+  }
+});
+
+// ------------------------------------------------------------------------------------------- the ports guard, more
+
+test('the ports guard reads the value as plain digits: blank, quoted, zero-padded, hex or odd values are refused', async (t) => {
+  const refused: Array<[string, string]> = [
+    ['blank', 'SB_LOCAL_API_PORT='],
+    ['empty quotes', 'SB_LOCAL_API_PORT=""'],
+    ['quoted other stack port', 'SB_LOCAL_API_PORT="8787"'],
+    ['single quoted other stack port', "SB_LOCAL_API_PORT='8787'"],
+    ['zero padded', 'SB_LOCAL_API_PORT=08787'],
+    ['padded with spaces', 'SB_LOCAL_API_PORT= 8787 '],
+    ['hex for 8787', 'SB_LOCAL_API_PORT=0x2253'],
+    ['words', 'SB_LOCAL_API_PORT=abc'],
+    ['zero', 'SB_LOCAL_API_PORT=0'],
+    ['too big', 'SB_LOCAL_API_PORT=70000'],
+    ['a list', 'SB_LOCAL_API_PORT=28787,8787'],
+  ];
+  for (const [what, line] of refused) {
+    const f = fixture(t, `SB_LOCAL_WEB_PORT=28080\r\n${line}\r\n`);
+    const rec = recorder();
+    await assert.rejects(() => make(f, clock(), rec.exec).deployLocal(['apps/api/src/a.ts']), /SB_LOCAL_API_PORT/, what);
+    assert.equal(rec.calls.length, 0, what);
+  }
+  // a quoted good value is fine
+  const ok = fixture(t, 'SB_LOCAL_API_PORT="28787"\r\nSB_LOCAL_WEB_PORT=28080\r\n');
+  const rec = recorder();
+  await make(ok, clock(), rec.exec).deployLocal(['apps/api/src/a.ts']);
+  assert.ok(rec.calls.length > 0);
+  assert.equal(rec.calls.find(isCompose)!.env?.SB_LOCAL_API_PORT, '28787');
+});
+
+test('a .env that starts with a byte order mark is read from its first line', async (t) => {
+  const f = fixture(t, `\uFEFFSB_LOCAL_API_PORT=28787\r\nSB_LOCAL_WEB_PORT=28080\r\nSB_DEMO_PASSWORD=${STRADDLE}\r\n`);
+  const rec = recorder((c) => { if (isCompose(c) && c.args.includes('up')) throw failure('Command failed', `password ${STRADDLE}`); });
+  let message = '';
+  await make(f, clock(), rec.exec).deployLocal(['apps/api/src/a.ts']).catch((e: Error) => { message = e.message; });
+  assert.equal(rec.calls.find(isCompose)!.env?.SB_LOCAL_API_PORT, '28787', 'the first setting is not named with a BOM');
+  assert.equal(message.includes(STRADDLE), false);
+});
+
+// ------------------------------------------------------------------------------------------------- the lock, more (R57)
+
+test('a deploy refreshes its own lock after the quiet wait and after the build, so a long deploy never looks stale', async (t) => {
+  const f = fixture(t);
+  const clk = clock();
+  const seen: string[] = [];
+  const lockTime = (): string => (JSON.parse(fs.readFileSync(f.lockFile, 'utf8')) as { at: string }).at;
+  const rec = recorder((c) => {
+    seen.push(lockTime());
+    if (isCompose(c) && c.args.includes('up')) clk.advance(40 * MIN);
+  });
+  let looks = 0;
+  await make(f, clk, rec.exec, { quietQueue: async () => ++looks >= 3 }).deployLocal(['apps/api/src/a.ts']);
+  const iso = (ms: number): string => new Date(NOW0 + ms).toISOString();
+  // git fetch, git checkout, compose up: after the 60 s wait; the migration: after the 40 minute build too
+  assert.deepEqual(seen, [iso(60_000), iso(60_000), iso(60_000), iso(60_000 + 40 * MIN)]);
+});
+
+test('a lock that is not ours is not refreshed', async (t) => {
+  const f = fixture(t);
+  const theirs = JSON.stringify({ pid: 99, at: 'theirs' });
+  const rec = recorder((c) => { if (c.args.includes('checkout')) fs.writeFileSync(f.lockFile, theirs); });
+  await make(f, clock(), rec.exec).deployLocal(['apps/api/src/a.ts']);
+  assert.equal(fs.readFileSync(f.lockFile, 'utf8'), theirs);
+});
+
+test('a lock dated in the future is read like a damaged one: its file time decides', async (t) => {
+  const f = fixture(t);
+  const clk = clock(Date.now());
+  fs.writeFileSync(f.lockFile, JSON.stringify({ pid: 1, at: new Date(clk.at() + 5 * 24 * 60 * MIN).toISOString() }));
+  const first = recorder();
+  await assert.rejects(() => make(f, clk, first.exec, { maxLockWaitMin: 1 }).deployLocal(['apps/api/src/a.ts']), /lock/);
+  assert.equal(first.calls.length, 0, 'a lock written just now is respected');
+  clk.advance(151 * MIN);
+  const rec = recorder();
+  await make(f, clk, rec.exec).deployLocal(['apps/api/src/a.ts']);
+  assert.ok(rec.calls.length > 0, 'it does not stay locked until the date it claims');
+});
+
+test('taking over a stale lock leaves nothing behind', async (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(f.lockFile, JSON.stringify({ pid: 1, at: new Date(NOW0 - 200 * MIN).toISOString() }));
+  await make(f, clock(), recorder().exec).deployLocal(['apps/web/public/a.html']);
+  assert.deepEqual(fs.readdirSync(path.dirname(f.lockFile)).filter((n) => n !== 'deploy.last'), []);
+});
+
+test('the loser of a race for a stale lock waits and does not create the lock', async (t) => {
+  const f = fixture(t);
+  const clk = clock();
+  fs.writeFileSync(f.lockFile, JSON.stringify({ pid: 1, at: new Date(NOW0 - 200 * MIN).toISOString() }));
+  const winner = JSON.stringify({ pid: 2, at: new Date(NOW0).toISOString() });
+  // another contender moved the stale lock aside first and made its own: our rename finds nothing
+  const racing: DeployFs = {
+    ...fs,
+    renameSync: () => {
+      fs.writeFileSync(f.lockFile, winner);
+      throw Object.assign(new Error('ENOENT: no such file or directory, rename'), { code: 'ENOENT' });
+    },
+  };
+  const rec = recorder();
+  await assert.rejects(() => make(f, clk, rec.exec, { fsImpl: racing, maxLockWaitMin: 1 }).deployLocal(['apps/api/src/a.ts']), /lock/);
+  assert.equal(rec.calls.length, 0);
+  assert.equal(fs.readFileSync(f.lockFile, 'utf8'), winner, 'the winner\'s lock is untouched');
+  assert.ok(clk.sleeps.length > 0, 'it waited like any other contender');
+});
+
+test('a lock replaced between the look and the rename is put back, not taken', async (t) => {
+  const f = fixture(t);
+  const clk = clock();
+  fs.writeFileSync(f.lockFile, JSON.stringify({ pid: 1, at: new Date(NOW0 - 200 * MIN).toISOString() }));
+  const live = JSON.stringify({ pid: 3, at: new Date(NOW0).toISOString() });
+  let swapped = false;
+  const racing: DeployFs = {
+    ...fs,
+    renameSync: (from, to) => {
+      // the winner has already taken over and created its fresh lock when our rename runs
+      if (!swapped) { swapped = true; fs.writeFileSync(f.lockFile, live); }
+      return fs.renameSync(from, to);
+    },
+  };
+  const rec = recorder();
+  await assert.rejects(() => make(f, clk, rec.exec, { fsImpl: racing, maxLockWaitMin: 1 }).deployLocal(['apps/api/src/a.ts']), /lock/);
+  assert.equal(rec.calls.length, 0, 'we did not take a live lock');
+  assert.equal(fs.readFileSync(f.lockFile, 'utf8'), live, 'the live lock is back where it was');
+  assert.deepEqual(fs.readdirSync(path.dirname(f.lockFile)), ['deploy.lock']);
+});
+
+test('two deployers that both find a stale lock still run one after the other', async (t) => {
+  const f = fixture(t);
+  const clk = clock();
+  fs.writeFileSync(f.lockFile, JSON.stringify({ pid: 1, at: new Date(NOW0 - 200 * MIN).toISOString() }));
+  const rec = recorder();
+  const slowSleep = async (ms: number): Promise<void> => { await clk.sleep(ms); await new Promise<void>((resolve) => setTimeout(resolve, 1)); };
+  const a = make(f, clk, rec.exec, { sleep: slowSleep });
+  const b = make(f, clk, rec.exec, { sleep: slowSleep });
+  await Promise.all([a.deployLocal(['apps/api/src/a.ts']), b.deployLocal(['apps/web/public/a.html'])]);
+  const lines = rec.lines();
+  const fetchAt = lines.flatMap((l, i) => (l.includes('fetch origin main') ? [i] : []));
+  const migrateAt = lines.findIndex((l) => l.endsWith('apps/api/src/db/migrate.ts'));
+  assert.equal(fetchAt.length, 2);
+  assert.ok(migrateAt > fetchAt[0]! && migrateAt < fetchAt[1]!, lines.join('\n'));
+  assert.equal(fs.existsSync(f.lockFile), false);
+});
+
+test('the numeric options are checked when the deployer is made', (t) => {
+  const f = fixture(t);
+  const bad: Array<[string, Partial<DeployerOptions>]> = [
+    ['minGapMin', { minGapMin: Number.NaN }],
+    ['minGapMin', { minGapMin: -1 }],
+    ['minGapMin', { minGapMin: Number.POSITIVE_INFINITY }],
+    ['minGapMin', { minGapMin: '30' as unknown as number }],
+    ['maxLockWaitMin', { maxLockWaitMin: Number.NaN }],
+    ['staleLockMin', { staleLockMin: -5 }],
+    ['maxQuietWaitMin', { maxQuietWaitMin: Number.POSITIVE_INFINITY }],
+    ['healthWaitMin', { healthWaitMin: Number.NaN }],
+    ['seedBackoffMs', { seedBackoffMs: -1 }],
+    ['lockPollMs', { lockPollMs: 0 }],
+    ['quietPollMs', { quietPollMs: Number.NaN }],
+    ['healthPollMs', { healthPollMs: 0 }],
+    ['requestTimeoutMs', { requestTimeoutMs: 0 }],
+    ['seedTimeoutMs', { seedTimeoutMs: Number.NaN }],
+  ];
+  for (const [name, extra] of bad) assert.throws(() => makeDeployer({ ...baseOptions(f), ...extra }), new RegExp(name), JSON.stringify(extra));
+  assert.doesNotThrow(() => makeDeployer({ ...baseOptions(f), minGapMin: 0, maxLockWaitMin: 0, staleLockMin: 0, seedBackoffMs: 0 }));
+});
+
+// ------------------------------------------------------------------------------------- the seed, the source, the pause
+
+test('the seed request has its own, longer time limit; every other request keeps 90 seconds', async (t) => {
+  const used: number[] = [];
+  const original = AbortSignal.timeout;
+  AbortSignal.timeout = (ms: number): AbortSignal => { used.push(ms); return original.call(AbortSignal, ms); };
+  t.after(() => { AbortSignal.timeout = original; });
+  const { d } = catalogueSetup(t, { [caseLookup('SB-NEW-1')]: found('SB-NEW-1') });
+  await d.registerCatalogue([FILE_A], ['SB-NEW-1']);
+  assert.deepEqual(used, [90_000, 600_000, 90_000], 'health, seed, key lookup');
+  used.length = 0;
+  const custom = catalogueSetup(t, {}, undefined, { seedTimeoutMs: 123_000, requestTimeoutMs: 45_000 });
+  await custom.d.registerCatalogue([FILE_A]);
+  assert.deepEqual(used, [45_000, 123_000]);
+});
+
+test('giving up on the seed shows the last answer as it was and points at the engine log, without naming a cause', async (t) => {
+  const { d, srv } = catalogueSetup(t, { [SEED]: text('{"error":"seed exit 1"}', 500) });
+  let message = '';
+  await d.registerCatalogue([FILE_A]).catch((e: Error) => { message = e.message; });
+  assert.equal(srv.count(SEED), 5);
+  assert.ok(message.includes('{"error":"seed exit 1"}'), message);
+  assert.ok(message.includes(`docker logs ${ENGINE}`));
+  assert.equal(/deadlock/i.test(message), false, 'the answer does not say deadlock, so the message does not either');
+});
+
+test('registerCatalogue needs the folder to copy from, and never takes it from the real Sand Bench checkout', async (t) => {
+  const { f, events, real } = catalogueSetup(t, {});
+  // @ts-expect-error the third parameter is required
+  await assert.rejects(() => real.registerCatalogue([FILE_A], []), /sourceRoot/);
+  await assert.rejects(() => real.registerCatalogue([FILE_A], [], ''), /sourceRoot/);
+  await assert.rejects(() => real.registerCatalogue([FILE_A], [], f.real), /real Sand Bench checkout/);
+  await assert.rejects(() => real.registerCatalogue([FILE_A], [], path.join(f.real, 'worktree')), /real Sand Bench checkout/);
+  await assert.rejects(() => real.registerCatalogue([FILE_A], [], `${f.real}${path.sep}.${path.sep}x${path.sep}..`), /real Sand Bench checkout/);
+  assert.equal(events.length, 0, 'nothing ran');
+  await real.registerCatalogue([FILE_A], [], path.join(f.root, 'gte-jw-kan-1'));
+  assert.ok(events.some((e) => e.startsWith('exec docker cp') && e.includes('gte-jw-kan-1')));
+});
+
+test('workers that came back up while the others were being paused are paused too, in two rounds at most', async (t) => {
+  const extra = `${WORKER_PREFIX}3`;
+  const more = `${WORKER_PREFIX}4`;
+  let ps = 0;
+  const { f, events, d } = catalogueSetup(t, {}, (c) => {
+    if (c.args[0] !== 'ps') return undefined;
+    ps++;
+    if (ps === 1) return `${WORKERS.join('\n')}\n`;
+    if (ps === 2) return `${WORKERS[0]}\n${extra}\n`; // one already paused is listed again, one is new
+    return `${more}\n`; // a third look must never happen
+  });
+  await d.registerCatalogue([FILE_A]);
+  assert.equal(ps, 2);
+  const shortName = (e: string): string => e.replace(/ --filter.*/, '');
+  assert.deepEqual(events.filter((e) => /docker (ps|pause|unpause|cp)/.test(e)).map(shortName), [
+    'exec docker ps',
+    `exec docker pause ${WORKERS.join(' ')}`,
+    'exec docker ps',
+    `exec docker pause ${extra}`,
+    `exec docker cp ${path.resolve(f.engineRoot, FILE_A)} ${ENGINE}:/app/${FILE_A}`,
+    `exec docker unpause ${[...WORKERS, extra].join(' ')}`,
+  ]);
+});
+
+// ----------------------------------------------------------------------------- paused workers survive a crash (R53)
+
+const pausedFileOf = (f: Fixture): string => `${f.lockFile}.paused`;
+
+test('the paused names are written before docker pause runs and removed after the unpause', async (t) => {
+  let atPause = '';
+  let atUnpause = '';
+  const ctx = fixture(t);
+  const events: string[] = [];
+  const rec = recorder((c) => {
+    if (c.args[0] === 'ps') return `${WORKERS.join('\n')}\n`;
+    if (c.args[0] === 'pause') atPause = fs.readFileSync(pausedFileOf(ctx), 'utf8');
+    if (c.args[0] === 'unpause') atUnpause = fs.readFileSync(pausedFileOf(ctx), 'utf8');
+  }, events);
+  const srv = server({ 'GET /health': text('ok'), [SEED]: json({ data: { ok: true } }) }, events);
+  const d = make(ctx, clock(), rec.exec, { engineBase: BASE, fetchFn: srv.fetchFn });
+  await d.registerCatalogue([FILE_A], [], ctx.engineRoot);
+  assert.deepEqual(JSON.parse(atPause), WORKERS, 'already on disk when docker pause runs');
+  assert.deepEqual(JSON.parse(atUnpause), WORKERS, 'still on disk when docker unpause runs');
+  assert.equal(fs.existsSync(pausedFileOf(ctx)), false, 'removed once the unpause worked');
+});
+
+test('the paused names stay on disk when the unpause itself fails', async (t) => {
+  const { f, d } = catalogueSetup(t, { [SEED]: text('{"error":"out of memory"}', 500) }, (c) => {
+    if (c.args[0] === 'unpause') throw failure('Command failed', 'Error response from daemon: daemon is busy');
+  });
+  await assert.rejects(() => d.registerCatalogue([FILE_A]), /out of memory/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(pausedFileOf(f), 'utf8')), WORKERS);
+});
+
+test('the paused names are on disk when pausing fails midway, and gone once the unpause worked', async (t) => {
+  const { f, d } = catalogueSetup(t, {}, (c) => { if (c.args[0] === 'pause') throw failure('Command failed', 'Error response from daemon: boom'); });
+  await assert.rejects(() => d.registerCatalogue([FILE_A]), /boom/);
+  assert.equal(fs.existsSync(pausedFileOf(f)), false);
+});
+
+test('recoverPaused unpauses exactly the workers a crashed run left paused, and removes the file', async (t) => {
+  // the crashed process wrote the names before docker pause and died before docker unpause
+  const f = fixture(t);
+  fs.writeFileSync(pausedFileOf(f), JSON.stringify(WORKERS));
+  const rec = recorder();
+  await make(f, clock(), rec.exec).recoverPaused();
+  assert.deepEqual(rec.lines(), [`docker unpause ${WORKERS.join(' ')}`]);
+  assert.equal(rec.calls[0]!.env?.MSYS_NO_PATHCONV, '1');
+  assert.equal(fs.existsSync(pausedFileOf(f)), false);
+});
+
+test('recoverPaused does nothing when no file is there', async (t) => {
+  const f = fixture(t);
+  const rec = recorder();
+  await make(f, clock(), rec.exec).recoverPaused();
+  assert.equal(rec.calls.length, 0);
+});
+
+test('recoverPaused never unpauses a container that is not one of the engine\'s workers', async (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(pausedFileOf(f), JSON.stringify([
+    'gavriq-sfs-platform-api-1', 'sand-bench-enterprise-api-1', ENGINE, `x${WORKER_PREFIX}9`, `${WORKER_PREFIX}1`,
+    `${WORKER_PREFIX}2 --all`, `${WORKER_PREFIX}3;rm`, '--all', 42, null, `${WORKER_PREFIX}2`, `${WORKER_PREFIX}1`,
+  ]));
+  const rec = recorder();
+  await make(f, clock(), rec.exec).recoverPaused();
+  assert.deepEqual(rec.lines(), [`docker unpause ${WORKER_PREFIX}1 ${WORKER_PREFIX}2`]);
+  const onlyForeign = fixture(t);
+  fs.writeFileSync(pausedFileOf(onlyForeign), JSON.stringify(['gavriq-sfs-platform-api-1', ENGINE]));
+  const none = recorder();
+  await make(onlyForeign, clock(), none.exec).recoverPaused();
+  assert.equal(none.calls.length, 0, 'no command at all');
+  assert.equal(fs.existsSync(pausedFileOf(onlyForeign)), false, 'the useless file is removed');
+});
+
+test('recoverPaused deletes a damaged or empty file and returns', async (t) => {
+  for (const content of ['{not json', '', '[]', '{"a":1}', '"text"', '[1,2,null]', '[[]]']) {
+    const f = fixture(t);
+    fs.writeFileSync(pausedFileOf(f), content);
+    const rec = recorder();
+    await make(f, clock(), rec.exec).recoverPaused();
+    assert.equal(rec.calls.length, 0, JSON.stringify(content));
+    assert.equal(fs.existsSync(pausedFileOf(f)), false, JSON.stringify(content));
+  }
+});
+
+test('recoverPaused keeps the file and throws when a worker cannot be unpaused', async (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(pausedFileOf(f), JSON.stringify(WORKERS));
+  const rec = recorder((c) => { if (c.args[0] === 'unpause') throw failure('Command failed', 'Error response from daemon: daemon is busy'); });
+  await assert.rejects(() => make(f, clock(), rec.exec).recoverPaused(), /still be paused/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(pausedFileOf(f), 'utf8')), WORKERS, 'kept for the next try');
+  assert.deepEqual(rec.lines(), [`docker unpause ${WORKERS.join(' ')}`, `docker unpause ${WORKERS[0]}`, `docker unpause ${WORKERS[1]}`]);
+});
+
+test('recoverPaused treats a worker that is not paused or is gone as done', async (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(pausedFileOf(f), JSON.stringify(WORKERS));
+  const rec = recorder((c) => {
+    if (c.args[0] !== 'unpause') return;
+    throw failure('Command failed', c.args.length > 2 ? 'Error response from daemon: Container w1 is not paused' : `Error: No such container: ${c.args[1]}`);
+  });
+  await make(f, clock(), rec.exec).recoverPaused();
+  assert.equal(fs.existsSync(pausedFileOf(f)), false);
+});
+
+test('registerCatalogue repairs an earlier crash first, before it looks at the workers', async (t) => {
+  const { f, events, d } = catalogueSetup(t, {});
+  fs.writeFileSync(pausedFileOf(f), JSON.stringify([WORKERS[1]]));
+  await d.registerCatalogue([FILE_A]);
+  assert.equal(events[0], `exec docker unpause ${WORKERS[1]}`);
+  assert.ok(events[1]!.startsWith('exec docker ps'));
+  assert.equal(fs.existsSync(pausedFileOf(f)), false);
+});
+
+test('registerCatalogue stops before pausing anything when the earlier crash cannot be repaired', async (t) => {
+  const { f, events, d } = catalogueSetup(t, {}, (c) => { if (c.args[0] === 'unpause') throw failure('Command failed', 'daemon is busy'); });
+  fs.writeFileSync(pausedFileOf(f), JSON.stringify(WORKERS));
+  await assert.rejects(() => d.registerCatalogue([FILE_A]), /still be paused/);
+  assert.equal(events.some((e) => /docker (ps|pause |cp|restart)/.test(e)), false);
+  assert.equal(events.includes(`fetch ${SEED}`), false);
+  assert.ok(fs.existsSync(pausedFileOf(f)));
+});
+
+test('recoverPaused is run for an empty file list too, and refused paths still throw before it', async (t) => {
+  const { f, events, d } = catalogueSetup(t, {});
+  fs.writeFileSync(pausedFileOf(f), JSON.stringify(WORKERS));
+  await d.registerCatalogue([]);
+  assert.deepEqual(events, [`exec docker unpause ${WORKERS.join(' ')}`]);
+  fs.writeFileSync(pausedFileOf(f), JSON.stringify(WORKERS));
+  await assert.rejects(() => d.registerCatalogue(['sit/cases/x.sit.ts']), /SIT/);
+  assert.equal(events.length, 1, 'a refused path ran nothing, not even the repair');
+});
+
+// ----------------------------------------------------------------------------------- the safety rules over every flow
+
+test('every command any test above made passes the safety rules', () => {
+  assert.ok(EVERY_CALL.length > 300, `only ${EVERY_CALL.length} commands were recorded`);
+  assert.ok(EVERY_CALL.some((c) => c.args[0] === 'unpause' && c.args.length === 2), 'the single-worker fallback paths were included');
+  assert.ok(EVERY_CALL.some((c) => c.cmd === 'node'), 'the catalogue checks were included');
+  assert.ok(EVERY_CALL.some((c) => c.args.includes('exec') && c.args.includes('-T')), 'the migration was included');
+  assertSafe(EVERY_CALL);
 });

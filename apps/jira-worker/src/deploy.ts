@@ -8,18 +8,27 @@
  *   `stop`, `kill`, `volume` or any `prune`, and nothing names the other stack (`gavriq-sfs-platform`, ports 8787, 8080, 5432).
  * - The rebuild takes the Sand Bench source from the clean worktree (`origin/main`), never from the operator's real checkout,
  *   which is only named as the place secrets and state live (`--env-file`, `SBE_HOST_STATE_DIR`). The clean worktree may not be
- *   the real checkout, the engine checkout or inside either.
+ *   the real checkout, the engine checkout or inside either. Catalogue files are copied from a checkout the caller names, never
+ *   from the real Sand Bench checkout.
+ * - Only `api` and `web` are ever rebuilt (`up --no-deps api web`). A change in any other Sand Bench app (`apps/app-assist`,
+ *   `apps/dbviewer`, ...) has its own image that this procedure does not build, so `deployLocal` reports those files as
+ *   `undeployable` instead of letting them pass as deployed.
  * - Before a rebuild the engine's `.env` must put the rebuilt service on its own host port (`SB_LOCAL_API_PORT` for api,
  *   `SB_LOCAL_WEB_PORT` for web): the overlay `deploy/sandbench-local/compose.ports.yaml` otherwise falls back to 8787 and 8080,
  *   the other stack's ports, and a recreate would take the running service down and fail to bring it back.
  * - Values from `.env` (passwords) go to the child process only. Error text carries the last 2,000 characters of what the
- *   command wrote, with every `.env` value of 6 or more characters replaced by `***`.
+ *   command wrote, with every `.env` value of 6 or more characters replaced by `***` BEFORE the text is cut, so a value that
+ *   straddles the cut cannot leak its end.
  * - registerCatalogue never touches SIT cases: it takes only files directly inside `apps/api/src/catalog/` and refuses
- *   everything else before running any command. Whatever happens after the workers are paused, they are unpaused.
- * - Rebuilds are serialised by an exclusive lock file and spaced by a gap that counts from the END of the last attempt, so a
- *   failing rebuild does not fire again on the next cycle.
+ *   everything else before running any command. Whatever happens after the workers are paused, they are unpaused, and the
+ *   names are written to `<lockFile>.paused` before the pause, so a crash between pause and unpause is repaired by
+ *   `recoverPaused()` (which registerCatalogue runs first). Only containers named `gavriq-test-engine-test-engine-worker-*`
+ *   are ever paused or unpaused.
+ * - Rebuilds are serialised by an exclusive lock file (taken over atomically when stale, refreshed while held) and spaced by a
+ *   gap that counts from the END of the last attempt, so a failing rebuild does not fire again on the next cycle.
  *
- * Everything external is injected (exec, fetch, clock, sleep, file existence), so tests run without docker, git or a network.
+ * Everything external is injected (exec, fetch, clock, sleep, file system, file existence), so tests run without docker, git or
+ * a network.
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -29,12 +38,24 @@ import path from 'node:path';
  * Runs a command without a shell and returns its standard output; a non-zero exit or a time-out throws (the error carries
  * `status`, `stdout` and `stderr` as `execFileSync` sets them). `env` is added to the process environment. `timeoutMs`
  * overrides the default of the exec for this one call.
+ *
+ * The brand says the function really passes `env` and `timeoutMs` on. The shared `Exec` of repos.ts has the same first three
+ * parameters and TypeScript would accept it here, but it drops both: compose would then run without SB_LOCAL_*_PORT (and
+ * publish on the other stack's ports) and a 30 minute build would be killed after 5. Make one with `makeDeployExec()` or
+ * `deployExec(fn)`; `makeDeployer` refuses an exec without the brand.
  */
-export type DeployExec = (cmd: string, args: string[], cwd: string, env?: Record<string, string>, timeoutMs?: number) => string;
+export type DeployExec = ((cmd: string, args: string[], cwd: string, env?: Record<string, string>, timeoutMs?: number) => string) & {
+  readonly honoursEnvAndTimeout: true;
+};
+
+/** Marks a function that honours `env` and `timeoutMs` (for tests and custom execs). */
+export function deployExec(fn: (cmd: string, args: string[], cwd: string, env?: Record<string, string>, timeoutMs?: number) => string): DeployExec {
+  return Object.assign(fn, { honoursEnvAndTimeout: true as const });
+}
 
 /** A DeployExec on `execFileSync` with no stdin; docker builds are slow, so the default limit is 30 minutes. */
 export function makeDeployExec(defaultTimeoutMs = 30 * 60_000): DeployExec {
-  return (cmd, args, cwd, env, timeoutMs) =>
+  return deployExec((cmd, args, cwd, env, timeoutMs) =>
     execFileSync(cmd, args, {
       cwd,
       encoding: 'utf8',
@@ -43,7 +64,8 @@ export function makeDeployExec(defaultTimeoutMs = 30 * 60_000): DeployExec {
       timeout: timeoutMs ?? defaultTimeoutMs,
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, ...env },
-    });
+    }),
+  );
 }
 
 type Target = 'api' | 'web';
@@ -57,12 +79,14 @@ const WORKER_PREFIX = 'gavriq-test-engine-test-engine-worker-';
 const CONTAINER_APP_DIR = '/app';
 const CATALOGUE_DIR = 'apps/api/src/catalog';
 /** The ports the other stack on this machine (gavriq-sfs-platform) holds; compose.ports.yaml falls back to them when unset. */
-const OTHER_STACK_PORTS = new Set(['8787', '8080', '5432']);
+const OTHER_STACK_PORTS = new Set([8787, 8080, 5432]);
 const PORT_SETTING: Record<Target, string> = { api: 'SB_LOCAL_API_PORT', web: 'SB_LOCAL_WEB_PORT' };
 const SEED_ATTEMPTS = 5;
-/** The seed fails this way while the workers poll the database: `migrate()` deadlocks, and the route answers "seed exit 1". */
+/** The seed route answers `seed exit <code>` (its child writes straight to the engine's own log); "deadlock detected" is the cause it hides. */
 const SEED_RETRY = /deadlock detected|seed exit 1\b/i;
 const OUTPUT_TAIL = 2000;
+/** A container name docker accepts, so a state file cannot smuggle an option or a second argument into `docker unpause`. */
+const CONTAINER_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
 // How long each kind of command may run before it is killed.
 const GIT_MS = 5 * MIN;
@@ -90,7 +114,9 @@ function cleanRelative(raw: string): string | null {
   return parts.length ? parts.join('/') : null;
 }
 
-function classify(rel: string): Target | 'both' | 'none' {
+type Kind = Target | 'both' | 'none' | 'undeployable';
+
+function classify(rel: string): Kind {
   const p = rel.toLowerCase();
   if (p.endsWith('.md')) return 'none';
   // The api image serves docs/api (the OpenAPI files) at run time; the rest of docs is only documentation.
@@ -98,16 +124,17 @@ function classify(rel: string): Target | 'both' | 'none' {
   if (NO_RUNTIME_EFFECT.has(p.split('/')[0] ?? '')) return 'none';
   if (p.startsWith('apps/api/') || p.startsWith('db/')) return 'api';
   if (p.startsWith('apps/web/')) return 'web';
-  if (/\.(html|css|js)$/.test(p)) return 'web';
+  // Every other app (app-assist, dbviewer, testhub, agentmonitor, ...) has its own image and service, which `up api web` does not build.
+  if (/^apps\/[^/]+\//.test(p)) return 'undeployable';
   return 'both';
 }
 
 /**
- * Which images a change needs rebuilt. api: `apps/api/`, `db/`, the OpenAPI files in `docs/api/`. web: `apps/web/` and static
- * page files. Both for anything else (root config, package files, Dockerfiles, compose files, folders it does not know), because
+ * Which images a change needs rebuilt. api: `apps/api/`, `db/`, the OpenAPI files in `docs/api/`. web: `apps/web/`. Both for
+ * anything else (root config, package files, Dockerfiles, compose files, `dev/`, `factory/`, folders it does not know), because
  * a rebuild nobody needed costs minutes and a missing one leaves the proof running against an old build. Tests, SIT, docs,
- * improvements, `.github` and markdown files change nothing at run time and are ignored; when every file is of that kind
- * the answer is `[]`. Throws for an absolute path or one with `..`.
+ * improvements, `.github` and markdown files change nothing at run time and are ignored, and so are files of the other apps
+ * (see `undeployable`); when nothing is left the answer is `[]`. Throws for an absolute path or one with `..`.
  */
 export function rebuildTargets(changedFiles: string[]): Target[] {
   let api = false;
@@ -120,6 +147,20 @@ export function rebuildTargets(changedFiles: string[]): Target[] {
     if (kind === 'web' || kind === 'both') web = true;
   }
   return [...(api ? (['api'] as const) : []), ...(web ? (['web'] as const) : [])];
+}
+
+/**
+ * The changed files this procedure cannot deploy: files of Sand Bench apps other than api and web (`apps/<other>/...`, except
+ * markdown). Their images are not rebuilt here, so a change in them must not be recorded as deployed. Normalised, in input order,
+ * without repeats. Throws for an absolute path or one with `..`.
+ */
+export function undeployable(changedFiles: string[]): string[] {
+  const out: string[] = [];
+  for (const raw of changedFiles) {
+    const p = cleanRelative(raw);
+    if (p !== null && classify(p) === 'undeployable') out.push(p);
+  }
+  return unique(out);
 }
 
 // ----------------------------------------------------------------------------------------------------- small helpers
@@ -179,6 +220,7 @@ function outputOf(err: unknown): string {
 const tail = (text: string, n = OUTPUT_TAIL): string => (text.length > n ? text.slice(-n) : text);
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 const unique = <T>(items: T[]): T[] => [...new Set(items)];
+const errorCode = (err: unknown): string | undefined => (err as NodeJS.ErrnoException | null)?.code;
 
 const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -190,19 +232,24 @@ async function readText(res: Response): Promise<string> {
   }
 }
 
+/** The file operations the lock, the gap file, the paused-workers file and `.env` use; tests inject their own to stage races. */
+export type DeployFs = Pick<typeof fs, 'readFileSync' | 'writeFileSync' | 'renameSync' | 'rmSync' | 'statSync' | 'mkdirSync'>;
+
 // -------------------------------------------------------------------------------------------------------- the deployer
 
 export interface DeployerOptions {
-  /** This repository's main checkout: the folder compose runs in, the `.env` is read from, and files are copied from by default. */
+  /** This repository's main checkout: the folder compose runs in and the `.env` is read from. */
   engineRoot: string;
   /** The clean Sand Bench worktree the stack is built from (`../sbe-local-stack`). Never the real checkout. */
   cleanWorktree: string;
+  /** The lock file. The names of paused workers are kept beside it in `<lockFile>.paused`. */
   lockFile: string;
   /** Holds the ISO time the last deploy attempt ended. */
   lastFile: string;
   /** Minutes between the end of one deploy and the next window. 0 means the window is open whenever the queue is quiet. */
   minGapMin: number;
   now?: () => Date;
+  /** Must come from `makeDeployExec()` or `deployExec(fn)`: one that drops `env` and the time limit is refused. */
   exec?: DeployExec;
   /** True when no run is in flight. A rejection counts as "not quiet". */
   quietQueue: () => Promise<boolean>;
@@ -212,7 +259,10 @@ export interface DeployerOptions {
   sandBenchReal?: string;
   /** Give up waiting for the deploy lock after this many minutes. Default 60. */
   maxLockWaitMin?: number;
-  /** A lock older than this is taken over. Default 90. */
+  /**
+   * A lock whose time is older than this is taken over. Default 150: longer than the longest legitimate hold (45 minutes of
+   * quiet wait, 10 of git, 30 of build, 10 of migration), and a live deploy also refreshes its lock after each long step.
+   */
   staleLockMin?: number;
   lockPollMs?: number;
   /** Give up waiting for a quiet queue after this many minutes. Default 45. */
@@ -228,19 +278,29 @@ export interface DeployerOptions {
   /** Give up waiting for the restarted engine after this many minutes. Default 10. */
   healthWaitMin?: number;
   healthPollMs?: number;
-  /** Pause between two seed tries after a deadlock. Default 10 000. */
+  /** Pause between two seed tries after a failed one. Default 10 000. */
   seedBackoffMs?: number;
   /** Sent as `x-seed-token` when the engine has a SEED_TOKEN. */
   seedToken?: string;
-  /** Time limit of every request to the engine. Default 90 000. */
+  /** Time limit of every request to the engine except the seed. Default 90 000. */
   requestTimeoutMs?: number;
+  /** Time limit of the seed request. The server keeps seeding after the client gives up, and the workers must stay paused meanwhile. Default 600 000. */
+  seedTimeoutMs?: number;
 
   /** Default `fs.existsSync`. */
   exists?: (p: string) => boolean;
+  /** Default the real file system. */
+  fsImpl?: DeployFs;
   /** The settings the compose file also reads from the process environment. Default `process.env`. */
   baseEnv?: Record<string, string | undefined>;
   /** Progress lines. They never carry a secret. Default: none. */
   log?: (line: string) => void;
+}
+
+/** What `deployLocal` did: the images it rebuilt, and the changed files it cannot deploy (never to be recorded as deployed). */
+export interface DeployResult {
+  deployed: Target[];
+  undeployable: string[];
 }
 
 export interface Deployer {
@@ -249,37 +309,56 @@ export interface Deployer {
   /**
    * Brings the local Sand Bench to origin/main: waits for the lock and a quiet queue, fetches, checks out, rebuilds what
    * `rebuildTargets(changedFiles)` names (and migrates after an api rebuild), writes the end time and releases the lock.
-   * An empty target list does nothing at all.
+   * With nothing deployable it does nothing at all. The result lists the files that cannot be deployed here.
    */
-  deployLocal(changedFiles: string[]): Promise<void>;
+  deployLocal(changedFiles: string[]): Promise<DeployResult>;
   /**
-   * Rolls catalogue files into the running engine: pauses the workers, copies the files, restarts the engine, seeds
-   * (retrying a deadlock), unpauses the workers whatever happened, then confirms every key in `caseKeys` exists.
-   * `files` are paths under `apps/api/src/catalog/` relative to `sourceRoot` (default the engine checkout; give the worktree
-   * that holds the merged files). An empty `files` does nothing.
+   * Rolls catalogue files into the running engine: repairs an earlier crash (`recoverPaused`), pauses the workers, copies the
+   * files, restarts the engine, seeds (retrying a failed seed), unpauses the workers whatever happened, then confirms every key
+   * in `caseKeys` exists. `files` are paths under `apps/api/src/catalog/` relative to `sourceRoot`, the checkout that holds
+   * the merged files; it may not be the real Sand Bench checkout. An empty `files` does nothing.
    */
-  registerCatalogue(files: string[], caseKeys?: string[], sourceRoot?: string): Promise<void>;
+  registerCatalogue(files: string[], caseKeys: string[], sourceRoot: string): Promise<void>;
+  /**
+   * Unpauses the workers a crashed registerCatalogue left paused (the names it wrote to `<lockFile>.paused`). Only names that
+   * start with the worker prefix are ever unpaused. A missing or damaged file is fine; if a worker cannot be unpaused the
+   * file is kept and this throws.
+   */
+  recoverPaused(): Promise<void>;
   /** Runs the plain-language catalogue test and the catalogue syntax check in `engineWt`; throws with both outputs' tails if either fails. */
   checkCatalogue(engineWt: string): void;
 }
 
+const finiteAtLeast0 = (name: string, v: number): void => {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) throw new Error(`${name} must be a finite number of 0 or more`);
+};
+const finiteAbove0 = (name: string, v: number): void => {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) throw new Error(`${name} must be a finite number above 0`);
+};
+
 export function makeDeployer(o: DeployerOptions): Deployer {
   const now = o.now ?? (() => new Date());
   const exec = o.exec ?? makeDeployExec();
+  if ((exec as { honoursEnvAndTimeout?: unknown } | null)?.honoursEnvAndTimeout !== true) {
+    throw new Error('exec must come from makeDeployExec() or deployExec(fn): it has to pass env and the time limit on to the command');
+  }
   const sleep = o.sleep ?? realSleep;
   const exists = o.exists ?? fs.existsSync;
+  const fsx: DeployFs = o.fsImpl ?? fs;
   const log = o.log ?? (() => {});
   const baseEnv = o.baseEnv ?? process.env;
   const engineRoot = o.engineRoot;
   const sandBenchReal = o.sandBenchReal ?? path.resolve(engineRoot, '..', 'sand-bench-enterprise');
   const { cleanWorktree, lockFile, lastFile } = o;
+  const pausedFile = `${lockFile}.paused`;
   const engineContainer = o.engineContainer ?? ENGINE_CONTAINER;
   const workerPrefix = o.workerPrefix ?? WORKER_PREFIX;
   const engineBase = (o.engineBase ?? 'http://127.0.0.1:8797').replace(/\/+$/, '');
   const fetchFn = o.fetchFn ?? fetch;
   const requestTimeoutMs = o.requestTimeoutMs ?? 90_000;
+  const seedTimeoutMs = o.seedTimeoutMs ?? 600_000;
   const maxLockWaitMs = (o.maxLockWaitMin ?? 60) * MIN;
-  const staleLockMs = (o.staleLockMin ?? 90) * MIN;
+  const staleLockMs = (o.staleLockMin ?? 150) * MIN;
   const lockPollMs = o.lockPollMs ?? 5000;
   const maxQuietWaitMs = (o.maxQuietWaitMin ?? 45) * MIN;
   const quietPollMs = o.quietPollMs ?? 30_000;
@@ -289,6 +368,19 @@ export function makeDeployer(o: DeployerOptions): Deployer {
   const dotEnvPath = path.join(engineRoot, '.env');
   const dockerEnv = { MSYS_NO_PATHCONV: '1' };
 
+  // A gap that is NaN would read as "no gap" and a poll of 0 would spin: refuse them when the deployer is made.
+  finiteAtLeast0('minGapMin', o.minGapMin);
+  finiteAtLeast0('maxLockWaitMin', maxLockWaitMs / MIN);
+  finiteAtLeast0('staleLockMin', staleLockMs / MIN);
+  finiteAtLeast0('maxQuietWaitMin', maxQuietWaitMs / MIN);
+  finiteAtLeast0('healthWaitMin', healthWaitMs / MIN);
+  finiteAtLeast0('seedBackoffMs', seedBackoffMs);
+  finiteAbove0('lockPollMs', lockPollMs);
+  finiteAbove0('quietPollMs', quietPollMs);
+  finiteAbove0('healthPollMs', healthPollMs);
+  finiteAbove0('requestTimeoutMs', requestTimeoutMs);
+  finiteAbove0('seedTimeoutMs', seedTimeoutMs);
+
   if (isSameOrInside(cleanWorktree, sandBenchReal) || isSameOrInside(cleanWorktree, engineRoot)) {
     throw new Error(`the clean Sand Bench worktree ${cleanWorktree} must be a folder of its own: not the real checkout, not this engine checkout, not inside either`);
   }
@@ -296,7 +388,7 @@ export function makeDeployer(o: DeployerOptions): Deployer {
 
   const readDotEnv = (): Record<string, string> => {
     try {
-      return parseDotEnv(fs.readFileSync(dotEnvPath, 'utf8'));
+      return parseDotEnv(fsx.readFileSync(dotEnvPath, 'utf8'));
     } catch {
       return {};
     }
@@ -307,7 +399,9 @@ export function makeDeployer(o: DeployerOptions): Deployer {
     const secrets = [...Object.values(readDotEnv()), o.seedToken ?? ''].filter((v) => v.length >= 6).sort((a, b) => b.length - a.length);
     return secrets.reduce((acc, secret) => acc.split(secret).join('***'), text);
   };
-  const failed = (label: string, err: unknown): Error => new Error(`${label} failed: ${mask(tail(outputOf(err)))}`);
+  /** Always mask first and cut second: a secret that straddles the cut would otherwise survive as an unmatched fragment. */
+  const maskedTail = (text: string): string => tail(mask(text));
+  const failed = (label: string, err: unknown): Error => new Error(`${label} failed: ${maskedTail(outputOf(err))}`);
 
   /** Runs one command; a failure becomes an Error that names the command and carries the masked tail of its output. */
   const run = (label: string, cmd: string, args: string[], cwd: string, timeoutMs: number, env?: Record<string, string>): string => {
@@ -318,42 +412,71 @@ export function makeDeployer(o: DeployerOptions): Deployer {
     }
   };
 
-  const request = (p: string, init: RequestInit = {}): Promise<Response> =>
-    fetchFn(`${engineBase}${p}`, { ...init, signal: AbortSignal.timeout(requestTimeoutMs) });
+  const request = (p: string, init: RequestInit = {}, timeoutMs = requestTimeoutMs): Promise<Response> =>
+    fetchFn(`${engineBase}${p}`, { ...init, signal: AbortSignal.timeout(timeoutMs) });
 
   // ------------------------------------------------------------------------------------------------------- the lock
 
-  /** The time the lock was taken: from its text, else from the file's own time; null when the file is gone. */
+  /**
+   * The time the lock was taken or last refreshed: from its text, else from the file's own time; null when the file is gone.
+   * A time in the future cannot be real and is read like a damaged lock.
+   */
   const lockTakenAt = (raw: string): number | null => {
     try {
       const at = Date.parse(String((JSON.parse(raw) as { at?: unknown } | null)?.at));
-      if (Number.isFinite(at)) return at;
+      if (Number.isFinite(at) && at <= now().getTime()) return at;
     } catch {
       // not JSON: use the file time below
     }
     try {
-      return fs.statSync(lockFile).mtimeMs;
+      return fsx.statSync(lockFile).mtimeMs;
     } catch {
       return null;
     }
   };
 
-  /** True when the lock is gone or was stale and has been removed, so the caller should try to take it again. */
+  /**
+   * Looks at the lock another process holds. Returns true when it is gone or has just been taken over (try to create it
+   * again), false when it is held (wait). A stale lock is moved aside with one atomic rename, so only one contender can win it.
+   */
   const clearStaleLock = (): boolean => {
     let raw: string;
     try {
-      raw = fs.readFileSync(lockFile, 'utf8');
-    } catch {
-      return true;
+      raw = fsx.readFileSync(lockFile, 'utf8');
+    } catch (err) {
+      return errorCode(err) === 'ENOENT';
     }
     const takenAt = lockTakenAt(raw);
     if (takenAt === null) return true;
     if (now().getTime() - takenAt <= staleLockMs) return false;
+    const aside = `${lockFile}.stale-${process.pid}-${Date.now()}`;
+    try {
+      fsx.renameSync(lockFile, aside);
+    } catch (err) {
+      // ENOENT: another contender moved it first, and took it or is about to: wait like everybody else
+      if (errorCode(err) !== 'ENOENT') log(`could not move the stale deploy lock aside: ${errorText(err)}`);
+      return false;
+    }
+    let moved: string | null = null;
+    try {
+      moved = fsx.readFileSync(aside, 'utf8');
+    } catch {
+      moved = null;
+    }
+    if (moved !== raw) {
+      // The lock had been replaced between the look and the rename: this is somebody's live lock, so put it back.
+      try {
+        fsx.renameSync(aside, lockFile);
+      } catch (err) {
+        log(`could not put a live deploy lock back: ${errorText(err)}`);
+      }
+      return false;
+    }
     log(`the deploy lock is stale (older than ${staleLockMs / MIN} minutes): taking it over`);
     try {
-      if (fs.readFileSync(lockFile, 'utf8') === raw) fs.rmSync(lockFile, { force: true });
+      fsx.rmSync(aside, { force: true });
     } catch {
-      // someone else removed or replaced it first: the next attempt to create it decides
+      // best effort
     }
     return true;
   };
@@ -361,16 +484,17 @@ export function makeDeployer(o: DeployerOptions): Deployer {
   /** Takes the lock file (created exclusively) and returns the text it holds. Waits for another holder, up to maxLockWaitMin. */
   const takeLock = async (): Promise<string> => {
     const startedAt = now().getTime();
-    fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+    fsx.mkdirSync(path.dirname(lockFile), { recursive: true });
+    let quickRetries = 0;
     for (;;) {
       const mine = JSON.stringify({ pid: process.pid, at: now().toISOString() });
       try {
-        fs.writeFileSync(lockFile, mine, { flag: 'wx' });
+        fsx.writeFileSync(lockFile, mine, { flag: 'wx' });
         return mine;
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+        if (errorCode(err) !== 'EEXIST') throw err;
       }
-      if (clearStaleLock()) continue;
+      if (clearStaleLock() && ++quickRetries <= 5) continue;
       if (now().getTime() - startedAt >= maxLockWaitMs) {
         throw new Error(`the deploy lock ${lockFile} was still held after ${maxLockWaitMs / MIN} minutes; nothing was rebuilt`);
       }
@@ -378,12 +502,25 @@ export function makeDeployer(o: DeployerOptions): Deployer {
     }
   };
 
-  /** Removes the lock only if it is still the one this deploy took (another process may have taken over a lock that went stale). */
+  /** Rewrites this deploy's own lock with the time now, so a long deploy never looks stale. Leaves a lock that is not ours alone. */
+  const refreshLock = (mine: string): string => {
+    try {
+      if (fsx.readFileSync(lockFile, 'utf8') !== mine) return mine;
+      const next = JSON.stringify({ pid: process.pid, at: now().toISOString() });
+      fsx.writeFileSync(lockFile, next);
+      return next;
+    } catch (err) {
+      log(`could not refresh the deploy lock: ${errorText(err)}`);
+      return mine;
+    }
+  };
+
+  /** Removes the lock only if it is still the one this deploy holds (another process may have taken over a lock that went stale). */
   const releaseLock = (mine: string): void => {
     try {
-      if (fs.readFileSync(lockFile, 'utf8') === mine) fs.rmSync(lockFile, { force: true });
+      if (fsx.readFileSync(lockFile, 'utf8') === mine) fsx.rmSync(lockFile, { force: true });
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log(`could not release the deploy lock: ${errorText(err)}`);
+      if (errorCode(err) !== 'ENOENT') log(`could not release the deploy lock: ${errorText(err)}`);
     }
   };
 
@@ -400,7 +537,7 @@ export function makeDeployer(o: DeployerOptions): Deployer {
   /** When the last deploy attempt ended, in ms; null when it is not known (missing, unreadable, or in the future). */
   const readLast = (): number | null => {
     try {
-      const at = Date.parse(fs.readFileSync(lastFile, 'utf8').trim());
+      const at = Date.parse(String(fsx.readFileSync(lastFile, 'utf8')).trim());
       return Number.isFinite(at) && at <= now().getTime() ? at : null;
     } catch {
       return null;
@@ -409,8 +546,8 @@ export function makeDeployer(o: DeployerOptions): Deployer {
 
   const writeLast = (): void => {
     try {
-      fs.mkdirSync(path.dirname(lastFile), { recursive: true });
-      fs.writeFileSync(lastFile, `${now().toISOString()}\n`);
+      fsx.mkdirSync(path.dirname(lastFile), { recursive: true });
+      fsx.writeFileSync(lastFile, `${now().toISOString()}\n`);
     } catch (err) {
       log(`could not write ${lastFile}: ${errorText(err)}`);
     }
@@ -437,7 +574,10 @@ export function makeDeployer(o: DeployerOptions): Deployer {
 
   // ----------------------------------------------------------------------------------------------------- deployLocal
 
-  /** The rebuilt service publishes on `.env`'s own port; compose.ports.yaml would otherwise fall back to the other stack's. */
+  /**
+   * The rebuilt service publishes on `.env`'s own port; compose.ports.yaml would otherwise fall back to the other stack's.
+   * The value must be plain digits (so `08787` is 8787, and quotes, blanks and `0x2253` are refused) and not one of its ports.
+   */
   const assertOwnPorts = (targets: Target[], env: Record<string, string | undefined>): void => {
     for (const target of targets) {
       const name = PORT_SETTING[target];
@@ -445,29 +585,35 @@ export function makeDeployer(o: DeployerOptions): Deployer {
       if (value === '') {
         throw new Error(`${name} is not set in ${dotEnvPath}: the ${target} service would be published on the other stack's default port, so it is not rebuilt`);
       }
-      if (OTHER_STACK_PORTS.has(value)) throw new Error(`${name} is set to a port the other stack holds: the ${target} service is not rebuilt`);
+      if (!/^\d{1,5}$/.test(value) || Number(value) < 1 || Number(value) > 65535) {
+        throw new Error(`${name} is not a port number: the ${target} service is not rebuilt`);
+      }
+      if (OTHER_STACK_PORTS.has(Number(value))) throw new Error(`${name} is set to a port the other stack holds: the ${target} service is not rebuilt`);
     }
   };
 
-  async function deployLocal(changedFiles: string[]): Promise<void> {
+  async function deployLocal(changedFiles: string[]): Promise<DeployResult> {
     const targets = rebuildTargets(changedFiles);
+    const notDeployable = undeployable(changedFiles);
     if (targets.length === 0) {
-      log('deploy: no changed file needs a rebuild');
-      return;
+      log(notDeployable.length ? `deploy: nothing to rebuild; ${notDeployable.length} changed files belong to apps this procedure does not build` : 'deploy: no changed file needs a rebuild');
+      return { deployed: [], undeployable: notDeployable };
     }
     const dotEnv = readDotEnv();
     assertOwnPorts(targets, { ...baseEnv, ...dotEnv });
     const env = { ...dotEnv, SBE_HOST_STATE_DIR: forwardSlashes(path.resolve(sandBenchReal)), ...dockerEnv };
     const compose = composeProjectArgs(engineRoot, cleanWorktree, sandBenchReal);
 
-    const lock = await takeLock();
+    let lock = await takeLock();
     try {
       await waitForQuietQueue();
+      lock = refreshLock(lock);
       try {
         log(`deploy: rebuilding ${targets.join(' and ')}`);
         run('git fetch', 'git', ['-C', cleanWorktree, 'fetch', 'origin', 'main'], engineRoot, GIT_MS);
         run('git checkout', 'git', ['-C', cleanWorktree, 'checkout', '--detach', 'origin/main'], engineRoot, GIT_MS);
         run('docker compose up', 'docker', [...compose, 'up', '-d', '--build', '--no-deps', ...targets], engineRoot, BUILD_MS, env);
+        lock = refreshLock(lock);
         if (targets.includes('api')) {
           run('the database migration', 'docker', [...compose, 'exec', '-T', 'api', 'npx', 'tsx', 'apps/api/src/db/migrate.ts'], engineRoot, MIGRATE_MS, env);
         }
@@ -477,6 +623,7 @@ export function makeDeployer(o: DeployerOptions): Deployer {
     } finally {
       releaseLock(lock);
     }
+    return { deployed: targets, undeployable: notDeployable };
   }
 
   // ------------------------------------------------------------------------------------------------ registerCatalogue
@@ -493,9 +640,23 @@ export function makeDeployer(o: DeployerOptions): Deployer {
     return p;
   };
 
+  /** The running workers (docker can pause only those). Docker's name filter is a substring match, so the prefix is checked again. */
   const listWorkers = (): string[] => {
     const out = run('docker ps', 'docker', ['ps', '--filter', `name=${workerPrefix}`, '--filter', 'status=running', '--format', '{{.Names}}'], engineRoot, DOCKER_QUICK_MS, dockerEnv);
-    return unique(out.split(/\r?\n/).map((s) => s.trim()).filter((name) => name.startsWith(workerPrefix)));
+    return unique(out.split(/\r?\n/).map((s) => s.trim()).filter((name) => name.startsWith(workerPrefix) && CONTAINER_NAME.test(name)));
+  };
+
+  /** Written before the pause, removed after a successful unpause. */
+  const recordPaused = (names: string[]): void => {
+    fsx.mkdirSync(path.dirname(pausedFile), { recursive: true });
+    fsx.writeFileSync(pausedFile, JSON.stringify(names));
+  };
+  const forgetPaused = (): void => {
+    try {
+      fsx.rmSync(pausedFile, { force: true });
+    } catch (err) {
+      log(`could not remove ${pausedFile}: ${errorText(err)}`);
+    }
   };
 
   /** Releases the workers. Returns a sentence about what could not be released, or undefined when all are running. */
@@ -512,11 +673,38 @@ export function makeDeployer(o: DeployerOptions): Deployer {
       try {
         run('docker unpause', 'docker', ['unpause', name], engineRoot, DOCKER_QUICK_MS, dockerEnv);
       } catch (err) {
-        if (!/not paused/i.test(errorText(err))) problems.push(`${name}: ${errorText(err)}`);
+        // A worker that is not paused, or is gone, needs nothing.
+        if (!/not paused|no such container/i.test(errorText(err))) problems.push(`${name}: ${errorText(err)}`);
       }
     }
     return problems.length ? `unpausing the workers failed (${problems.join('; ')}); the workers may still be paused, release them with docker unpause` : undefined;
   };
+
+  async function recoverPaused(): Promise<void> {
+    let raw: string;
+    try {
+      raw = String(fsx.readFileSync(pausedFile, 'utf8'));
+    } catch {
+      return; // nothing was left paused
+    }
+    let names: string[] = [];
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) names = parsed.filter((n): n is string => typeof n === 'string');
+    } catch {
+      // a damaged file holds no names
+    }
+    // Only a worker of this engine may ever be unpaused, whatever the file says.
+    names = unique(names.filter((n) => n.startsWith(workerPrefix) && CONTAINER_NAME.test(n)));
+    if (names.length === 0) {
+      forgetPaused();
+      return;
+    }
+    log(`recoverPaused: unpausing ${names.length} workers an earlier run left paused`);
+    const problem = unpauseWorkers(names);
+    if (problem) throw new Error(problem);
+    forgetPaused();
+  }
 
   const waitForEngine = async (): Promise<void> => {
     const startedAt = now().getTime();
@@ -535,7 +723,7 @@ export function makeDeployer(o: DeployerOptions): Deployer {
     }
   };
 
-  /** POST the seed; a deadlock (or "seed exit 1") is retried up to SEED_ATTEMPTS times, anything else is final. */
+  /** POST the seed; "seed exit 1" or a deadlock is retried up to SEED_ATTEMPTS times, anything else is final. */
   const seed = async (): Promise<void> => {
     const headers: Record<string, string> = { 'x-actor-id': 'jira-worker' };
     if (o.seedToken) headers['x-seed-token'] = o.seedToken;
@@ -543,16 +731,18 @@ export function makeDeployer(o: DeployerOptions): Deployer {
       let res: Response;
       let body: string;
       try {
-        res = await request('/api/v1/ops/seed-sandbench', { method: 'POST', headers });
+        res = await request('/api/v1/ops/seed-sandbench', { method: 'POST', headers }, seedTimeoutMs);
         body = await readText(res);
       } catch (err) {
-        throw new Error(`the seed request failed: ${mask(errorText(err))}`);
+        throw new Error(`the seed request failed: ${maskedTail(errorText(err))}`);
       }
       if (res.ok) return;
-      const answer = `HTTP ${res.status} ${mask(body.slice(0, 300))}`;
+      const answer = `HTTP ${res.status} ${mask(body).slice(0, 300)}`;
       if (!SEED_RETRY.test(`${res.statusText} ${body}`)) throw new Error(`the seed was refused: ${answer}`);
-      if (attempt >= SEED_ATTEMPTS) throw new Error(`the seed still hit a deadlock or "seed exit 1" after ${SEED_ATTEMPTS} tries (last answer: ${answer})`);
-      log(`seed: try ${attempt} hit a deadlock, trying again`);
+      if (attempt >= SEED_ATTEMPTS) {
+        throw new Error(`the seed was still failing after ${SEED_ATTEMPTS} tries (last answer: ${answer}); the engine's own log says why: docker logs ${engineContainer}`);
+      }
+      log(`seed: try ${attempt} failed, trying again`);
       await sleep(seedBackoffMs);
     }
   };
@@ -579,7 +769,7 @@ export function makeDeployer(o: DeployerOptions): Deployer {
         const listed = Array.isArray(data) && (data as Array<{ key?: unknown } | null>).some((c) => c?.key === key);
         if (!listed) missing.push(key);
       } catch (err) {
-        problem ||= mask(errorText(err));
+        problem ||= maskedTail(errorText(err));
         missing.push(key);
       }
     }
@@ -589,8 +779,16 @@ export function makeDeployer(o: DeployerOptions): Deployer {
     }
   };
 
-  async function registerCatalogue(files: string[], caseKeys: string[] = [], sourceRoot: string = engineRoot): Promise<void> {
+  async function registerCatalogue(files: string[], caseKeys: string[], sourceRoot: string): Promise<void> {
     const relFiles = unique(files.map(catalogueFile));
+    if (typeof sourceRoot !== 'string' || sourceRoot.trim() === '') {
+      throw new Error('registerCatalogue needs the checkout the files are copied from (sourceRoot)');
+    }
+    if (isSameOrInside(sourceRoot, sandBenchReal)) {
+      throw new Error(`registerCatalogue copies from a worktree that holds the merged files, never from the real Sand Bench checkout (${sourceRoot})`);
+    }
+    // First thing: repair what an earlier run that died between pause and unpause left behind.
+    await recoverPaused();
     if (relFiles.length === 0) return;
     for (const rel of relFiles) {
       if (!exists(path.resolve(sourceRoot, rel))) throw new Error(`catalogue file not found: ${rel} (looked in ${sourceRoot})`);
@@ -600,11 +798,16 @@ export function makeDeployer(o: DeployerOptions): Deployer {
     let original: unknown;
     let didFail = false;
     try {
-      const workers = listWorkers();
-      // Remembered before the pause: if it fails halfway, every worker that may have been paused is released again.
-      paused = workers;
-      if (workers.length) run('docker pause', 'docker', ['pause', ...workers], engineRoot, DOCKER_QUICK_MS, dockerEnv);
-      log(`registerCatalogue: ${workers.length} workers paused`);
+      // Docker pauses only running containers, and a worker that was restarting may be running again a moment later: look twice.
+      for (let round = 0; round < 2; round++) {
+        const fresh = listWorkers().filter((n) => !paused.includes(n));
+        if (fresh.length === 0) break;
+        // Written before the pause: if this process dies in between, recoverPaused knows whom to release.
+        paused = [...paused, ...fresh];
+        recordPaused(paused);
+        run('docker pause', 'docker', ['pause', ...fresh], engineRoot, DOCKER_QUICK_MS, dockerEnv);
+      }
+      log(`registerCatalogue: ${paused.length} workers paused`);
       for (const rel of relFiles) {
         run('docker cp', 'docker', ['cp', path.resolve(sourceRoot, rel), `${engineContainer}:${CONTAINER_APP_DIR}/${rel}`], engineRoot, DOCKER_QUICK_MS, dockerEnv);
       }
@@ -617,6 +820,7 @@ export function makeDeployer(o: DeployerOptions): Deployer {
     }
     // Always, and before anything else is reported: a worker left paused stalls the whole engine.
     const stillPaused = unpauseWorkers(paused);
+    if (!stillPaused) forgetPaused();
     if (didFail) {
       if (stillPaused) {
         log(stillPaused);
@@ -642,11 +846,11 @@ export function makeDeployer(o: DeployerOptions): Deployer {
       try {
         exec('node', check.args, engineWt, undefined, CHECK_MS);
       } catch (err) {
-        problems.push(`${check.label} failed:\n${mask(tail(outputOf(err)))}`);
+        problems.push(`${check.label} failed:\n${maskedTail(outputOf(err))}`);
       }
     }
     if (problems.length) throw new Error(`the catalogue checks failed in ${engineWt}:\n${problems.join('\n')}`);
   }
 
-  return { windowOpen, deployLocal, registerCatalogue, checkCatalogue };
+  return { windowOpen, deployLocal, registerCatalogue, recoverPaused, checkCatalogue };
 }
