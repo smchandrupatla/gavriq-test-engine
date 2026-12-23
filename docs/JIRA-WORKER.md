@@ -212,8 +212,10 @@ It changes:
 - **Sand Bench:** worktrees `D:\smchandrupatla\sbe-wt-kan-<n>` made from the Sand Bench repository off `origin/main` (never
   in the real checkout's working tree; `node_modules` is a junction to it), branches `fix/kan-<n>-…`, pushes of those
   branches and pull requests. Sand Bench's own merge agent merges them.
-- **This repository:** worktrees `D:\smchandrupatla\gte-jw-kan-<n>` (and `gte-jw-kan-<n>-known-defects` for a follow-up that
-  takes released lines out of `scripts/link-known-defects.mjs`), branches `claude/jira-kan-<n>-…`, pushes and pull requests.
+- **This repository:** worktrees `D:\smchandrupatla\gte-jw-kan-<n>` (`node_modules` is a junction to this checkout's, so
+  the catalogue checks can run there; the worker refuses to make the worktree, with the reason, when this checkout has no
+  `node_modules`: run `npm ci` here once) and `gte-jw-kan-<n>-known-defects` for a follow-up that
+  takes released lines out of `scripts/link-known-defects.mjs`, branches `claude/jira-kan-<n>-…`, pushes and pull requests.
   `scripts/pr-merger/poll.mjs` merges them. **An issue's pull request here may change test cases, tests and documentation
   only** (see "What an engine pull request may change" below). One more worktree, `D:\smchandrupatla\gte-jw-reference`, holds this
   repository at `origin/main` with no branch (detached): the worker makes it when it is missing and brings it to
@@ -294,7 +296,9 @@ Stated honestly; none of them is hidden by the tests.
    fenced by tool patterns. A Jira issue written to inject instructions could make that run execute code with the
    operator's git credentials. Defence in depth only: the deny-lists (no push, no gh, no docker, no curl/wget/ssh, no
    Atlassian tools, no `npm install` family), the separate diff review, the local checks, worktrees, and the loop (not the
-   model) pushing and opening PRs.
+   model) pushing and opening PRs. Each worktree's `node_modules` is a junction into a real checkout's `node_modules`
+   (Sand Bench's, and this repository's for an engine worktree): code that writes there changes what those checkouts
+   run, this worker included. The junction is unhooked, never followed, before a worktree is removed.
 2. **The claim, close and note stages hold `editJiraIssue`** (labels can only be set through it) and could edit any field of
    the issue. The prompts forbid it and the code verifies the label lists those runs return, but not the other fields.
 3. **Only the claim and close runs can change the status.** The record and note runs hold no transition tool (the note

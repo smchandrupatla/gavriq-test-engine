@@ -571,7 +571,8 @@ test('checkoutProblems compares real paths: a clean worktree that is, or lies in
 function buildWorld(dryRun: boolean) {
   const root = tmp();
   const engineRoot = path.join(root, 'engine');
-  for (const d of [engineRoot, path.join(root, 'sand-bench-enterprise'), path.join(root, 'sbe-local-stack'), path.join(engineRoot, 'scripts')]) fs.mkdirSync(d, { recursive: true });
+  // node_modules: an engine worktree is linked to the engine checkout's, and refused without it (R78).
+  for (const d of [engineRoot, path.join(root, 'sand-bench-enterprise'), path.join(root, 'sbe-local-stack'), path.join(engineRoot, 'scripts'), path.join(engineRoot, 'node_modules')]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(engineRoot, '.env'), 'SB_LOCAL_API_PORT=28787\nSB_LOCAL_WEB_PORT=28080\nSB_DEMO_PASSWORD=very-secret-value\n');
   fs.writeFileSync(path.join(engineRoot, 'scripts', 'link-known-defects.mjs'), LISTED);
   const touched: string[] = [];

@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -61,13 +61,17 @@ function exitError(status: number): Error {
 }
 const NO_SUCH_BRANCH: Rule = [/^git rev-parse --verify/, () => { throw exitError(1); }];
 
-// Virtual locations: the fake Exec never touches them, so they are never created.
-const BASE = path.join(os.tmpdir(), 'jw-repos-fixture');
+// Virtual locations: the fake Exec never touches them, so they are never created. The one exception is the engine
+// checkout's node_modules folder: an engine worktree is refused without it (R78), so it is made here, empty, and removed
+// again when the file's tests are over.
+const BASE = path.join(os.tmpdir(), `jw-repos-fixture-${process.pid}`);
 const paths: RepoPaths = {
   sandBenchReal: path.join(BASE, 'sand-bench-enterprise'),
   sandBenchClean: path.join(BASE, 'sand-bench-clean'),
   engineRoot: path.join(BASE, 'gavriq-test-engine'),
 };
+fs.mkdirSync(path.join(paths.engineRoot, 'node_modules'), { recursive: true });
+after(() => fs.rmSync(BASE, { recursive: true, force: true }));
 const SB_WT = path.join(BASE, 'sbe-wt-kan-123');
 const ENG_WT = path.join(BASE, 'gte-jw-kan-123');
 const noLink = (): void => {};
@@ -98,13 +102,14 @@ test('a Sand Bench worktree is created off origin/main on a fix/kan branch', () 
 
 test('an engine worktree is created beside the engine repository on a claude/jira branch', () => {
   const { exec, calls } = fake([NO_SUCH_BRANCH]);
-  let linked = 0;
-  const made = createWorktree(paths, 'engine', 'KAN-123', 'Fix login', exec, () => { linked += 1; });
+  const links: Array<[string, string]> = [];
+  const made = createWorktree(paths, 'engine', 'KAN-123', 'Fix login', exec, (target, linkPath) => { links.push([target, linkPath]); });
   assert.deepEqual(made, { path: ENG_WT, branch: 'claude/jira-kan-123-fix-login' });
   const add = at(calls, indexOfCall(calls, /^git worktree add /));
   assert.deepEqual(add.args, ['worktree', 'add', '-b', 'claude/jira-kan-123-fix-login', ENG_WT, 'origin/main']);
   for (const c of calls) assert.equal(c.cwd, paths.engineRoot);
-  assert.equal(linked, 0, 'only Sand Bench worktrees get a node_modules link');
+  // R78: the catalogue checks run in this worktree, so it gets the engine checkout's node_modules, as Sand Bench's gets its own.
+  assert.deepEqual(links, [[path.join(paths.engineRoot, 'node_modules'), path.join(ENG_WT, 'node_modules')]]);
 });
 
 test('the slug is sanitised: spaces, punctuation, case, length and empty', () => {
@@ -263,6 +268,69 @@ test('a Sand Bench worktree gets a node_modules link to the real checkout, only 
   });
 });
 
+test('an engine worktree gets a node_modules link to the engine checkout, only when needed (R78)', () => {
+  inTempDir((dir) => {
+    const engine = path.join(dir, 'gavriq-test-engine');
+    const p: RepoPaths = { sandBenchReal: path.join(dir, 'sand-bench-enterprise'), sandBenchClean: path.join(dir, 'clean'), engineRoot: engine };
+    const wt = path.join(dir, 'gte-jw-kan-7');
+    const links: Array<[string, string]> = [];
+    const link = (target: string, linkPath: string): void => { links.push([target, linkPath]); };
+    fs.mkdirSync(path.join(engine, 'node_modules'), { recursive: true });
+    // The Sand Bench checkout's node_modules is never what an engine worktree is linked to.
+    fs.mkdirSync(path.join(p.sandBenchReal, 'node_modules'), { recursive: true });
+
+    const first = fake([NO_SUCH_BRANCH]);
+    createWorktree(p, 'engine', 'KAN-7', 'x', first.exec, link);
+    assert.deepEqual(links, [[path.join(engine, 'node_modules'), path.join(wt, 'node_modules')]]);
+    assert.ok(indexOfCall(first.calls, /^git worktree add /) >= 0);
+
+    // The worktree already has a node_modules: leave it alone.
+    links.length = 0;
+    fs.mkdirSync(path.join(wt, 'node_modules'), { recursive: true });
+    createWorktree(p, 'engine', 'KAN-7', 'x', fake([NO_SUCH_BRANCH]).exec, link);
+    assert.deepEqual(links, []);
+
+    // A reused worktree gets its link too (a crash between "add" and "link" must heal), once it is missing.
+    fs.rmSync(path.join(wt, 'node_modules'), { recursive: true });
+    const porcelain = [`worktree ${toPosix(wt)}`, 'HEAD 6666666666666666666666666666666666666666', 'branch refs/heads/claude/jira-kan-7-x', ''].join('\n');
+    const reuse = fake([[/^git worktree list --porcelain$/, porcelain]]);
+    createWorktree(p, 'engine', 'KAN-7', 'x', reuse.exec, link);
+    assert.equal(indexOfCall(reuse.calls, /worktree add/), -1);
+    assert.deepEqual(links, [[path.join(engine, 'node_modules'), path.join(wt, 'node_modules')]]);
+  });
+});
+
+test('an engine worktree is refused, before any command, when the engine checkout has no node_modules (R78)', () => {
+  inTempDir((dir) => {
+    const engine = path.join(dir, 'gavriq-test-engine');
+    const p: RepoPaths = { sandBenchReal: path.join(dir, 'sand-bench-enterprise'), sandBenchClean: path.join(dir, 'clean'), engineRoot: engine };
+    const wt = path.join(dir, 'gte-jw-kan-7');
+    fs.mkdirSync(engine, { recursive: true });
+    let linked = 0;
+    const { exec, calls } = fake([NO_SUCH_BRANCH]);
+    assert.throws(
+      () => createWorktree(p, 'engine', 'KAN-7', 'x', exec, () => { linked += 1; }),
+      (e: unknown) => {
+        const text = (e as Error).message;
+        assert.match(text, /node_modules/);
+        assert.ok(text.includes(path.join(engine, 'node_modules')), 'the missing folder is named');
+        assert.match(text, /npm ci/, 'and what to do about it');
+        return true;
+      },
+    );
+    assert.equal(calls.length, 0, 'no git command: nothing was fetched, pruned or added');
+    assert.equal(linked, 0);
+    assert.equal(fs.existsSync(wt), false);
+
+    // A worktree that already has its node_modules (made earlier) is still found again: nothing needs linking.
+    fs.mkdirSync(path.join(wt, 'node_modules'), { recursive: true });
+    const porcelain = [`worktree ${toPosix(wt)}`, 'HEAD 6666666666666666666666666666666666666666', 'branch refs/heads/claude/jira-kan-7-x', ''].join('\n');
+    const reuse = fake([[/^git worktree list --porcelain$/, porcelain]]);
+    assert.deepEqual(createWorktree(p, 'engine', 'KAN-7', 'x', reuse.exec, () => { linked += 1; }), { path: wt, branch: 'claude/jira-kan-7-x' });
+    assert.equal(linked, 0);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // removeWorktree and the node_modules link
 // ---------------------------------------------------------------------------
@@ -335,6 +403,37 @@ test('removeWorktree removes the link first and then the Sand Bench worktree fro
         [`git worktree remove --force ${wt}`, real],
       ]);
       assert.ok(fs.existsSync(path.join(real, 'node_modules', 'x.txt')));
+    } finally {
+      removeNodeModulesLink(wt);
+    }
+  });
+});
+
+test('removeWorktree removes the link first and then the engine worktree, and the engine checkout keeps its node_modules (R78)', () => {
+  inTempDir((dir) => {
+    const engine = path.join(dir, 'gavriq-test-engine');
+    const p: RepoPaths = { sandBenchReal: path.join(dir, 'sand-bench-enterprise'), sandBenchClean: path.join(dir, 'clean'), engineRoot: engine };
+    const wt = path.join(dir, 'gte-jw-kan-8');
+    fs.mkdirSync(path.join(engine, 'node_modules'), { recursive: true });
+    fs.writeFileSync(path.join(engine, 'node_modules', 'x.txt'), 'keep me');
+    fs.mkdirSync(wt);
+    linkDirectory(path.join(engine, 'node_modules'), path.join(wt, 'node_modules'));
+    try {
+      let linkGoneWhenGitRan: boolean | undefined;
+      const { exec, calls } = fake([
+        [/^git worktree list --porcelain$/, listing([[engine, 'main'], [wt, 'claude/jira-kan-8-the-fix']])],
+        [/^git worktree remove /, () => {
+          linkGoneWhenGitRan = !fs.existsSync(path.join(wt, 'node_modules')) && fs.existsSync(path.join(engine, 'node_modules', 'x.txt'));
+          return '';
+        }],
+      ]);
+      assert.equal(removeWorktree(p, wt, exec), true);
+      assert.equal(linkGoneWhenGitRan, true, 'by the time git runs, the link is gone and the engine checkout\'s files are intact');
+      assert.deepEqual(calls.map((c) => [lineOf(c), c.cwd]), [
+        ['git worktree list --porcelain', engine],
+        [`git worktree remove --force ${wt}`, engine],
+      ]);
+      assert.equal(fs.readFileSync(path.join(engine, 'node_modules', 'x.txt'), 'utf8'), 'keep me');
     } finally {
       removeNodeModulesLink(wt);
     }

@@ -10,6 +10,9 @@
  * - It never works in the real Sand Bench checkout (`sandBenchReal`) or the clean one (`sandBenchClean`). Each issue gets a
  *   fresh worktree beside the repository. The real checkout's repository is only asked to `fetch`, `rev-parse` and
  *   `worktree list|prune|add|remove`, which never touch its working tree. A worktree path inside either checkout throws.
+ * - Each worktree gets a `node_modules` link to the `node_modules` of the checkout it was made from (the real Sand Bench
+ *   checkout, the engine checkout), so tests can run in it without an install. An engine worktree is refused, before any
+ *   command, when the engine checkout has no `node_modules`: its catalogue checks could not run.
  * - `removeWorktree` removes only a worktree this app made. Its folder must be named exactly as `createWorktree` names it
  *   (`sbe-wt-<key>` or `gte-jw-<key>`, so the operator's own `sbe-wt-pageauth` and the like never qualify) and sit in the
  *   folder `createWorktree` uses; otherwise it throws before running anything. Then git must list it as a registered worktree
@@ -139,7 +142,8 @@ export function linkDirectory(target: string, linkPath: string): void {
 /**
  * Removes the `node_modules` link inside a worktree, and only the link: it is looked at with lstat and removed with an
  * unlink, never a delete that walks into folders, so the folder it points to (the real checkout's node_modules) is left
- * alone. A real folder (not a link) is left for `git worktree remove`. Returns true when a link was removed.
+ * alone; the same for an engine worktree and the engine checkout's node_modules. A real folder (not a link) is left for
+ * `git worktree remove`. Returns true when a link was removed.
  */
 export function removeNodeModulesLink(worktreePath: string): boolean {
   const link = path.join(worktreePath, 'node_modules');
@@ -189,6 +193,11 @@ function parseWorktreeList(output: string): RegisteredWorktree[] {
  * `claude/jira-<key>-<slug>` (key in lower case). Created off `origin/main`. After a crash the same call finds the worktree
  * again (registered with git on that branch) and returns it without adding another; a branch that already exists is
  * checked out into the new worktree rather than created again.
+ *
+ * The worktree's `node_modules` is linked to its checkout's (`sandBenchReal/node_modules`, `engineRoot/node_modules`) when
+ * the worktree has none yet. A Sand Bench checkout without `node_modules` gets no link. An engine worktree that would be
+ * left without one is refused before any command runs: the catalogue checks before the pull request run in it and need
+ * `tsx` and `typescript` from there.
  */
 export function createWorktree(
   p: RepoPaths,
@@ -215,6 +224,13 @@ export function createWorktree(
   if (isSameOrInside(worktreePath, p.sandBenchClean)) {
     throw new Error(`refusing to create a worktree at ${worktreePath}: it is the clean Sand Bench checkout or inside it`);
   }
+  const modules = path.join(repoRoot, 'node_modules');
+  const linkPath = path.join(worktreePath, 'node_modules');
+  if (repo === 'engine' && !pathExists(linkPath) && !pathExists(modules)) {
+    throw new Error(
+      `refusing to make the engine worktree ${worktreePath}: ${modules} is missing, so the catalogue checks could not run in the worktree (it is linked to that folder). Run npm ci in ${path.resolve(p.engineRoot)} and start again.`,
+    );
+  }
 
   const registered = parseWorktreeList(exec('git', ['worktree', 'list', '--porcelain'], repoRoot)).find(
     (w) => !w.prunable && normalise(w.path) === normalise(worktreePath),
@@ -237,11 +253,7 @@ export function createWorktree(
     exec('git', branchExists ? ['worktree', 'add', worktreePath, branch] : ['worktree', 'add', '-b', branch, worktreePath, 'origin/main'], repoRoot);
   }
 
-  if (repo === 'sand-bench') {
-    const realModules = path.join(p.sandBenchReal, 'node_modules');
-    const linkPath = path.join(worktreePath, 'node_modules');
-    if (pathExists(realModules) && !pathExists(linkPath)) link(realModules, linkPath);
-  }
+  if (pathExists(modules) && !pathExists(linkPath)) link(modules, linkPath);
   return { path: worktreePath, branch };
 }
 
@@ -263,8 +275,8 @@ function appBranch(branch: string): { repo: RepoName; key: string } | undefined 
  * engineRoot); otherwise this throws. Then git is asked (`git worktree list --porcelain` in the owning repository) and the
  * path must be a registered worktree on a branch this app names for that key (`fix/<key>-...` for Sand Bench,
  * `claude/jira-<key>-...` for the engine). If it is not, nothing more runs (no link removal, no remove) and this returns
- * false without throwing. Only then is the Sand Bench `node_modules` link removed, without following it, and the worktree
- * removed with `git worktree remove --force`.
+ * false without throwing. Only then is the worktree's `node_modules` link removed (Sand Bench's and the engine's alike),
+ * without following it, and the worktree removed with `git worktree remove --force`.
  */
 export function removeWorktree(p: RepoPaths, worktreePath: string, exec: Exec = defaultExec): boolean {
   const target = path.resolve(worktreePath);
@@ -290,7 +302,8 @@ export function removeWorktree(p: RepoPaths, worktreePath: string, exec: Exec = 
   const made = registered?.branch?.startsWith('refs/heads/') ? appBranch(registered.branch.slice('refs/heads/'.length)) : undefined;
   if (!made || made.repo !== repo || made.key !== key) return false;
 
-  if (repo === 'sand-bench') removeNodeModulesLink(target);
+  // Before the forced remove, for either repository: git must never meet the link, or it could delete through it.
+  removeNodeModulesLink(target);
   exec('git', ['worktree', 'remove', '--force', target], repoRoot);
   return true;
 }

@@ -238,6 +238,8 @@ test('the catalogue implement prompt names the skills, the screen shape and forb
   assert.match(p, /plain language/i);
   assert.match(p, /never weaken, delete or skip/i);
   assert.equal(calls[0]!.cwd, 'D:/wt/gte-jw-kan-41-1');
+  // R78: true for the engine worktree too, now that it is linked to the engine checkout's node_modules.
+  assert.match(p, /node_modules in this worktree is a\s+link \(a junction on Windows\) to the node_modules of the checkout this worktree was made from/);
 });
 
 test('the catalogue implement prompt states what the engine pull request may change, for every kind of work (R74)', async () => {

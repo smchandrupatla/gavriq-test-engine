@@ -92,8 +92,9 @@ const CODE_DENIED = [
   'mcp__claude_ai_Atlassian_MCP',
 ];
 /**
- * A Sand Bench worktree's node_modules is a junction to the real checkout's, so an install, removal or link run there
- * would write through it into the real checkout. Only the implement stage may run npm at all.
+ * A worktree's node_modules is a link (a junction on Windows) to its checkout's: the real Sand Bench checkout's for a Sand
+ * Bench worktree, the engine checkout's for an engine worktree. An install, removal or link run there would write through
+ * it into that checkout. Only the implement stage may run npm at all.
  */
 const NPM_WRITES = [
   'Bash(npm install:*)', 'Bash(npm i:*)', 'Bash(npm ci:*)', 'Bash(npm uninstall:*)', 'Bash(npm update:*)', 'Bash(npm link:*)',
