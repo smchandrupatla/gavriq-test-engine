@@ -63,6 +63,10 @@ interface Config {
   closeFailures: number;
   /** Close runs the hourly limit refuses (StageNotRunError) before the close fails or succeeds. */
   closeRefused: number;
+  /** Close runs that move the issue to Done and then fail (the run died after its transition). */
+  closeFailsAfterMove: number;
+  /** The status the record run leaves the issue in (a run that moved the issue although it must not). */
+  recordMoves?: string;
   postRecordError?: () => Error;
   claimError?: (n: number) => Error | undefined;
   imp: Record<string, ImpStatus>;
@@ -150,6 +154,7 @@ class World {
     descriptionComplete: true,
     closeFailures: 0,
     closeRefused: 0,
+    closeFailsAfterMove: 0,
     imp: {},
     removeResult: true,
     mergeWaitMin: 60,
@@ -326,6 +331,7 @@ class World {
         const text = buildRecordText(c, facts);
         this.issue(c.key).comments.push(text);
         this.records.push({ key: c.key, facts: structuredClone(facts), text });
+        if (this.cfg.recordMoves) this.issue(c.key).status = this.cfg.recordMoves;
       },
       readBack: async (c) => {
         this.calls.push(`readBack ${c.key}`);
@@ -333,7 +339,7 @@ class World {
         const record = this.cfg.readBackRecord
           ? this.cfg.readBackRecord(i)
           : [...i.comments].reverse().find((t) => t.startsWith('Jira worker: closing record')) ?? null;
-        return { record, descriptionComplete: this.cfg.descriptionComplete };
+        return { record, descriptionComplete: this.cfg.descriptionComplete, status: i.status, done: i.status.trim().toLowerCase() === 'done' };
       },
       close: async (c) => {
         this.calls.push(`close ${c.key}`);
@@ -350,6 +356,10 @@ class World {
           throw new Error('The close run failed with exit code 1: the transition to Done was refused');
         }
         this.issue(c.key).status = 'Done';
+        if (this.cfg.closeFailsAfterMove > 0) {
+          this.cfg.closeFailsAfterMove--;
+          throw new Error('The close run failed with exit code 1: the run ended before it gave its result');
+        }
         return { labels };
       },
     };
@@ -1806,4 +1816,74 @@ test('a commit with no changes at all is no commit: the attempt is counted', asy
   assert.equal(w.times('openPr'), 0);
   assert.equal(w.rec('KAN-97').attempts, 1);
   assert.ok(w.notes.some((n) => /left no commit in the Sand Bench worktree/.test(n.comment)));
+});
+
+// ---------------------------------------------------------------- final fix wave (R74 to R84)
+
+test('R75: an issue that is already Done before the worker\'s own close is parked needs-owner and never closed', async () => {
+  // The record run moved the issue (the tool is gone from its list; this is what the read-back is for if one ever does).
+  const w = new World({ recordMoves: 'Done' });
+  w.addIssue({ key: 'KAN-101', labels: ['customer-x'] });
+  const d = w.deps();
+  await runCycle(d);
+  assert.equal(stageOf(w, 'KAN-101'), 'merged');
+  assert.equal(await runCycle(d), 'worked');
+  const rec = w.rec('KAN-101');
+  assert.equal(rec.stage, 'parked');
+  assert.match(rec.parkedReason ?? '', /already Done/);
+  assert.match(rec.parkedReason ?? '', /before the worker's closing check/);
+  assert.equal(w.times('close'), 0, 'the worker never runs its close on it');
+  assert.equal(w.times('readBack'), 1);
+  assert.deepEqual(w.issue('KAN-101').labels, ['customer-x', 'worker-reviewed', 'jira-worker', 'needs-owner']);
+  assert.equal(rec.attempts, 0, 'not the issue\'s failed attempt');
+  assert.ok(w.notes.some((n) => n.add.includes('needs-owner') && /already Done/.test(n.comment)));
+  // It stays parked: later cycles do nothing with it.
+  assert.equal(await runCycle(d), 'idle');
+  assert.equal(w.times('close'), 0);
+});
+
+test('R75: an issue someone else moved to Done while it waited for the proof is parked, even when the gate would pass', async () => {
+  const w = new World({ window: () => false });
+  w.addIssue({ key: 'KAN-102' });
+  const d = w.deps();
+  await runCycle(d);
+  assert.equal(stageOf(w, 'KAN-102'), 'merged');
+  w.issue('KAN-102').status = 'Done'; // changed outside the worker
+  w.cfg.window = () => true;
+  await w.runUntil(d, () => ['parked', 'closed'].includes(stageOf(w, 'KAN-102')));
+  assert.equal(stageOf(w, 'KAN-102'), 'parked');
+  assert.equal(w.times('close'), 0);
+  assert.ok(w.issue('KAN-102').labels.includes('needs-owner'));
+  assert.ok(!w.issue('KAN-102').labels.includes('worker-done'));
+});
+
+test('R75: a close that moved the issue to Done and then failed is run again after a restart, not parked', async () => {
+  const w = new World({ closeFailsAfterMove: 1 });
+  w.addIssue({ key: 'KAN-103' });
+  const d = w.deps();
+  await runCycle(d);
+  await runCycle(d);
+  assert.equal(stageOf(w, 'KAN-103'), 'proved');
+  assert.equal(w.issue('KAN-103').status, 'Done', 'the worker\'s own close moved it');
+  const d2 = w.restart();
+  await runCycle(d2);
+  assert.equal(stageOf(w, 'KAN-103'), 'closed');
+  assert.equal(w.times('close'), 2);
+  assert.ok(!w.issue('KAN-103').labels.includes('needs-owner'));
+  assert.equal(w.times('postRecord'), 1);
+});
+
+test('R75: a refused close run is not the worker\'s own close: Done after it still parks', async () => {
+  const w = new World({ closeRefused: 1 });
+  w.addIssue({ key: 'KAN-104' });
+  const d = w.deps();
+  await runCycle(d);
+  await runCycle(d); // the close run is refused by the hourly limit: nothing happened in Jira
+  assert.equal(stageOf(w, 'KAN-104'), 'proved');
+  assert.equal(w.issue('KAN-104').status, 'In Progress');
+  w.issue('KAN-104').status = 'Done'; // someone else closes it meanwhile
+  await runCycle(d);
+  assert.equal(stageOf(w, 'KAN-104'), 'parked');
+  assert.equal(w.times('close'), 1, 'only the refused run');
+  assert.ok(w.issue('KAN-104').labels.includes('needs-owner'));
 });

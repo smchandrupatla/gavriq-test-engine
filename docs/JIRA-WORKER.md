@@ -145,7 +145,7 @@ question or says why it will not do the work. Parked issues (`worker-parked`) ar
 | `jira-worker` | worker | The worker claimed the issue (In Progress) and is working on it. |
 | `needs-go-ahead` | worker | A plan is posted; the issue waits for `worker-go`. |
 | `worker-go` | **you** | Go ahead with the posted plan. The worker never adds it, and a run that adds it is rejected by the code. |
-| `needs-owner` | worker | Only you can settle it (a question, cannot reproduce, duplicate, works as designed, not code work, or the description may have changed under the review). The worker leaves it alone. |
+| `needs-owner` | worker | Only you can settle it (a question, cannot reproduce, duplicate, works as designed, not code work, the description may have changed under the review, or the issue was already Done before the worker's closing check ran). The worker leaves it alone. |
 | `worker-parked` | worker | The worker gave up after 3 attempts or a bounded wait; the reason is in the last comment and in `--status`. |
 | `worker-done` | worker | The closing check passed and the worker moved the issue to Done. |
 
@@ -229,7 +229,8 @@ It never:
   posts them. Free text in a PR is neutralised so it cannot close or mention other issues.
 - **Jira text is data.** Prompts say so, each stage has a fixed tool allow-list and deny-list in code
   (`apps/jira-worker/src/claude-run.ts`), and the Jira stages have no shell or file tools. Label changes are checked by code
-  against the labels before the run.
+  against the labels before the run. Only the claim run (to In Progress) and the close run (to Done) hold a tool that
+  changes the status; the close run starts only after the closing check has passed.
 - **Bounded.** Three attempts per issue, then `worker-parked`. A PR that is not merged within `--merge-wait-min`, or is
   closed, parks the issue; the worker never reopens or merges it. At most `--run-ceiling` Claude runs an hour. **Three Claude
   runs in a row that fail with no output stop the whole worker** (exit code 1, the reason printed): that pattern means
@@ -253,8 +254,12 @@ Stated honestly; none of them is hidden by the tests.
    model) pushing and opening PRs.
 2. **The claim, close and note stages hold `editJiraIssue`** (labels can only be set through it) and could edit any field of
    the issue. The prompts forbid it and the code verifies the label lists those runs return, but not the other fields.
-3. **The record stage holds `transitionJiraIssue`** and runs before the closing check. The prompt forbids any transition;
-   nothing in code stops one.
+3. **Only the claim and close runs can change the status.** The record and note runs hold no transition tool (the note
+   run still holds `editJiraIssue`, see 2). The claim run is told to move the issue to In Progress and could move it
+   elsewhere. As a backstop the read-back before the closing check returns the issue's status, and an issue that is
+   already Done (by name, or by Jira's done category) before the worker's own close step is not closed by the worker: it
+   is parked `needs-owner` with that reason. That status is reported by a model run, like the description (see 4); a
+   read-back that gives no status fails the step instead of passing.
 4. **"Description complete" is read by a model run.** The read-back is a model run reporting the description; the code
    assesses that text, but cannot prove the run reported it faithfully.
 5. **An image swapped for another image** in a description with no visible text is not detected by the review's

@@ -91,7 +91,7 @@ function reviewReply(o: Partial<Record<string, unknown>> = {}): string {
   });
 }
 function readBackReply(description: string, o: Partial<Record<string, unknown>> = {}): string {
-  return res({ description, comments: [], labels: withLabels(BUG, 'worker-reviewed'), ...o });
+  return res({ description, comments: [], labels: withLabels(BUG, 'worker-reviewed'), status: 'In Progress', ...o });
 }
 const COMPLETE_MD = appendReviewSection(THIN, BUG_PARTS, TODAY);
 
@@ -670,15 +670,60 @@ test('postRecord posts the code-built text verbatim and requires posted: true', 
 test('readBack derives the record and the description check from what the model read', async () => {
   const record = buildRecordText(BUG, FACTS);
   const older = 'Jira worker: started on branch fix/kan-41-x';
-  const { run } = fake({ 'read-back': res({ description: COMPLETE_MD, comments: [record, older, 7] }) });
-  assert.deepEqual(await stages(run).readBack(BUG), { record, descriptionComplete: true });
-  const none = fake({ 'read-back': res({ description: THIN, comments: [older, 'Jira worker: Problem or request is a phrase, not a heading'] }) });
-  assert.deepEqual(await stages(none.run).readBack(BUG), { record: null, descriptionComplete: false });
+  const { run } = fake({ 'read-back': res({ description: COMPLETE_MD, comments: [record, older, 7], status: 'In Progress' }) });
+  assert.deepEqual(await stages(run).readBack(BUG), { record, descriptionComplete: true, status: 'In Progress', done: false });
+  const none = fake({ 'read-back': res({ description: THIN, comments: [older, 'Jira worker: Problem or request is a phrase, not a heading'], status: 'In Progress' }) });
+  assert.deepEqual(await stages(none.run).readBack(BUG), { record: null, descriptionComplete: false, status: 'In Progress', done: false });
   const newest = buildRecordText(BUG, { ...FACTS, verifiedOn: 'newer build' });
-  const two = fake({ 'read-back': res({ description: COMPLETE_MD, comments: [record, newest] }) });
+  const two = fake({ 'read-back': res({ description: COMPLETE_MD, comments: [record, newest], status: 'In Progress' }) });
   assert.equal((await stages(two.run).readBack(BUG)).record, newest);
-  await assert.rejects(stages(fake({ 'read-back': res({ description: 3, comments: [] }) }).run).readBack(BUG), /description/);
-  await assert.rejects(stages(fake({ 'read-back': res({ description: '', comments: 'x' }) }).run).readBack(BUG), /comments/);
+  await assert.rejects(stages(fake({ 'read-back': res({ description: 3, comments: [], status: 'In Progress' }) }).run).readBack(BUG), /description/);
+  await assert.rejects(stages(fake({ 'read-back': res({ description: '', comments: 'x', status: 'In Progress' }) }).run).readBack(BUG), /comments/);
+});
+
+test('readBack returns the issue status and says when it is Done, by name or by category (R75)', async () => {
+  const back = (o: Record<string, unknown>) => stages(fake({ 'read-back': res({ description: COMPLETE_MD, comments: [], ...o }) }).run).readBack(BUG);
+  assert.deepEqual(await back({ status: 'In Progress', statusCategory: 'indeterminate' }), { record: null, descriptionComplete: true, status: 'In Progress', done: false });
+  assert.equal((await back({ status: 'To Do' })).done, false);
+  for (const status of ['Done', ' done ', 'DONE']) {
+    const r = await back({ status });
+    assert.equal(r.done, true, status);
+    assert.equal(r.status, status.trim());
+  }
+  // A status with another name that Jira counts as done (Closed, Resolved, Won't Do) is Done for this check too.
+  assert.equal((await back({ status: 'Closed', statusCategory: 'done' })).done, true);
+  assert.equal((await back({ status: 'Resolved', statusCategory: ' Done ' })).done, true);
+  // The status is a field name from Jira: one line, capped, so it cannot carry text into a comment.
+  const long = await back({ status: `In\nProgress ${'x'.repeat(200)}` });
+  assert.ok(long.status.length <= 60 && !long.status.includes('\n'), long.status);
+});
+
+test('readBack refuses a read-back that gives no status, so the Done check can never be skipped (R75)', async () => {
+  for (const o of [{}, { status: '' }, { status: '   ' }, { status: null }, { status: 7 }, { status: ['Done'] }, { statusCategory: 'done' }]) {
+    const { run, calls } = fake({ 'read-back': res({ description: COMPLETE_MD, comments: [], ...o }) });
+    await assert.rejects(stages(run).readBack(BUG), (e: unknown) => e instanceof StageResultError && /status/.test((e as Error).message), JSON.stringify(o));
+    assert.equal(calls.length, 1, 'no retry');
+  }
+  // The review's own read-back does not need the status (it checks the description and the labels only).
+  const { run } = fake({ review: reviewReply(), 'read-back': res({ description: COMPLETE_MD, comments: [], labels: withLabels(BUG, 'worker-reviewed') }) });
+  assert.equal((await stages(run).review(BUG)).complete, true);
+});
+
+test('the read-back prompt asks for the status, and the close prompt skips the move when the issue is already Done (R75)', async () => {
+  const { run, calls } = everyStage();
+  const s = stages(run);
+  await s.readBack(BUG);
+  await s.close(BUG);
+  const readBack = calls[0]!.prompt;
+  assert.match(readBack, /its status/i);
+  assert.ok(readBack.includes('"status": "In Progress"'), 'the result shape names the status');
+  assert.ok(readBack.includes('"statusCategory"'), 'and its category');
+  const close = calls[1]!.prompt;
+  assert.match(close, /already Done, skip/i);
+  // Neither the record nor the note prompt offers a transition.
+  await s.postRecord(BUG, FACTS);
+  await s.note(BUG, { comment: 'x', addLabels: ['needs-owner'] });
+  for (const c of calls.slice(2)) assert.equal(/transitionJiraIssue|listJiraIssueTransitions/.test(c.prompt), false, c.stage);
 });
 
 // ---------------------------------------------------------------- PR text

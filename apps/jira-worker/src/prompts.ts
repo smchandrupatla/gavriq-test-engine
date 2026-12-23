@@ -261,11 +261,12 @@ export function readBackPrompt(c: Candidate, o: { cloudId: string }): string {
     '',
     'Steps:',
     `1. getJiraIssue ${key}: return its description exactly as the tool gives it (markdown or HTML), not reformatted, not`,
-    '   shortened, and its labels.',
+    '   shortened, its labels, its status (the status name, such as "To Do", "In Progress" or "Done") and its status',
+    '   category (the key Jira gives under the status: "new", "indeterminate" or "done"; null when Jira gives none).',
     `2. listJiraIssueComments ${key}, every page: return the full bodies of the comments that start with "Jira worker:",`,
     '   oldest first and newest last, exactly as the tool gives them.',
     '',
-    resultShape('{"description": "...", "comments": ["Jira worker: ..."], "labels": ["..."]}'),
+    resultShape('{"description": "...", "comments": ["Jira worker: ..."], "labels": ["..."], "status": "In Progress", "statusCategory": "indeterminate"}'),
   ].join('\n');
 }
 
@@ -338,8 +339,9 @@ export function closePrompt(c: Candidate, o: { cloudId: string }): string {
     `1. ${labelRule(['worker-done'], []).replace(/\n/g, '\n   ')}`,
     `2. Post the comment "${COMMENT_PREFIX}the closing check passed (see the closing record above); moving this issue to Done."`,
     '   with contentFormat "markdown".',
-    `3. Move ${key} to Done with transitionJiraIssue, targetStatus {"name": "Done"}. If the tool reports that a resolution`,
-    '   is required, pass fields {"resolution": {"name": "Done"}}; set no other field.',
+    `3. Move ${key} to Done with transitionJiraIssue, targetStatus {"name": "Done"} (if the issue is already Done, skip`,
+    '   this step). If the tool reports that a resolution is required, pass fields {"resolution": {"name": "Done"}}; set',
+    '   no other field.',
     `4. Read the issue again with getJiraIssue (${LABEL_READ}) and return its status name and its labels exactly as Jira`,
     '   gives them.',
     '',

@@ -47,9 +47,11 @@ const JIRA_READ = ['searchJiraIssuesUsingJql', 'getJiraIssue', 'listJiraIssueCom
 const jira = (...writes: string[]): string[] => [...JIRA_READ, ...writes.map((t) => ATLASSIAN + t)];
 
 /**
- * For the stages that change labels or the status. Labels are set only through `editJiraIssue`, which replaces the whole
- * list (so the code checks the list each of these runs returns); `listJiraIssueTransitions` is read-only and tells the run
- * which transitions exist and which fields (such as a resolution) they need.
+ * For the two stages that change the status: claim (to In Progress) and close (to Done). Labels are set only through
+ * `editJiraIssue`, which replaces the whole list (so the code checks the list each of these runs returns);
+ * `listJiraIssueTransitions` is read-only and tells the run which transitions exist and which fields (such as a
+ * resolution) they need. No other stage holds a transition tool: the record run only posts a comment and the note run
+ * posts a comment and sets labels, so neither can move an issue to Done outside the closing check.
  */
 const STATUS_AND_LABELS = ['addOrEditJiraIssueComment', 'transitionJiraIssue', 'editJiraIssue', 'listJiraIssueTransitions'];
 
@@ -58,9 +60,9 @@ const TOOLS: Record<StageName, readonly string[]> = {
   'read-back': jira(),
   review: jira('editJiraIssue', 'addOrEditJiraIssueComment'),
   claim: jira(...STATUS_AND_LABELS),
-  record: jira('addOrEditJiraIssueComment', 'transitionJiraIssue'),
+  record: jira('addOrEditJiraIssueComment'),
   close: jira(...STATUS_AND_LABELS),
-  note: jira(...STATUS_AND_LABELS),
+  note: jira('addOrEditJiraIssueComment', 'editJiraIssue'),
   // The code stages never see Jira, never push, and have no gh or docker: only the loop opens pull requests.
   implement: [
     'Read', 'Edit', 'Write', 'Grep', 'Glob',

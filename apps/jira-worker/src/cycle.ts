@@ -151,6 +151,8 @@ interface Saved {
   linked?: Record<string, string>;
   followUpNote?: string;
   recordPosted?: boolean;
+  /** Set right before the worker's own close run starts (cleared when that run was refused): see closeIfProven. */
+  closeStarted?: boolean;
   pendingPark?: { reason: string; labels: WorkerLabel[] };
 }
 
@@ -1006,6 +1008,17 @@ async function closeIfProven(d: WorkerDeps, key: string): Promise<CycleResult> {
     if (d.stopRequested()) return 'stopped';
   }
   const back = await d.stages.readBack(c);
+  // Only the worker's own close step, after the check below has passed, may move the issue to Done. One that is Done
+  // already (and not by a close run of this worker that got as far as its transition and then failed) was moved outside
+  // the check: it is not closed by the worker and goes to the owner.
+  if (back.done !== false && !saved(r).closeStarted) {
+    return park(
+      d,
+      key,
+      `${key} was already Done in Jira (status "${back.status}") before the worker's closing check ran: its status was changed outside the check, so the worker did not close it and added no worker-done. The work the worker did is in its comments above; the owner decides whether the issue stays Done.`,
+      ['needs-owner'],
+    );
+  }
   const commitsOnMain: Record<string, boolean> = {};
   for (const pr of r.prs) {
     const commit = pr.mergeCommit?.trim();
@@ -1040,13 +1053,17 @@ async function closeIfProven(d: WorkerDeps, key: string): Promise<CycleResult> {
   // Label, comment, transition. If the transition fails the issue stays at proved with its record posted: the next pass
   // reads it back and runs the close again, without posting the record a second time.
   let out: { labels: string[] };
+  // Saved before the run: a close that moved the issue and then failed is the worker's own, so the next pass runs the
+  // close again instead of parking the issue as "already Done".
+  put(d, key, 'proved', {}, { closeStarted: true });
   try {
     out = await d.stages.close(c);
   } catch (e) {
     // The close sets the label before it posts and transitions, so a close that ran and failed most likely left
     // worker-done on the issue: the next stage's label list must include it, or its own label check rejects the list.
-    // A refused close run (the hourly limit) did nothing in Jira, so nothing is carried.
-    if (!(e instanceof StageNotRunError)) put(d, key, 'proved', {}, { labels: unique([...c.labels, 'worker-done']) });
+    // A refused close run (the hourly limit) did nothing in Jira, so nothing is carried and no close has started.
+    if (e instanceof StageNotRunError) put(d, key, 'proved', {}, { closeStarted: undefined });
+    else put(d, key, 'proved', {}, { labels: unique([...c.labels, 'worker-done']) });
     throw e;
   }
   put(d, key, 'closed', {}, { labels: out.labels });

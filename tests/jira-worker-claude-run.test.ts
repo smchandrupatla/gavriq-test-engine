@@ -160,9 +160,11 @@ test('every stage gets exactly its tool list', () => {
   assert.deepEqual(toolsFor('pick'), READS);
   assert.deepEqual(toolsFor('read-back'), READS);
   assert.deepEqual(toolsFor('review'), [...READS, `${ATL}editJiraIssue`, `${ATL}addOrEditJiraIssueComment`]);
-  assert.deepEqual(toolsFor('record'), [...READS, `${ATL}addOrEditJiraIssueComment`, `${ATL}transitionJiraIssue`]);
+  // The record run only posts a comment; the note run posts a comment and sets labels (only editJiraIssue can).
+  assert.deepEqual(toolsFor('record'), [...READS, `${ATL}addOrEditJiraIssueComment`]);
+  assert.deepEqual(toolsFor('note'), [...READS, `${ATL}addOrEditJiraIssueComment`, `${ATL}editJiraIssue`]);
   // Labels are set only through editJiraIssue (the full list); listJiraIssueTransitions is read-only.
-  for (const stage of ['claim', 'close', 'note'] as const) {
+  for (const stage of ['claim', 'close'] as const) {
     assert.deepEqual(
       toolsFor(stage),
       [...READS, `${ATL}addOrEditJiraIssueComment`, `${ATL}transitionJiraIssue`, `${ATL}editJiraIssue`, `${ATL}listJiraIssueTransitions`],
@@ -175,6 +177,16 @@ test('every stage gets exactly its tool list', () => {
     'Bash(npm:*)', 'Bash(npx:*)', 'Bash(node:*)',
   ]);
   assert.deepEqual(toolsFor('diff-review'), ['Read', 'Grep', 'Glob', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git show:*)']);
+});
+
+test('only claim and close can change the status: no other stage holds a transition tool (R75)', () => {
+  const holders = ALL_STAGES.filter((stage) => toolsFor(stage).some((t) => /transition/i.test(t)));
+  assert.deepEqual(holders.sort(), ['claim', 'close']);
+  // record runs before the closing check and note carries the most Jira-derived text: neither may move the issue.
+  for (const stage of ['record', 'note', 'review', 'pick', 'read-back'] as const) {
+    assert.equal(toolsFor(stage).includes(`${ATL}transitionJiraIssue`), false, stage);
+    assert.equal(toolsFor(stage).includes(`${ATL}listJiraIssueTransitions`), false, stage);
+  }
 });
 
 test('no stage lists git push, gh or docker among its allowed tools', () => {

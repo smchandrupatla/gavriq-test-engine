@@ -273,10 +273,30 @@ function validateReview(r: Obj): ReviewResult & { descriptionStart: string; labe
   };
 }
 
-function validateReadBack(r: Obj): { description: string; comments: string[]; labels: unknown } {
+interface ReadBack {
+  description: string;
+  comments: string[];
+  labels: unknown;
+  /** The status name and its category as the run reported them, one line each; '' when it gave none. */
+  status: string;
+  statusCategory: string;
+}
+
+function validateReadBack(r: Obj): ReadBack {
   if (typeof r.description !== 'string') throw bad('read-back', 'description', 'it must be the description as a string');
   if (!Array.isArray(r.comments)) throw bad('read-back', 'comments', 'it must be a list of comment bodies');
-  return { description: r.description, comments: r.comments.filter((x): x is string => typeof x === 'string'), labels: r.labels };
+  return {
+    description: r.description,
+    comments: r.comments.filter((x): x is string => typeof x === 'string'),
+    labels: r.labels,
+    status: typeof r.status === 'string' ? oneLine(r.status, 60) : '',
+    statusCategory: typeof r.statusCategory === 'string' ? oneLine(r.statusCategory, 40) : '',
+  };
+}
+
+/** Done by its name, or by the category Jira files the status under (Closed, Resolved and the like count as done). */
+function isDone(status: string, category: string): boolean {
+  return status.trim().toLowerCase() === 'done' || category.trim().toLowerCase() === 'done';
 }
 
 /** Control characters, and the backtick (no real path in either repository has one; it could break out of a code span). */
@@ -342,7 +362,7 @@ export function makeStages(run: Runner, o: StageOptions) {
     if (r.done !== true) throw new StageResultError(`the ${stage} run did not report "done": true, so the change cannot be taken as made`);
   };
 
-  async function readDescription(c: Candidate): Promise<{ description: string; comments: string[]; labels: unknown }> {
+  async function readDescription(c: Candidate): Promise<ReadBack> {
     return validateReadBack(asObject(await call('read-back', readBackPrompt(c, { cloudId })), 'read-back'));
   }
 
@@ -485,9 +505,14 @@ export function makeStages(run: Runner, o: StageOptions) {
       if (r.posted !== true) throw new StageResultError('the record run did not report "posted": true');
     },
 
-    /** The newest worker comment that is a closing record (or null), and whether the description is complete now. */
-    async readBack(c: Candidate): Promise<{ record: string | null; descriptionComplete: boolean }> {
+    /**
+     * The newest worker comment that is a closing record (or null), whether the description is complete now, and the
+     * issue's status: its name, and `done` when the name is Done or Jira files it under the done category. A read-back
+     * that gives no status throws, so the cycle's "already Done before the close" check can never be skipped.
+     */
+    async readBack(c: Candidate): Promise<{ record: string | null; descriptionComplete: boolean; status: string; done: boolean }> {
       const back = await readDescription(c);
+      if (back.status === '') throw bad('read-back', 'status', 'it must be the name of the issue\'s status, so the worker can tell whether the issue is already Done');
       const heading = `"${RECORD_HEADINGS[0]}"`;
       let record: string | null = null;
       for (let i = back.comments.length - 1; i >= 0 && record === null; i--) {
@@ -495,7 +520,12 @@ export function makeStages(run: Runner, o: StageOptions) {
         if (!textStream(body.slice(0, 300)).startsWith('jiraworker')) continue;
         if (!validateRecord(body, { prs: [], tests: [] }).some((p) => p.includes(heading))) record = body;
       }
-      return { record, descriptionComplete: assess(back.description, c.type).complete };
+      return {
+        record,
+        descriptionComplete: assess(back.description, c.type).complete,
+        status: back.status,
+        done: isDone(back.status, back.statusCategory),
+      };
     },
 
     /** Label `worker-done` and Done; the run must report the status Done and the full label list. */
