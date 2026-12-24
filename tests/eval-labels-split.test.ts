@@ -7,9 +7,11 @@ test('an applied rewrite is a case to improve', () => {
   assert.equal(labelFor('applied', null, 'checkpoints'), 'improve');
 });
 
-test('a declined case accepts either answer, except stability, which should hold', () => {
+test('a declined case accepts either answer; a declined stability case holds only when every failure was the machine being busy', () => {
   assert.equal(labelFor('no_change', null, 'checkpoints'), 'either');
-  assert.equal(labelFor('no_change', null, 'stability'), 'hold');
+  assert.equal(labelFor('no_change', null, 'stability'), 'either');
+  assert.equal(labelFor('no_change', null, 'stability', false), 'either');
+  assert.equal(labelFor('no_change', null, 'stability', true), 'hold');
 });
 
 test('a rewrite put back because a real run failed or got slower means hold', () => {

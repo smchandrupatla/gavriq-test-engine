@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inventedValues, scoreCase } from '../evals/fixer-quality/scorer.js';
 import { claimFor, type FixerEvalCase } from '../evals/fixer-quality/case.js';
-import { hasLiteralPassword } from '../scripts/evals/export.js';
+import { hasLiteralPassword, latestLabelled, type ProposalRow } from '../scripts/evals/export.js';
 import type { Label } from '../evals/lib/labels.js';
 
 const BEFORE = `{
@@ -30,9 +30,48 @@ test('template values are skipped', () => {
   assert.deepEqual(inventedValues(BEFORE, addCheck(`{ path: 'id', equals: '{{saved.id}}' }`)), []);
 });
 
-test('a request path not in the case is invented, a templated url is not', () => {
+test('a request path not in the case is invented, and so is a templated url whose fixed part is new', () => {
   const after = BEFORE.replace(`url: '{{api}}/health',`, `url: '{{api}}/admin', path: '/admin',`);
-  assert.deepEqual(inventedValues(BEFORE, after), ['/admin']);
+  assert.deepEqual(inventedValues(BEFORE, after), ['{{api}}/admin', '/admin']);
+});
+
+test('a templated value whose fixed parts are all in the case is not invented', () => {
+  assert.deepEqual(inventedValues(BEFORE, addCheck(`{ path: 'url', equals: '{{api}}/health' }, { path: 'id', equals: '{{saved.id}}' }`)), []);
+  assert.deepEqual(inventedValues(BEFORE, addCheck("{ path: 'msg', equals: 'answers ${run.id}' }")), []);
+  assert.deepEqual(inventedValues(BEFORE, addCheck("{ path: 'msg', equals: 'deleted ${run.id}' }")), ['deleted ${run.id}']);
+});
+
+test('a value the proven rewrite used is not invented', () => {
+  const after = addCheck(`{ path: 'status', equals: 'ok' }`);
+  assert.deepEqual(inventedValues(BEFORE, after, after), []);
+  assert.deepEqual(inventedValues(BEFORE, after, BEFORE), ['ok']);
+});
+
+test('text the reply must not contain is not an expected value', () => {
+  const after = BEFORE.replace('expected_status: 200,', `expected_status: 200, expected_body_not_contains: ['stack trace'],`);
+  assert.deepEqual(inventedValues(BEFORE, after), []);
+});
+
+test('the proven rewrite scores the full label weight', () => {
+  const after = addCheck(`{ path: 'status', equals: 'ok' }`);
+  const s = scoreCase({ ...evalCase('improve'), proven_after: after }, after);
+  assert.equal(s.outcome, 'rewrite');
+  assert.equal(s.points, 1);
+});
+
+test('a case followed by prose that quotes a brace is refused the way the fixer refuses it', () => {
+  const s = scoreCase(evalCase('improve'), `${addCheck(`{ path: 'name', equals: 'Health answers' }`)}\n\nThis adds { path: 'name' } to the first step.`);
+  assert.equal(s.outcome, 'unparsable');
+  assert.equal(s.points, 0);
+  assert.match(s.reason, /not a clean case definition/);
+});
+
+test('a rewrite that adds more lines than the cap allows is refused', () => {
+  const big = addCheck(Array.from({ length: 30 }, () => `{ path: 'name', equals: 'Health answers' }`).join(',\n'));
+  const s = scoreCase(evalCase('improve'), big, 10);
+  assert.equal(s.outcome, 'gate_failed');
+  assert.equal(s.points, 0);
+  assert.match(s.reason, /cap of 10 lines/);
 });
 
 test('body text and header values count, each once', () => {
@@ -95,4 +134,42 @@ test('claimFor hands the prompt builder the stored case', () => {
 test('a literal password in a case is found, a reference to one is not', () => {
   assert.equal(hasLiteralPassword(`{ password: 'hunter22' }`), true);
   assert.equal(hasLiteralPassword(`{ password: ENV.password }`), false);
+});
+
+const row = (over: Partial<ProposalRow>): ProposalRow => ({
+  case_key: 'SB-X', source_file: 'x.ts', focus: 'checkpoints', before_source: BEFORE, after_source: null,
+  rationale_inputs: {}, status: 'applied', reason: null, created_at: '2026-12-01T00:00:00Z', rewritten_since: false, ...over,
+});
+
+test('the export takes the newest proposal that has a label, not the newest proposal', () => {
+  const picked = latestLabelled([
+    row({ status: 'rejected', reason: 'the quality loop stopped', created_at: '2026-12-03T00:00:00Z' }),
+    row({ status: 'rejected', reason: 'run 1 of 3 did not pass: expected 200 got 404', created_at: '2026-12-02T00:00:00Z' }),
+    row({ status: 'applied', created_at: '2026-12-01T00:00:00Z' }),
+  ]);
+  assert.equal(picked.length, 1);
+  assert.equal(picked[0]!.label, 'hold');
+  assert.equal(picked[0]!.row.created_at, '2026-12-02T00:00:00Z');
+});
+
+test('an applied proposal carries its rewrite as the proven one; other outcomes do not', () => {
+  const [applied] = latestLabelled([row({ after_source: 'AFTER' })]);
+  assert.equal(applied!.proven_after, 'AFTER');
+  const [held] = latestLabelled([row({ status: 'rejected', reason: 'run time went from 2s to 9s', after_source: 'AFTER' })]);
+  assert.equal(held!.proven_after, undefined);
+});
+
+test('a declined stability case holds only when its flakiness was load-only', () => {
+  const ri = (loadOnly: boolean) => ({ focus: 'stability', flaky: { runs: 10, passed: 8, failed: 2, loadOnly } });
+  const picked = latestLabelled([
+    row({ case_key: 'A', focus: 'stability', status: 'no_change', rationale_inputs: ri(true) }),
+    row({ case_key: 'B', focus: 'stability', status: 'no_change', rationale_inputs: ri(false) }),
+  ]);
+  assert.deepEqual(picked.map((p) => [p.row.case_key, p.label]), [['A', 'hold'], ['B', 'either']]);
+});
+
+test('an escaped value is found in the case as it is written there', () => {
+  const after = addCheck(String.raw`{ path: 'name', matches: '^\\S' }`);
+  assert.deepEqual(inventedValues(BEFORE, after, after), []);
+  assert.deepEqual(inventedValues(BEFORE, after), [String.raw`^\S`]);
 });

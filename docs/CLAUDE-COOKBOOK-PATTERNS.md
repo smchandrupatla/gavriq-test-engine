@@ -21,7 +21,7 @@ Design: [docs/superpowers/specs/2026-12-24-cookbook-evals-and-prompt-research-de
 
 | Recipe | What it is for | Here |
 |---|---|---|
-| Building evals | Score a prompt or model change on fixed inputs before it ships | `evals/fixer-quality/` (310 past rewrite proposals, labelled by what really happened) and `evals/insights-review/` (22 stored snapshots). The runner is `evals/lib/runner.ts`, used through `scripts/evals/run.ts`. |
+| Building evals | Score a prompt or model change on fixed inputs before it ships | `evals/fixer-quality/` (321 past rewrite proposals, labelled by what really happened) and `evals/insights-review/` (22 stored snapshots). The runner is `evals/lib/runner.ts`, used through `scripts/evals/run.ts`. |
 | Prompt caching | Pay about a tenth for a prefix that repeats | The fixer's fixed rules become a cached system block (`apps/fixer-agent/src/api-request.ts`). The analyst's system prompt is a cached block too (`analystRequest`), and its usage records the cache reads. Both take effect only on the API path. |
 | JSON mode / structured output | Replies that always match a schema | Already used: `betaZodOutputFormat` in the analyst, the diagnosis and the change suggestion. The fixer answers with a case literal that the quality gate checks instead. |
 | Classification | Sort inputs into labels with a model | Not used. Failure classification is rules-based (`apps/api/src/classify.ts`, `apps/api/src/classification.ts`). It is cheap, needs no key, and its rules are tested. |

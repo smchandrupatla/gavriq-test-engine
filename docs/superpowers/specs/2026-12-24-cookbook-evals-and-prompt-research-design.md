@@ -103,8 +103,8 @@ Each eval is a folder: `evals/<target>/cases.jsonl` (inputs, committed), `evals/
   | Label (from history) | `NO_CHANGE` | Rewrite that passes the gate | Rewrite that fails the gate or does not parse |
   |---|---|---|---|
   | `improve`: applied, i.e. a rewrite survived three real runs | 0.25 | 1 | 0 |
-  | `either`: the model declined (`no_change`), any focus but stability | 1 | 0.75 | 0 |
-  | `hold`: a rewrite was put back because a real run failed on it or it got slower, or a stability case that ended `no_change` (load-only flakiness, which the prompt says must get `NO_CHANGE`) | 1 | 0.5 | 0 |
+  | `either`: the model declined (`no_change`), except the load-only stability case below | 1 | 0.75 | 0 |
+  | `hold`: a rewrite was put back because a real run failed on it or it got slower, or a stability case that ended `no_change` when its stored evidence says every failure was the machine being busy (`flaky.loadOnly`, which the prompt says must get `NO_CHANGE`) | 1 | 0.5 | 0 |
 
   Rejections for reasons outside the rewrite (the loop was stopped or restarted, "no result in N minutes", "check
   unavailable", "not queued", diff-cap refusals) carry no label and are left out of the eval. On 2026-12-24 these were
@@ -112,10 +112,14 @@ Each eval is a folder: `evals/<target>/cases.jsonl` (inputs, committed), `evals/
   - The output is parsed with the fixer's own `extractLiteral` (moved to an importable module).
   - The gate is `gateRewrite`, or `gateStability` for the stability focus, with the case's stored stats (`p50_ms` and
     the rest of `rationale_inputs`).
+  - Before the gate, the reply passes the fixer's own pre-post checks (`checkCaseLiteral`, the diff cap); failing either
+    scores 0.
   - **Invented expectations:** a gate-passing rewrite loses 0.25, floored at 0.1, for each *expected value* it adds that
-    is not in `before_source`. Expected values are string values under `equals`, `contains`, `matches`, `expected_text`,
-    `expected_body_contains`, `expected_body_not_contains`, `expect_headers` values, `selector`, `url` and `path` of a
-    request. Field paths (`expect_json` `path`), object keys, action names, `save` variable names and the plain-language
+    is not in `before_source` nor in the rewrite that survived three real runs (`proven_after`, on `improve` cases).
+    Expected values are string values under `equals`, `contains`, `matches`, `expected_text`,
+    `expected_body_contains`, `expect_headers` values, `selector`, `url` and `path` of a request; a templated value
+    counts by its fixed parts. *(Amended at the final review, 2026-12-24: a replay of the proven rewrites scored 0.57,
+    so the scorer was penalising what real runs had proven; texts a reply must not contain are no longer counted.)* Field paths (`expect_json` `path`), object keys, action names, `save` variable names and the plain-language
     wording (description, expected, objective, the CHANGES line) are not counted, so adding checkpoints is not punished.
     A value that only occurs elsewhere in the catalogue still counts: the prompt tells the model to use only what the
     case contains.
