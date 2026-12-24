@@ -38,6 +38,7 @@ import { resolveClaudeBin } from './claude-bin.js';
 import { checkCaseLiteral } from '../../api/src/catalog/literal-check.js';
 import { buildQualityPrompt, buildStabilityPrompt, type ClaimPayload } from './prompts/quality.js';
 import { extractLiteral } from './output.js';
+import { apiRequest } from './api-request.js';
 
 const API = (process.env.TEST_ENGINE_API || 'http://127.0.0.1:8797').replace(/\/$/, '');
 const POLL_MS = Math.max(2_000, Number(process.env.FIXER_POLL_MS) || 5_000);
@@ -142,11 +143,7 @@ async function runClaude(prompt: string): Promise<string> {
   // equivalent non-interactive option for machines without the CLI installed.
   if (process.env.ANTHROPIC_API_KEY) {
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-    const response = await client.messages.create({
-      model: ANTHROPIC_MODEL,
-      max_tokens: 12000,
-      messages: [{ role: 'user', content: prompt }],
-    }, { signal: AbortSignal.timeout(CLAUDE_TIMEOUT_MS) });
+    const response = await client.messages.create(apiRequest(prompt, ANTHROPIC_MODEL), { signal: AbortSignal.timeout(CLAUDE_TIMEOUT_MS) });
     return response.content.filter((block): block is Anthropic.TextBlock => block.type === 'text').map((block) => block.text).join('\n');
   }
   return new Promise<string>((resolve, reject) => {
