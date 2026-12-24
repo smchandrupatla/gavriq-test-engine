@@ -991,11 +991,24 @@ async function pushToPr(d: WorkerDeps, key: string, pr: PrRecord, wt: string, br
  * Before a round adds commits to a branch whose pull request is open, the branch is brought up to what GitHub has: the
  * merge agent may have merged main into it there, the failed check ran on that commit, and a push from a branch without
  * it would be rejected. Fast-forward only; a branch that cannot be brought up fails the round before anything is written.
+ *
+ * main is fetched right after the pull. The pull fetches the one branch only, so `origin/main` stays where the worktree
+ * was cut; a branch the merge agent merged main into then holds commits of a main the worktree has not heard of, and
+ * every git read of the round (`gitChanged`, `gitDeleted`, `addedLines`, the diff review's own diff) compares with
+ * `origin/main` and would list what main changed in between as the issue's change: refused in the test engine, with
+ * a note telling the next round to undo files that are main's. A main that cannot be fetched fails the round here,
+ * before the implement run: no round is made on file lists that may be wrong.
  */
 async function pullOpenPr(d: WorkerDeps, r: IssueRecord, repo: RepoName, wt: string): Promise<void> {
   const branch = saved(r).branches?.[repo];
   if (!branch || !r.prs.some((p) => p.repo === repo && !p.merged)) return;
   await d.repos.pullBranch(wt, branch);
+  try {
+    d.exec('git', ['fetch', 'origin', 'main'], wt);
+  } catch (e) {
+    // The text only, never the error itself: what a command printed is masked where the failed attempt is written.
+    throw new Error(`main could not be fetched in the ${REPO_WORDS[repo]} worktree after its branch was pulled, so the round was not started: ${errText(e)}`);
+  }
 }
 
 /** The changed engine files the worker's pull request may not touch, each as the comment names it. */

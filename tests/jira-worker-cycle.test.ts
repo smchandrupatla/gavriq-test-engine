@@ -117,6 +117,11 @@ interface Config {
   mergedDespiteChecks: boolean;
   pullError?: (repo: RepoName) => Error | undefined;
   pushError?: (repo: RepoName) => Error | undefined;
+  /**
+   * Files main changed that the branch on GitHub carries (the merge agent merged main into it there). A pull brings
+   * them into the worktree, and git lists them as the branch's own until main is fetched there.
+   */
+  mainOnPull?: (repo: RepoName) => string[];
 }
 
 const sha = (n: number): string => n.toString(16).padStart(40, 'c');
@@ -243,6 +248,10 @@ class World {
   /** Every push to a branch whose pull request already exists, and every fast-forward pull of one. */
   pushCalls: Array<{ cwd: string; branch: string }> = [];
   pullCalls: Array<{ cwd: string; branch: string }> = [];
+  /** Per worktree: files of a newer main that a pull brought and no fetch of main has caught up with yet. */
+  staleMain = new Map<string, string[]>();
+  /** Per worktree: files committed by rounds since its branch was last published (never set before a pull request exists). */
+  notPushed = new Map<string, string[]>();
   /** The worktrees each diff review was given. */
   diffTrees: string[] = [];
   logs: string[] = [];
@@ -252,6 +261,11 @@ class World {
 
   constructor(cfg: Partial<Config> = {}) {
     Object.assign(this.cfg, cfg);
+  }
+
+  /** A round committed these files in a worktree: they are local only until the branch is pushed (once its pull request exists). */
+  committed(cwd: string, files: string[]): void {
+    if (this.gh.some((p) => p.cwd === cwd)) this.notPushed.set(cwd, [...new Set([...(this.notPushed.get(cwd) ?? []), ...files])]);
   }
 
   addIssue(i: Partial<Issue> & { key: string }): Issue {
@@ -352,6 +366,7 @@ class World {
         const spec = this.cfg.production(c.key, this.count(`implementProduction ${c.key}`));
         if (spec instanceof Error) throw spec;
         this.git.set(wt.sandBench, [...new Set([...(this.git.get(wt.sandBench) ?? []), ...spec.commit])]);
+        this.committed(wt.sandBench, spec.commit);
         if (spec.deleted) this.deleted.set(wt.sandBench, [...spec.deleted]);
         if (spec.renamed) this.renamed.set(wt.sandBench, spec.renamed.map(([f, t]) => [f, t]));
         return { changedFiles: spec.claimFiles ?? spec.commit, tests: spec.tests.map((t) => ({ ...t })) };
@@ -362,6 +377,7 @@ class World {
         const spec = this.cfg.catalogue(c.key, this.count(`implementCatalogue ${c.key}`));
         if (spec instanceof Error) throw spec;
         this.git.set(wt.engine, [...new Set([...(this.git.get(wt.engine) ?? []), ...spec.commit])]);
+        this.committed(wt.engine, spec.commit);
         if (spec.deleted) this.deleted.set(wt.engine, [...spec.deleted]);
         if (spec.renamed) this.renamed.set(wt.engine, spec.renamed.map(([f, t]) => [f, t]));
         const added = spec.added ?? spec.caseKeys.map((k) => `  { key: '${k}', title: 'saved report opens' },`);
@@ -502,6 +518,7 @@ class World {
           const err = this.cfg.pushError?.(p.repo);
           if (err) throw err;
           p.pushes++;
+          this.notPushed.delete(cwd);
           if (this.cfg.pushMovesHead) p.head = sha(2000 + p.number * 10 + p.pushes);
         },
         pullBranch: (cwd, branch) => {
@@ -511,6 +528,8 @@ class World {
           assert.ok(p && p.cwd === cwd, 'a pull is for the branch of a pull request that exists, in that branch\'s own worktree');
           const err = this.cfg.pullError?.(p.repo);
           if (err) throw err;
+          const main = this.cfg.mainOnPull?.(p.repo) ?? [];
+          if (main.length) this.staleMain.set(cwd, [...main]);
         },
         baseChecksRed: (url, workflow) => {
           this.calls.push(`baseChecksRed ${url} ${workflow ?? '(any workflow)'}`);
@@ -538,6 +557,8 @@ class World {
           type Entry = { path: string; status: 'M' | 'D' | 'A' | 'R' };
           const entries: Entry[] = [
             ...(this.git.get(cwd) ?? []).map((path): Entry => ({ path, status: 'M' })),
+            // A main newer than the worktree's origin/main, merged into the branch: git lists its files as the branch's own.
+            ...(this.staleMain.get(cwd) ?? []).map((path): Entry => ({ path, status: 'M' })),
             ...(this.deleted.get(cwd) ?? []).map((path): Entry => ({ path, status: 'D' })),
             ...(this.renamed.get(cwd) ?? []).flatMap(([from, to]): Entry[] =>
               split ? [{ path: from, status: 'D' }, { path: to, status: 'A' }] : [{ path: to, status: 'R' }],
@@ -562,11 +583,13 @@ class World {
         if (cmd === 'git' && a === 'fetch origin main') {
           this.calls.push(`git fetch ${cwd}`);
           this.cfg.onFetch?.(cwd);
+          this.staleMain.delete(cwd);
           return '';
         }
         if (cmd === 'git' && a === 'merge --ff-only origin/main') {
           this.calls.push(`git ff-merge ${cwd}`);
-          if (this.cfg.ffFails) throw Object.assign(new Error('fatal: Not possible to fast-forward, aborting.'), { status: 128 });
+          // Commits that were never pushed are not on main, so the worktree cannot be fast-forwarded over them.
+          if (this.cfg.ffFails || this.notPushed.get(cwd)?.length) throw Object.assign(new Error('fatal: Not possible to fast-forward, aborting.'), { status: 128 });
           if (!this.cfg.ffNoop) this.content.set(cwd, copyFiles(this.files('main')));
           return '';
         }
@@ -3733,4 +3756,71 @@ test('live fix 2: at most ten failed checks are named, with the count of the res
   assert.ok((bagOf(w, 'KAN-336').notes ?? '').includes(`: ${named}.\n${LOG_HEAD}the log`), bagOf(w, 'KAN-336').notes);
   assert.equal(w.times('baseChecksRed'), 1, 'main is asked once for a workflow, however many of its checks failed');
   assert.equal(w.times('failedCheckLog'), 1);
+});
+
+// ---------------------------------------------------------------- fix round 1: the later-round push path (review findings I1, I2)
+
+/** What main changed between the cut of the branch and the merge agent's merge of main into it. */
+const MAIN_MOVED = ['apps/api/src/routes/runs.ts', 'scripts/pr-merger/poll.mjs', '.github/workflows/ci.yml', 'tests/priority.test.ts'];
+type Facts = { engineFiles?: string[]; droppedKeys?: string[]; deleted?: { sandBench: string[]; engine: string[] }; pushed?: unknown; roundNotPushed?: unknown };
+const factsOf = (w: World, key: string): Facts => (w.rec(key).review ?? {}) as Facts;
+const ENGINE_REFUSED = /may change only test cases, tests and documentation/;
+
+test('fix round 1 (I1): main is fetched after the pull, so what main changed in between is not taken for the issue\'s change', async () => {
+  // The merge agent merged a newer main into the branch of the pull request, and the check failed on that merge commit.
+  const w = new World({ review: engineOnly, checkFails: failsOnce, mainOnPull: (repo) => (repo === 'engine' ? MAIN_MOVED : []) });
+  w.addIssue({ key: 'KAN-340' });
+  const d = w.deps();
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-340'), 'implementing');
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-340'), 'merged', w.notes.map((n) => n.comment).join(' | '));
+  assert.equal(w.rec('KAN-340').attempts, 1, 'the round is not refused for the files main changed');
+  assert.equal(w.notes.some((n) => ENGINE_REFUSED.test(n.comment)), false, 'and no round is told to undo them');
+  const pulled = w.calls.indexOf('pullBranch engine');
+  const fetched = w.calls.indexOf(`git fetch ${enWt('KAN-340')}`, pulled);
+  assert.ok(pulled >= 0 && fetched > pulled && fetched < w.calls.lastIndexOf('implementCatalogue KAN-340'), 'the pull, then the fetch of main, then the round');
+  assert.deepEqual(factsOf(w, 'KAN-340').engineFiles, ['apps/api/src/catalog/kan-cases.ts'], 'the record lists the issue\'s own files only');
+  assert.equal(w.pushCalls.length, 1);
+  await w.runUntil(d, () => stageOf(w, 'KAN-340') === 'closed');
+  assert.equal(stageOf(w, 'KAN-340'), 'closed');
+  assert.deepEqual(w.records.find((r) => r.key === 'KAN-340')?.facts.changedFiles, ['test engine: apps/api/src/catalog/kan-cases.ts'], 'and so does the closing record');
+
+  // Sand Bench, an already-fixed Bug: production files main changed must not read as production code the change touches.
+  const t = new World({
+    review: (c) => ({ ...defaultReview(c), kind: 'test-only', repos: ['sand-bench'] }),
+    production: () => ({ commit: ['tests/reports.test.ts'], tests: [{ name: 'saved report stays fixed', kind: 'unit', path: 'tests/reports.test.ts' }] }),
+    checkFails: (repo, pushes) => (repo === 'sand-bench' && pushes === 0 ? [SMOKE] : []),
+    mainOnPull: (repo) => (repo === 'sand-bench' ? ['apps/api/src/billing.ts', 'apps/web/src/pages/billing.tsx'] : []),
+  });
+  t.addIssue({ key: 'KAN-341' });
+  const dt = t.deps();
+  assert.equal(await runCycle(dt), 'worked');
+  assert.equal(await runCycle(dt), 'worked');
+  assert.equal(stageOf(t, 'KAN-341'), 'merged', t.notes.map((n) => n.comment).join(' | '));
+  assert.equal(t.rec('KAN-341').attempts, 1);
+  assert.deepEqual(t.rec('KAN-341').changedFiles, ['tests/reports.test.ts']);
+  assert.equal(t.notes.some((n) => /these files are production code/.test(n.comment)), false);
+  assert.ok(t.calls.indexOf(`git fetch ${sbWt('KAN-341')}`, t.calls.indexOf('pullBranch sand-bench')) > 0);
+
+  // main cannot be fetched: no round is started on file lists that may be wrong, and it is a failed attempt like a failed pull.
+  let down = false;
+  const f = new World({
+    review: engineOnly,
+    checkFails: failsOnce,
+    mainOnPull: (repo) => (repo === 'engine' ? MAIN_MOVED : []),
+    onFetch: () => {
+      if (down) throw Object.assign(new Error('fatal: unable to access the remote: could not resolve host'), { status: 128 });
+    },
+  });
+  f.addIssue({ key: 'KAN-342' });
+  const df = f.deps();
+  assert.equal(await runCycle(df), 'worked');
+  down = true;
+  assert.equal(await runCycle(df), 'worked');
+  assert.equal(stageOf(f, 'KAN-342'), 'implementing');
+  assert.equal(f.rec('KAN-342').attempts, 2);
+  assert.equal(f.times('implementCatalogue'), 1, 'no round without a fresh main');
+  assert.ok(f.notes.some((n) => /could not resolve host/.test(n.comment)) && !f.notes.some((n) => ENGINE_REFUSED.test(n.comment)));
+  assert.equal(f.pushCalls.length, 0);
 });
