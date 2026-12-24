@@ -333,8 +333,7 @@ of the engine that names it, the staging copy of the engine), and the closing ch
 - **Trouble that is the machine's is not an issue's failed attempt.** A rebuild that is refused before anything was built
   (a port setting missing from `.env`, the rebuild lock held for 60 minutes, the engine queue not quiet within 45 minutes,
   the clean worktree not brought to `origin/main`, the running image not kept), an engine or a local Sand Bench that does
-  not answer when the reruns are due, a staging copy of the Test Engine that does not answer when a run is meant for
-  it, a roll-in refused because the engine image is behind `main`, a review that
+  not answer when the reruns are due, a roll-in refused because the engine image is behind `main`, a review that
   could not start because the engine reference worktree `gte-jw-reference` could not be made or brought to `origin/main`
   (a stale `index.lock`, a half-made folder; the issue stays at `picked`), and a failed check on the worker's own pull
   request while the checks of `main` are red too (the issue stays at `pr-open`; see "A failed check on the worker's own
@@ -345,15 +344,18 @@ of the engine that names it, the staging copy of the engine), and the closing ch
   The count starts again when a rebuild works or an issue's reruns get through; it is one count for all these faults,
   and a review that works again does not end it. A rebuild command that itself fails (`docker
   compose up --build`) is not an environment fault either: it is taken back and stops the worker at once (see above),
-  and it costs no attempt.
+  and it costs no attempt. The machine here is what every issue needs. The staging copy of the Test Engine is not
+  that: only an issue with a case that names it needs it. A staging copy that is not up, or does not answer, is
+  therefore the failed attempt of that issue and never an environment fault: the worker does not wait for it and does
+  not stop for it, and the other issues go on (see "When the staging copy does not answer" below).
 - **Before anything is rerun the worker asks whether the engine and the local Sand Bench answer** (the engine's
   `/health`, the local api's `/health` and the local web's `/`; what does not answer is named in the log). It asks once
   per issue, before the roll-in or the run, and again when a case comes back with no result or when the engine could
   not say which application a case belongs to. An issue with nothing to roll in or rerun is not held up by it. The
   check does not look at which application the cases belong to: an issue whose cases are all the engine's own waits
   too while the local Sand Bench does not answer. The staging copy of the Test Engine is not part of this check: it
-  is asked on its own, and only for an issue with a run meant for it (see "When the staging copy does not answer"
-  below).
+  is asked on its own, and only for an issue with a run meant for it. A no from it is that issue's failed attempt,
+  not an environment fault (see "When the staging copy does not answer" below).
 - **Each case is run on an environment the worker may use for its application.** A run in the engine is for one
   application and one environment, and the engine refuses a run when none of the named cases belongs to that pair
   (HTTP 422, "No runnable cases match this application, environment and scope"). So before it queues anything the
@@ -376,19 +378,30 @@ of the engine that names it, the staging copy of the engine), and the closing ch
     The Sand Bench cases that name `sand-bench-staging` keep running on `sand-bench-local`, as before. A name is
     compared as it is written, capitals included.
   - **A case that names another row of its application runs there, and only when the engine lists that environment
-    as active.** Today that is one row: a case of the engine that names `engine-staging`. For such a case the worker
-    reads the engine's list of environments (`GET /api/v1/environments`; of each entry it reads the `key`, the
-    `status` and the `base_url`, and it repeats nothing of a list it could read in a comment or the log: the
-    entries hold the settings of every environment). The list is read once for one sorting of cases, however many
-    of them name the staging copy, and not at all when none does.
-  - **When the staging copy is not there, the case is not run on the local engine in its place.** The proof attempt
-    fails, nothing is queued in that attempt (also not for the cases of the same issue that have a place), and the
-    comment says which of three things is wrong:
+    as active and does not have its stack as anything but up.** Today that is one row: a case of the engine that
+    names `engine-staging`. For such a case the worker reads the engine's list of environments
+    (`GET /api/v1/environments`). Of each entry it reads the `key`, the `status`, the `base_url` and one text of its
+    settings, `config.deployment.state`: where the engine has a stack it looks after itself (`up`, `down`,
+    `deploying`, `tearing_down`, `failed` or `unknown`). It reads nothing else of the settings, and of a list it
+    could read it repeats only the staging copy's status, that state and its address in a comment or the log (the
+    texts below): the entries hold the settings of every environment. The list is read once for one sorting of
+    cases, however many of them name the staging copy, and not at all when none does.
+  - **When the staging copy is not there, or not up, the case is not run on the local engine in its place.** The
+    proof attempt fails, nothing is queued in that attempt (also not for the cases of the same issue that have a
+    place), and the comment says which of four things is wrong:
     - "the case <key> names the environment engine-staging (the staging copy of the Test Engine), and the engine
       does not list that environment, so the case was not run. The worker does not deploy it; a person does, with:
       node deploy/engine-staging/deploy.mjs deploy";
     - "…, and the engine lists that environment with the status "retired", not "active", so the case was not run"
       (with whatever status the engine gives);
+    - "…, and the engine has that environment as "down", not "up", so the case was not run. The worker does not
+      deploy it; a person does, with: node deploy/engine-staging/deploy.mjs deploy" (with whatever state the engine
+      gives: a stack it has taken down, is taking down, is deploying, could not deploy or has lost track of). The
+      entry keeps the status `active` all the while, so the status alone does not say that a case can run there.
+      An entry that names no state is not a failure by itself; whether the staging copy answers is then asked as
+      below. The staging copy's health is not asked when the engine has it as not up, and nothing is queued: as the
+      engine's code reads, a run asked for on such a stack would be refused, or would make the engine deploy the
+      stack by itself (residual risk 29);
     - "…, and whether the engine has that environment could not be told, so the case was not run: the engine's list
       of environments could not be read: …" (with what the request said, or the HTTP status and the first 200
       characters of an error answer, as for the other requests to the engine).
@@ -396,7 +409,8 @@ of the engine that names it, the staging copy of the engine), and the closing ch
     The issue stays at `deployed`, a later cycle asks again, and the third failed attempt parks it, as for any other
     case that cannot be placed (below), and with the same exception: when the engine or the local Sand Bench does
     not answer its health check right after the failed question, it is an environment fault and no attempt is
-    counted.
+    counted. These attempts are never an environment fault because of the staging copy itself, and no wait lies
+    between them: see "When the staging copy does not answer" for what a person does.
   - **The staging copy is deployed and registered by a person, never by the worker.**
     `deploy/engine-staging/deploy.mjs` builds it from a commit, starts it, puts the self-test fixtures into it and
     registers it with this engine as the environment `engine-staging` (`node deploy/engine-staging/deploy.mjs deploy`;
@@ -406,32 +420,47 @@ of the engine that names it, the staging copy of the engine), and the closing ch
     and queues runs on `engine-staging` in this engine like any other run.
   - **When the staging copy does not answer.** An entry of the list has an address (`base_url`), and the worker asks
     `<address>/health` there for every run meant for the staging copy: before anything is queued, and again when a
-    case of that run comes back with no result.
+    case of that run comes back with no result. A staging copy that does not answer is the failed attempt of the
+    issue that needs it, and never an environment fault. It is down for the issues whose cases name it and for no
+    other, and as the engine's code reads, the engine takes its stack down by itself when nothing has used it for
+    some hours (residual risk 29): a wait or a stop for it would hold back every issue that needs no staging copy.
     - Before the queue: when it does not answer, nothing is queued for the issue (also not its runs on the other
-      environments) and it is an environment fault, not a failed attempt: "the staging copy of the Test Engine
-      (environment engine-staging) did not answer its health check, so nothing was queued for KAN-<n>. The worker
-      does not start it; a person does, with: node deploy/engine-staging/deploy.mjs deploy". This check is the
-      worker's own caution: a run queued on a staging copy that is down would only fail or lose its cases for a
-      reason that is the machine's, and a failed case goes to the fixer.
-    - After the wait: a case with no result while the staging copy does not answer is an environment fault too
-      ("… stopped answering during the run <id> for KAN-<n>, so its cases have no result"). The run stays saved and
-      is read again after the wait. When the staging copy answers and a case still has no result, that is the
-      issue's failed attempt, as on any environment.
+      environments), and the proof attempt fails with "the staging copy of the Test Engine (environment
+      engine-staging, asked at http://127.0.0.1:18797/health) did not answer its health check, so nothing was
+      queued for KAN-<n>. The worker does not start it; a person does, with: node deploy/engine-staging/deploy.mjs
+      deploy" (the address is the one the engine's list gives). This check is the worker's own caution: a run
+      queued on a staging copy that is down would only fail or lose its cases for a reason that is not theirs, and
+      a failed case goes to the fixer.
+    - After the wait: a case with no result while the staging copy does not answer fails the attempt too ("…
+      stopped answering during the run <id> for KAN-<n>, so its cases have no result. The worker does not start
+      it; …"). Nothing goes to the fixer in that attempt, and its runs are taken out of the record with it ("A
+      failed attempt keeps no run" below), so the next attempt queues every case afresh. When the staging copy
+      answers and a case still has no result, that is the issue's failed attempt at the closing check, as on any
+      environment.
+    - The engine and the local Sand Bench keep their own rule, and after the wait they are asked first: while one
+      of them does not answer, a case with no result is an environment fault as before, the runs stay saved, and
+      the staging copy is not asked.
+    - No wait lies between these attempts. The issue stays at `deployed`, the next cycle tries again, and the
+      third failed attempt parks the issue with `worker-parked` and the same text; so an issue whose staging copy
+      stays away is parked within three cycles, while the worker goes on with the other issues. The worker never
+      deploys or starts the staging copy. What a person does: deploy it again
+      (`node deploy/engine-staging/deploy.mjs deploy`), take `worker-parked` off the issue in Jira and, with the
+      worker stopped, run `--retry KAN-<n>`; the issue then carries on at `deployed` with three new attempts and
+      queues every case afresh.
     - The address is used only when it is a plain `http` or `https` address (no user name, password, query or
       fragment). When the list gives no such address the check cannot tell: nothing is asked, the run is queued,
       and a case with no result costs the attempt as before.
-    - What does not answer is named in the log ("environment check: <address> does not answer /health"). The fault
-      counts in the one count of environment faults (see "Trouble that is the machine's" above): the worker waits 5
-      minutes, then longer, and the fifth fault in a row stops it, also for the issues that need no staging copy.
+    - What does not answer is also named in the log ("environment check: <address> does not answer /health").
 
   The cases of one issue can run in up to three places: a case waiting on the issue in the known-defect lists is a
   Sand Bench case, and a case the issue added can be a Sand Bench case or a case of the engine, on either of the
   engine's two rows. One run is queued for each application and environment, in the order they first appear, and
   each is saved as soon as it is queued. They are waited for one after the other, and the results are put together
   as the results of the one run were: a case with no result is never a pass, a case that failed goes to the case-fix
-  path on the application and environment it failed on, and a case with no result while the engine, the local Sand
-  Bench or the run's own staging copy is down is an environment fault. The linked cases are sorted and run the same
-  way. An issue whose cases all belong to Sand Bench gets the one run it always got.
+  path on the application and environment it failed on, and a case with no result while the engine or the local Sand
+  Bench is down is an environment fault. A case with no result while the run's own staging copy is down is the
+  issue's failed attempt (above). The linked cases are sorted and run the same way. An issue whose cases all belong
+  to Sand Bench gets the one run it always got.
   - **A case whose application cannot be told is never run on Sand Bench in its place.** A case the engine does not
     know, an answer that names no application, and an application that has no line in the table (any third
     application) fail the proof attempt. The comment names the case and what was missing. Nothing is queued in that
@@ -441,10 +470,11 @@ of the engine that names it, the staging copy of the engine), and the closing ch
     holds for all of these: when the engine or the local Sand Bench does not answer its health check right after
     the failed question, it is an environment fault and no attempt is counted.
   - A linked case that cannot be placed is left "not run" and the log says why: its application cannot be told, or
-    it names the staging copy and the engine does not list that as active, or the list cannot be read. A linked run
-    the engine refuses leaves its own cases "not run", and so does a linked run meant for a staging copy that does
-    not answer its health check: nothing is queued on it, and the log has a line for it. None of these holds the
-    close back or is an environment fault, and the linked cases of the other places are still run.
+    it names the staging copy and the engine does not list that as active or has it as not up, or the list cannot
+    be read. A linked run the engine refuses leaves its own cases "not run", and so does a linked run meant for a
+    staging copy that does not answer its health check: nothing is queued on it, and the log has a line for it.
+    None of these holds the close back, counts an attempt or is an environment fault, and the linked cases of the
+    other places are still run.
   - **The saved progress.** An issue with one run keeps it as before (`run: {id, keys}`), with the application and
     the environment beside it (`app`, `env`). Only an issue with more than one run (two applications, or the two
     rows of the engine) holds a list of them, and the linked cases' `linkedRun` follows the same rule. A run on the
@@ -459,7 +489,9 @@ of the engine that names it, the staging copy of the engine), and the closing ch
     asked where that case belongs before the case-fix path is used.
   - **A failed attempt keeps no run.** When the engine refuses the second of two runs, or cannot say where a case
     belongs after a first run was already saved, the attempt fails with the engine's words and the run that was saved
-    is taken out of the record with it, as after a closing check that failed. The next attempt queues every case
+    is taken out of the record with it, as after a closing check that failed. The same holds when the attempt fails
+    because the staging copy does not answer, before a run is queued on it or while its cases have no result: every
+    run saved for that attempt goes, also those on the other environments. The next attempt queues every case
     afresh and reads no result from before the failure; so does the first attempt after a park and `--retry`. The run
     that had been queued is not stopped: it runs in the engine, and the worker does not read it. An environment fault
     is not a failed attempt: the saved runs stay and are read after the wait.
@@ -482,19 +514,44 @@ of the engine that names it, the staging copy of the engine), and the closing ch
     `GET /api/v1/test-cases/<case key>` answers for a key with `data.application.key` and `data.environment`; for
     the three cases these are `gavriq-test-engine` and `engine-staging`. The environments the cases in the engine's
     catalogue named that day: of `gavriq-test-engine`, 225 cases `engine-local` and 74 `engine-staging` (12 of them
-    `TE-CHAOS-*`); of `sand-bench`, 7,244 `sand-bench-local` and 2,130 `sand-bench-staging`. Before a staging copy
-    was deployed the engine listed five environments: `gate-trial` (retired), `local-dev` (retired),
-    `sand-bench-render` (active), `sand-bench-local` (active) and `engine-local` (active). `engine-staging` was not
-    among them, and `sand-bench-staging` was never registered. An environment has no application in the engine, so
-    the rows of the table are a convention the worker follows, not something the engine states.
+    `TE-CHAOS-*`); of `sand-bench`, 7,244 `sand-bench-local` and 2,130 `sand-bench-staging`. At that reading, on
+    2026-12-24 and before the deploy described next, the engine listed five environments: `gate-trial` (retired),
+    `local-dev` (retired), `sand-bench-render` (active), `sand-bench-local` (active) and `engine-local` (active).
+    `engine-staging` was not among them, and `sand-bench-staging` was not registered. An environment has no
+    application in the engine, so the rows of the table are a convention the worker follows, not something the
+    engine states.
 
-    Read in the code, not in a live answer: `deploy/engine-staging/deploy.mjs register` writes `engine-staging` with
-    the type `staging`, the status `active` and the address `http://127.0.0.1:18797`; and `GET /api/v1/environments`
-    gives every column of every environment. The worker's reading of that list, and its question to
-    `<address>/health`, have run against the tests' stand-in for the engine only. What the deploy of the staging
-    copy showed is not in the notes this change was written from. **No engine case has been run through the worker
-    yet, on either environment**, and these notes know of no real run of the three cases on `engine-local` or on a
-    staging copy: whether they pass is not known (residual risk 29).
+    The controller then deployed the staging copy, on 2026-12-24, with the repository's script. What follows is what
+    the deploy itself printed and what the controller's read-only calls answered after it; none of it went through
+    the worker.
+    - `node deploy/engine-staging/deploy.mjs deploy --ref main` ended with exit code 0 at 09:22Z, for the commit
+      `aa6d5bf7f172` and the version `0.3.3-staging`. It reported `ok` for the staging engine's api, ready, console,
+      SIT console and catalogue on `http://127.0.0.1:18797`, created the fixtures (the application
+      `te-selftest-fixtures`, the environment `te-selftest-target` and the cases `TE-FIX-PASS`, `TE-FIX-SECOND`,
+      `TE-FIX-MANUAL`, `TE-FIX-CHAOS`, `TE-FIX-LOAD` and `TE-FIX-ARCHIVED`) and registered `engine-staging` with
+      the engine on port 8797. The containers `gavriq-test-engine-staging-test-engine-1` and
+      `gavriq-test-engine-staging-sit-console-db-1` were running and healthy.
+    - Asked of the staging copy itself: `GET http://127.0.0.1:18797/api/v1/test-cases/TE-FIX-PASS` answered HTTP 200
+      (it answers 404 on `engine-local`), and `GET http://127.0.0.1:18797/api/v1/workers` answered `{"data":[]}`,
+      which is no worker.
+    - `GET /api/v1/environments` on port 8797 then listed `engine-staging` with the status `active`, the type
+      `staging` and the address `http://127.0.0.1:18797`. Its `config.deployment` held the ref `main`, the state
+      `up`, the commit, the version `0.3.3-staging`, the time of the deploy (`2026-12-24T09:22:17Z`) and the compose
+      project `gavriq-test-engine-staging`. Its `config.infra` held the driver `compose`, the script
+      `deploy/engine-staging/deploy.mjs`, the default ref `main` and the same compose project: this is a stack the
+      engine looks after itself (`apps/api/src/infra.ts`; residual risk 29 says what follows from that).
+    - A dry run (`"dry_run": true`, nothing queued) of the three cases of KAN-2050 on `gavriq-test-engine` and
+      `engine-staging` answered `total_cases: 3` and `excluded: []`. A dry run of the fixture application on its
+      fixture environment, asked of the staging engine, answered `workers_online: 0` and `total_cases: 2`.
+
+    Not seen: any run of an engine case on the staging copy, by the worker or by hand. Read in the code, not in a
+    live answer: the script writes the status `active` every time it registers the entry, with the state `up` or
+    `down` beside it; the engine itself also writes `deploying`, `tearing_down`, `failed` and `unknown` there; and
+    `GET /api/v1/environments` gives every column of every environment. The worker's reading of that list, the
+    state included, and its question to `<address>/health` have run against the tests' stand-in for the engine
+    only. **No engine case has been run through the worker yet, on either environment**, and these notes know of no
+    real run of the three cases on `engine-local` or on the staging copy: whether they pass there is not known
+    (residual risk 29).
 - Before pausing engine workers the names are written to `logs/jira-worker.deploy.lock.paused`. If the worker dies between
   pause and unpause, the next start (`recoverPaused`, before the first cycle) and the next roll-out unpause them. If that
   unpause fails the worker stops at start-up and says so: unpause them by hand (`docker unpause <names>`) and start again.
@@ -848,6 +905,8 @@ Stated honestly; none of them is hidden by the tests.
     cycle; the spec's "check everything each cycle and back off under load" is not built. A run meant for the staging
     copy of the Test Engine adds a fourth look, at the staging copy's own `/health`, asked for such a run only; it
     says that something answers at that address, not that the staging copy is fit for the cases (residual risk 29).
+    That fourth look is not part of the count below: a staging copy that does not answer is a failed attempt of the
+    issue, never an environment fault.
     A fault that comes and goes (four refusals, one good rebuild, four more) never reaches five in a row. The count
     is one for every kind of environment fault, and only a rebuild that works or a rerun that reaches `proved` ends
     it: a review that runs again after a reference worktree fault does not. Faults that lie days apart can so add up
@@ -1014,46 +1073,63 @@ Stated honestly; none of them is hidden by the tests.
     worker was made to ask for the application after the first real proof was refused by the engine, and to send a
     case of the engine that names `engine-staging` to the staging copy after the owner's decision of 2026-12-24 (see
     "Each case is run on an environment the worker may use for its application" under "The proof window"). Neither
-    has run live.
-    - **Whether the three cases of KAN-2050 pass on a staging copy is not known.** Seen live on 2026-12-24,
+    has run live through the worker. The staging copy was deployed on 2026-12-24 and looked at read-only; no case
+    has been run on it.
+    - **Whether the three cases of KAN-2050 pass on the staging copy is not known.** Seen live on 2026-12-24,
       read-only, with nothing run: the three (`TE-CHAOS-REFUSED-CASE-SAVED`, `TE-CHAOS-REFUSED-RUN-VERDICT`,
       `TE-CHAOS-UNKNOWN-LABEL-SAVED`) name the environment `engine-staging`; their first step looks for the case
       `TE-FIX-PASS` and skips the case when it is missing; and `GET /api/v1/test-cases/TE-FIX-PASS` answered 404 on
       `engine-local` (the last two from the reviewer of the earlier change). With this change the worker queues the
-      three on `engine-staging` when the engine lists it as active, and no longer on `engine-local`. The rest is a
-      reading of the cases and of `deploy/engine-staging/README.md`, not something that was run: cases of this kind
-      act as a worker themselves, so they need a target that holds the self-test fixtures, has no live worker and
-      has an empty queue, and they report `skipped` where that does not hold. So a staging copy that is listed and
-      answers its health check is not enough by itself: it must be one the script deployed (fixtures put in, no
-      worker), and nothing else may be running on it when the run comes. A case that is skipped there is not a
-      pass, and the proof attempt fails for it as it would have on `engine-local`. These notes know of no run of
-      the three on a staging copy.
-    - **The staging copy is not the worker's, and it can be gone when a run is due.** Read in the code
-      (`deploy/engine-staging/deploy.mjs`, `apps/api/src/infra.ts`), not seen live: the script registers
-      `engine-staging` as an environment the engine looks after itself. The engine takes such a stack down on its
-      own when nothing has run on it for 12 hours or when it has been up for 48 (its defaults; both can be set
-      otherwise), never while a run is on it, and a person can take it down with `deploy.mjs down`. A stack that
-      script took down stays in the engine's list with the status `active`: that it is down is written into the
-      entry's settings, which the worker does not read. The worker then finds the environment listed, gets no
-      answer from its health address, and reports an environment fault at every try: after 5, 10, 20 and 40
-      minutes, and the fifth fault in a row stops the worker, also for the issues that need no staging copy. Deploy
-      it again (`node deploy/engine-staging/deploy.mjs deploy`), then start the worker again. Whether the engine's
-      own take-down runs on this machine was not looked at.
+      three on `engine-staging` when the engine lists it as active and does not have it as anything but up, and no
+      longer on `engine-local`. The staging copy was deployed that day with the repository's script. From the
+      deploy's own output and the controller's read-only calls after it ("What was seen live, and what was not"
+      under "The proof window" has all of it): the deploy created the fixtures, `TE-FIX-PASS` among them, and
+      `GET /api/v1/test-cases/TE-FIX-PASS` on the staging copy answered HTTP 200; the staging copy listed no worker;
+      the engine listed `engine-staging` as `active` with the state `up`; and a dry run of the three cases on
+      `gavriq-test-engine` and `engine-staging` answered `total_cases: 3` and `excluded: []`, and queued nothing.
+      None of the three was run there, by the worker or by hand. The rest is a reading of the cases and of
+      `deploy/engine-staging/README.md`, not something that was run: cases of this kind act as a worker themselves,
+      so they need a target that holds the self-test fixtures, has no live worker and has an empty queue, and they
+      report `skipped` where that does not hold. So a staging copy that is listed and answers its health check is
+      not enough by itself: it must be one the script deployed (fixtures put in, no worker), and nothing else may
+      be running on it when the run comes. A case that is skipped there is not a pass, and the proof attempt fails
+      for it as it would have on `engine-local`.
+    - **The staging copy is not the worker's, and it can be gone when a run is due.** Seen live on 2026-12-24, in
+      the engine's list after the deploy: the entry `engine-staging` carries the settings of a stack the engine
+      looks after itself (`config.infra`), and where the engine has that stack (`config.deployment.state`, `up`
+      then). Read in the code (`deploy/engine-staging/deploy.mjs`, `apps/api/src/infra.ts`), not seen live: the
+      engine takes such a stack down on its own when nothing has run on it for 12 hours or when it has been up for
+      48 (its defaults; both can be set otherwise), never while a run is on it, and a person can take it down with
+      `deploy.mjs down`. The entry keeps the status `active` all the while, and the state says where the stack is.
+      The worker reads that state. A staging copy the engine has taken down, is taking down or is deploying fails
+      the proof attempt of an issue that needs it, with the state in the comment; one the engine still has as up
+      that does not answer fails the attempt at the health question. Neither is an environment fault: the worker
+      does not wait and does not stop, and it goes on with the issues that need no staging copy. No wait lies
+      between the attempts, so the issue is parked with `worker-parked` within three cycles. If the engine's
+      take-down works as its code reads, that is how every issue ends whose proof comes after the staging copy was
+      taken down, and it needs a person each time: the worker never deploys the staging copy. Deploy it again
+      (`node deploy/engine-staging/deploy.mjs deploy`), take `worker-parked` off the issue, and run
+      `--retry KAN-<n>` with the worker stopped. These notes are not written from a look at whether the engine's
+      own take-down runs on this machine, or at the hours set here.
     - **A run asked for on a staging copy the engine has as down makes the engine deploy it by itself.** Also read in
       the code (`deployFirstIfDown` in `apps/api/src/infra.ts`), not seen live: for an environment it looks after
       and has as down, the engine answers a new run with HTTP 202 and no run id, deploys the stack, starts the run
-      when the deploy has worked, and takes the stack down after it (its defaults). The worker asks the staging
-      copy's health before it queues anything, so its request does not get that far while the stack is really down.
-      It still can when the stack goes down between the health question and the request, or when the engine's note
-      and the real stack differ (a stack started by hand that the engine has as down). The worker then counts a
-      failed attempt ("the engine queued the run but sent no run id"), does not read that run, and the engine goes
-      on with its deploy and its run. While the engine has the stack as being deployed or being taken down it
-      refuses a run with HTTP 409: that is a failed attempt with the engine's words too, not an environment fault.
+      when the deploy has worked, and takes the stack down after it (its defaults); while it has the stack as being
+      deployed or being taken down it refuses a run with HTTP 409. The worker reads the state from the list and
+      asks the staging copy's health before it queues anything, so its request does not get that far while the
+      engine has the stack as not up or the stack does not answer. It still can when the state changes between the
+      reading of the list and the request. The worker then counts a failed attempt with the engine's words ("the
+      engine queued the run but sent no run id", or the HTTP 409), does not read that run, and the engine goes on
+      with its deploy and its run. When the engine's note and the real stack differ (a stack that runs while the
+      engine has it as down), the worker goes by the engine's note: the attempt fails with that state and nothing
+      is queued.
     - **The health question goes to the address the engine's list gives.** The worker does not check that the
       staging copy is what answers there: any plain `http` or `https` address in the entry `engine-staging` is asked
-      for `/health`, and a success counts as up. The address is saved in the state file with the run. An entry
-      without a usable address is not asked at all; a staging copy that is down then costs the issue its proof
-      attempts instead of a wait.
+      for `/health`, and a success counts as up. The address is saved in the state file with the run, and it is
+      written as it is into the log and into the comment on the issue when an attempt fails because nothing
+      answered there. An entry without a usable address is not asked at all; a staging copy that is gone while the
+      engine still has it as up then costs the issue its proof attempts at the closing check, each after a run
+      that gave no result.
     - **The engine and the local Sand Bench are still asked first.** An issue whose cases all run on the staging copy
       waits too while the local Sand Bench does not answer (the check does not look at where the cases run).
     - **The engine's auto-fix loop is also switched on for an engine case that fails at the proof.** The case-fix path
@@ -1066,7 +1142,7 @@ Stated honestly; none of them is hidden by the tests.
       table in `apps/jira-worker/src/engine.ts` is the only place that says `gavriq-test-engine` runs on
       `engine-local` or `engine-staging`. If a default environment is renamed or retired in the engine (`local-dev`
       is retired there), the run is refused and the proof attempt fails with the engine's words until the table is
-      corrected. For the staging copy the worker says so itself, before it queues (the three texts under "The proof
+      corrected. For the staging copy the worker says so itself, before it queues (the four texts under "The proof
       window"). The same convention decides for the Sand Bench cases that name `sand-bench-staging` (2,130 on
       2026-12-24): they run on `sand-bench-local`, and would have to be given a row before they could run anywhere
       else.
@@ -1191,8 +1267,11 @@ case has been run through the worker yet. Nothing about a rebuild of the local S
 pass. The roll-in of new cases is the only part of the proof that has been seen to work. A rebuild, a run of cases
 that gives results, the closing record and the move to Done are all still to be seen: everything step 3 lists from
 "the rebuild" on is unchecked. The three cases of KAN-2050 name `engine-staging`: the worker now queues them on the
-staging copy of the Test Engine when the engine lists it as active, and fails the attempt in plain words when it
-does not. Whether they pass there is not known (residual risk 29, its first point).
+staging copy of the Test Engine when the engine lists it as active, does not have it as anything but up, and it
+answers its health check; it fails the attempt in plain words when one of these does not hold. The staging copy was
+deployed on 2026-12-24 with the repository's script and looked at read-only ("What was seen live, and what was not"
+under "The proof window"). No case has been run on it: whether the three pass there is not known (residual risk
+29, its first point).
 
 ## Files
 
