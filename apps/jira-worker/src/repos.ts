@@ -7,6 +7,12 @@
  * - It never force-pushes. The only push is `git push -u origin <branch>` of one branch this app made (`fix/<key>-<slug>` or
  *   `claude/jira-<key>-<slug>`; never main, never an option or a `+refspec`), and no force flag. The one `--force` is on
  *   `git worktree remove`, which deletes a worktree folder this app made; it cannot touch a remote.
+ * - A pull request is opened, read and pushed to, and nothing else: it is never closed, reopened, edited, commented on or
+ *   labelled (the labels the merge agents read, `needs-operator`, `hold`, `wip` and `do-not-merge`, are a person's to add
+ *   or remove). When a later round adds commits to a branch whose pull request exists, `pushBranch` makes the same plain
+ *   push; a push GitHub rejects is an error.
+ *   `pullBranch` first brings that branch up to what GitHub has (the merge agent may have merged main into it there), by
+ *   fast-forward only: no rebase, no reset, no merge commit of this app's making.
  * - It never works in the real Sand Bench checkout (`sandBenchReal`) or the clean one (`sandBenchClean`). Each issue gets a
  *   fresh worktree beside the repository. The real checkout's repository is only asked to `fetch`, `rev-parse` and
  *   `worktree list|prune|add|remove`, which never touch its working tree. A worktree path inside either checkout throws.
@@ -42,9 +48,25 @@ export interface RepoPaths {
   engineRoot: string;
 }
 
+/** A check of a pull request's head commit that ended badly. */
+export interface FailedCheck {
+  /** The check's name as GitHub shows it (one line, at most 100 characters). */
+  name: string;
+  /** FAILURE, TIMED_OUT, CANCELLED, ACTION_REQUIRED or STARTUP_FAILURE. */
+  conclusion: string;
+  /** The GitHub Actions workflow the check belongs to, when GitHub names one. */
+  workflow?: string;
+  /** The GitHub Actions run behind the check, when its link names one. */
+  runId?: string;
+}
+
 export interface PrStatus {
   state: 'open' | 'merged' | 'closed';
   mergeCommit?: string;
+  /** The commit the pull request's branch stands at on GitHub. */
+  headSha?: string;
+  /** The checks of that commit that failed; left out when none did (checks still under way are never listed). */
+  failedChecks?: FailedCheck[];
 }
 
 /**
@@ -97,6 +119,20 @@ const ENGINE_BRANCH = /^claude\/jira-([a-z][a-z0-9]*-\d+)-[a-z0-9-]*$/;
 const COMMIT_ID = /^[0-9a-f]{7,40}$/i;
 /** A GitHub pull request URL: https, a host, owner, repository, `/pull/<number>`. */
 const PR_URL = /^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/(\d+)$/;
+/** The host, owner and repository of such a URL, each a plain name (never one that starts like an option). */
+const PR_URL_PARTS = /^https:\/\/([A-Za-z0-9][A-Za-z0-9.-]*)\/([A-Za-z0-9][A-Za-z0-9._-]*)\/([A-Za-z0-9][A-Za-z0-9._-]*)\/pull\/\d+$/;
+/** The branch every pull request of this app goes into (`openPr` passes it as `--base`). */
+const BASE_BRANCH = 'main';
+/** The conclusions that make a check failed, as scripts/pr-merger/poll.mjs counts them. */
+const FAILED_CONCLUSIONS = new Set(['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
+/** The conclusions of a run on main that mean main itself is red. A cancelled run says nothing about main. */
+const BASE_RED_CONCLUSIONS = new Set(['failure', 'timed_out', 'startup_failure']);
+/** A workflow name or file as it may be handed to gh: plain characters, at most 100, never starting like an option. */
+const WORKFLOW_NAME = /^[A-Za-z0-9._][A-Za-z0-9 ._()/-]{0,99}$/;
+const RUN_ID = /^\d{1,20}$/;
+const CHECK_NAME_MAX = 100;
+/** How much of a failed job's log is handed on (the caller masks it and keeps the last part). */
+const FAILED_LOG_TAIL = 100_000;
 const SLUG_MAX = 40;
 /** `gh pr create --body` rides the command line, which Windows limits to about 32 KB. */
 const PR_TEXT_MAX = 30_000;
@@ -472,10 +508,96 @@ export function openPr(
   return { repo: o.repo, number: Number(match[1]), url, merged: false };
 }
 
-/** Asks GitHub for the state of a pull request, and its merge commit once it is merged. */
+/**
+ * Publishes the commits a later round added to a branch whose pull request already exists: the same plain
+ * `git push -u origin <branch>` `openPr` makes, under the same rule (only `fix/<key>-<slug>` or `claude/jira-<key>-<slug>`,
+ * checked before any command). Never forced: a push GitHub rejects throws, and nothing is tried after it. It lists and
+ * creates nothing, so it can never open a second pull request.
+ */
+export function pushBranch(cwd: string, branch: string, exec: Exec = defaultExec): void {
+  if (!appBranch(branch)) throw new Error(`not a branch this app makes (fix/<key>-<slug> or claude/jira-<key>-<slug>): ${JSON.stringify(branch)}`);
+  exec('git', ['push', '-u', 'origin', branch], cwd);
+}
+
+/**
+ * Brings a branch this app made up to what GitHub has, before a later round adds commits to it: the merge agent may have
+ * merged main into the pull request's branch there (`gh pr update-branch`), and a push from a branch without that commit
+ * would be rejected. Fast-forward only (`git pull --ff-only origin <branch>`): a branch that has gone two ways throws.
+ */
+export function pullBranch(cwd: string, branch: string, exec: Exec = defaultExec): void {
+  if (!appBranch(branch)) throw new Error(`not a branch this app makes (fix/<key>-<slug> or claude/jira-<key>-<slug>): ${JSON.stringify(branch)}`);
+  exec('git', ['pull', '--ff-only', 'origin', branch], cwd);
+}
+
+/** `[HOST/]OWNER/REPO` as gh's `--repo` takes it, from a pull request URL; anything else throws before a command runs. */
+function ghRepoOf(prUrl: string): string {
+  const m = typeof prUrl === 'string' ? PR_URL_PARTS.exec(prUrl) : null;
+  if (!m || m[1] === undefined || m[2] === undefined || m[3] === undefined) {
+    throw new Error(`not a pull request URL (https://<host>/<owner>/<repo>/pull/<number>): ${JSON.stringify(prUrl)}`);
+  }
+  return m[1].toLowerCase() === 'github.com' ? `${m[2]}/${m[3]}` : `${m[1]}/${m[2]}/${m[3]}`;
+}
+
+/**
+ * Is main itself red? Reads the newest completed run on main in the pull request's repository: of the named workflow
+ * when the failed check belongs to one, of any workflow otherwise. True for a run that failed, timed out or could not
+ * start; false for any other conclusion and when no such run exists. One read-only `gh run list`.
+ */
+export function baseChecksRed(prUrl: string, workflow: string | undefined, exec: Exec = defaultExec): boolean {
+  const repo = ghRepoOf(prUrl);
+  if (workflow !== undefined && !WORKFLOW_NAME.test(workflow)) throw new Error(`not a workflow name this app passes to gh: ${JSON.stringify(workflow)}`);
+  const args = ['run', 'list', '--repo', repo, '--branch', BASE_BRANCH, ...(workflow === undefined ? [] : ['--workflow', workflow]), '--status', 'completed', '--limit', '1', '--json', 'conclusion'];
+  const printed = exec('gh', args, process.cwd());
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(printed);
+  } catch {
+    throw new Error(`gh run list printed something that is not JSON, so the checks of ${BASE_BRANCH} are unknown`);
+  }
+  if (!Array.isArray(parsed)) throw new Error(`gh run list did not print a list of runs, so the checks of ${BASE_BRANCH} are unknown`);
+  if (!parsed.length) return false;
+  const first: unknown = parsed[0];
+  const conclusion = typeof first === 'object' && first !== null ? (first as { conclusion?: unknown }).conclusion : undefined;
+  if (typeof conclusion !== 'string') throw new Error(`gh run list printed a run without a conclusion, so the checks of ${BASE_BRANCH} are unknown`);
+  return BASE_RED_CONCLUSIONS.has(conclusion.toLowerCase());
+}
+
+/**
+ * What the failed jobs of one GitHub Actions run wrote (`gh run view <id> --log-failed`): the last 100,000 characters,
+ * as they are. The caller masks the text and keeps what it needs. One read-only command.
+ */
+export function failedCheckLog(prUrl: string, runId: string, exec: Exec = defaultExec): string {
+  const repo = ghRepoOf(prUrl);
+  if (typeof runId !== 'string' || !RUN_ID.test(runId)) throw new Error(`not a run id (digits only): ${JSON.stringify(runId)}`);
+  return exec('gh', ['run', 'view', runId, '--repo', repo, '--log-failed'], process.cwd()).slice(-FAILED_LOG_TAIL);
+}
+
+/** The failed checks in `statusCheckRollup`, read the way scripts/pr-merger/poll.mjs reads it; anything unreadable is skipped. */
+function failedChecksOf(rollup: unknown): FailedCheck[] {
+  if (!Array.isArray(rollup)) return [];
+  const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+  const found: FailedCheck[] = [];
+  for (const item of rollup as unknown[]) {
+    if (typeof item !== 'object' || item === null) continue;
+    const o = item as Record<string, unknown>;
+    // The conclusion, or the status while there is none yet: a check still under way is never in the failed set.
+    const conclusion = (text(o.conclusion) || text(o.status)).toUpperCase();
+    if (!FAILED_CONCLUSIONS.has(conclusion)) continue;
+    const name = (text(o.name) || text(o.context)).replace(/\s+/g, ' ').trim().slice(0, CHECK_NAME_MAX) || 'a check without a name';
+    const workflow = text(o.workflowName);
+    const runId = /\/actions\/runs\/(\d{1,20})(?:\/|$)/.exec(text(o.detailsUrl))?.[1];
+    found.push({ name, conclusion, ...(WORKFLOW_NAME.test(workflow) ? { workflow } : {}), ...(runId !== undefined ? { runId } : {}) });
+  }
+  return found;
+}
+
+/**
+ * Asks GitHub for the state of a pull request, its merge commit once it is merged, the commit its branch stands at and
+ * the checks of that commit that failed.
+ */
 export function prState(url: string, exec: Exec = defaultExec): PrStatus {
   if (!PR_URL.test(url)) throw new Error(`not a pull request URL (https://<host>/<owner>/<repo>/pull/<number>): ${JSON.stringify(url)}`);
-  const printed = exec('gh', ['pr', 'view', url, '--json', 'state,mergeCommit'], process.cwd());
+  const printed = exec('gh', ['pr', 'view', url, '--json', 'state,mergeCommit,headRefOid,statusCheckRollup'], process.cwd());
   let parsed: unknown;
   try {
     parsed = JSON.parse(printed);
@@ -483,11 +605,17 @@ export function prState(url: string, exec: Exec = defaultExec): PrStatus {
     throw new Error('gh pr view printed something that is not JSON, so the pull request state is unknown');
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('gh pr view did not print a pull request state');
-  const { state, mergeCommit } = parsed as { state?: unknown; mergeCommit?: unknown };
+  const { state, mergeCommit, headRefOid, statusCheckRollup } = parsed as { state?: unknown; mergeCommit?: unknown; headRefOid?: unknown; statusCheckRollup?: unknown };
   const mapped = state === 'OPEN' ? 'open' : state === 'MERGED' ? 'merged' : state === 'CLOSED' ? 'closed' : undefined;
   if (mapped === undefined) throw new Error(`unknown pull request state: ${JSON.stringify(state)}`);
   const oid = typeof mergeCommit === 'object' && mergeCommit !== null ? (mergeCommit as { oid?: unknown }).oid : undefined;
-  return typeof oid === 'string' && oid !== '' ? { state: mapped, mergeCommit: oid } : { state: mapped };
+  const failedChecks = failedChecksOf(statusCheckRollup);
+  return {
+    state: mapped,
+    ...(typeof oid === 'string' && oid !== '' ? { mergeCommit: oid } : {}),
+    ...(typeof headRefOid === 'string' && COMMIT_ID.test(headRefOid) ? { headSha: headRefOid } : {}),
+    ...(failedChecks.length ? { failedChecks } : {}),
+  };
 }
 
 /**

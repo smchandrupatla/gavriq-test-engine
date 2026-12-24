@@ -31,7 +31,21 @@ import { makeEngine } from './engine.js';
 import { casesWaitingOn, removeIssue } from './known-defects.js';
 import type { Candidate, ImpStatus } from './pick.js';
 import { readBackPrompt } from './prompts.js';
-import { TYPE_CHECK, createWorktree, makeDefaultExec, onMain, openPr, prState, removeWorktree, type Exec, type RepoPaths } from './repos.js';
+import {
+  TYPE_CHECK,
+  baseChecksRed,
+  createWorktree,
+  failedCheckLog,
+  makeDefaultExec,
+  onMain,
+  openPr,
+  prState,
+  pullBranch,
+  pushBranch,
+  removeWorktree,
+  type Exec,
+  type RepoPaths,
+} from './repos.js';
 import { STAGE_TIMEOUT_MS, StageNotRunError, makeStages } from './stages.js';
 import { loadState, saveState, type PrRecord, type RepoName } from './state.js';
 
@@ -1027,12 +1041,26 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
         }
       : stages,
     repos: dry
-      ? { create: refuseAsync('createWorktree'), remove: refuseAsync('removeWorktree'), openPr: refuseAsync('openPr'), prState: refuseAsync('prState'), onMain: refuseAsync('onMain') }
+      ? {
+          create: refuseAsync('createWorktree'),
+          remove: refuseAsync('removeWorktree'),
+          openPr: refuseAsync('openPr'),
+          prState: refuseAsync('prState'),
+          pushBranch: refuseAsync('pushBranch'),
+          pullBranch: refuseAsync('pullBranch'),
+          baseChecksRed: refuseAsync('baseChecksRed'),
+          failedCheckLog: refuseAsync('failedCheckLog'),
+          onMain: refuseAsync('onMain'),
+        }
       : {
           create: (repo, key, slug) => createWorktree(repoPaths, repo, key, slug, exec),
           remove: (wt) => removeWorktree(repoPaths, wt, exec),
           openPr: (cwd, o) => openPr(cwd, o, exec),
           prState: (url) => prState(url, exec),
+          pushBranch: (cwd, branch) => pushBranch(cwd, branch, exec),
+          pullBranch: (cwd, branch) => pullBranch(cwd, branch, exec),
+          baseChecksRed: (url, workflow) => baseChecksRed(url, workflow, exec),
+          failedCheckLog: (url, runId) => failedCheckLog(url, runId, exec),
           onMain: (repoPath, sha) => onMain(repoPath, sha, exec),
         },
     exec: dry ? refuse("the cycle's exec") : issueWorktreeExec(exec, repoPaths, typeCheckExec),

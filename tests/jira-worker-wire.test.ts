@@ -688,6 +688,22 @@ test('buildDeps (not a dry run) wires every writer to the real machine through i
   const pr = await d.repos.openPr(path.join(w.root, 'gte-jw-kan-12'), { title: 'KAN-12: x', body: 'KAN-12', branch: 'claude/jira-kan-12-broken-page', repo: 'engine' });
   assert.equal(pr.number, 9);
   assert.ok(w.touched.some((t) => /exec git push -u origin/.test(t)));
+  // Live fix 2: a later round's commits go to the pull request that exists, with the same plain push and nothing forced;
+  // the look at main and the failed job's log are read-only gh commands in the pull request's repository.
+  w.touched.length = 0;
+  const engineWt = path.join(w.root, 'gte-jw-kan-12');
+  await d.repos.pullBranch(engineWt, 'claude/jira-kan-12-broken-page');
+  await d.repos.pushBranch(engineWt, 'claude/jira-kan-12-broken-page');
+  assert.equal(await d.repos.baseChecksRed('https://github.com/o/r/pull/9', 'ci'), false);
+  assert.equal(typeof (await d.repos.failedCheckLog('https://github.com/o/r/pull/9', '9001')), 'string');
+  assert.deepEqual(w.touched, [
+    'exec git pull --ff-only origin claude/jira-kan-12-broken-page',
+    'exec git push -u origin claude/jira-kan-12-broken-page',
+    'exec gh run list --repo o/r --branch main --workflow ci --status completed --limit 1 --json conclusion',
+    'exec gh run view 9001 --repo o/r --log-failed',
+  ]);
+  assert.equal(w.touched.some((t) => /--force|--force-with-lease|--admin| -f\b|\+claude|pr (?:merge|close|edit|comment)|label/.test(t)), false, 'no forced push, no merge, no label, no close');
+  await assert.rejects(async () => d.repos.pushBranch(engineWt, 'main'), /branch/i);
   w.touched.length = 0;
   assert.equal(await d.engine.queueRun(['CASE-ONE']), 'r1');
   assert.ok(w.touched.some((t) => /fetch POST .*\/api\/v1\/runs$/.test(t)));
@@ -740,6 +756,11 @@ test('buildDeps in a dry run refuses every writer before it touches anything', a
     ['repos.create', () => d.repos.create('sand-bench', 'KAN-12', 'x')],
     ['repos.openPr', () => d.repos.openPr('x', { title: 'KAN-12', body: 'KAN-12', branch: 'fix/kan-12-x', repo: 'sand-bench' })],
     ['repos.remove', () => d.repos.remove('x')],
+    ['repos.pushBranch', () => d.repos.pushBranch('x', 'fix/kan-12-x')],
+    ['repos.pullBranch', () => d.repos.pullBranch('x', 'fix/kan-12-x')],
+    ['repos.baseChecksRed', () => d.repos.baseChecksRed('https://github.com/o/r/pull/9', 'ci')],
+    ['repos.failedCheckLog', () => d.repos.failedCheckLog('https://github.com/o/r/pull/9', '9001')],
+    ['repos.prState', () => d.repos.prState('https://github.com/o/r/pull/9')],
     ['engine.queueRun', () => d.engine.queueRun(['A'])],
     ['engine.clearTriage', () => d.engine.clearTriage('A')],
     ['queueCaseFix', () => d.queueCaseFix(['A'])],
