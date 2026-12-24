@@ -630,7 +630,10 @@ test('applicationOf: an answer whose body cannot be read is "could not be read",
   const gone = engineWith({ 'GET /api/v1/test-cases/K': cut(404) });
   await assert.rejects(() => gone.engine.applicationOf('K'), message('the engine does not know the case K, so the application it belongs to is not known'));
   const failing = engineWith({ 'GET /api/v1/test-cases/K': cut(500) });
-  await assert.rejects(() => failing.engine.applicationOf('K'), /^Error: the application of the case K could not be read from the engine: HTTP 500/);
+  await assert.rejects(() => failing.engine.applicationOf('K'), message('the application of the case K could not be read from the engine: HTTP 500 '));
+  // The other requests do with such a body what they did: the status is reported, with no text after it.
+  const refused = engineWith({ 'POST /api/v1/runs': cut(500) });
+  await assert.rejects(() => refused.engine.queueRun(['A'], APP, ENV), message('the engine did not queue the run: HTTP 500 '));
 });
 
 test('applicationOf: a key too long for the address is found by search and asked for by id', async () => {
