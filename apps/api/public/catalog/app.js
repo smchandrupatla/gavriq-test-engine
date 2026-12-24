@@ -405,7 +405,7 @@ async function applyLive(d){
   const guidanceChanged=state.gpwContext?.revision!==d.gpw_context?.revision||state.gpwContext?.reason!==d.gpw_context?.reason;
   state.gpwContext=d.gpw_context;
   if(d.now){state.skew=ms(d.now)-Date.now();state.since=d.now;}
-  state.executions=d.executions||[];state.activeElsewhere=d.active_elsewhere||[];state.workers=d.workers||[];state.liveLoaded=true;state.lastPoll=d.now||new Date().toISOString();
+  state.executions=d.executions||[];state.activeElsewhere=d.active_elsewhere||[];state.workers=d.workers||[];state.fixers=d.fixers||[];state.liveLoaded=true;state.lastPoll=d.now||new Date().toISOString();
   let dirty=false;
   // The selected environment's stack state (up/down/deploying…) rides along with the live poll.
   if(d.environment_deployment!==undefined){const env=currentEnv();if(env&&JSON.stringify(env.deployment||null)!==JSON.stringify(d.environment_deployment)){env.deployment=d.environment_deployment;renderEnvSelect();dirty=true;}}
@@ -1821,10 +1821,18 @@ function renderWorkersView(){
     }).join('')||`<span class="muted small">${w.status==='busy'?'Working outside this selection':'No execution assigned'}</span>`;
     const name=esc(w.name||w.id),status=jobs.length?'running':w.reviewing?'reviewing':w.status;
     const link=jobs.length?`<a href="#/run/${encodeURIComponent(jobs[0].id)}">${name}</a>`:name;
-    return `<div class="card worker-card"><div class="card-head"><h3>${link}</h3>${badge(status)}</div><div class="muted small">${Number(w.current_load||jobs.length)}/${Number(w.max_concurrency||1)} execution slots · heartbeat ${esc(w.last_heartbeat?ago(w.last_heartbeat):'unknown')}${w.gpw?' · QA/QC':''}${w.reviewing?' · reviewing '+plural(w.reviewing,'result'):''}</div><div class="hp-body">${work}</div></div>`;
+    const role=w.job&&!['idle','offline'].includes(w.job.kind)?`<div class="worker-role">${esc(w.job.label)}</div>`:'';
+    return `<div class="card worker-card"><div class="card-head"><h3>${link}</h3>${badge(status)}</div>${role}<div class="muted small">${Number(w.current_load||jobs.length)}/${Number(w.max_concurrency||1)} execution slots · heartbeat ${esc(w.last_heartbeat?ago(w.last_heartbeat):'unknown')}${w.gpw?' · QA/QC':''}${w.reviewing?' · reviewing '+plural(w.reviewing,'result'):''}</div><div class="hp-body">${work}</div></div>`;
   });
   setTimeout(()=>{fetch('/api/v1/workers/allocation').then(r=>r.json()).then(j=>{const b=el('allocBanner');if(b&&j.data&&j.data.summary){b.hidden=false;b.textContent=j.data.summary;}}).catch(()=>{});},0);
-  el('content').innerHTML=`<div id="allocBanner" class="muted small" hidden style="margin-bottom:8px"></div>`+controls+(rows.length?`<div class="${mode==='list'?'worker-list':'worker-grid'}" style="${mode==='list'?'display:flex;flex-direction:column;gap:8px':'display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px'}">${rows.join('')}</div>`:'<div class="card empty">No live workers are reporting heartbeats.</div>');
+  // Owner decision 2026-12-24: count the workers by the job they are doing (worker-jobs.ts sets w.job / fixer.job).
+  const fixers=state.fixers||[];
+  const jobs=[...workers.map(w=>w.job||{kind:'idle'}),...fixers.map(f=>f.job||{kind:'fixing'})];
+  const kinds=[['running','Running cases'],['fixing','Fixing a case'],['test_review','Test review'],['qa_review','QA/QC review'],['gpw_role','GPW role work'],['idle','Idle']];
+  const counts=`<div class="job-counts" aria-label="Workers by job">${kinds.map(([k,label])=>{const n=jobs.filter(j=>j.kind===k).length;return `<span class="job-count${k==='idle'||!n?' quiet':''}"><b>${n}</b> ${esc(label)}</span>`;}).join('')}</div>`;
+  const fixerCards=fixers.map(f=>`<div class="card worker-card"><div class="card-head"><h3>${esc(f.agent_id||'fix agent')}</h3>${badge('running')}</div><div class="worker-role">${esc(f.job?.label||'Fixing a case')}</div><div class="muted small">fix agent on the host · claimed ${esc(f.claimed_at?ago(f.claimed_at):'unknown')}</div></div>`).join('');
+  const fixerSection=fixers.length?`<div class="group-head"><div><h2>Fix agents</h2><span class="muted small">${plural(fixers.length,'agent')} holding a fix or review</span></div></div><div style="display:flex;flex-direction:column;gap:8px">${fixerCards}</div>`:'';
+  el('content').innerHTML=`<div id="allocBanner" class="muted small" hidden style="margin-bottom:8px"></div>`+controls+counts+(rows.length?`<div class="${mode==='list'?'worker-list':'worker-grid'}" style="${mode==='list'?'display:flex;flex-direction:column;gap:8px':'display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px'}">${rows.join('')}</div>`:'<div class="card empty">No live workers are reporting heartbeats.</div>')+fixerSection;
   const progress=document.createElement('section');
   el('content').prepend(progress);
   fetch('/catalog/worker-progress.json',{cache:'no-store'}).then(response=>{
