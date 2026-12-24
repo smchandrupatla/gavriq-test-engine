@@ -94,25 +94,36 @@ export function familyOf(row) {
   return row.channel === "mq" || row.channel === "kafka" ? row.channel : "api";
 }
 
+// Since Sand Bench KAN-2696 (2026-12-09) the table is the shared list (js/sbe-list.js) mounted
+// in #conn-list: each row is tr[data-row-key=<id>], and a bulk-select checkbox column comes
+// first, so cells are found by their column heading, never by position.
+const CONN_ROW = "const r=document.querySelector('#conn-list tbody tr[data-row-key=\"'+CSS.escape(arguments[0])+'\"]');";
+const CONN_CELL = CONN_ROW + "if(!r)return null;const hs=[...r.closest('table').querySelectorAll('thead th')];const i=hs.findIndex(h=>h.textContent.trim().startsWith(arguments[1]));return i<0||!r.cells[i]?null:r.cells[i].textContent.trim();";
+
 /** The ids listed in the current (single, tech-scoped) connections table. */
 export async function idsInConnectionsList(sess) {
-  return sess.exec("return [...document.querySelectorAll('#conn-rows tr[data-connection-id]')].map(tr=>tr.getAttribute('data-connection-id'));");
+  return sess.exec("return [...document.querySelectorAll('#conn-list tbody tr[data-row-key]')].map(tr=>tr.getAttribute('data-row-key'));");
+}
+
+/** One row's text in the named column (Name, Destination, Status, Last check). */
+export async function connectionCell(sess, id, column) {
+  return sess.exec(CONN_CELL, [id, column]);
 }
 
 /** The Destination column's text for one row. */
 export async function destinationCell(sess, id) {
-  return sess.exec("const r=document.querySelector(\"#conn-rows tr[data-connection-id='\"+arguments[0]+\"']\");return r?r.cells[1].textContent.trim():null;", [id]);
+  return connectionCell(sess, id, "Destination");
 }
 
 /** The Last check column's text for one row (e.g. "Not checked", "Healthy (...)", "Unhealthy: ..."). */
 export async function lastCheckCell(sess, id) {
-  return sess.exec("const r=document.querySelector(\"#conn-rows tr[data-connection-id='\"+arguments[0]+\"']\");return r?r.querySelector('[data-result]').textContent.trim():null;", [id]);
+  return connectionCell(sess, id, "Last check");
 }
 
 /** Clicks a row's named action button (Edit, Test connection, Send dummy message, Delete) by its visible text. */
 export async function clickRowAction(sess, id, label) {
   const ok = await sess.exec(
-    "const r=document.querySelector(\"#conn-rows tr[data-connection-id='\"+arguments[0]+\"']\");if(!r)return false;const b=[...r.querySelectorAll('button')].find(b=>b.textContent.trim().startsWith(arguments[1]));if(!b)return false;b.scrollIntoView({block:'center'});b.click();return true;",
+    CONN_ROW + "if(!r)return false;const b=[...r.querySelectorAll('.ta-row-actions button')].find(b=>(b.getAttribute('data-tip')||b.textContent).trim().startsWith(arguments[1]));if(!b)return false;b.scrollIntoView({block:'center'});b.click();return true;",
     [id, label]);
   if (!ok) throw new Error(`no "${label}" button on connection row "${id}"`);
 }
