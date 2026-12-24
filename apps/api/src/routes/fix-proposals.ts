@@ -36,6 +36,7 @@ import { audit } from '../middleware/rbac.js';
 import { fixerMode, recordFixAction, resumeAfterPatch, setCaseAside } from '../run-fix-loop.js';
 import { findCaseSource } from './catalog-source.js';
 import { checkCaseLiteral, spliceCaseText } from '../catalog/literal-check.js';
+import { changesOnlyNotes, EMPTY_ANSWERS_BEFORE_SET_ASIDE } from '../fix-patch-kind.js';
 import { authorize, blocked, modelGuidance } from '../gpw-context.js';
 
 /** Resolve the original case and review from the database. Neither a caller's
@@ -77,6 +78,24 @@ async function fixerDiffCap(): Promise<number> {
   } catch {
     return 400;
   }
+}
+
+/**
+ * A fix loop asked about a case and the answer changed nothing. After EMPTY_ANSWERS_BEFORE_SET_ASIDE such answers in
+ * the same loop, the case is set aside with the fixer's last explanation, so the loop stops asking (and starting a
+ * new fixer session) about a case no change to its own entry can fix. Returns true when the case was set aside.
+ */
+async function setAsideAfterEmptyAnswers(proposal: any, why: string): Promise<boolean> {
+  if (REVIEW_SOURCES.includes(proposal.rationale_inputs?.source)) return false;
+  const { rows } = await query<{ n: number }>(
+    `SELECT COUNT(*)::int AS n FROM fix_proposals WHERE run_id = $1 AND case_key = $2 AND status = 'no_change'`,
+    [proposal.run_id, proposal.case_key]
+  );
+  const n = rows[0]?.n || 0;
+  if (n < EMPTY_ANSWERS_BEFORE_SET_ASIDE) return false;
+  await setCaseAside(proposal.run_id, proposal.case_key, 'no_fix',
+    `${proposal.case_key}: the fixer answered ${n} times without changing the case; set aside. ${why}`.slice(0, 500));
+  return true;
 }
 
 export async function fixProposalRoutes(app: FastifyInstance) {
@@ -233,7 +252,8 @@ export async function fixProposalRoutes(app: FastifyInstance) {
              reason = 'No change recommended', completed_at = now(), updated_at = now() WHERE id = $1`,
           [proposal.id, String(b.rationale || '').slice(0, 8000)]
         );
-        return reply.send({ data: { id: proposal.id, status: 'no_change' } });
+        const setAside = await setAsideAfterEmptyAnswers(proposal, String(b.rationale || '').slice(0, 300));
+        return reply.send({ data: { id: proposal.id, status: 'no_change', ...(setAside ? { set_aside: true } : {}) } });
       }
 
       // Case 0: the agent judged the failure a false positive — the application (baseline) is right and the case
@@ -306,6 +326,18 @@ export async function fixProposalRoutes(app: FastifyInstance) {
         if (!REVIEW_SOURCES.includes(proposal.rationale_inputs?.source)) await resumeAfterPatch(proposal.run_id, 'rejected');
         return reply.status(422).send({ error: `The replacement is not a clean case definition: ${literalError}` });
       }
+      // An answer that rewrites only the case's notes changes nothing the case does: it is "no change", not a fix
+      // applied, so the case is not run again on the strength of it.
+      if (changesOnlyNotes(before, after)) {
+        await query(
+          `UPDATE fix_proposals SET status = 'no_change', classification = 'no_change', rationale = $2,
+             reason = 'The answer changed only notes; nothing was applied', completed_at = now(), updated_at = now() WHERE id = $1`,
+          [proposal.id, String(b.rationale || '').slice(0, 8000)]
+        );
+        const setAside = await setAsideAfterEmptyAnswers(proposal, String(b.rationale || '').slice(0, 300));
+        if (!REVIEW_SOURCES.includes(proposal.rationale_inputs?.source)) await resumeAfterPatch(proposal.run_id, 'rejected');
+        return reply.send({ data: { id: proposal.id, status: 'no_change', notes_only: true, ...(setAside ? { set_aside: true } : {}) } });
+      }
 
       const diffCap = await fixerDiffCap();
       if (typeof b.diff === 'string' && b.diff.split('\n').length > diffCap) {
@@ -320,7 +352,7 @@ export async function fixProposalRoutes(app: FastifyInstance) {
         await query(
           `UPDATE fix_proposals SET status = 'pending', classification = $2, rationale = $3,
              rationale_inputs = $4::jsonb, before_source = $5, after_source = $6, diff = $7,
-             signature = $8, reason = 'Waiting for operator approval', agent_id = $9,
+             signature = COALESCE($8, signature), reason = 'Waiting for operator approval', agent_id = $9,
              updated_at = now()
            WHERE id = $1`,
           [proposal.id, classification, String(b.rationale || '').slice(0, 8000),
@@ -361,7 +393,7 @@ export async function fixProposalRoutes(app: FastifyInstance) {
       await query(
         `UPDATE fix_proposals SET
            status = 'applied', classification = $2, rationale = $3, rationale_inputs = $4::jsonb,
-           before_source = $5, after_source = $6, diff = $7, signature = $8, commit_sha = $9,
+           before_source = $5, after_source = $6, diff = $7, signature = COALESCE($8, signature), commit_sha = $9,
            siblings_snapshot = jsonb_build_object('file_text_before', $10::text),
            completed_at = now(), updated_at = now()
          WHERE id = $1`,

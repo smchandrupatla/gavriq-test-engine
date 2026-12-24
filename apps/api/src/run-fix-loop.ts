@@ -507,24 +507,26 @@ export async function resumeAfterPatch(runId: string, outcome: 'applied' | 'reje
  * wrong, there is nothing to fix on our side) or a false positive (marked on the case). The other cases keep going.
  * The loop ends only when nothing is left to chase: converged, or parked when a production defect remains.
  */
-export async function setCaseAside(runId: string, caseKey: string, kind: 'prod_defect' | 'false_positive', reason: string): Promise<void> {
+export async function setCaseAside(runId: string, caseKey: string, kind: 'prod_defect' | 'false_positive' | 'no_fix', reason: string): Promise<void> {
+  // no_fix: the fixer answered more than once without changing the case; it stays failing, so it is parked like a
+  // production defect, with the fixer's explanation as the reason.
   const { rows } = await query(
     `UPDATE run_fix_loops
         SET case_keys = array_remove(case_keys, $2::text),
-            parked_case_keys = CASE WHEN $3::text = 'prod_defect' AND NOT ($2::text = ANY(parked_case_keys)) THEN parked_case_keys || $2::text ELSE parked_case_keys END,
+            parked_case_keys = CASE WHEN $3::text IN ('prod_defect', 'no_fix') AND NOT ($2::text = ANY(parked_case_keys)) THEN parked_case_keys || $2::text ELSE parked_case_keys END,
             reason = $4, updated_at = now()
       WHERE run_id = $1 AND state = 'running'
       RETURNING case_keys, parked_case_keys`,
     [runId, caseKey, kind, reason.slice(0, 500)]
   );
-  await recordFixAction(runId, kind === 'prod_defect' ? 'park' : 'converge', reason, { case_key: caseKey, kind });
+  await recordFixAction(runId, kind === 'false_positive' ? 'converge' : 'park', reason, { case_key: caseKey, kind });
   const loop = rows[0];
   if (loop && !(loop.case_keys || []).length) {
     const prod = (loop.parked_case_keys || []).length > 0;
     await query(
       `UPDATE run_fix_loops SET state = $2, phase = $3, reason = $4, updated_at = now() WHERE run_id = $1 AND state = 'running'`,
       [runId, prod ? 'parked' : 'converged', prod ? 'capped' : 'rerunning',
-       prod ? 'Every remaining failure is a production defect (see the defect log).' : 'Every remaining failure was marked a false positive; nothing left to fix.']
+       prod ? 'Every remaining failure is a production defect or a case the fixer could not change (see the fix log).' : 'Every remaining failure was marked a false positive; nothing left to fix.']
     );
   }
 }

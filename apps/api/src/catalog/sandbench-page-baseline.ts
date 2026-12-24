@@ -53,7 +53,7 @@ const PAGE_IDENTITIES: Record<string, { title: string; selector: string; text: s
   "/create-schema.html": {"title":"Create schema · Sand Bench","selector":"h1:visible","text":"Create schema"},
   "/data-access.html": {"title":"Data access","selector":"h1:visible","text":"Data access"},
   "/data-feeder-current-runs.html": {"title":"Current feeder runs","selector":"h1:visible","text":"Current runs"},
-  "/data-feeder-form.html": {"title":"New feeder","selector":"h1:visible","text":"New feeder"},
+  "/data-feeder-form.html": {"title":"New feeder","selector":"h1:visible","text":"New data feeder"},
   "/data-feeder-past-runs.html": {"title":"Past feeder runs","selector":"h1:visible","text":"Past runs"},
   "/data-feeders.html": {"title":"All feeders","selector":"h1:visible","text":"All feeders"},
   "/data-responder-audit.html": {"title":"Audit","selector":"h1:visible","text":"Audit"},
