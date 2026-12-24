@@ -1,7 +1,7 @@
 import { charCount, evaluateCloseGate, firstChars, stripTags } from './close-gate.js';
 import { StageResultError } from './claude-run.js';
 import { DeployStopError, EnvironmentFault, rebuildTargets, undeployable, type Deployer } from './deploy.js';
-import { LOCAL_STACKS, localStackOf, type CaseStatus, type Engine } from './engine.js';
+import { LOCAL_STACKS, localStackOf, stackOf, type CaseStatus, type Engine, type ListedEnvironment } from './engine.js';
 import { casesWaitingOn } from './known-defects.js';
 import { PICK_TIERS, TIER_WORDS, isEligible, knownKeys, needsGoAhead, rank, type Candidate, type ImpStatus, type PickTier } from './pick.js';
 import { PLAN_SHOWN_MAX, type WorkerLabel } from './prompts.js';
@@ -45,9 +45,10 @@ import {
  *
  * Two kinds of failure are kept apart. An issue's failure is counted: three before the merge park it, and three of the
  * proof (merged onward) park it, each on its own counter. The machine's failure is never counted against an issue: a
- * refused rebuild, the engine or the local Sand Bench not answering, an engine image behind main, Claude saying nothing.
- * The cycle then waits (a saved time, 5 minutes doubling up to 60) and the fifth proof-environment fault in a row stops
- * the worker ('halted'); a rebuild that leaves the local Sand Bench not working stops it at once.
+ * refused rebuild, the engine or the local Sand Bench not answering, the staging copy of the Test Engine not answering
+ * when a run is meant for it, an engine image behind main, Claude saying nothing. The cycle then waits (a saved time, 5
+ * minutes doubling up to 60) and the fifth proof-environment fault in a row stops the worker ('halted'); a rebuild that
+ * leaves the local Sand Bench not working stops it at once.
  */
 
 /** 'halted': the worker must stop itself; the reason is in `state.env.halted` (the loop prints it and exits with 1). */
@@ -97,6 +98,12 @@ export interface WorkerDeps {
   quietQueue(): Promise<boolean>;
   /** True when the engine and the local Sand Bench (api and web) answer their health checks; asked before anything is rerun. */
   environmentOk(): Promise<boolean>;
+  /**
+   * True when the environment at that address answers its own health check (`<baseUrl>/health`). `environmentOk` covers
+   * the engine and the local Sand Bench only; a run on an environment that is not its application's default (the staging
+   * copy of the Test Engine) asks this as well, with the address the engine's list of environments gives.
+   */
+  environmentAnswers(baseUrl: string): Promise<boolean>;
   /**
    * Queues the cases on the engine's existing case-fix path (a run with the fixer on) on the application and the
    * environment the cases belong to; returns the run id.
@@ -176,19 +183,23 @@ interface RepoFacts {
 /**
  * A run the worker queued on the engine and saved before waiting for it: its id, the cases it holds, and the application
  * and environment it was queued on. A run saved without the last two was queued by the code before the worker asked the
- * engine which application a case belongs to: that code queued every run on the local Sand Bench.
+ * engine which application a case belongs to: that code queued every run on the local Sand Bench. `url` is saved only
+ * for a run on an environment that is not its application's default, when the engine's list gave that environment an
+ * address: it is where the environment's own health is asked after the wait, also by a worker that restarted meanwhile.
  */
 interface QueuedRun {
   id: string;
   keys: string[];
   app?: string;
   env?: string;
+  url?: string;
 }
 
 /**
  * The runs of one step as they are saved. A run is for one application and one environment, so cases of two
- * applications need two runs. One run is saved as the single object it always was (a record the earlier code saved
- * reads the same way); only several runs are saved as a list. Always read through `runsOf`, written through `toSave`.
+ * applications, or of two environments of one application, need two runs. One run is saved as the single object it
+ * always was (a record the earlier code saved reads the same way); only several runs are saved as a list. Always read
+ * through `runsOf`, written through `toSave`.
  */
 type SavedRuns = QueuedRun | QueuedRun[];
 
@@ -198,15 +209,30 @@ const toSave = (runs: QueuedRun[]): SavedRuns | undefined => (runs.length > 1 ? 
 /** What the record says a new case is run with before the proof has run it: the proof writes where it really ran. */
 const HOW_BEFORE_PROOF = 'an engine run on the local stack of its application';
 
-/** Where a saved run ran, in the words of the record. */
-const stackNameOf = (run: QueuedRun): string => (run.app === undefined ? 'the local Sand Bench' : (localStackOf(run.app)?.name ?? `the local environment of ${run.app}`));
+/**
+ * Where a saved run ran, in the words of the record: the name the table gives its application and environment. A run
+ * saved without an application ran on the local Sand Bench (see `QueuedRun`), and one saved with an application and no
+ * environment is named as that application's default.
+ */
+function stackNameOf(run: { app?: string; env?: string }): string {
+  if (run.app === undefined) return 'the local Sand Bench';
+  if (run.env === undefined) return localStackOf(run.app)?.name ?? `the local environment of ${run.app}`;
+  return stackOf(run.app, run.env)?.name ?? `the environment ${run.env} of ${run.app}`;
+}
 
-/** The cases of one application, with the local environment the worker runs that application's cases on. */
+/**
+ * The cases of one application that run on one environment. `url` is set only for an environment that is not the
+ * application's default, when the engine's list gave it an address (see `QueuedRun`).
+ */
 interface Place {
   app: string;
   env: string;
   keys: string[];
+  url?: string;
 }
+
+/** A place as it is saved once its run is queued. */
+const queuedOn = (id: string, p: Place): QueuedRun => ({ id, keys: p.keys, app: p.app, env: p.env, ...(p.url === undefined ? {} : { url: p.url }) });
 
 /**
  * What the worker keeps about an issue between cycles, saved in the record's `review` field (state.ts gives the record no
@@ -354,10 +380,11 @@ function halt(d: WorkerDeps, reason: string): CycleResult {
 
 /**
  * The machine failed, not an issue: the proof environment (a refused rebuild, the engine or the local Sand Bench down, an
- * engine image behind main), or a step that threw an `EnvironmentFault` (the review's engine reference worktree). Nothing
- * is counted against an issue. The cycle waits (5 minutes, doubled for each further fault in a row, at most 60) and the
- * fifth fault in a row stops the worker with the reason. One count for all of them: it ends when a rebuild works or a
- * rerun reaches `proved` (`environmentWorked`), not when the step that failed works again.
+ * environment of its own that a run is meant for down, an engine image behind main), or a step that threw an
+ * `EnvironmentFault` (the review's engine reference worktree). Nothing is counted against an issue. The cycle waits (5
+ * minutes, doubled for each further fault in a row, at most 60) and the fifth fault in a row stops the worker with the
+ * reason. One count for all of them: it ends when a rebuild works or a rerun reaches `proved` (`environmentWorked`),
+ * not when the step that failed works again.
  */
 function environmentFault(d: WorkerDeps, why: string): CycleResult {
   const faults = (d.state.env?.faults ?? 0) + 1;
@@ -397,6 +424,28 @@ async function environmentOk(d: WorkerDeps): Promise<boolean> {
     log(d, `the environment check failed: ${errText(e)}`);
     return false;
   }
+}
+
+/**
+ * Whether the environment a place or a saved run is on answers its own health check. Only an environment that is not
+ * its application's default has an address to ask (`url`); without one the check cannot tell and says yes, so what
+ * follows is what it was before this check existed.
+ */
+async function ownEnvironmentOk(d: WorkerDeps, at: { url?: string }): Promise<boolean> {
+  // Read from the saved state as well, so what is not a text with something in it is no address either.
+  if (typeof at.url !== 'string' || at.url === '') return true;
+  try {
+    return (await d.environmentAnswers(at.url)) === true;
+  } catch (e) {
+    log(d, `the health check of an environment failed: ${errText(e)}`);
+    return false;
+  }
+}
+
+/** How an environment fault names an environment of its own that does not answer, and who brings it up again. */
+function notAnswering(at: { app?: string; env?: string }, what: string): string {
+  const how = at.app !== undefined && at.env !== undefined ? stackOf(at.app, at.env)?.deploy : undefined;
+  return `${stackNameOf(at)} (environment ${at.env ?? 'not recorded'}) ${what}${how ? `. The worker does not start it; a person does, with: ${how}` : ''}`;
 }
 
 // ---------------------------------------------------------------- failures and parking
@@ -1705,26 +1754,55 @@ function proofFailed(d: WorkerDeps, key: string, failures: string[]): Promise<Cy
 }
 
 /**
- * Sorts case keys by the application the engine says each belongs to (one question per key) and gives each group the
- * local environment the worker runs that application's cases on (`LOCAL_STACKS` in engine.ts), in the order the
- * applications first appear. A case the engine does not know, an answer that names no application, an engine that
- * cannot be asked and an application without a local environment all throw, naming the case and what was missing: a
- * case is never run on Sand Bench because its own application could not be told. With `leftOut` such a case is
- * reported and left out instead (the linked cases, which never hold an issue back).
+ * Sorts case keys by where each of them runs, one group for each application and environment, in the order they
+ * first appear. The engine is asked once per key which application the case belongs to and which environment it names
+ * for itself; the place comes from the worker's own table (`LOCAL_STACKS` in engine.ts):
+ * - a case that names nothing, its application's default, or a name the table does not list for its application runs
+ *   on the default (so no case is ever run on an environment outside the table, whatever it names);
+ * - a case that names another environment of its application's rows (the staging copy of the Test Engine) runs there,
+ *   and only when the engine lists that environment as `active`. The engine's list of environments is read for that,
+ *   once per call at most and not at all when no case needs it. An environment that is not listed or not active, and a
+ *   list that cannot be read, is an error that names the case, the environment and what is wrong: such a case is
+ *   never run on the default in its place.
+ * A case the engine does not know, an answer that names no application, an engine that cannot be asked and an
+ * application without a row all throw too, naming the case and what was missing: a case is never run on Sand Bench
+ * because its own application could not be told. With `leftOut` a case that cannot be placed is reported and left out
+ * instead (the linked cases, which never hold an issue back).
  */
 async function placesOf(d: WorkerDeps, keys: string[], leftOut?: (caseKey: string, why: string) => void): Promise<Place[]> {
   const places: Place[] = [];
+  // One read for the whole call, kept with its outcome: a list that could not be read is not asked for again.
+  let list: Promise<ListedEnvironment[]> | undefined;
   for (const k of keys) {
     try {
-      const app = await d.engine.applicationOf(k);
-      const stack = localStackOf(app);
-      if (!stack) {
-        const known = LOCAL_STACKS.map((s) => s.application).join(' and ');
-        throw new Error(`the case ${k} belongs to the application ${app}, and the worker has no local environment to run that application's cases on (it has one for ${known})`);
+      const home = await d.engine.homeOf(k);
+      const first = localStackOf(home.application);
+      if (!first) {
+        const known = unique(LOCAL_STACKS.map((s) => s.application)).join(' and ');
+        throw new Error(`the case ${k} belongs to the application ${home.application}, and the worker has no local environment to run that application's cases on (it has one for ${known})`);
       }
-      const place = places.find((p) => p.app === stack.application);
+      const stack = (home.environment === undefined ? undefined : stackOf(first.application, home.environment)) ?? first;
+      let url: string | undefined;
+      if (stack !== first) {
+        const names = `the case ${k} names the environment ${stack.environment} (${stack.name})`;
+        let all: ListedEnvironment[];
+        try {
+          all = await (list ??= d.engine.environments());
+        } catch (e) {
+          throw new Error(`${names}, and whether the engine has that environment could not be told, so the case was not run: ${errText(e)}`);
+        }
+        const entry = all.find((x) => x.key === stack.environment);
+        if (!entry) {
+          throw new Error(`${names}, and the engine does not list that environment, so the case was not run.${stack.deploy ? ` The worker does not deploy it; a person does, with: ${stack.deploy}` : ''}`);
+        }
+        if (entry.status !== 'active') {
+          throw new Error(`${names}, and the engine lists that environment with the status "${entry.status}", not "active", so the case was not run`);
+        }
+        url = entry.baseUrl;
+      }
+      const place = places.find((p) => p.app === stack.application && p.env === stack.environment);
       if (place) place.keys.push(k);
-      else places.push({ app: stack.application, env: stack.environment, keys: [k] });
+      else places.push({ app: stack.application, env: stack.environment, keys: [k], ...(url === undefined ? {} : { url }) });
     } catch (e) {
       if (!leftOut) throw e;
       leftOut(k, errText(e));
@@ -1734,8 +1812,9 @@ async function placesOf(d: WorkerDeps, keys: string[], leftOut?: (caseKey: strin
 }
 
 /**
- * The application and environment of the case-fix run for cases of one run that failed. A saved run says where it was
- * queued; one the earlier code saved does not, so the engine is asked (and may name more than one application).
+ * The application and environment of the case-fix run for cases of one run that failed: those of the run they failed
+ * in, so a case that failed on the staging copy is fixed on the staging copy. A run saved without them does not say,
+ * so the engine is asked (and may name more than one place).
  */
 async function fixPlacesOf(d: WorkerDeps, run: QueuedRun, failing: string[]): Promise<Place[]> {
   return run.app !== undefined && run.env !== undefined ? [{ app: run.app, env: run.env, keys: failing }] : placesOf(d, failing);
@@ -1805,8 +1884,8 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
   const newKeys = r.newCaseKeys ?? [];
   const linked = (r.linkedCases ?? []).filter((k) => !waitingCases.includes(k) && !newKeys.includes(k));
   // The gated run: the cases waiting on the issue first, then the new ones. Linked cases get their own run at proved.
-  // A run is for one application and one environment, so the cases are sorted by the application the engine names for
-  // each of them and every application gets a run of its own, on its own local environment.
+  // A run is for one application and one environment, so the cases are sorted by where each of them runs (`placesOf`)
+  // and every application and environment gets a run of its own.
   const keys = unique([...waitingCases, ...newKeys]);
   const status = new Map<string, CaseStatus>();
   const runWait = d.runWaitMin ?? DEFAULT_RUN_WAIT_MIN;
@@ -1832,6 +1911,12 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
         if (!(await environmentOk(d))) return environmentFault(d, masked(d, `where the cases of ${key} run could not be told, so nothing was queued: ${errText(e)}`));
         return queueFailed(e);
       }
+      // The check above covers the engine and the local Sand Bench. An environment that is not its application's
+      // default is asked itself, before anything is queued: a run on one that is down would only fail its cases for a
+      // reason that is the machine's, and they would go to the fixer.
+      for (const p of places) {
+        if (!(await ownEnvironmentOk(d, p))) return environmentFault(d, notAnswering(p, `did not answer its health check, so nothing was queued for ${key}`));
+      }
       for (const p of places) {
         let id: string;
         try {
@@ -1840,7 +1925,7 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
           return queueFailed(e);
         }
         // Saved as soon as it is queued: a worker that stops or dies before the next one waits for it after the restart.
-        runs = [...runs, { id, keys: p.keys, app: p.app, env: p.env }];
+        runs = [...runs, queuedOn(id, p)];
         r = put(d, key, 'deployed', {}, { run: toSave(runs) });
       }
       if (d.stopRequested()) return 'stopped';
@@ -1852,9 +1937,15 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
       // An empty or partial answer leaves the missing cases inconclusive: never a pass.
       for (const res of await d.engine.waitRun(run.id, runWait, [...run.keys])) if (run.keys.includes(res.key)) status.set(res.key, res.status);
       // A case with no result while the engine or the local Sand Bench is down says nothing about the issue: the runs stay
-      // saved, no attempt is counted, and the same runs are read again after the wait.
-      if (run.keys.some((k) => status.get(k) === 'inconclusive') && !(await environmentOk(d))) {
-        return environmentFault(d, `the engine or the local Sand Bench stopped answering during the run ${run.id} for ${key}, so its cases have no result`);
+      // saved, no attempt is counted, and the same runs are read again after the wait. The same holds for a run on an
+      // environment of its own (the staging copy) that does not answer.
+      if (run.keys.some((k) => status.get(k) === 'inconclusive')) {
+        if (!(await environmentOk(d))) {
+          return environmentFault(d, `the engine or the local Sand Bench stopped answering during the run ${run.id} for ${key}, so its cases have no result`);
+        }
+        if (!(await ownEnvironmentOk(d, run))) {
+          return environmentFault(d, notAnswering(run, `stopped answering during the run ${run.id} for ${key}, so its cases have no result`));
+        }
       }
     }
     // Only a case that ran and failed goes to the fixer: one that was skipped or has no result is not a wrong test, and
@@ -1918,10 +2009,12 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
 }
 
 /**
- * The cases the review linked to the issue: rerun at proved in runs of their own (one per application, as in the gated
- * run), after the gated outcome is saved and before the record is posted; a stop is honoured before each wait. Best
- * effort: their results go into the record; a case whose application cannot be told, and a run that cannot be queued or
- * read, is "not run". They never fail the proof or the gate (an unknown key must not make the engine refuse the gated run).
+ * The cases the review linked to the issue: rerun at proved in runs of their own (one per application and environment,
+ * as in the gated run), after the gated outcome is saved and before the record is posted; a stop is honoured before
+ * each wait. Best effort: their results go into the record; a case that cannot be placed (its application cannot be
+ * told, the environment it names is not there), and a run that cannot be queued or read, or whose own environment does
+ * not answer, is "not run". They never fail the proof or the gate (an unknown key must not make the engine refuse the
+ * gated run).
  */
 async function rerunLinked(d: WorkerDeps, key: string, linked: string[], runWait: number): Promise<Record<string, string> | 'stopped'> {
   const out: Record<string, string> = Object.fromEntries(linked.map((k) => [k, 'not run']));
@@ -1933,12 +2026,14 @@ async function rerunLinked(d: WorkerDeps, key: string, linked: string[], runWait
     if (open.length) {
       const places = await placesOf(d, open, (k, why) => log(d, `${key}: the linked case ${k} was not rerun: ${why}`));
       for (const p of places) {
-        // A run the engine refuses leaves its own cases "not run"; the runs of the other applications still count.
+        // A run the engine refuses, or one whose own environment does not answer (nothing is queued on it then), leaves
+        // its own cases "not run"; the runs of the other places still count.
         try {
-          runs = [...runs, { id: await d.engine.queueRun(p.keys, p.app, p.env), keys: p.keys, app: p.app, env: p.env }];
+          if (!(await ownEnvironmentOk(d, p))) throw new Error(`${stackNameOf(p)} does not answer its health check`);
+          runs = [...runs, queuedOn(await d.engine.queueRun(p.keys, p.app, p.env), p)];
           put(d, key, recOf(d, key).stage, {}, { linkedRun: toSave(runs) });
         } catch (e) {
-          log(d, `${key}: the linked cases of the application ${p.app} could not be rerun: ${errText(e)}`);
+          log(d, `${key}: the linked cases of the application ${p.app} (environment ${p.env}) could not be rerun: ${errText(e)}`);
         }
       }
     }

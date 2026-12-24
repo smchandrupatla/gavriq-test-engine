@@ -1,13 +1,17 @@
 /**
- * The engine's HTTP API as the Jira worker uses it: ask which application a case belongs to, queue a run of named cases on
- * that application's local environment, wait for it, read what each case did, and clear the "known defect" triage of a case
- * whose Jira issue is closed.
+ * The engine's HTTP API as the Jira worker uses it: ask which application a case belongs to and which environment it
+ * names for itself, read the environments the engine lists, queue a run of named cases on one application and one
+ * environment, wait for it, read what each case did, and clear the "known defect" triage of a case whose Jira issue is
+ * closed.
  *
  * The shapes below are the ones the live engine sent (captured in tests/fixtures/jira-worker-run.json; the source of truth is
  * apps/api/src/routes/trigger.ts):
  * - `POST /api/v1/runs` answers 202 `{data: {run_id, ...}}`. A run is for one application and one environment; with a pair
  *   none of the named cases belongs to it answers 422 "No runnable cases match this application, environment and scope".
- * - `GET /api/v1/test-cases/:id` takes a case key as `:id` and has `data.application` (`{id, key, name}`, or null).
+ * - `GET /api/v1/test-cases/:id` takes a case key as `:id` and has `data.application` (`{id, key, name}`, or null) and
+ *   `data.environment` (the name of the environment the case is written for, a text or null).
+ * - `GET /api/v1/environments` has `data[]`, one entry per environment with its `key`, `status` and `base_url` among
+ *   its settings (apps/api/src/routes/environments.ts). Only those three are read, and none of the answer is quoted.
  * - `GET /api/v1/runs/:id` has `data.state` (queued | running | stalled | completed | cancelled), but only lists failed and
  *   inconclusive cases, so it is used for the state alone.
  * - `GET /api/v1/runs/:id/evidence` has `data.cases[{case_key, status, ...}]`: one entry per result, every status included.
@@ -41,34 +45,64 @@ export interface EngineOptions {
 }
 
 /**
- * Where the worker runs the cases of an application: the application's key in the engine, the environment on this
- * machine its cases are queued on, and what the record calls that place.
+ * One place the worker may run the cases of an application on: the application's key in the engine, an environment on
+ * this machine its cases may be queued on, and what the record calls that place. `deploy` is how a person brings up and
+ * registers an environment the worker does not look after itself; it is said when the engine does not list it or it
+ * does not answer.
  */
 export interface LocalStack {
   application: string;
   environment: string;
   name: string;
+  deploy?: string;
 }
 
 /**
- * The one place that pairs an application with its local environment. The engine itself keeps no such link (an
- * environment has no application), so a run queued on the wrong pair is refused there or runs nothing. A case of an
- * application that is not listed here is not run at all: the worker has nowhere to run it.
+ * The one place that says where the worker may run the cases of an application: one row for each environment, and the
+ * first row of an application is its default. The engine itself keeps no such link (an environment has no
+ * application), so a run queued on the wrong pair is refused there or runs nothing. A case of an application that is
+ * not listed here is not run at all, and no case is ever run on an environment that is not in a row of its own
+ * application, whatever the case names for itself: the hosted Sand Bench (`sand-bench-render`) is in no row.
  */
 export const LOCAL_STACKS: readonly LocalStack[] = [
   { application: 'sand-bench', environment: 'sand-bench-local', name: 'the local Sand Bench' },
   { application: 'gavriq-test-engine', environment: 'engine-local', name: 'the local Test Engine' },
+  { application: 'gavriq-test-engine', environment: 'engine-staging', name: 'the staging copy of the Test Engine', deploy: 'node deploy/engine-staging/deploy.mjs deploy' },
 ];
 
-/** The local stack of an application, by its exact key; undefined for any other text. */
+/** The default stack of an application (its first row), by its exact key; undefined for any other text. */
 export const localStackOf = (application: string): LocalStack | undefined => LOCAL_STACKS.find((s) => s.application === application);
+
+/** The row of one application and one environment, both by their exact keys; undefined when the table has no such row. */
+export const stackOf = (application: string, environment: string): LocalStack | undefined =>
+  LOCAL_STACKS.find((s) => s.application === application && s.environment === environment);
+
+/** Where a case belongs, as the engine has it: its application, and the environment the case names for itself (absent: none). */
+export interface CaseHome {
+  application: string;
+  environment?: string;
+}
+
+/**
+ * One environment of the engine's list. `baseUrl` is the address its own health check is asked at (`<baseUrl>/health`):
+ * only a plain http or https address is kept (`httpAddress`), without the slashes at its end; absent when the list
+ * gives none.
+ */
+export interface ListedEnvironment {
+  key: string;
+  status: string;
+  baseUrl?: string;
+}
 
 export interface Engine {
   /**
-   * The key of the application a case belongs to, as the engine has it. Throws, naming the case, when the engine does not
-   * know the case, when its answer names no application, and when it could not be asked.
+   * The key of the application a case belongs to and the environment it names for itself, as the engine has them, from
+   * one request. An environment that is absent, null, empty or not a text means the case names none. Throws, naming the
+   * case, when the engine does not know the case, when its answer names no application, and when it could not be asked.
    */
-  applicationOf(caseKey: string): Promise<string>;
+  homeOf(caseKey: string): Promise<CaseHome>;
+  /** The environments the engine lists, from one request. Throws when the list could not be read. */
+  environments(): Promise<ListedEnvironment[]>;
   /**
    * Queues a run of these cases on that application and environment and returns its run id. Throws on an empty list, a
    * missing application or environment (nothing is sent then), a refusal or an answer without a run id.
@@ -93,6 +127,23 @@ const unique = (keys: string[]): string[] => [...new Set(keys)];
 
 /** A key the engine could have given or could take: a text with something in it. */
 const isName = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
+
+/**
+ * An address the worker may ask and may keep: a text that reads as an http or https address, without the slashes at its
+ * end. One that carries a user name, a password, a query or a fragment is not kept: the address is saved with the run
+ * and written to the log as it is, and those parts are where a secret would be.
+ */
+function httpAddress(value: unknown): string | undefined {
+  if (!isName(value)) return undefined;
+  const address = value.trim().replace(/\/+$/, '');
+  try {
+    const url = new URL(address);
+    const plain = url.username === '' && url.password === '' && url.search === '' && url.hash === '';
+    return (url.protocol === 'http:' || url.protocol === 'https:') && plain ? address : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function normalise(status: unknown): CaseStatus {
   return status === 'passed' || status === 'failed' || status === 'skipped' ? status : 'inconclusive';
@@ -263,7 +314,7 @@ export function makeEngine(base: string, fetchFn: typeof fetch = fetch, opts: En
     return typeof match?.id === 'string' && match.id ? match.id : null;
   }
 
-  async function applicationOf(caseKey: string): Promise<string> {
+  async function homeOf(caseKey: string): Promise<CaseHome> {
     const unknown = `the engine does not know the case ${caseKey}, so the application it belongs to is not known`;
     const notRead = (e: unknown): Error => new Error(`the application of the case ${caseKey} could not be read from the engine: ${e instanceof Error ? e.message : String(e)}`);
     let ref = caseKey;
@@ -289,14 +340,46 @@ export function makeEngine(base: string, fetchFn: typeof fetch = fetch, opts: En
     if (!res.ok) throw notRead(`HTTP ${res.status} ${answer.slice(0, 200)}`);
     // An answer that could not be read is not an answer without an application.
     if (body === null) throw notRead(`HTTP ${res.status}, and the body of the answer could not be read`);
-    let app: unknown;
+    let data: { application?: { key?: unknown } | null; environment?: unknown } | null | undefined;
     try {
-      app = (JSON.parse(answer) as { data?: { application?: { key?: unknown } | null } | null } | null)?.data?.application?.key;
+      data = (JSON.parse(answer) as { data?: typeof data } | null)?.data;
     } catch {
-      app = undefined;
+      data = undefined;
     }
+    const app = data?.application?.key;
     if (!isName(app)) throw new Error(`the engine's answer for the case ${caseKey} names no application`);
-    return app;
+    // The same answer holds the environment the case names for itself; anything but a text with something in it is none.
+    const env = data?.environment;
+    return isName(env) ? { application: app, environment: env.trim() } : { application: app };
+  }
+
+  async function environments(): Promise<ListedEnvironment[]> {
+    const notRead = (why: string): Error => new Error(`the engine's list of environments could not be read: ${why}`);
+    let res: Response;
+    try {
+      res = await request('/api/v1/environments');
+    } catch (e) {
+      throw notRead(e instanceof Error ? e.message : String(e));
+    }
+    const body = await readBody(res);
+    if (!res.ok) throw notRead(`HTTP ${res.status} ${(body ?? '').slice(0, 200)}`);
+    if (body === null) throw notRead(`HTTP ${res.status}, and the body of the answer could not be read`);
+    let rows: unknown;
+    try {
+      rows = (JSON.parse(body) as { data?: unknown } | null)?.data;
+    } catch {
+      rows = undefined;
+    }
+    // The answer holds every environment with its settings, so nothing of it is repeated in the error.
+    if (!Array.isArray(rows)) throw notRead(`HTTP ${res.status}, and the answer holds no list of environments`);
+    const out: ListedEnvironment[] = [];
+    for (const row of rows as Array<{ key?: unknown; status?: unknown; base_url?: unknown } | null>) {
+      const key = typeof row === 'object' ? row?.key : undefined;
+      if (!isName(key)) continue;
+      const baseUrl = httpAddress(row?.base_url);
+      out.push({ key, status: typeof row?.status === 'string' ? row.status : '', ...(baseUrl === undefined ? {} : { baseUrl }) });
+    }
+    return out;
   }
 
   async function clearTriage(caseKey: string): Promise<void> {
@@ -312,5 +395,5 @@ export function makeEngine(base: string, fetchFn: typeof fetch = fetch, opts: En
     if (!res.ok) throw new Error(`could not clear the triage of ${caseKey.slice(0, 60)}: HTTP ${res.status} ${answer.slice(0, 200)}`);
   }
 
-  return { applicationOf, queueRun, waitRun, clearTriage };
+  return { homeOf, environments, queueRun, waitRun, clearTriage };
 }

@@ -1005,14 +1005,27 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
     return out.description;
   };
 
-  const engineReachable = async (): Promise<boolean> => {
+  /** True when `<base>/health` answers with a success; an error answer and no answer at all are both a no. */
+  const answersHealth = async (base: string): Promise<boolean> => {
     try {
-      const res = await io.fetch(`${engineBase}/health`, { signal: AbortSignal.timeout(10_000) });
+      const res = await io.fetch(`${base}/health`, { signal: AbortSignal.timeout(10_000) });
       await res.text().catch(() => '');
       return res.ok;
     } catch {
       return false;
     }
+  };
+  const engineReachable = (): Promise<boolean> => answersHealth(engineBase);
+  /**
+   * An environment that is not its application's default (the staging copy of the Test Engine) is asked at its own
+   * address, the one the engine's list of environments gives it. `environmentOk` below does not cover it; like that
+   * check, this one is a look and starts nothing.
+   */
+  const environmentAnswers = async (baseUrl: string): Promise<boolean> => {
+    const base = baseUrl.replace(/\/+$/, '');
+    const up = await answersHealth(base);
+    if (!up) log(`environment check: ${base} does not answer /health`);
+    return up;
   };
   /**
    * The engine (`/health`) and the local Sand Bench (its api and web, on the ports of the engine's `.env`) answer. The
@@ -1077,6 +1090,7 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
       : deployer,
     quietQueue: dry ? refuseAsync('quietQueue') : quietQueue,
     environmentOk: dry ? refuseAsync('environmentOk') : environmentOk,
+    environmentAnswers: dry ? refuseAsync('environmentAnswers') : environmentAnswers,
     queueCaseFix: dry ? refuseAsync('queueCaseFix') : queueCaseFix,
     knownDefects: dry ? { read: knownDefects.read, releaseAndOpenPr: refuseAsync('releaseAndOpenPr') } : knownDefects,
     impStatus,
