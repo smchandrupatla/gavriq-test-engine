@@ -1,0 +1,77 @@
+/**
+ * Writes an eval's inputs from the engine database: evals/<target>/cases.jsonl.
+ *   npx tsx scripts/evals/export.ts fixer-quality [--db-container gavriq-test-engine-sit-console-db-1]
+ * Reads through `docker exec … psql`, as scripts/quality-loop.mjs does.
+ */
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { labelFor } from '../../evals/lib/labels.js';
+import { splitOf } from '../../evals/lib/split.js';
+import type { FixerEvalCase } from '../../evals/fixer-quality/case.js';
+import { findCaseSource } from '../../apps/api/src/routes/catalog-source.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+/** A password written into the case itself (not a reference such as ENV.password): such a case never leaves the database. */
+export function hasLiteralPassword(text: string): boolean {
+  return /password\s*[:=]\s*['"][^'"]{4,}['"]/i.test(text);
+}
+
+export function psqlJson<T>(container: string, sql: string): T {
+  const out = execFileSync('docker', ['exec', '-i', container, 'psql', '-U', 'sitconsole', '-d', 'sitconsole', '-At', '-c', `set search_path=test_engine; ${sql}`],
+    { encoding: 'utf8', maxBuffer: 256 << 20 });
+  // The first line is psql's answer to `set` ("SET"); json_agg puts line breaks between rows, so the JSON is everything after it.
+  const json = out.replace(/^SET\r?\n/, '').trim();
+  return (json ? JSON.parse(json) : null) as T;
+}
+
+export function writeCases(target: string, rows: Array<{ id: string }>): void {
+  rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  writeFileSync(path.join(ROOT, 'evals', target, 'cases.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const dev = rows.filter((r) => splitOf(r.id) === 'dev').length;
+  console.log(`wrote evals/${target}/cases.jsonl: ${rows.length} cases (dev ${dev}, holdout ${rows.length - dev})`);
+}
+
+type ProposalRow = Omit<FixerEvalCase, 'id' | 'label' | 'before_source'> & { before_source: string | null; rewritten_since: boolean };
+
+function exportFixerQuality(container: string): void {
+  const rows = psqlJson<ProposalRow[] | null>(container, `
+    select json_agg(t) from (
+      select distinct on (f.case_key, f.rationale_inputs->>'focus')
+        f.case_key, f.source_file, coalesce(f.rationale_inputs->>'focus', 'checkpoints') as focus, f.before_source,
+        f.rationale_inputs, f.status, f.reason,
+        exists (select 1 from fix_proposals p where p.case_key = f.case_key and p.status = 'applied' and p.created_at > f.created_at) as rewritten_since
+      from fix_proposals f
+      where f.rationale_inputs->>'source' = 'quality_review' and f.status in ('applied', 'rejected', 'no_change')
+      order by f.case_key, f.rationale_inputs->>'focus', f.created_at desc) t`) ?? [];
+  let unlabelled = 0, password = 0, noText = 0, fromCatalogue = 0;
+  const kept: FixerEvalCase[] = [];
+  for (const { rewritten_since, ...r } of rows) {
+    const label = labelFor(r.status, r.reason, r.focus);
+    if (!label) { unlabelled++; continue; }
+    // A declined proposal stores no case text. The fixer read the catalogue, so the catalogue's text is what it saw,
+    // unless a rewrite has been applied to the case since.
+    let text = r.before_source;
+    if (!text && r.status === 'no_change' && !rewritten_since) { text = findCaseSource(r.case_key)?.text ?? null; if (text) fromCatalogue++; }
+    if (!text) { noText++; continue; }
+    if (hasLiteralPassword(text)) { password++; continue; }
+    kept.push({ id: `${r.case_key}#${r.focus}`, ...r, before_source: text, label });
+  }
+  console.log(`read ${rows.length} proposals; left out ${unlabelled} with no label (rejected for reasons outside the rewrite), ` +
+    `${noText} with no case text, ${password} with a literal password; ${fromCatalogue} declined cases took their text from the catalogue`);
+  writeCases('fixer-quality', kept);
+}
+
+const TARGETS: Record<string, (container: string) => void> = { 'fixer-quality': exportFixerQuality };
+
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  const args = process.argv.slice(2);
+  const target = args[0] ?? '';
+  const i = args.indexOf('--db-container');
+  const container = i >= 0 ? args[i + 1]! : 'gavriq-test-engine-sit-console-db-1';
+  const run = TARGETS[target];
+  if (!run) { console.error(`usage: npx tsx scripts/evals/export.ts <${Object.keys(TARGETS).join('|')}> [--db-container name]`); process.exit(2); }
+  run(container);
+}
