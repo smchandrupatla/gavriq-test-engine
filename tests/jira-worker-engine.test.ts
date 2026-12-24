@@ -1,13 +1,16 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { makeEngine, type CaseResult } from '../apps/jira-worker/src/engine.js';
+import { LOCAL_STACKS, localStackOf, makeEngine, type CaseResult } from '../apps/jira-worker/src/engine.js';
 import { casesWaitingOn, removeIssue } from '../apps/jira-worker/src/known-defects.js';
 
 // Nothing here reaches the engine or the network: every test hands makeEngine a fake `fetch` that answers with real
 // `Response` objects, and a fake clock (`sleep` moves `now` forward and returns at once), so no test waits.
 
 const BASE = 'http://engine.test:8797';
+/** Where the runs of these tests are queued, unless a test is about that. */
+const APP = 'sand-bench';
+const ENV = 'sand-bench-local';
 
 interface Call {
   url: string;
@@ -91,7 +94,7 @@ const FAILED_KEY = 'SIT-241_SFS_SANCTIONS_DECISION_ROUND_TRIP-A-PAYMENT-SENT-OVE
 
 test('queueRun sends tier 3 and the jira-worker source', async () => {
   const { engine, calls } = engineWith({ 'POST /api/v1/runs': queued('run-77') });
-  const runId = await engine.queueRun(['SB-A', 'SB-B']);
+  const runId = await engine.queueRun(['SB-A', 'SB-B'], APP, ENV);
   assert.equal(runId, 'run-77');
   assert.equal(calls.length, 1);
   const call = calls[0]!;
@@ -109,6 +112,15 @@ test('queueRun sends tier 3 and the jira-worker source', async () => {
   });
 });
 
+test('queueRun has no application or environment of its own: without both it asks the engine nothing', async () => {
+  const { engine, calls } = engineWith({ 'POST /api/v1/runs': queued() });
+  const loose = engine.queueRun as unknown as (keys: string[], app?: string, env?: string) => Promise<string>;
+  for (const [app, env] of [[undefined, undefined], [APP, undefined], [undefined, ENV], ['', ENV], [APP, ''], [' ', ENV]] as const) {
+    await assert.rejects(() => loose(['K'], app, env), /needs the application and the environment/, JSON.stringify([app, env]));
+  }
+  assert.equal(calls.length, 0);
+});
+
 test('queueRun takes the application and environment it is given', async () => {
   const { engine, calls } = engineWith({ 'POST /api/v1/runs': queued() });
   await engine.queueRun(['K'], 'other-app', 'other-env');
@@ -119,7 +131,7 @@ test('queueRun takes the application and environment it is given', async () => {
 
 test('queueRun refuses an empty list of cases without asking the engine', async () => {
   const { engine, calls } = engineWith({});
-  await assert.rejects(() => engine.queueRun([]), /at least one case/);
+  await assert.rejects(() => engine.queueRun([], APP, ENV), /at least one case/);
   assert.equal(calls.length, 0);
 });
 
@@ -127,7 +139,7 @@ test('queueRun throws on a refusal, naming the status and the first 200 characte
   const answer = `${'x'.repeat(200)}TAIL-NOT-SHOWN`;
   const { engine } = engineWith({ 'POST /api/v1/runs': text(answer, 500) });
   await assert.rejects(
-    () => engine.queueRun(['K']),
+    () => engine.queueRun(['K'], APP, ENV),
     (err: Error) => {
       assert.match(err.message, /500/);
       assert.ok(err.message.includes('x'.repeat(200)));
@@ -140,13 +152,13 @@ test('queueRun throws on a refusal, naming the status and the first 200 characte
 test('queueRun throws when the engine accepts the run but sends no run id', async () => {
   for (const reply of [json({ data: {} }, 202), json({ message: 'ok' }), text('not json', 202), json({ data: { run_id: '' } }, 202), json({ data: { run_id: 5 } }, 202)]) {
     const { engine } = engineWith({ 'POST /api/v1/runs': reply });
-    await assert.rejects(() => engine.queueRun(['K']), /run id/);
+    await assert.rejects(() => engine.queueRun(['K'], APP, ENV), /run id/);
   }
 });
 
 test('queueRun lets a network failure through as a failure', async () => {
   const { engine } = engineWith({ 'POST /api/v1/runs': boom('connect ECONNREFUSED') });
-  await assert.rejects(() => engine.queueRun(['K']), /ECONNREFUSED/);
+  await assert.rejects(() => engine.queueRun(['K'], APP, ENV), /ECONNREFUSED/);
 });
 
 // ---------------------------------------------------------------------------------------------------------------- waitRun
@@ -160,11 +172,11 @@ test('waitRun maps a completed run to per-case results from the fixture', async 
     [`GET /api/v1/runs/${FAILED_RUN}/evidence`]: json(fixture.failed.evidence),
   });
 
-  const passedId = await engine.queueRun([PASSED_KEY]);
+  const passedId = await engine.queueRun([PASSED_KEY], APP, ENV);
   assert.equal(passedId, PASSED_RUN);
   assert.deepEqual(await engine.waitRun(passedId, 10), [{ key: PASSED_KEY, status: 'passed' }]);
 
-  const failedId = await engine.queueRun([FAILED_KEY]);
+  const failedId = await engine.queueRun([FAILED_KEY], APP, ENV);
   assert.equal(failedId, FAILED_RUN);
   assert.deepEqual(await engine.waitRun(failedId, 10), [{ key: FAILED_KEY, status: 'failed' }]);
 
@@ -187,7 +199,7 @@ test('waitRun maps a run whose keys it does not know from the fixture evidence',
 
 test('waitRun treats a timeout as inconclusive, never passed', async () => {
   const { engine, clk, calls } = engineWith({ [D]: detailOf('running'), 'POST /api/v1/runs': queued() });
-  const id = await engine.queueRun(['A', 'B']);
+  const id = await engine.queueRun(['A', 'B'], APP, ENV);
   const results = await engine.waitRun(id, 1);
   assert.deepEqual(results, [{ key: 'A', status: 'inconclusive' }, { key: 'B', status: 'inconclusive' }]);
   assert.ok(clk.sleeps.length >= 9 && clk.sleeps.every((ms) => ms === 6000), 'it polled every 6 seconds (the default)');
@@ -202,7 +214,7 @@ test('waitRun with keys it does not know returns nothing at the deadline', async
 
 test('waitRun takes the keys it is given in preference to the ones remembered from queueRun', async () => {
   const { engine } = engineWith({ 'POST /api/v1/runs': queued(), [D]: detailOf('running') });
-  const id = await engine.queueRun(['REMEMBERED']);
+  const id = await engine.queueRun(['REMEMBERED'], APP, ENV);
   assert.deepEqual(await engine.waitRun(id, 0.1, ['GIVEN-1', 'GIVEN-2']), [
     { key: 'GIVEN-1', status: 'inconclusive' },
     { key: 'GIVEN-2', status: 'inconclusive' },
@@ -425,7 +437,7 @@ test('every request carries a time limit signal: 90 seconds unless set', async (
     ['PATCH /api/v1/test-cases/' + 'L'.repeat(95) + '/triage']: json({ data: {} }),
     'PATCH /api/v1/test-cases/K/triage': json({ data: {} }),
   });
-  await engine.queueRun(['K']);
+  await engine.queueRun(['K'], APP, ENV);
   await engine.waitRun('run-1', 5, ['K']);
   await engine.clearTriage('K');
   await engine.clearTriage('L'.repeat(95));
@@ -441,7 +453,7 @@ test('every request carries a time limit signal: 90 seconds unless set', async (
 test('the request time limit can be set', async (t: TestContext) => {
   const timeout = t.mock.method(AbortSignal, 'timeout');
   const { engine } = engineWith({ 'POST /api/v1/runs': queued() }, { requestTimeoutMs: 1234 });
-  await engine.queueRun(['K']);
+  await engine.queueRun(['K'], APP, ENV);
   assert.equal(timeout.mock.calls[0]?.arguments[0], 1234);
 });
 
@@ -559,6 +571,97 @@ test('clearTriage throws on any other refusal, with the status and the first 200
       },
     );
   }
+});
+
+// ---------------------------------------------------------------------------------------------------------------- applicationOf and the local stacks
+
+const TE_CASE = 'TE-CHAOS-REFUSED-CASE-SAVED';
+/** The part of the engine's answer for one case that is read here (the real one holds the whole case). */
+const caseOf = (key: string, application: unknown): Make => json({ data: { id: 'id-1', key, name: 'n', versions: [], suites: [], application } });
+const message = (want: string) => (err: Error): boolean => {
+  assert.equal(err.message, want);
+  return true;
+};
+
+test('applicationOf asks the engine for the case and gives the key of its application', async () => {
+  const { engine, calls } = engineWith({ [`GET /api/v1/test-cases/${TE_CASE}`]: caseOf(TE_CASE, { id: 'app-2', key: 'gavriq-test-engine', name: 'GAVRIQ Test Engine' }) });
+  assert.equal(await engine.applicationOf(TE_CASE), 'gavriq-test-engine');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.method, 'GET');
+  assert.equal(calls[0]!.body, undefined, 'a read: nothing is sent');
+  assert.ok(calls[0]!.signal, 'with the time limit every request has');
+  // The key is encoded into the address.
+  const odd = engineWith({ ['GET /api/v1/test-cases/' + encodeURIComponent('A B/C?#')]: caseOf('A B/C?#', { key: 'sand-bench' }) });
+  assert.equal(await odd.engine.applicationOf('A B/C?#'), 'sand-bench');
+  assert.equal(odd.calls[0]!.path, '/api/v1/test-cases/A%20B%2FC%3F%23');
+});
+
+test('applicationOf: a case the engine does not know is an error that names the case', async () => {
+  const { engine } = engineWith({ 'GET /api/v1/test-cases/NO-SUCH-CASE': json({ error: 'Test case not found' }, 404) });
+  await assert.rejects(() => engine.applicationOf('NO-SUCH-CASE'), message('the engine does not know the case NO-SUCH-CASE, so the application it belongs to is not known'));
+});
+
+test('applicationOf: an answer that names no application is an error that names the case', async () => {
+  const replies = [caseOf('K', null), caseOf('K', {}), caseOf('K', { key: '' }), caseOf('K', { key: '  ' }), caseOf('K', { key: 7 }), caseOf('K', 'sand-bench'), json({ data: null }), json({}), json(null), text('not json')];
+  for (const reply of replies) {
+    const { engine } = engineWith({ 'GET /api/v1/test-cases/K': reply });
+    await assert.rejects(() => engine.applicationOf('K'), message("the engine's answer for the case K names no application"));
+  }
+});
+
+test('applicationOf: an engine that fails or does not answer is an error that names the case and what happened', async () => {
+  const answer = `${'x'.repeat(200)}TAIL-NOT-SHOWN`;
+  const failing = engineWith({ 'GET /api/v1/test-cases/K': text(answer, 500) });
+  await assert.rejects(() => failing.engine.applicationOf('K'), message(`the application of the case K could not be read from the engine: HTTP 500 ${'x'.repeat(200)}`));
+  const silent = engineWith({ 'GET /api/v1/test-cases/K': boom('connect ECONNREFUSED') });
+  await assert.rejects(() => silent.engine.applicationOf('K'), message('the application of the case K could not be read from the engine: connect ECONNREFUSED'));
+});
+
+test('applicationOf: a key too long for the address is found by search and asked for by id', async () => {
+  const search = 'GET /api/v1/test-cases?q=' + encodeURIComponent(FAILED_KEY) + '&limit=5';
+  const { engine, calls } = engineWith({
+    [search]: json({ data: [{ id: 'id-other', key: FAILED_KEY + '-LONGER' }, { id: 'id/with space', key: FAILED_KEY }] }),
+    ['GET /api/v1/test-cases/' + encodeURIComponent('id/with space')]: caseOf(FAILED_KEY, { key: 'sand-bench' }),
+  });
+  assert.equal(await engine.applicationOf(FAILED_KEY), 'sand-bench');
+  assert.deepEqual(calls.map((c) => c.path), ['/api/v1/test-cases?q=' + encodeURIComponent(FAILED_KEY) + '&limit=5', '/api/v1/test-cases/id%2Fwith%20space']);
+  // Not in the search: the engine does not know it, and the long key itself never goes into the address.
+  const none = engineWith({ [search]: json({ data: [{ id: 'id-other', key: FAILED_KEY + '-LONGER' }] }) });
+  await assert.rejects(() => none.engine.applicationOf(FAILED_KEY), message(`the engine does not know the case ${FAILED_KEY}, so the application it belongs to is not known`));
+  assert.equal(none.calls.length, 1);
+  // A search that fails is an error of its own, not "unknown".
+  const broken = engineWith({ [search]: text('boom', 503) });
+  await assert.rejects(
+    () => broken.engine.applicationOf(FAILED_KEY),
+    message(`the application of the case ${FAILED_KEY} could not be read from the engine: could not look up ${FAILED_KEY.slice(0, 60)}...: HTTP 503 boom`),
+  );
+  const silentSearch = engineWith({ [search]: boom('connect ECONNREFUSED') });
+  await assert.rejects(
+    () => silentSearch.engine.applicationOf(FAILED_KEY),
+    message(`the application of the case ${FAILED_KEY} could not be read from the engine: connect ECONNREFUSED`),
+  );
+  // 90 characters go into the address, 91 through the search.
+  const k90 = 'K'.repeat(90);
+  const k91 = 'K'.repeat(91);
+  const edge = engineWith({
+    [`GET /api/v1/test-cases/${k90}`]: caseOf(k90, { key: 'sand-bench' }),
+    [`GET /api/v1/test-cases?q=${k91}&limit=5`]: json({ data: [{ id: 'the-id', key: k91 }] }),
+    'GET /api/v1/test-cases/the-id': caseOf(k91, { key: 'gavriq-test-engine' }),
+  });
+  assert.equal(await edge.engine.applicationOf(k90), 'sand-bench');
+  assert.equal(edge.calls.length, 1);
+  assert.equal(await edge.engine.applicationOf(k91), 'gavriq-test-engine');
+  assert.equal(edge.calls.length, 3);
+});
+
+test('the local stacks: Sand Bench cases run on sand-bench-local, the test engine\'s own on engine-local, and no other application has one', () => {
+  assert.deepEqual(LOCAL_STACKS, [
+    { application: 'sand-bench', environment: 'sand-bench-local', name: 'the local Sand Bench' },
+    { application: 'gavriq-test-engine', environment: 'engine-local', name: 'the local Test Engine' },
+  ]);
+  assert.equal(localStackOf('sand-bench')?.environment, 'sand-bench-local');
+  assert.equal(localStackOf('gavriq-test-engine')?.environment, 'engine-local');
+  for (const other of ['', 'payments-hub', 'Sand-Bench', 'sand-bench ', 'engine', 'constructor', 'toString', '__proto__']) assert.equal(localStackOf(other), undefined, other);
 });
 
 // ---------------------------------------------------------------------------------------------------------------- known defects: the live script

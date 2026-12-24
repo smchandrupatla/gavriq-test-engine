@@ -1,7 +1,7 @@
 import { charCount, evaluateCloseGate, firstChars, stripTags } from './close-gate.js';
 import { StageResultError } from './claude-run.js';
 import { DeployStopError, EnvironmentFault, rebuildTargets, undeployable, type Deployer } from './deploy.js';
-import type { CaseStatus, Engine } from './engine.js';
+import { LOCAL_STACKS, localStackOf, type CaseStatus, type Engine } from './engine.js';
 import { casesWaitingOn } from './known-defects.js';
 import { PICK_TIERS, TIER_WORDS, isEligible, knownKeys, needsGoAhead, rank, type Candidate, type ImpStatus, type PickTier } from './pick.js';
 import { PLAN_SHOWN_MAX, type WorkerLabel } from './prompts.js';
@@ -97,8 +97,11 @@ export interface WorkerDeps {
   quietQueue(): Promise<boolean>;
   /** True when the engine and the local Sand Bench (api and web) answer their health checks; asked before anything is rerun. */
   environmentOk(): Promise<boolean>;
-  /** Queues the cases on the engine's existing case-fix path (a run with the fixer on); returns the run id. */
-  queueCaseFix(caseKeys: string[]): Promise<string>;
+  /**
+   * Queues the cases on the engine's existing case-fix path (a run with the fixer on) on the application and the
+   * environment the cases belong to; returns the run id.
+   */
+  queueCaseFix(caseKeys: string[], app: string, env: string): Promise<string>;
   knownDefects: KnownDefects;
   impStatus(ref: string): ImpStatus;
   stopRequested(): boolean;
@@ -171,6 +174,41 @@ interface RepoFacts {
 }
 
 /**
+ * A run the worker queued on the engine and saved before waiting for it: its id, the cases it holds, and the application
+ * and environment it was queued on. A run saved without the last two was queued by the code before the worker asked the
+ * engine which application a case belongs to: that code queued every run on the local Sand Bench.
+ */
+interface QueuedRun {
+  id: string;
+  keys: string[];
+  app?: string;
+  env?: string;
+}
+
+/**
+ * The runs of one step as they are saved. A run is for one application and one environment, so cases of two
+ * applications need two runs. One run is saved as the single object it always was (a record the earlier code saved
+ * reads the same way); only several runs are saved as a list. Always read through `runsOf`, written through `toSave`.
+ */
+type SavedRuns = QueuedRun | QueuedRun[];
+
+const runsOf = (runs: SavedRuns | undefined): QueuedRun[] => (Array.isArray(runs) ? runs : runs ? [runs] : []);
+const toSave = (runs: QueuedRun[]): SavedRuns | undefined => (runs.length > 1 ? runs : runs[0]);
+
+/** What the record says a new case is run with before the proof has run it: the proof writes where it really ran. */
+const HOW_BEFORE_PROOF = 'an engine run on the local stack of its application';
+
+/** Where a saved run ran, in the words of the record. */
+const stackNameOf = (run: QueuedRun): string => (run.app === undefined ? 'the local Sand Bench' : (localStackOf(run.app)?.name ?? `the local environment of ${run.app}`));
+
+/** The cases of one application, with the local environment the worker runs that application's cases on. */
+interface Place {
+  app: string;
+  env: string;
+  keys: string[];
+}
+
+/**
  * What the worker keeps about an issue between cycles, saved in the record's `review` field (state.ts gives the record no
  * other free field). Facts the worker observed and its own bookkeeping only; Jira text appears only as the issue fields the
  * stages need again (key, type, summary, labels).
@@ -220,11 +258,12 @@ interface Saved {
   /** What the proof pass rebuilt, what it could not deploy, and the Sand Bench main commit right after the rebuild. */
   deploy?: { deployed: string[]; undeployable: string[]; sha?: string };
   registered?: boolean;
-  run?: { id: string; keys: string[] };
+  /** The gated run or runs (one per application), each saved as soon as it is queued: see `SavedRuns`. */
+  run?: SavedRuns;
   /** Linked cases still to rerun at proved (after the gated run is saved, before the record is posted). */
   linkedPending?: string[];
-  /** The linked cases' own run, saved before it is waited for so a restart waits for it instead of queueing it again. */
-  linkedRun?: { id: string; keys: string[] };
+  /** The linked cases' own runs, saved before they are waited for so a restart waits for them instead of queueing them again. */
+  linkedRun?: SavedRuns;
   linked?: Record<string, string>;
   followUpNote?: string;
   recordPosted?: boolean;
@@ -1257,7 +1296,8 @@ async function implementOnce(d: WorkerDeps, key: string): Promise<void> {
   if (keptEn) tests.push(...r.tests.filter((t) => t.kind === 'catalogue'));
   for (const caseKey of keptEn ? [] : verified) {
     const claimed = claims.find((t) => t.kind === 'catalogue' && t.name.includes(caseKey) && catalogueFiles.includes(t.path));
-    tests.push({ name: caseKey, kind: 'catalogue', path: claimed?.path ?? catalogueFiles[0] ?? 'apps/api/src/catalog', how: 'an engine run on the local Sand Bench' });
+    // Nothing has run yet, and which application the case belongs to is asked at the proof: the proof writes where it ran.
+    tests.push({ name: caseKey, kind: 'catalogue', path: claimed?.path ?? catalogueFiles[0] ?? 'apps/api/src/catalog', how: HOW_BEFORE_PROOF });
   }
   put(
     d,
@@ -1654,6 +1694,43 @@ function proofFailed(d: WorkerDeps, key: string, failures: string[]): Promise<Cy
   });
 }
 
+/**
+ * Sorts case keys by the application the engine says each belongs to (one question per key) and gives each group the
+ * local environment the worker runs that application's cases on (`LOCAL_STACKS` in engine.ts), in the order the
+ * applications first appear. A case the engine does not know, an answer that names no application, an engine that
+ * cannot be asked and an application without a local environment all throw, naming the case and what was missing: a
+ * case is never run on Sand Bench because its own application could not be told. With `leftOut` such a case is
+ * reported and left out instead (the linked cases, which never hold an issue back).
+ */
+async function placesOf(d: WorkerDeps, keys: string[], leftOut?: (caseKey: string, why: string) => void): Promise<Place[]> {
+  const places: Place[] = [];
+  for (const k of keys) {
+    try {
+      const app = await d.engine.applicationOf(k);
+      const stack = localStackOf(app);
+      if (!stack) {
+        const known = LOCAL_STACKS.map((s) => s.application).join(' and ');
+        throw new Error(`the case ${k} belongs to the application ${app}, and the worker has no local environment to run that application's cases on (it has one for ${known})`);
+      }
+      const place = places.find((p) => p.app === stack.application);
+      if (place) place.keys.push(k);
+      else places.push({ app: stack.application, env: stack.environment, keys: [k] });
+    } catch (e) {
+      if (!leftOut) throw e;
+      leftOut(k, errText(e));
+    }
+  }
+  return places;
+}
+
+/**
+ * The application and environment of the case-fix run for cases of one run that failed. A saved run says where it was
+ * queued; one the earlier code saved does not, so the engine is asked (and may name more than one application).
+ */
+async function fixPlacesOf(d: WorkerDeps, run: QueuedRun, failing: string[]): Promise<Place[]> {
+  return run.app !== undefined && run.env !== undefined ? [{ app: run.app, env: run.env, keys: failing }] : placesOf(d, failing);
+}
+
 async function proveOne(d: WorkerDeps, key: string): Promise<CycleResult> {
   if (recOf(d, key).stage === 'deployed') {
     const out = await rerun(d, key);
@@ -1718,46 +1795,75 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
   const newKeys = r.newCaseKeys ?? [];
   const linked = (r.linkedCases ?? []).filter((k) => !waitingCases.includes(k) && !newKeys.includes(k));
   // The gated run: the cases waiting on the issue first, then the new ones. Linked cases get their own run at proved.
+  // A run is for one application and one environment, so the cases are sorted by the application the engine names for
+  // each of them and every application gets a run of its own, on its own local environment.
   const keys = unique([...waitingCases, ...newKeys]);
   const status = new Map<string, CaseStatus>();
   const runWait = d.runWaitMin ?? DEFAULT_RUN_WAIT_MIN;
+  let runs = runsOf(saved(r).run);
   if (keys.length) {
     const down = await notReady();
     if (down) return down;
-    let run = saved(r).run;
-    if (!run) {
-      run = { id: await d.engine.queueRun(keys), keys };
-      r = put(d, key, 'deployed', {}, { run });
+    // Only the cases no saved run holds are queued: a restart waits for the runs it finds and queues none of them again.
+    const open = keys.filter((k) => !runs.some((run) => run.keys.includes(k)));
+    if (open.length) {
+      let places: Place[];
+      try {
+        // Every case is asked about before anything is queued: one case without a place means no run at all.
+        places = await placesOf(d, open);
+      } catch (e) {
+        // While the engine or the local Sand Bench is down the question says nothing about the issue: a wait, no attempt.
+        if (!(await environmentOk(d))) return environmentFault(d, masked(d, `where the cases of ${key} run could not be told, so nothing was queued: ${errText(e)}`));
+        throw e;
+      }
+      for (const p of places) {
+        // Saved as soon as it is queued: when a later run is refused, the earlier ones are waited for and not queued again.
+        runs = [...runs, { id: await d.engine.queueRun(p.keys, p.app, p.env), keys: p.keys, app: p.app, env: p.env }];
+        r = put(d, key, 'deployed', {}, { run: toSave(runs) });
+      }
       if (d.stopRequested()) return 'stopped';
     }
-    for (const k of run.keys) status.set(k, 'inconclusive');
-    // An empty or partial answer leaves the missing cases inconclusive: never a pass.
-    for (const res of await d.engine.waitRun(run.id, runWait, [...run.keys])) if (status.has(res.key)) status.set(res.key, res.status);
-    // A case with no result while the engine or the local Sand Bench is down says nothing about the issue: the run stays
-    // saved, no attempt is counted, and the same run is read again after the wait.
-    if (run.keys.some((k) => status.get(k) === 'inconclusive') && !(await environmentOk(d))) {
-      return environmentFault(d, `the engine or the local Sand Bench stopped answering during the run ${run.id} for ${key}, so its cases have no result`);
+    for (const run of runs) for (const k of run.keys) status.set(k, 'inconclusive');
+    for (const [i, run] of runs.entries()) {
+      // A stop is honoured between two waits: the runs stay saved and are read again.
+      if (i > 0 && d.stopRequested()) return 'stopped';
+      // An empty or partial answer leaves the missing cases inconclusive: never a pass.
+      for (const res of await d.engine.waitRun(run.id, runWait, [...run.keys])) if (run.keys.includes(res.key)) status.set(res.key, res.status);
+      // A case with no result while the engine or the local Sand Bench is down says nothing about the issue: the runs stay
+      // saved, no attempt is counted, and the same runs are read again after the wait.
+      if (run.keys.some((k) => status.get(k) === 'inconclusive') && !(await environmentOk(d))) {
+        return environmentFault(d, `the engine or the local Sand Bench stopped answering during the run ${run.id} for ${key}, so its cases have no result`);
+      }
     }
     // Only a case that ran and failed goes to the fixer: one that was skipped or has no result is not a wrong test, and
     // the fixer must never be asked to repair cases that fail only because something is down.
-    const failing = run.keys.filter((k) => status.get(k) === 'failed');
-    if (failing.length) {
-      // Stale or wrong cases go through the engine's existing case-fix path; the re-read result is what counts.
+    for (const run of runs) {
+      const failing = run.keys.filter((k) => status.get(k) === 'failed');
+      if (!failing.length) continue;
+      // Stale or wrong cases go through the engine's existing case-fix path, on the application and environment of their
+      // run; the re-read result is what counts. One call that cannot be made does not hold the next run's back.
       try {
-        const fixRun = await d.queueCaseFix(failing);
-        for (const res of await d.engine.waitRun(fixRun, runWait, [...failing])) if (failing.includes(res.key)) status.set(res.key, res.status);
+        for (const p of await fixPlacesOf(d, run, failing)) {
+          const fixRun = await d.queueCaseFix(p.keys, p.app, p.env);
+          for (const res of await d.engine.waitRun(fixRun, runWait, [...p.keys])) if (p.keys.includes(res.key)) status.set(res.key, res.status);
+        }
       } catch (e) {
         log(d, `${key}: the case-fix path could not be used: ${errText(e)}`);
       }
     }
   }
   const of = (k: string): CaseStatus => status.get(k) ?? 'inconclusive';
-  // The new cases get this run's results; the waiting cases are (re)listed from this pass, never twice.
+  // What the record says a case was run with is where its run really was queued.
+  const howOf = (k: string): string => {
+    const run = runs.find((x) => x.keys.includes(k));
+    return run ? `an engine run on ${stackNameOf(run)}` : HOW_BEFORE_PROOF;
+  };
+  // The new cases get this pass's results; the waiting cases are (re)listed from this pass, never twice.
   const tests: TestRecord[] = r.tests
     .filter((t) => t.kind !== 'catalogue' || newKeys.includes(t.name))
-    .map((t) => (t.kind === 'catalogue' ? { ...t, status: of(t.name) } : t));
+    .map((t) => (t.kind === 'catalogue' ? { ...t, status: of(t.name), how: howOf(t.name) } : t));
   for (const k of waitingCases.filter((x) => !newKeys.includes(x))) {
-    tests.push({ name: k, kind: 'catalogue', path: 'engine catalogue (waiting on this issue)', status: of(k), how: 'an engine run on the local Sand Bench' });
+    tests.push({ name: k, kind: 'catalogue', path: 'engine catalogue (waiting on this issue)', status: of(k), how: howOf(k) });
   }
   const passedWaiting = waitingCases.filter((k) => of(k) === 'passed');
   for (const k of passedWaiting) {
@@ -1790,31 +1896,46 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
 }
 
 /**
- * The cases the review linked to the issue: rerun at proved in their own run, after the gated one is saved and before the
- * record is posted; a stop is honoured between the waits. Best effort: their results go into
- * the record; a run that cannot be queued or read is "not run". They never fail the proof or the gate (an unknown key must
- * not make the engine refuse the gated run).
+ * The cases the review linked to the issue: rerun at proved in runs of their own (one per application, as in the gated
+ * run), after the gated outcome is saved and before the record is posted; a stop is honoured before each wait. Best
+ * effort: their results go into the record; a case whose application cannot be told, and a run that cannot be queued or
+ * read, is "not run". They never fail the proof or the gate (an unknown key must not make the engine refuse the gated run).
  */
 async function rerunLinked(d: WorkerDeps, key: string, linked: string[], runWait: number): Promise<Record<string, string> | 'stopped'> {
   const out: Record<string, string> = Object.fromEntries(linked.map((k) => [k, 'not run']));
   if (!linked.length) return out;
   try {
-    // Saved before it is waited for: a restart waits for the same run instead of queueing a second one.
-    let run = saved(recOf(d, key)).linkedRun;
-    if (!run) {
-      run = { id: await d.engine.queueRun([...linked]), keys: [...linked] };
-      put(d, key, recOf(d, key).stage, {}, { linkedRun: run });
+    // Saved before they are waited for: a restart waits for the same runs instead of queueing them again.
+    let runs = runsOf(saved(recOf(d, key)).linkedRun);
+    const open = linked.filter((k) => !runs.some((run) => run.keys.includes(k)));
+    if (open.length) {
+      const places = await placesOf(d, open, (k, why) => log(d, `${key}: the linked case ${k} was not rerun: ${why}`));
+      for (const p of places) {
+        // A run the engine refuses leaves its own cases "not run"; the runs of the other applications still count.
+        try {
+          runs = [...runs, { id: await d.engine.queueRun(p.keys, p.app, p.env), keys: p.keys, app: p.app, env: p.env }];
+          put(d, key, recOf(d, key).stage, {}, { linkedRun: toSave(runs) });
+        } catch (e) {
+          log(d, `${key}: the linked cases of the application ${p.app} could not be rerun: ${errText(e)}`);
+        }
+      }
     }
-    if (d.stopRequested()) return 'stopped';
-    const results = await d.engine.waitRun(run.id, runWait, [...run.keys]);
-    for (const k of linked) out[k] = 'inconclusive';
-    for (const res of results) if (linked.includes(res.key)) out[res.key] = res.status;
-    // As in the gated run: only a case that ran and failed goes to the fixer.
-    const failing = linked.filter((k) => out[k] === 'failed');
-    if (failing.length) {
+    for (const run of runs) {
       if (d.stopRequested()) return 'stopped';
-      const fixRun = await d.queueCaseFix(failing);
-      for (const res of await d.engine.waitRun(fixRun, runWait, [...failing])) if (failing.includes(res.key)) out[res.key] = res.status;
+      const mine = run.keys.filter((k) => linked.includes(k));
+      const results = await d.engine.waitRun(run.id, runWait, [...run.keys]);
+      for (const k of mine) out[k] = 'inconclusive';
+      for (const res of results) if (mine.includes(res.key)) out[res.key] = res.status;
+    }
+    // As in the gated run: only a case that ran and failed goes to the fixer, on the application of its run.
+    for (const run of runs) {
+      const failing = run.keys.filter((k) => out[k] === 'failed');
+      if (!failing.length) continue;
+      if (d.stopRequested()) return 'stopped';
+      for (const p of await fixPlacesOf(d, run, failing)) {
+        const fixRun = await d.queueCaseFix(p.keys, p.app, p.env);
+        for (const res of await d.engine.waitRun(fixRun, runWait, [...p.keys])) if (p.keys.includes(res.key)) out[res.key] = res.status;
+      }
     }
   } catch (e) {
     log(d, `${key}: the linked cases could not be rerun: ${errText(e)}`);
@@ -1893,7 +2014,8 @@ const ranOnBuild = (status: unknown): boolean => status === 'passed' || status =
  */
 function verifiedOn(r: IssueRecord): string {
   const s = saved(r);
-  const gated = s.run !== undefined && r.tests.some((t) => t.kind === 'catalogue' && ranOnBuild(t.status));
+  const runs = runsOf(s.run);
+  const gated = runs.length > 0 && r.tests.some((t) => t.kind === 'catalogue' && ranOnBuild(t.status));
   const linked = Object.values(s.linked ?? {}).some((v) => v === 'passed');
   if (!gated && !linked) return NOT_RUN_ON_BUILD;
   const parts: string[] = [];
@@ -1905,7 +2027,8 @@ function verifiedOn(r: IssueRecord): string {
   }
   const notDeployed = s.deploy?.undeployable ?? [];
   if (notDeployed.length) parts.push(`not deployed (${notDeployed.length} file${notDeployed.length > 1 ? 's' : ''}): ${notDeployed.join(', ')}`);
-  if (s.run) parts.push(`engine run ${s.run.id}`);
+  // A run saved with its application says where it ran; a run the earlier code saved is named as it always was.
+  for (const run of runs) parts.push(`engine run ${run.id}${run.app === undefined ? '' : ` on ${stackNameOf(run)}`}`);
   if (r.prs.some((p) => p.repo === 'engine')) parts.push(`the test engine on main${(r.catalogueFiles ?? []).length ? ', new cases rolled in' : ''}`);
   return parts.join('; ') || 'not recorded';
 }

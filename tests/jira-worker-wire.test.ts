@@ -218,6 +218,10 @@ test('quietQueue: one count through docker exec psql, excluding the worker\'s ow
 
 // ---------------------------------------------------------------- the case-fix path
 
+/** Where the case-fix calls of these tests run their cases, unless a test is about that. */
+const SB = ['sand-bench', 'sand-bench-local'] as const;
+const TE = ['gavriq-test-engine', 'engine-local'] as const;
+
 function engineFake(script: (url: string, method: string, body: unknown) => { status: number; body: unknown }) {
   const seen: Array<{ url: string; method: string; body: unknown }> = [];
   const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -241,7 +245,7 @@ test('queueCaseFix queues the cases with the engine\'s auto-fix on, waits for th
   });
   let clock = Date.parse('2026-12-24T10:00:00.000Z');
   const queue = makeQueueCaseFix({ base: 'http://127.0.0.1:8797', fetchFn, now: () => new Date(clock), sleep: async (ms) => { clock += ms; }, queueRun: makeEngine('http://127.0.0.1:8797', fetchFn).queueRun, waitMin: 90, pollMs: 30_000 });
-  const id = await queue(['CASE-A', 'CASE-B', 'CASE-A']);
+  const id = await queue(['CASE-A', 'CASE-B', 'CASE-A'], ...SB);
   assert.equal(id, 'run-2', 'the verifying run, whose results show the cases as they are after the fixer');
   const posts = seen.filter((s) => s.method === 'POST');
   assert.equal(posts.length, 2);
@@ -267,7 +271,7 @@ test('queueCaseFix: a fix loop that never ends in time is asked to stop, then th
   const logs: string[] = [];
   const queueRun = async (): Promise<string> => { throw new Error('no verifying run after a timeout'); };
   const slow = makeQueueCaseFix({ base: 'http://e', fetchFn, now: () => new Date(clock), sleep: async (ms) => { clock += ms; }, queueRun, waitMin: 10, pollMs: 30_000, log: (l) => logs.push(l) });
-  await assert.rejects(slow(['A']), /10 minutes.*asked to stop/);
+  await assert.rejects(slow(['A'], ...SB), /10 minutes.*asked to stop/);
   assert.equal(clock, 10 * 60_000, 'bounded by waitMin');
   const stops = seen.filter((s) => s.method === 'POST' && s.url === 'http://e/api/v1/run-fix-loops/run-1/stop');
   assert.equal(stops.length, 1, 'the engine fix loop is asked to stop so its reruns do not keep the queue busy');
@@ -275,9 +279,9 @@ test('queueCaseFix: a fix loop that never ends in time is asked to stop, then th
   // A failed stop call is logged, and the call still throws its own error.
   stopAnswer = 500;
   clock = 0;
-  await assert.rejects(slow(['A']), /10 minutes/);
+  await assert.rejects(slow(['A'], ...SB), /10 minutes/);
   assert.match(logs.join('\n'), /could not be stopped: HTTP 500/);
-  await assert.rejects(slow([]), /at least one/);
+  await assert.rejects(slow([], ...SB), /at least one/);
 });
 
 test('queueCaseFix: a stop request does not end the wait: the fix loop runs to its end and the cases are verified', async () => {
@@ -291,7 +295,7 @@ test('queueCaseFix: a stop request does not end the wait: the fix loop runs to i
   let clock = 0;
   // The wiring passes the stop-aware waits nothing here: the stop file appearing mid-wait changes nothing.
   const q = makeQueueCaseFix({ base: 'http://e', fetchFn, now: () => new Date(clock), sleep: async (ms) => { clock += ms; }, queueRun: makeEngine('http://e', fetchFn).queueRun, waitMin: 90, pollMs: 30_000 });
-  assert.equal(await q(['A']), 'run-2');
+  assert.equal(await q(['A'], ...SB), 'run-2');
   assert.equal(polls, 5);
   assert.equal(seen.filter((s) => s.url.endsWith('/stop')).length, 0);
 });
@@ -306,9 +310,46 @@ test('queueCaseFix: no fix loop two minutes after the run ended means the engine
     return { status: 404, body: {} };
   });
   const q = makeQueueCaseFix({ base: 'http://e', fetchFn, now: () => new Date(clock), sleep: async (ms) => { clock += ms; }, queueRun: makeEngine('http://e', fetchFn).queueRun, waitMin: 90, pollMs: 30_000 });
-  assert.equal(await q(['A']), 'run-2');
+  assert.equal(await q(['A'], ...SB), 'run-2');
   assert.ok(clock >= 120_000 && clock < 10 * 60_000, `waited ${clock} ms`);
   assert.equal(seen.filter((s) => s.method === 'POST').length, 2);
+});
+
+test('queueCaseFix queues both of its runs on the application and environment it is given, and none without them', async () => {
+  let runs = 0;
+  const { seen, fetchFn } = engineFake((url, method) => {
+    if (method === 'POST' && url.endsWith('/api/v1/runs')) return { status: 202, body: { data: { run_id: `run-${++runs}` } } };
+    if (url.includes('/api/v1/run-fix-loops/')) return { status: 200, body: { data: { state: 'converged' } } };
+    return { status: 404, body: {} };
+  });
+  let clock = 0;
+  const queue = makeQueueCaseFix({ base: 'http://e', fetchFn, now: () => new Date(clock), sleep: async (ms) => { clock += ms; }, queueRun: makeEngine('http://e', fetchFn).queueRun, waitMin: 90, pollMs: 30_000 });
+  type Body = { application: string; environment: string; scope: { case_keys: string[] }; trigger_source: string; requested_by: string; metadata: { priority_tier: number; auto_fix: { enabled: boolean; max_attempts?: number } } };
+  const posted = (): Body[] => seen.filter((x) => x.method === 'POST').map((x) => x.body as Body);
+  // A case of the test engine: the run with the fixer on and the run that verifies it, both on the engine's own stack.
+  assert.equal(await queue(['TE-CASE-1'], ...TE), 'run-2');
+  assert.deepEqual(posted().map((b) => [b.application, b.environment]), [[...TE], [...TE]]);
+  // Nothing else about the two runs is different.
+  assert.deepEqual(posted()[0], {
+    application: 'gavriq-test-engine',
+    environment: 'engine-local',
+    scope: { case_keys: ['TE-CASE-1'] },
+    trigger_source: 'jira-worker',
+    requested_by: 'jira-worker',
+    metadata: { priority_tier: 3, auto_fix: { enabled: true, max_attempts: 3 } },
+  });
+  assert.deepEqual(posted()[1]?.metadata, { priority_tier: 3, auto_fix: { enabled: false } });
+  // A Sand Bench case as before.
+  seen.length = 0;
+  assert.equal(await queue(['SB-CASE-1'], ...SB), 'run-4');
+  assert.deepEqual(posted().map((b) => [b.application, b.environment]), [[...SB], [...SB]]);
+  // Without both, nothing is asked of the engine: the cases are never queued on a place that was not chosen for them.
+  seen.length = 0;
+  const loose = queue as unknown as (keys: string[], app?: string, env?: string) => Promise<string>;
+  for (const [app, env] of [[undefined, undefined], ['sand-bench', undefined], [undefined, 'sand-bench-local'], ['', 'sand-bench-local'], ['sand-bench', ' ']] as const) {
+    await assert.rejects(() => loose(['A'], app, env), /needs the application and the environment/, JSON.stringify([app, env]));
+  }
+  assert.equal(seen.length, 0);
 });
 
 // ---------------------------------------------------------------- the spec status
@@ -656,9 +697,15 @@ function buildWorld(dryRun: boolean) {
   /** The folder each claude run was started in. */
   const cwds: Array<string | undefined> = [];
   const spawn: SpawnLike = async (_c, args, opts) => { spawns.push(args); cwds.push(opts.cwd); touched.push('claude'); return { exitCode: 1, stdout: '', stderr: '' }; };
+  /** The application and environment each POST named (undefined for one that names none). */
+  const posted: Array<[unknown, unknown]> = [];
   const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     touched.push(`fetch ${init?.method ?? 'GET'} ${url}`);
+    if (init?.method === 'POST' && typeof init.body === 'string') {
+      const body = JSON.parse(init.body) as { application?: unknown; environment?: unknown };
+      posted.push([body.application, body.environment]);
+    }
     if (url.includes('run-fix-loops')) return new Response('{"data":{"state":"converged"}}', { status: 200 });
     return new Response('{"data":{"run_id":"r1"}}', { status: 202 });
   }) as typeof fetch;
@@ -676,7 +723,7 @@ function buildWorld(dryRun: boolean) {
   const built = buildDeps(config, io);
   // A dry run's scratch folder is a temporary one of its own: removed with the other folders of this file.
   if (dryRun) made.push(built.scratchDir);
-  return { root, engineRoot, io, config, touched, spawns, cwds, built };
+  return { root, engineRoot, io, config, touched, posted, spawns, cwds, built };
 }
 
 const CAND: Candidate = { key: 'KAN-12', type: 'Bug', priority: 'High', created: '2026-12-01', labels: [], summary: 'Broken page' };
@@ -709,11 +756,13 @@ test('buildDeps (not a dry run) wires every writer to the real machine through i
   assert.equal(w.touched.some((t) => /--force|--force-with-lease|--admin| -f\b|\+claude|pr (?:merge|close|edit|comment)|label/.test(t)), false, 'no forced push, no merge, no label, no close');
   await assert.rejects(async () => d.repos.pushBranch(engineWt, 'main'), /branch/i);
   w.touched.length = 0;
-  assert.equal(await d.engine.queueRun(['CASE-ONE']), 'r1');
+  assert.equal(await d.engine.queueRun(['CASE-ONE'], ...SB), 'r1');
   assert.ok(w.touched.some((t) => /fetch POST .*\/api\/v1\/runs$/.test(t)));
   w.touched.length = 0;
-  assert.equal(await d.queueCaseFix(['CASE-ONE']), 'r1');
+  w.posted.length = 0;
+  assert.equal(await d.queueCaseFix(['CASE-ONE'], ...TE), 'r1');
   assert.equal(w.touched.filter((t) => /fetch POST/.test(t)).length, 2);
+  assert.deepEqual(w.posted, [[...TE], [...TE]], 'the run with the fixer on and the run that verifies it go where the cycle said');
   w.touched.length = 0;
   const deployed = await d.deploy.deployLocal(['apps/web/public/x.js']);
   assert.deepEqual(deployed.deployed, ['web']);
@@ -765,9 +814,9 @@ test('buildDeps in a dry run refuses every writer before it touches anything', a
     ['repos.baseChecksRed', () => d.repos.baseChecksRed('https://github.com/o/r/pull/9', 'ci')],
     ['repos.failedCheckLog', () => d.repos.failedCheckLog('https://github.com/o/r/pull/9', '9001')],
     ['repos.prState', () => d.repos.prState('https://github.com/o/r/pull/9')],
-    ['engine.queueRun', () => d.engine.queueRun(['A'])],
+    ['engine.queueRun', () => d.engine.queueRun(['A'], ...SB)],
     ['engine.clearTriage', () => d.engine.clearTriage('A')],
-    ['queueCaseFix', () => d.queueCaseFix(['A'])],
+    ['queueCaseFix', () => d.queueCaseFix(['A'], ...SB)],
     ['deployLocal', () => d.deploy.deployLocal(['apps/web/x.js'])],
     ['registerCatalogue', () => d.deploy.registerCatalogue(['apps/api/src/catalog/x.ts'], [], 'x')],
     ['checkCatalogue', () => d.deploy.checkCatalogue('x')],
@@ -836,7 +885,7 @@ test('buildDeps: every wait sleeps through the heartbeat hook (waitMs and the ca
   await built.deps.waitMs(60_000);
   assert.ok(beats >= 1, 'waitMs');
   const before = beats;
-  assert.equal(await built.deps.queueCaseFix(['CASE-ONE']), 'r1');
+  assert.equal(await built.deps.queueCaseFix(['CASE-ONE'], ...SB), 'r1');
   assert.ok(beats - before >= 3, `the case-fix polls (${beats - before})`);
 });
 
@@ -884,7 +933,7 @@ test('buildDeps: a stop requested during the case-fix wait does not end it (R68)
     return new Response(`{"data":{"run_id":"r${posts.length}"}}`, { status: 202 });
   }) as typeof fetch;
   const built = buildDeps({ ...w.config, stopRequested: () => true }, { ...w.io, fetch: fetchFn });
-  assert.equal(await built.deps.queueCaseFix(['CASE-ONE']), 'r2', 'the verifying run, not an error');
+  assert.equal(await built.deps.queueCaseFix(['CASE-ONE'], ...SB), 'r2', 'the verifying run, not an error');
   assert.equal(polls, 4);
   assert.equal(posts.filter((u) => u.endsWith('/stop')).length, 0);
 });

@@ -413,14 +413,17 @@ interface EngineCall {
   requestTimeoutMs?: number;
 }
 
-/** Queues the cases with the engine's auto-fix loop on (as scripts/fix-case-loop.mjs does), at priority tier 3. */
-async function postFixRun(e: EngineCall, keys: string[]): Promise<string> {
+/**
+ * Queues the cases with the engine's auto-fix loop on (as scripts/fix-case-loop.mjs does), at priority tier 3, on the
+ * application and environment the caller names: the ones the cases belong to, never a pair of its own.
+ */
+async function postFixRun(e: EngineCall, keys: string[], app: string, env: string): Promise<string> {
   const res = await e.fetchFn(`${e.base}/api/v1/runs`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-actor-id': 'jira-worker' },
     body: JSON.stringify({
-      application: 'sand-bench',
-      environment: 'sand-bench-local',
+      application: app,
+      environment: env,
       scope: { case_keys: keys },
       trigger_source: 'jira-worker',
       requested_by: 'jira-worker',
@@ -457,11 +460,13 @@ async function getData(e: EngineCall, route: string): Promise<{ status: number; 
 }
 
 /**
- * The cases through the engine's case-fix path: a run with `metadata.auto_fix` on (the engine opens its fix loop, the
- * fixer agents patch wrong cases, the loop reruns them), then, once that loop has ended, a fresh run of the same cases
- * with the fixer off. Its id is returned: the fix loop's reruns are runs of their own, so the first run's results never
- * show a fix, and the fresh run (`queueRun`: engine.ts, fixer off) shows the cases as they are now. No fix loop two minutes
- * after the first run ended means the engine opened none: the fresh run is queued at once.
+ * The cases through the engine's case-fix path, on the application and environment they belong to (the cycle names
+ * both, see `LOCAL_STACKS` in engine.ts; without them nothing is queued): a run with `metadata.auto_fix` on (the
+ * engine opens its fix loop, the fixer agents patch wrong cases, the loop reruns them), then, once that loop has
+ * ended, a fresh run of the same cases with the fixer off. Its id is returned: the fix loop's reruns are runs of
+ * their own, so the first run's results never show a fix, and the fresh run (`queueRun`: engine.ts, fixer off) shows
+ * the cases as they are now. No fix loop two minutes after the first run ended means the engine opened none: the
+ * fresh run is queued at once.
  *
  * The wait is bounded by `waitMin` and is NOT ended by a stop request (as the other engine waits): a stop here would make
  * the cycle record the cases as failing and count a failed proof. A loop still running after `waitMin` is asked to stop
@@ -471,20 +476,22 @@ async function getData(e: EngineCall, route: string): Promise<{ status: number; 
 export function makeQueueCaseFix(o: {
   base: string;
   fetchFn: typeof fetch;
-  /** The verifying run: engine.queueRun (auto-fix off, tier 3, trigger_source jira-worker). */
-  queueRun(keys: string[]): Promise<string>;
+  /** The verifying run: engine.queueRun (auto-fix off, tier 3, trigger_source jira-worker), on the same pair. */
+  queueRun(keys: string[], app: string, env: string): Promise<string>;
   now(): Date;
   sleep(ms: number): Promise<void>;
   waitMin: number;
   pollMs?: number;
   log?(line: string): void;
-}): (caseKeys: string[]) => Promise<string> {
+}): (caseKeys: string[], app: string, env: string) => Promise<string> {
   const e: EngineCall = { base: o.base.replace(/\/+$/, ''), fetchFn: o.fetchFn };
   const pollMs = o.pollMs ?? 30_000;
-  return async (caseKeys) => {
+  const named = (value: unknown): boolean => typeof value === 'string' && value.trim() !== '';
+  return async (caseKeys, app, env) => {
     const keys = [...new Set(caseKeys)];
     if (!keys.length) throw new Error('queueCaseFix needs at least one case key');
-    const runId = await postFixRun(e, keys);
+    if (!named(app) || !named(env)) throw new Error('queueCaseFix needs the application and the environment the cases run on');
+    const runId = await postFixRun(e, keys, app, env);
     const deadline = o.now().getTime() + o.waitMin * MIN;
     let endedAt: number | null = null;
     for (;;) {
@@ -516,7 +523,7 @@ export function makeQueueCaseFix(o: {
       }
       await o.sleep(Math.min(pollMs, Math.max(1, deadline - o.now().getTime())));
     }
-    return o.queueRun(keys);
+    return o.queueRun(keys, app, env);
   };
 }
 
@@ -985,7 +992,7 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
   const runWaitMin = config.runWaitMin ?? 90;
   const waitMs = (ms: number): Promise<void> => sleepUnlessStopped(ms, { sleep, stopRequested: config.stopRequested });
   // Not stop-aware (R68): a stop during the fix loop would be recorded as a failed proof. Bounded by runWaitMin.
-  const queueCaseFix = makeQueueCaseFix({ base: engineBase, fetchFn: io.fetch, queueRun: (keys) => engine.queueRun(keys), now: () => io.now(), sleep, waitMin: runWaitMin, log });
+  const queueCaseFix = makeQueueCaseFix({ base: engineBase, fetchFn: io.fetch, queueRun: (keys, app, env) => engine.queueRun(keys, app, env), now: () => io.now(), sleep, waitMin: runWaitMin, log });
   const knownDefects = makeKnownDefects({ exec, engineRoot, log });
   const impStatus = makeImpStatus({ exec: quickExec, cleanWorktree: p.sandBenchClean, now: () => io.now(), fetch: !config.dryRun, log });
 
