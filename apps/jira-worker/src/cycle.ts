@@ -1331,11 +1331,15 @@ interface FailedPr {
 const plainLog = (text: string): string => text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\uFEFF/g, '');
 
 /**
- * The start of every line `gh run view <id> --log-failed` prints: the job, the step and a timestamp, with tabs between
- * the three. On the first real log read (2026-12-24) these were about 45 characters of every line and said nothing.
+ * The start of a line as `gh run view <id> --log-failed` printed it in the one real log read (2026-12-24): the job,
+ * the step and a timestamp, with tabs between the three. That was 48 characters of every line, and they said nothing.
  */
 const LOG_LINE_COLUMNS = /^[^\t]*\t[^\t]*\t\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?/;
-/** How GitHub marks an error line in a job's log, and the line with which a step that failed ends. */
+/**
+ * The marker of an error line in that log, and the line with which its failed step ended. Both count only where a
+ * line starts with them once the columns are gone, which is where all fifteen stood in that log. The same words
+ * further along in a line are something the job printed (a test that shows what it expected), and end nothing.
+ */
 const LOG_ERROR = '##[error]';
 const LOG_STEP_FAILED = '##[error]Process completed with exit code';
 
@@ -1350,27 +1354,27 @@ type LogCut = 'step' | 'error' | 'none';
  * In this order, which is the rule for anything a command printed:
  * 1. Colour codes and byte-order marks go, and the whole log is cleared of secrets (`mask`), before any of it is
  *    dropped or cut: a cut through a secret would leave a piece the mask no longer finds.
- * 2. Where it ends. The first line that holds `##[error]Process completed with exit code` ends the first step that
- *    failed, and is kept (`step`). When there is no such line, the last line that holds `##[error]` is the end
- *    (`error`). When no line holds `##[error]`, the whole log stays (`none`, the end of the log as before).
- *    Everything after that line is dropped.
- * 3. The columns at the start of each line go (`LOG_LINE_COLUMNS`; a line without all three stays as it is), and so
- *    does the `##[error]` marker; the text after the marker stays.
- * 4. What is left is cleared of secrets once more: a secret of several lines stands in the log with the columns
+ * 2. The columns at the start of each line go (`LOG_LINE_COLUMNS`; a line without all three stays as it is).
+ * 3. Where it ends. The first line that starts with `##[error]Process completed with exit code` ends the first step
+ *    that failed, and is kept (`step`). When there is no such line, the last line that starts with `##[error]` is
+ *    the end (`error`). When no line starts with it, the whole log stays (`none`: the end of the log as before, now
+ *    without the columns). Everything after that line is dropped.
+ * 4. The marker at the start of a line goes; the text after it stays, and so do the same words inside a line.
+ * 5. What is left is cleared of secrets once more: a secret of several lines stands in the log with the columns
  *    between its lines, and is found only now.
- * 5. The last `budget` characters of that are the text.
+ * 6. The last `budget` characters of that are the text.
  */
 export function failedStepText(log: string, budget: number, mask: (text: string) => string = (t) => t): { text: string; cut: LogCut } {
-  const lines = mask(plainLog(log)).split(/\r?\n/);
-  let end = lines.findIndex((l) => l.includes(LOG_STEP_FAILED));
+  const lines = mask(plainLog(log)).split(/\r?\n/).map((l) => l.replace(LOG_LINE_COLUMNS, ''));
+  let end = lines.findIndex((l) => l.startsWith(LOG_STEP_FAILED));
   let cut: LogCut = 'step';
   if (end === -1) {
     end = lines.length - 1;
-    while (end >= 0 && !lines[end]?.includes(LOG_ERROR)) end--;
+    while (end >= 0 && !lines[end]?.startsWith(LOG_ERROR)) end--;
     cut = end === -1 ? 'none' : 'error';
   }
   const kept = cut === 'none' ? lines : lines.slice(0, end + 1);
-  const text = mask(kept.map((l) => l.replace(LOG_LINE_COLUMNS, '').split(LOG_ERROR).join('')).join('\n')).trim();
+  const text = mask(kept.map((l) => (l.startsWith(LOG_ERROR) ? l.slice(LOG_ERROR.length) : l)).join('\n')).trim();
   return { text: budget > 0 ? text.slice(-budget) : '', cut };
 }
 

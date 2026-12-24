@@ -4161,8 +4161,8 @@ test('fix round 1 (I2): only a merge counts, and only a round that started: a cl
 // ---------------------------------------------------------------- the log of a failed check: what failed, not the clean-up after it
 
 /**
- * A failed run's log as `gh run view <id> --log-failed` prints it: every line starts with the job, the step and a
- * timestamp, and the first line holds a byte-order mark after the second tab.
+ * A failed run's log in the shape of the one real log read (`gh run view <id> --log-failed`, 2026-12-24): every line
+ * starts with the job, the step and a timestamp, and the first line holds a byte-order mark after the second tab.
  */
 const ghLog = (lines: string[]): string =>
   lines.map((text, i) => `smoke\tUNKNOWN STEP\t${i === 0 ? '\uFEFF' : ''}2026-12-24T10:15:${String(10 + (i % 50)).padStart(2, '0')}.${String(1000000 + i * 7919).slice(0, 7)}Z ${text}`).join('\n');
@@ -4326,8 +4326,9 @@ test('failed log: an error line written after the step that failed does not pull
 });
 
 test('failed log: with no line that ends a step the last error line is the end, and with no error line at all it is the end of the log as before', async () => {
-  // A job stopped at its time limit: an error line, and no "Process completed" line.
-  const TIMED_OUT = ghLog([
+  // A made-up log with error lines and no line that ends a step. What a job stopped at its time limit really
+  // writes was not looked at.
+  const NO_STEP_END = ghLog([
     ...RUN_SETUP,
     '##[group]Run npm test',
     '##[endgroup]',
@@ -4336,7 +4337,7 @@ test('failed log: with no line that ends a step the last error line is the end, 
     '##[error]The operation was canceled.',
     ...CLEAN_UP,
   ]);
-  const w = new World({ review: engineOnly, checkFails: failsOnce, failedLog: () => TIMED_OUT });
+  const w = new World({ review: engineOnly, checkFails: failsOnce, failedLog: () => NO_STEP_END });
   w.addIssue({ key: 'KAN-364' });
   assert.equal(await runCycle(w.deps()), 'worked');
   const tail = afterHead(bagOf(w, 'KAN-364').notes ?? '', ERROR_HEAD);
@@ -4421,11 +4422,11 @@ test('failed log: a secret in the part that is kept never reaches the notes, not
   assert.equal(/the-key/.test(cleared.text), false, 'no piece of it is left at the cut');
 
   // And the whole log is cleared before anything is taken out of a line: a secret that holds something the reduction
-  // removes (here the error marker) would otherwise be left in a form the mask no longer knows.
-  const ODD = 'tok##[error]en-9f8e7d6c';
-  const odd = failedStepText(ghLog([...RUN_SETUP, `the key is ${ODD} today`, `##[error]${EXIT_2}`, ...CLEAN_UP]), 3000, (text) => text.split(ODD).join('***'));
-  assert.ok(odd.text.endsWith(`\nthe key is *** today\n${EXIT_2}`), odd.text.slice(-120));
-  assert.equal(/en-9f8e7d6c|tok/.test(odd.text), false);
+  // removes (here the error marker at the start of a line) would otherwise be left in a form the mask no longer knows.
+  const ODD = '##[error]token-9f8e7d6c';
+  const odd = failedStepText(ghLog([...RUN_SETUP, 'the key is on the next line', ODD, `##[error]${EXIT_2}`, ...CLEAN_UP]), 3000, (text) => text.split(ODD).join('***'));
+  assert.ok(odd.text.endsWith(`\nthe key is on the next line\n***\n${EXIT_2}`), odd.text.slice(-120));
+  assert.equal(/token|9f8e7d6c/.test(odd.text), false);
 });
 
 test('failed log: the reduction itself (columns, markers, where it ends, how much is kept)', () => {
@@ -4447,4 +4448,86 @@ test('failed log: the reduction itself (columns, markers, where it ends, how muc
   assert.equal(failedStepText(twoSteps, 12).text, 'exit code 2.');
   assert.equal(failedStepText(twoSteps, 0).text, '');
   assert.deepEqual(failedStepText('', 1000), { text: '', cut: 'none' });
+});
+
+test('failed log: the words of a marker in the middle of a line are what the job printed, and end nothing', async () => {
+  // A test that failed prints what it expected, and here that holds the very words that end a step (the tests of the
+  // worker do). Only a line that starts with the marker, once the columns are gone, ends the step.
+  const ECHO = "  expected: '##[error]Process completed with exit code 2.'";
+  const BELOW = ['      at TestContext.<anonymous> (tests/jira-worker-cycle.test.ts:4249:10)', 'ℹ tests 868', 'ℹ fail 1'];
+  const ECHO_RUN = ghLog([
+    ...RUN_SETUP,
+    '##[group]Run npm test',
+    'shell: /usr/bin/bash -e {0}',
+    '##[endgroup]',
+    '> node --import tsx --test tests/*.test.ts',
+    '✖ failed log: the notes hold the step that failed (3.2ms)',
+    '  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:',
+    "  actual: 'Process completed with exit code 2.'",
+    ECHO,
+    ...BELOW,
+    '##[error]Process completed with exit code 1.',
+    ...CLEAN_UP,
+  ]);
+  const w = new World({ review: engineOnly, checkFails: failsOnce, failedLog: () => ECHO_RUN });
+  w.addIssue({ key: 'KAN-369' });
+  assert.equal(await runCycle(w.deps()), 'worked');
+  const tail = afterHead(bagOf(w, 'KAN-369').notes ?? '', STEP_HEAD);
+  assert.ok(tail.includes(`\n${ECHO}\n${BELOW.join('\n')}\n`), 'the line is as the test printed it, and what stands below it is there');
+  assert.ok(tail.endsWith('\nℹ fail 1\nProcess completed with exit code 1.'), tail.slice(-160));
+  noCleanUp(tail);
+  assert.equal(tail.split('\n').some((l) => l.startsWith('##[error]') || l.startsWith('smoke\t')), false, 'no marker and no columns at the start of a line');
+
+  // The same where no line ends a step: the last line that starts with the marker is the end. A later line that only
+  // holds its words does not move the end into the clean-up.
+  const QUOTED_LATER = ghLog([...RUN_SETUP, '✔ saved report 1 opens (2.1ms)', '##[error]The operation was canceled.', ...CLEAN_UP, 'Searched the saved log for ##[error] and found 1 line']);
+  const later = new World({ review: engineOnly, checkFails: failsOnce, failedLog: () => QUOTED_LATER });
+  later.addIssue({ key: 'KAN-370' });
+  assert.equal(await runCycle(later.deps()), 'worked');
+  const upTo = afterHead(bagOf(later, 'KAN-370').notes ?? '', ERROR_HEAD);
+  assert.ok(upTo.endsWith('\n✔ saved report 1 opens (2.1ms)\nThe operation was canceled.'), upTo.slice(-200));
+  noCleanUp(upTo);
+  assert.equal(upTo.includes('Searched the saved log'), false);
+
+  // And a log that holds the words only in the middle of a line has no error line: the end of the log, as printed.
+  const QUOTED_ONLY = ghLog([...RUN_SETUP, 'echo "##[error] is how an error line is marked"', 'the runner lost its connection']);
+  const only = new World({ review: engineOnly, checkFails: failsOnce, failedLog: () => QUOTED_ONLY });
+  only.addIssue({ key: 'KAN-371' });
+  assert.equal(await runCycle(only.deps()), 'worked');
+  const end = afterHead(bagOf(only, 'KAN-371').notes ?? '', LOG_HEAD);
+  assert.ok(end.endsWith('\nadded 412 packages, and audited 413 packages in 9s\necho "##[error] is how an error line is marked"\nthe runner lost its connection'), end.slice(-200));
+
+  // The reduction itself.
+  const line = (text: string): string => `smoke\tUNKNOWN STEP\t2026-12-24T10:15:30.1234567Z ${text}`;
+  // The words in the middle of a line, the cause below them, and the line that really ends the step.
+  assert.deepEqual(
+    failedStepText([line("expected: '##[error]Process completed with exit code 2.'"), line('REAL CAUSE below'), line('##[error]the cause'), line('##[error]Process completed with exit code 1.'), line('clean-up')].join('\n'), 1000),
+    { text: "expected: '##[error]Process completed with exit code 2.'\nREAL CAUSE below\nthe cause\nProcess completed with exit code 1.", cut: 'step' },
+  );
+  // After spaces the marker is not at the start: an expected line printed with an indent ends nothing either.
+  assert.deepEqual(failedStepText([line('a'), line('  ##[error]Process completed with exit code 2.'), line('b'), line('##[error]Process completed with exit code 1.'), line('c')].join('\n'), 1000), {
+    text: 'a\n  ##[error]Process completed with exit code 2.\nb\nProcess completed with exit code 1.',
+    cut: 'step',
+  });
+  // Only the marker that starts a line is taken out of it, and only that one.
+  assert.deepEqual(failedStepText([line('##[error]b said ##[error] twice'), line('##[error]Process completed with exit code 1.')].join('\n'), 1000), {
+    text: 'b said ##[error] twice\nProcess completed with exit code 1.',
+    cut: 'step',
+  });
+  // An error line that holds the words "Process completed" further along is an error line, not the end of a step.
+  assert.deepEqual(failedStepText([line('##[error]the check printed: Process completed with exit code 2.'), line('b'), line('##[error]Process completed with exit code 1.'), line('c')].join('\n'), 1000), {
+    text: 'the check printed: Process completed with exit code 2.\nb\nProcess completed with exit code 1.',
+    cut: 'step',
+  });
+  // The last error line: a later line with the words in its middle is not one.
+  assert.deepEqual(failedStepText([line('a'), line('##[error]b'), line('c'), line('saw ##[error] in c'), line('d')].join('\n'), 1000), { text: 'a\nb', cut: 'error' });
+  assert.deepEqual(failedStepText([line('a'), line('##[error]b'), line('c'), line('  ##[error]printed with an indent'), line('d')].join('\n'), 1000), { text: 'a\nb', cut: 'error' });
+  assert.deepEqual(failedStepText([line('a'), line('saw ##[error] in a'), line('d')].join('\n'), 1000), { text: 'a\nsaw ##[error] in a\nd', cut: 'none' });
+  // A line without the columns that starts with the marker ends the step, as it did.
+  assert.deepEqual(failedStepText('a\n##[error]Process completed with exit code 1.\nb', 1000), { text: 'a\nProcess completed with exit code 1.', cut: 'step' });
+  // A line with only a part of the columns keeps them, so the marker after them does not start the line.
+  assert.deepEqual(failedStepText('a\nsmoke\tstep\t##[error]Process completed with exit code 1.\nb', 1000), {
+    text: 'a\nsmoke\tstep\t##[error]Process completed with exit code 1.\nb',
+    cut: 'none',
+  });
 });
