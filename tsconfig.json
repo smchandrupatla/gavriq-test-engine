@@ -19,6 +19,9 @@
     "include":  [
                     "apps/**/*.ts",
                     "tests/**/*.ts",
+                    "evals/**/*.ts",
+                    "scripts/evals/*.ts",
+                    "scripts/prompt-research.ts",
                     "sit/cases/00-te-smoke-gates.sit.ts",
                     "sit/cases/50-te-audit-integrity.sit.ts",
                     "sit/cases/50-te-detection-rules.sit.ts",
