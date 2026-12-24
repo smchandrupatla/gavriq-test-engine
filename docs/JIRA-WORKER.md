@@ -95,18 +95,32 @@ log files are then the named engine root's.
   run): that command dies and its step fails, which can cost the issue an attempt. A second Ctrl+C exits with exit code
   130 as soon as the worker gets control back (progress is saved after every step, so a restart resumes). **Remove the stop
   file before starting again:** while it exists the worker does not start.
+  **A stop does not keep an issue untouched once its review has started.** The review is one step, one Claude run, and
+  it writes to Jira at the end of that run: the parts it adds below the description, the label `worker-reviewed` and
+  its comment. A stop file made while a review runs takes effect after it: the review finishes and writes, then the
+  worker stops. The first live run showed this. Only `--dry-run` writes nothing to Jira.
 - **Status:** `node --import tsx apps/jira-worker/src/worker.ts --status` prints the number of issues in each stage, every
   parked issue with its reason, and the planned issues waiting for `worker-go`. While the worker waits after an
   environment fault it also prints how many faults in a row there were, until when nothing is tried and why; and after the
   worker stopped itself, when and why. It reads the state file only.
-- **One cycle:** `--once` runs one cycle and stops.
+- **One cycle:** `--once` runs one cycle and stops. **One cycle is not one issue, and a later cycle can take a new
+  issue.** A cycle carries on the issue that is in work until its pull requests are merged, an attempt fails, or the
+  issue is parked or waits for you. When no issue is in work, the cycle proves the merged ones, but only when a proof
+  window is open: the proof gap has passed and the engine queue is quiet, which means not one execution other than
+  the worker's own is queued, preparing or running (see "The proof window"). When no window is open the cycle does
+  not wait for one: it **takes the next issue** from Jira and starts its review, which writes to Jira. The first live
+  run showed this too.
+  For a supervised run on one issue, create `logs/jira-worker.stop` as soon as the issue is where you want it, and
+  expect a review of the next issue that has already started to finish and write to Jira first (see Stop). No option
+  keeps a cycle to one issue or to the proof alone (residual risk 28).
 - **Preview:** `--dry-run` makes the same searches the worker makes (Bugs, then Tasks, then every other type, each only
   when the one before had nothing to take), lists what each returned, and for the first issue the worker would take reads
   its description and prints what the review would add (checklist names only, never the Jira text) and whether it would
   wait for `worker-go`. It runs only the read-only pick and read-back stages and writes nothing to Jira, git, GitHub, the
   engine or docker, and no file under the engine checkout (its Claude runs start in an empty folder it makes in the
   system temp folder and removes again). It takes no lock, so it can run beside a running worker. When Jira refuses a
-  search it prints what Jira said and ends with exit code 1.
+  search it prints what Jira said and ends with exit code 1. "Writes nothing" is true of `--dry-run` only: every other
+  cycle that takes an issue writes to Jira from its first step, the review, on.
 - **One worker at a time.** The worker takes the lock `logs/jira-worker.state.json.lock` (its pid, start time and a
   heartbeat) before it touches anything. It rewrites the heartbeat (at most every 30 seconds) before and after every Claude
   run and every git, gh, test, docker or queue command, and before every sleep of every wait, so its longest gap is one
@@ -707,6 +721,14 @@ Stated honestly; none of them is hidden by the tests.
       be behind what the branch holds.
     - **A pull request whose commit GitHub does not name** (no `headRefOid` in the answer) is handled once and not
       again: a later failure on it is not taken up, and the issue parks at the end of the merge wait.
+28. **A cycle cannot be kept to one issue, and a step that has begun runs to its end.** There is no option that makes
+    the worker prove merged issues only, or work on one named issue only. A cycle with no issue in work and no proof
+    window open takes the next issue from Jira, and that issue's review writes to Jira (the parts added below the
+    description, `worker-reviewed`, a comment) before a stop file made in the meantime takes effect. On a machine
+    whose engine queue is rarely quiet (other loops keep queuing runs), merged issues therefore wait for their proof
+    while the worker goes on taking new ones: the proof comes before a pick in every cycle, but only when its window
+    is open. The first live run met both (see "What the first live run showed"); the proof has not been seen live.
+    For a supervised run, the stop file and a look at the queue before each `--once` are the only controls.
 
 ## First supervised run (checklist)
 
@@ -759,7 +781,45 @@ fails and every `[IMP-…]` issue is passed over).
    the log has no "environment check" line while everything is up. Read the closing record in Jira: the review's plan
    stands whole under "Root cause or design" (Jira did not cut or reflow the long line), the notes, if any, come last,
    and "Verified on" says what really ran; the closing check read that same comment back and passed.
+   One `--once` does not get that far: the cycle ends when the pull requests are merged, and the rebuild, the reruns
+   and the close need a later cycle with a proof window open. A cycle started without one takes the next issue
+   instead, and its review writes to Jira (see "One cycle" and "Stop" above). So watch the engine queue before each
+   further `--once`, and make the stop file as soon as the issue is where you want it. The first live run got as far
+   as the merged pull request: see "What the first live run showed" below.
 4. Only then, and once the code is merged, start the loop with `.tmp/start-loop.sh` and leave it running; write down what the first hours looked like.
+
+### What the first live run showed (KAN-2050, 2026-12-24)
+
+The first `--once` cycle on a real issue took KAN-2050, wrote its review into Jira, built the work (three engine test
+cases and one test file; no product change) and opened this repository's pull request #200. That pull request is merged.
+What needed a person, and why:
+
+- **The check of the pull request failed, and the worker had no answer to it.** CI's `smoke` check
+  (`npm run typecheck`) failed on #200: the worker's new test file had four type errors (a value that could be
+  undefined; the test run itself, `node --test`, does not check types). The worker made no type check before it
+  opened the pull request, and it had no step for a failed check on its own pull request.
+  `scripts/pr-merger/poll.mjs`, which merges only when every check passed, labelled #200 `needs-operator`; the worker
+  would have waited its 45 minutes and parked the issue. A person corrected the test on the branch (commit
+  `2b78c5b`), and #200 was merged after `main` had been merged into its branch.
+- **`main` did not pass the type check either at that time**: 14 lines in a catalogue file the change did not touch
+  failed it, and with it the `smoke` check of every pull request and every push. A person corrected that too (commit
+  `6af99e6`, pull request #201).
+- **Two statements of these notes were wrong**, and are corrected above: a review that has started writes to Jira
+  before a stop file takes effect ("Stop"), and a cycle with no proof window open takes a new issue ("One cycle").
+- **The log said too little**: it showed the pick and the merge, and the stages in between stood in the state file
+  only.
+
+What was changed after it, none of it run live yet: a type check before any pull request (the four errors in the new
+test would have failed the round before a pull request was opened; the 14 errors of `main` would have been counted in
+the log and not held against the change), the handling of a failed check on the worker's own pull request (both under
+"The safety model"; residual risks 26 and 27 say what they do not cover), and a log line for every stage change
+("Files"). With `main` red as it was, the second of these would have waited as an environment fault until `main` was
+green and then taken the failed check as the change's own: the case residual risk 27 describes.
+
+**The proof has not been seen live.** During that run the engine queue never emptied (some execution other than the
+worker's own was always queued, preparing or running), so no proof window opened. The rebuild of the local Sand Bench,
+the roll-in of new cases, the reruns, the closing record and the move to Done are all still to be seen: everything
+step 3 lists from "the rebuild" on is unchecked.
 
 ## Files
 
