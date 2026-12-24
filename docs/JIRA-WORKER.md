@@ -231,7 +231,9 @@ All start with `Jira worker:` and appear under your account.
   next round puts it right on that same pull request.
 - **"the owner asked the worker to try … again (--retry)"**: the first comment after a `--retry`, with the step it
   carries on from.
-- **"the worker has stopped working on … and labelled it …"** with the reason: parked or `needs-owner`.
+- **"the worker has stopped working on … and labelled it …"** with the reason: parked or `needs-owner`. One whose
+  reason says that a pull request "was merged while a round of the worker was still running" also says what to do by
+  hand before `--retry`; see "A pull request that was merged meanwhile" under "The safety model".
 - **The closing record:** problem or request, root cause or design, what changed and the files, every test with its
   status and how it was run, each PR with its link and merge commit, and what it was verified on. The code builds this text
   from facts; the model only posts it.
@@ -469,12 +471,36 @@ It never:
     failed check are made to fit that way; other notes of more than about 5,900 characters (twenty long type errors and
     more beside them) are still cut at their end.
   - **The fix goes to the pull request that exists.** Before the round the branch is brought up to what GitHub has
-    (`git pull --ff-only origin <branch>`: the merge agent may have merged `main` into it there). The round then runs
-    like any other: implement, the review of the diff, the checks before a pull request (the type check among them)
-    and, for an engine branch, the look at what it may change. Then one plain `git push -u origin <branch>`: no second
-    pull request and never a forced push. A push GitHub refuses, or a branch that cannot be brought up by
-    fast-forward, is a failed attempt. **The merge wait (45 minutes) starts again at that push.** In an issue with two
-    pull requests, one that is merged already is left as it is: only the repository whose check failed gets the round.
+    (`git pull --ff-only origin <branch>`: the merge agent may have merged `main` into it there), and `main` is
+    fetched in that worktree right after it (`git fetch origin main`). The pull fetches the one branch only. Without
+    the fetch the branch would be compared with a `main` as old as the last fetch of it in that repository, and
+    every file `main` changed since then would be listed as the issue's change: in this repository, where the worker
+    may change only test cases, tests and documentation, the round would be refused for files that are `main`'s and
+    the next round told to undo them. The round then runs like any other: implement, the review of the diff, the
+    checks before a pull request (the type check among them) and, for an engine branch, the look at what it may
+    change. Then one plain `git push -u origin <branch>`: no second pull request and never a forced push. A push
+    GitHub refuses, a branch that cannot be brought up by fast-forward, or a `main` that cannot be fetched, is a
+    failed attempt. **The merge wait (45 minutes) starts again at that push.** In an issue with two pull requests,
+    one that is merged already is left as it is. While both are open, the round runs in both repositories and both
+    branches are pushed, also the one whose checks had passed: when the round committed something there, the checks
+    of that pull request start again too.
+  - **A pull request that was merged meanwhile gets no further round, and a round it overtook is taken out of the
+    record.** A pull request can be merged while the worker is still at work on its failed check: a person can merge
+    it whatever its checks say, or correct it by hand so that the merge agent merges it (on the first live run a
+    person corrected #200 on its branch). The implement step first reads each open pull request of the issue: one
+    that is merged is recorded as merged, and no round is made in its repository. One that is merged while a round
+    runs is found at that round's push, or at the next look when the round failed its own checks: nothing is pushed,
+    and the files, tests and cases that round put into the issue's record are taken out again. The record then holds
+    what the worker last pushed (it notes that when it opens the pull request and at every push), and that is on
+    `main`. No attempt is counted and nothing is parked; the log says "was merged while a round of the worker ran".
+    The commits of that round are not thrown away: they stay on the issue's local branch. For Sand Bench that changes
+    nothing more, because the proof builds `main` in the clean worktree. In this repository the proof fast-forwards
+    the issue's worktree to `main` before it rolls new cases in, and git refuses that while commits stand there
+    that `main` does not have. The worker resets, deletes and forces nothing. It parks the issue at once with
+    `worker-parked` (no proof attempt is spent, because none could succeed), and the comment says what happened and
+    what to do: with the worker stopped, rename the branch in this repository's checkout (`git branch -m <branch>
+    <branch>-not-pushed`, which keeps the commits), take `worker-parked` off, and run `--retry`. The worktree is then
+    made again from `main` and the proof starts over. Residual risk 27 says what this does not cover.
   - **The labels on a pull request are a person's.** The worker never puts one on or takes one off, the merge agents'
     `needs-operator`, `hold`, `wip` and `do-not-merge` included, and it never closes or merges a pull request. One that
     carries such a label and has no failed check waits as before and parks at the end of the merge wait. In this
@@ -722,6 +748,17 @@ Stated honestly; none of them is hidden by the tests.
     - **A push that GitHub refuses is never forced.** A branch that went two ways (someone else pushed to it and it
       cannot be brought up by fast-forward) fails each attempt and parks the issue after three; a person has to put
       the branch right.
+    - **A pull request merged while a round runs: what the record and the proof then rest on.** The record goes back
+      to what the worker itself last pushed. Commits a person pushed to the branch by hand before the merge are on
+      `main` and are not listed in it. The commits of the overtaken round stay on the local branch until a person
+      moves them: for an issue with new test cases in this repository that means one park, and the by-hand steps of
+      its comment, before the proof can run (see "The safety model"). Whether a round was overtaken is judged by
+      whether one started since the last push, not by comparing commits; git itself decides at the proof whether the
+      worktree can be fast-forwarded, so a round that committed nothing parks nothing. Two cases are not covered. A
+      merge in the moment between the worker's look at the pull request and its push: the push then goes to the
+      branch of a merged pull request, and the record lists that round. And a state that the code before this rule
+      saved in the middle of a later round: what was pushed is then taken from the record as it stood when the next
+      round started.
     - **The text of the pull request is the first round's.** Title and body are written when it is opened and not
       rewritten after a later round (the worker never edits a pull request), so the files and tests listed there can
       be behind what the branch holds.
@@ -764,7 +801,9 @@ fails and every `[IMP-…]` issue is passed over).
      close prompt carries that shape only for the case that the tool itself reports a required resolution; on this
      workflow it is not used.
 
-   What is still to be seen live is a real transition: the worker has not moved an issue yet (step 3). If the workflow
+   One real transition has been made since: on the first live run the claim moved KAN-2050 from To Do to In Progress,
+   put the label `jira-worker` on it and wrote the comment "started on branch …", which is what the claim run is
+   asked to do. The move to Done by the close run is still to be seen live (step 3). If the workflow
    is changed later (a screen, a required field, a renamed status), make the read-only check again and correct the
    prompts before the worker runs (`apps/jira-worker/src/prompts.ts`, `claimPrompt` and `closePrompt`; the tool list is
    in `apps/jira-worker/src/claude-run.ts`).
@@ -775,9 +814,9 @@ fails and every `[IMP-…]` issue is passed over).
    two folders, and prints no warning about a rule it does not understand; a run with the note stage's flags has no file
    tool at all; and the Atlassian tools still answer from that empty folder.
 3. `--once` on one small, well-described Bug while watching: the worktree, the PR, the merge by Sand Bench's merge agent,
-   the rebuild, the reruns and the closing record, and that the Jira closes only after the closing check passes. These
-   are the worker's first real transitions: check in Jira that the claim moved the issue to In Progress and the close
-   moved it to Done, each at the first try and with no field asked for. Also check
+   the rebuild, the reruns and the closing record, and that the Jira closes only after the closing check passes. The
+   claim's transition was made once (step 2); the close's has not been made yet. Check in Jira that the claim moved
+   the issue to In Progress and the close moved it to Done, each at the first try and with no field asked for. Also check
    that the Sand Bench unit test ran under `node --import tsx --test` (limit 10). While the rebuild and its wait for
    the stack run, check that `docker image ls` shows `sand-bench-enterprise-api:jira-worker-previous` (and `-web` when
    the web was rebuilt); some minutes after the rebuild has ended a space reclaim removes it again, which is right.
@@ -796,8 +835,9 @@ fails and every `[IMP-…]` issue is passed over).
 
 ### What the first live run showed (KAN-2050, 2026-12-24)
 
-The first `--once` cycle on a real issue took KAN-2050, wrote its review into Jira, built the work (three engine test
-cases and one test file; no product change) and opened this repository's pull request #200. That pull request is merged.
+The first `--once` cycle on a real issue took KAN-2050, wrote its review into Jira, claimed it (To Do to In Progress,
+the label `jira-worker`, the comment "started on branch …"), built the work (three engine test cases and one test
+file; no product change) and opened this repository's pull request #200. That pull request is merged.
 What needed a person, and why:
 
 - **The check of the pull request failed, and the worker had no answer to it.** CI's `smoke` check
@@ -820,7 +860,10 @@ test would have failed the round before a pull request was opened; the 14 errors
 the log and not held against the change), the handling of a failed check on the worker's own pull request (both under
 "The safety model"; residual risks 26 and 27 say what they do not cover), and a log line for every stage change
 ("Files"). With `main` red as it was, the second of these would have waited as an environment fault until `main` was
-green and then taken the failed check as the change's own: the case residual risk 27 describes.
+green and then taken the failed check as the change's own: the case residual risk 27 describes. A review of that
+handling added two things, also not run live: `main` is fetched after the pull that comes before a later round, and a
+pull request that is merged while a round runs no longer leaves that round's files and tests in the issue's record
+(both under "The safety model").
 
 **The proof has not been seen live.** During that run the engine queue never emptied (some execution other than the
 worker's own was always queued, preparing or running), so no proof window opened. The rebuild of the local Sand Bench,
