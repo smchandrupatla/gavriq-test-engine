@@ -563,8 +563,8 @@ export function baseChecksRed(prUrl: string, workflow: string | undefined, exec:
 /**
  * What the failed jobs of one GitHub Actions run wrote (`gh run view <id> --log-failed`): all of it, as it is. The
  * caller clears the whole text of secrets and then keeps the step that failed (`failedStepText` in cycle.ts), which
- * can stand anywhere in the log: behind it a job writes its clean-up, which was once all that the last 100,000
- * characters of a long log held. The only limit is the one every command of this module has: an output of more than
+ * can stand anywhere in the log: in the one real log read the job wrote its clean-up behind it, and the last 100,000
+ * characters of a longer log, all that was read before, could hold nothing else. The only limit is the one every command of this module has: an output of more than
  * 10 MB makes the command fail (`makeDefaultExec`), and the caller then has no log. One read-only command.
  */
 export function failedCheckLog(prUrl: string, runId: string, exec: Exec = defaultExec): string {
