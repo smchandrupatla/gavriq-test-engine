@@ -42,7 +42,7 @@ test('the split is stable and about 70% dev', () => {
 
 const cases = Array.from({ length: 300 }, (_, i) => ({
   id: `SB-${i}#${['checkpoints', 'stability', 'atomicity'][i % 3]}`,
-  label: (['improve', 'either', 'hold'] as Label[])[i % 4 === 0 ? 2 : i % 2],
+  label: (['improve', 'either', 'hold'] as Label[])[i % 4 === 0 ? 2 : i % 2]!,
   focus: ['checkpoints', 'stability', 'atomicity'][i % 3]!,
 }));
 
