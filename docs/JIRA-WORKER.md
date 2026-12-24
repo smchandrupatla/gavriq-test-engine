@@ -461,10 +461,20 @@ It never:
     is decided and the next look asks again (the merge wait goes on, and its end still parks the issue).
   - **Otherwise the issue goes back to the implement step, as one failed attempt** (the third parks it, as with every
     other failure). The Jira comment names the pull request and the failed checks (the first ten of a pull request;
-    the rest are counted). The next implement round is told the checks and the last 3,000 characters of what the
-    failed job wrote (`gh run view <id> --log-failed`, read once for each pull request, `.env` values replaced by
-    `***`; two pull requests that failed at the same look share the 3,000 characters); when the log cannot be read,
-    the round is told that it is not known, and goes on. The commit is remembered for each pull request, so the same
+    the rest are counted). The next implement round is told the checks and what the failed job wrote, up to the end
+    of the step that failed (`gh run view <id> --log-failed`, read once for each pull request). Not the end of the
+    log: in the one real log read (the failed `smoke` check of pull request #200) the job went on writing after the
+    step that failed, its clean-up and the log of a database it had started, 78 lines which say nothing about the
+    failure. So the log is cut after the first line that starts with `##[error]Process completed with exit code …`,
+    the line with which the failed step ended in that log; the job, step and timestamp at the start of every line,
+    and the `##[error]` marker where it starts a line, are taken out; and the last 3,000 characters of that are kept
+    (two pull requests that failed at the same look share the 3,000 characters). The same words further along in a
+    line, as when a failing test prints what it expected, end nothing and stay as they were printed. `.env`
+    values are replaced by `***` in the whole log before anything is dropped or cut. The notes say where the text
+    ends: "The log up to the first failed step", or "The log up to its last error line" when no line ends a step,
+    or "The end of what the failed job wrote" when the log has no error line at all and its end is all there is to
+    show. When the log cannot be read, the round is told that it is not known, and goes on. Residual risk 27 says
+    what this does not show. The commit is remembered for each pull request, so the same
     failure is never counted twice, also across a restart; `--retry` forgets it. When the plan and what a round must
     change are longer together than an implement prompt shows (8,000 characters), the plan is shortened for that
     round, to no less than 2,000 characters, so that the end of the notes is not what is cut off. The notes of a
@@ -708,8 +718,13 @@ Stated honestly; none of them is hidden by the tests.
     in a scratch project, printed its errors in the form the gate reads, with paths relative to the folder and exit
     code 2, and this repository's whole check took 37 seconds on this machine; that a Sand Bench worktree is checked
     within the 10 minutes is a first-run live check.
-27. **What the handling of a failed check on the worker's own pull request does not cover.** None of it has run
-    against GitHub yet: the code was tried with fakes only. Of each check in `statusCheckRollup` it reads `conclusion`
+27. **What the handling of a failed check on the worker's own pull request does not cover.** The worker itself has
+    run none of it against GitHub yet: the code was tried with fakes only. Two of its commands were confirmed against
+    this repository on 2026-12-24, with read-only calls made outside the worker: `gh run list --repo <owner>/<name>
+    --branch main --workflow ci --status completed --limit 1 --json conclusion` accepted the workflow's display name
+    `ci`, and `gh run view <id> --log-failed` printed the log of the one failed job, `smoke`, of pull request #200.
+    What the notes keep of a log was then built from that one real log; nothing else
+    is claimed as run live. Of each check in `statusCheckRollup` it reads `conclusion`
     and `status` the way `scripts/pr-merger/poll.mjs` does; the other three parts it reads (`name`, `workflowName`,
     and `detailsUrl` for the run id) were not checked against a live answer. `gh pr view <number> --json
     statusCheckRollup` on a pull request with a check shows them. Without a workflow name, `main` is asked for its
@@ -739,12 +754,37 @@ Stated honestly; none of them is hidden by the tests.
       and parks at the end of the merge wait, unless someone has the check run again and it passes.
     - **Only checks with a conclusion are read.** A commit status set by another service (GitHub lists it with a
       `state`, not a `conclusion`) is not read as failed, by the worker or by the merge script.
-    - **The round sees the end of one log.** For each pull request the log of one run is read: the run of the first
-      failed check that names one, its last 3,000 characters (1,500 each when both pull requests of an issue failed
-      at the same look). A cause that stands earlier in the log, or in the run of another workflow, is not in the
-      notes; the names of the failed checks are (the first ten of a pull request). A log of more than 10 MB cannot
-      be read at all, that being the most one command of the worker may print; the round is then told that the log
-      is not known.
+    - **The round sees the end of one failed step.** For each pull request the log of one run is read: the run of
+      the first failed check that names one. Of it the round gets the last 3,000 characters up to the end of the
+      first step that failed (1,500 each when both pull requests of an issue failed at the same look). What that
+      does not show:
+      - Of several steps that failed, the notes show one: the one whose ending line stands first in what `gh`
+        printed. The one real log read was of a run with one failed job; how `gh` lays out the log of a run with
+        several failed jobs was not looked at.
+      - A step that wrote the line `##[error]Process completed with exit code …` and did not stop the job
+        (`continue-on-error`) ends the text at that step, so a real failure after it is not shown. This
+        repository's `.github` has no `continue-on-error`; Sand Bench's CI was not looked at.
+      - A step that fails without that line is cut at the last line of the log that starts with `##[error]`, and
+        that may be a line written after the failure. In the one real log read the command that ended with exit
+        code 2 was followed by the line, and the clean-up wrote no `##[error]` line; whether a failed action, or a
+        job stopped at its time limit, writes the line was not looked at.
+      - A failure that leaves no line that starts with `##[error]` falls back to the end of the log, clean-up
+        included: its last 3,000 characters as before, but without the columns at the start of the lines (and
+        with every line end made a plain line feed).
+      - Where the step ends is read from the markers in the log, and only from a line that starts with one once
+        the columns are gone: in the one real log read all fifteen `##[error]` stood there. A tool that prints a
+        line of its own that starts with `##[error]Process completed with exit code`, earlier in the log, ends
+        the text there. Lines that start in another way than those of that log (not with the job, the step and a
+        timestamp, and not with the marker itself) show the worker no marker, and the notes are then the end of
+        the log.
+      - A cause that stands more than 3,000 characters above the end of the step (the first of a hundred type
+        errors), or in the run of another workflow, is not in the notes; the names of the failed checks are (the
+        first ten of a pull request).
+      - A log of more than 10 MB cannot be read at all, that being the most one command of the worker may print;
+        the round is then told that the log is not known. Up to that size the whole log is read and cleared of
+        `.env` values before it is cut (it used to be the last 100,000 characters only).
+      - This was built from one real log, of one type-check failure. How other failures of this repository's CI,
+        and the logs of Sand Bench's CI, are laid out was not looked at.
     - **A push that GitHub refuses is never forced.** A branch that went two ways (someone else pushed to it and it
       cannot be brought up by fast-forward) fails each attempt and parks the issue after three; a person has to put
       the branch right.
@@ -863,7 +903,10 @@ the log and not held against the change), the handling of a failed check on the 
 green and then taken the failed check as the change's own: the case residual risk 27 describes. A review of that
 handling added two things, also not run live: `main` is fetched after the pull that comes before a later round, and a
 pull request that is merged while a round runs no longer leaves that round's files and tests in the issue's record
-(both under "The safety model").
+(both under "The safety model"). Then the log of #200's failed check was read from GitHub, outside the worker: its
+last 78 lines were the job's clean-up and the log of its database, and the 14 type errors stood above them. A fix
+round would have been told which check failed and not why. The notes now hold the end of the step that failed
+(residual risk 27 says what that does not show); this too has not run live.
 
 **The proof has not been seen live.** During that run the engine queue never emptied (some execution other than the
 worker's own was always queued, preparing or running), so no proof window opened. The rebuild of the local Sand Bench,

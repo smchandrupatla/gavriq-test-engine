@@ -131,8 +131,6 @@ const BASE_RED_CONCLUSIONS = new Set(['failure', 'timed_out', 'startup_failure']
 const WORKFLOW_NAME = /^[A-Za-z0-9._][A-Za-z0-9 ._()/-]{0,99}$/;
 const RUN_ID = /^\d{1,20}$/;
 const CHECK_NAME_MAX = 100;
-/** How much of a failed job's log is handed on (the caller masks it and keeps the last part). */
-const FAILED_LOG_TAIL = 100_000;
 const SLUG_MAX = 40;
 /** `gh pr create --body` rides the command line, which Windows limits to about 32 KB. */
 const PR_TEXT_MAX = 30_000;
@@ -563,13 +561,16 @@ export function baseChecksRed(prUrl: string, workflow: string | undefined, exec:
 }
 
 /**
- * What the failed jobs of one GitHub Actions run wrote (`gh run view <id> --log-failed`): the last 100,000 characters,
- * as they are. The caller masks the text and keeps what it needs. One read-only command.
+ * What the failed jobs of one GitHub Actions run wrote (`gh run view <id> --log-failed`): all of it, as it is. The
+ * caller clears the whole text of secrets and then keeps the step that failed (`failedStepText` in cycle.ts), which
+ * can stand anywhere in the log: in the one real log read the job wrote its clean-up behind it, and the last 100,000
+ * characters of a longer log, all that was read before, could hold nothing else. The only limit is the one every command of this module has: an output of more than
+ * 10 MB makes the command fail (`makeDefaultExec`), and the caller then has no log. One read-only command.
  */
 export function failedCheckLog(prUrl: string, runId: string, exec: Exec = defaultExec): string {
   const repo = ghRepoOf(prUrl);
   if (typeof runId !== 'string' || !RUN_ID.test(runId)) throw new Error(`not a run id (digits only): ${JSON.stringify(runId)}`);
-  return exec('gh', ['run', 'view', runId, '--repo', repo, '--log-failed'], process.cwd()).slice(-FAILED_LOG_TAIL);
+  return exec('gh', ['run', 'view', runId, '--repo', repo, '--log-failed'], process.cwd());
 }
 
 /** The failed checks in `statusCheckRollup`, read the way scripts/pr-merger/poll.mjs reads it; anything unreadable is skipped. */

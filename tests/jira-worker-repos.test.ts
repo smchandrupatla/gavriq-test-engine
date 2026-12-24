@@ -999,14 +999,16 @@ test('baseChecksRed reads the newest completed run of that workflow on main, in 
   }
 });
 
-test('failedCheckLog reads what the failed jobs of one run wrote, once, and gives back its end', () => {
+test('failedCheckLog reads what the failed jobs of one run wrote, once, and gives back all of it', () => {
   const { exec, calls } = fake([[/^gh run view /, 'smoke\tTypecheck\t2026-12-24T10:00:00Z tests/x.test.ts(3,1): error TS2532: Object is possibly undefined.\n']]);
   assert.match(repos.failedCheckLog(PR_URL, '9001', exec), /error TS2532/);
   assert.deepEqual(calls.map((c) => [c.cmd, c.args]), [['gh', ['run', 'view', '9001', '--repo', 'gavriq/sand-bench-enterprise', '--log-failed']]]);
   assert.equal(at(calls, 0).cwd, process.cwd());
-  const long = fake([[/^gh run view /, `${'a'.repeat(300_000)}THE END`]]);
-  const tail = repos.failedCheckLog(PR_URL, '9001', long.exec);
-  assert.ok(tail.length <= 100_000 && tail.endsWith('THE END'), 'the end of a long log, not all of it');
+  // The step that failed can stand at the start of a long log, with the job's clean-up behind it: nothing is cut here.
+  const long = fake([[/^gh run view /, `THE START${'a'.repeat(300_000)}THE END`]]);
+  const whole = repos.failedCheckLog(PR_URL, '9001', long.exec);
+  assert.equal(whole.length, 300_016, 'a long log whole, not only its end');
+  assert.ok(whole.startsWith('THE START') && whole.endsWith('THE END'));
   for (const id of ['', '12x', '-1', '--log', '9001 --repo evil/x', '1'.repeat(21)]) {
     const bad = fake();
     assert.throws(() => repos.failedCheckLog(PR_URL, id, bad.exec), /run id/i, JSON.stringify(id));
