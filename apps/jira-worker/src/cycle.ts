@@ -45,10 +45,12 @@ import {
  *
  * Two kinds of failure are kept apart. An issue's failure is counted: three before the merge park it, and three of the
  * proof (merged onward) park it, each on its own counter. The machine's failure is never counted against an issue: a
- * refused rebuild, the engine or the local Sand Bench not answering, the staging copy of the Test Engine not answering
- * when a run is meant for it, an engine image behind main, Claude saying nothing. The cycle then waits (a saved time, 5
- * minutes doubling up to 60) and the fifth proof-environment fault in a row stops the worker ('halted'); a rebuild that
- * leaves the local Sand Bench not working stops it at once.
+ * refused rebuild, the engine or the local Sand Bench not answering, an engine image behind main, Claude saying nothing.
+ * The cycle then waits (a saved time, 5 minutes doubling up to 60) and the fifth proof-environment fault in a row stops
+ * the worker ('halted'); a rebuild that leaves the local Sand Bench not working stops it at once. The machine here is
+ * what every issue needs. An environment only some cases name (the staging copy of the Test Engine) is not: when the
+ * engine has it as not up, or it does not answer, that is the counted failure of the issue that needs it, so the other
+ * issues go on and the worker never waits or stops for it.
  */
 
 /** 'halted': the worker must stop itself; the reason is in `state.env.halted` (the loop prints it and exits with 1). */
@@ -101,7 +103,8 @@ export interface WorkerDeps {
   /**
    * True when the environment at that address answers its own health check (`<baseUrl>/health`). `environmentOk` covers
    * the engine and the local Sand Bench only; a run on an environment that is not its application's default (the staging
-   * copy of the Test Engine) asks this as well, with the address the engine's list of environments gives.
+   * copy of the Test Engine) asks this as well, with the address the engine's list of environments gives. A no is the
+   * counted failure of the issue that needs that environment, never an environment fault.
    */
   environmentAnswers(baseUrl: string): Promise<boolean>;
   /**
@@ -379,12 +382,13 @@ function halt(d: WorkerDeps, reason: string): CycleResult {
 }
 
 /**
- * The machine failed, not an issue: the proof environment (a refused rebuild, the engine or the local Sand Bench down, an
- * environment of its own that a run is meant for down, an engine image behind main), or a step that threw an
- * `EnvironmentFault` (the review's engine reference worktree). Nothing is counted against an issue. The cycle waits (5
- * minutes, doubled for each further fault in a row, at most 60) and the fifth fault in a row stops the worker with the
- * reason. One count for all of them: it ends when a rebuild works or a rerun reaches `proved` (`environmentWorked`),
- * not when the step that failed works again.
+ * The machine failed, not an issue: the proof environment every issue needs (a refused rebuild, the engine or the local
+ * Sand Bench down, an engine image behind main), or a step that threw an `EnvironmentFault` (the review's engine
+ * reference worktree). Nothing is counted against an issue. The cycle waits (5 minutes, doubled for each further fault
+ * in a row, at most 60) and the fifth fault in a row stops the worker with the reason. One count for all of them: it
+ * ends when a rebuild works or a rerun reaches `proved` (`environmentWorked`), not when the step that failed works
+ * again. An environment only some cases name (the staging copy of the Test Engine) is never a fault here: it is down
+ * for the issues that need it only, so it must not make the worker wait or stop (see `ownEnvironmentOk`).
  */
 function environmentFault(d: WorkerDeps, why: string): CycleResult {
   const faults = (d.state.env?.faults ?? 0) + 1;
@@ -429,7 +433,10 @@ async function environmentOk(d: WorkerDeps): Promise<boolean> {
 /**
  * Whether the environment a place or a saved run is on answers its own health check. Only an environment that is not
  * its application's default has an address to ask (`url`); without one the check cannot tell and says yes, so what
- * follows is what it was before this check existed.
+ * follows is what it was before this check existed. A no is never an environment fault: the engine tears a stack it
+ * looks after down when nothing has used it for a while, and the worker does not bring it up, so a wait or a stop for
+ * it would hold back every issue that does not need it. In the gated run a no is the issue's counted attempt (`rerun`);
+ * for the linked cases it leaves them "not run" (`rerunLinked`).
  */
 async function ownEnvironmentOk(d: WorkerDeps, at: { url?: string }): Promise<boolean> {
   // Read from the saved state as well, so what is not a text with something in it is no address either.
@@ -442,10 +449,14 @@ async function ownEnvironmentOk(d: WorkerDeps, at: { url?: string }): Promise<bo
   }
 }
 
-/** How an environment fault names an environment of its own that does not answer, and who brings it up again. */
-function notAnswering(at: { app?: string; env?: string }, what: string): string {
+/**
+ * How a failed attempt names an environment of its own that does not answer: what the table calls it, its key, the
+ * address its health check was asked at, and who brings it up again.
+ */
+function notAnswering(at: { app?: string; env?: string; url?: string }, what: string): string {
   const how = at.app !== undefined && at.env !== undefined ? stackOf(at.app, at.env)?.deploy : undefined;
-  return `${stackNameOf(at)} (environment ${at.env ?? 'not recorded'}) ${what}${how ? `. The worker does not start it; a person does, with: ${how}` : ''}`;
+  const asked = typeof at.url === 'string' && at.url !== '' ? `, asked at ${at.url}/health` : '';
+  return `${stackNameOf(at)} (environment ${at.env ?? 'not recorded'}${asked}) ${what}${how ? `. The worker does not start it; a person does, with: ${how}` : ''}`;
 }
 
 // ---------------------------------------------------------------- failures and parking
@@ -1760,10 +1771,13 @@ function proofFailed(d: WorkerDeps, key: string, failures: string[]): Promise<Cy
  * - a case that names nothing, its application's default, or a name the table does not list for its application runs
  *   on the default (so no case is ever run on an environment outside the table, whatever it names);
  * - a case that names another environment of its application's rows (the staging copy of the Test Engine) runs there,
- *   and only when the engine lists that environment as `active`. The engine's list of environments is read for that,
- *   once per call at most and not at all when no case needs it. An environment that is not listed or not active, and a
- *   list that cannot be read, is an error that names the case, the environment and what is wrong: such a case is
- *   never run on the default in its place.
+ *   and only when the engine lists that environment as `active` and does not have its stack as anything but `up`. The
+ *   engine's list of environments is read for that, once per call at most and not at all when no case needs it. An
+ *   environment that is not listed or not active, one whose stack the engine has as `down`, `tearing_down`,
+ *   `deploying` or any other state that is not `up` (the entry stays `active` all the while; an entry that names no
+ *   state says nothing and is no error), and a list that cannot be read, is an error that names the case, the
+ *   environment and what is wrong: such a case is never run on the default in its place, and nothing is queued on a
+ *   stack that is not up (the engine would refuse the run, or deploy the stack itself first).
  * A case the engine does not know, an answer that names no application, an engine that cannot be asked and an
  * application without a row all throw too, naming the case and what was missing: a case is never run on Sand Bench
  * because its own application could not be told. With `leftOut` a case that cannot be placed is reported and left out
@@ -1797,6 +1811,13 @@ async function placesOf(d: WorkerDeps, keys: string[], leftOut?: (caseKey: strin
         }
         if (entry.status !== 'active') {
           throw new Error(`${names}, and the engine lists that environment with the status "${entry.status}", not "active", so the case was not run`);
+        }
+        // An active entry does not say that the stack runs: the engine tears a stack it looks after down when nothing
+        // has used it for a while, and says so here.
+        if (entry.state !== undefined && entry.state !== 'up') {
+          throw new Error(
+            `${names}, and the engine has that environment as "${entry.state}", not "up", so the case was not run.${stack.deploy ? ` The worker does not deploy it; a person does, with: ${stack.deploy}` : ''}`,
+          );
         }
         url = entry.baseUrl;
       }
@@ -1890,18 +1911,18 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
   const status = new Map<string, CaseStatus>();
   const runWait = d.runWaitMin ?? DEFAULT_RUN_WAIT_MIN;
   let runs = runsOf(saved(r).run);
+  // A failed attempt keeps no run of this step, as a failed closing check keeps none: when a lookup or a queueing fails,
+  // or an environment of its own does not answer, and the attempt is counted, the runs saved so far are taken out of the
+  // record with it, so the next attempt (also one after a park and `--retry`) queues every case afresh and reads no
+  // result from before the failure. `failure` does both in one save, and clears nothing where it counts nothing. A stop
+  // or a crash is no failed attempt: the saved runs stay, and the restart waits for them.
+  const attemptFailed = (e: unknown): Promise<CycleResult> => failure(d, key, e, 'proof (deployed)', { run: undefined });
   if (keys.length) {
     const down = await notReady();
     if (down) return down;
     // Only the cases no saved run holds are queued: a restart waits for the runs it finds and queues none of them again.
     const open = keys.filter((k) => !runs.some((run) => run.keys.includes(k)));
     if (open.length) {
-      // A failed attempt keeps no run of this step, as a failed closing check keeps none: when a lookup or a queueing
-      // fails and the attempt is counted, the runs saved so far are taken out of the record with it, so the next attempt
-      // (also one after a park and `--retry`) queues every case afresh and reads no result from before the failure.
-      // `failure` does both in one save, and clears nothing where it counts nothing. A stop or a crash is no failed
-      // attempt: the saved runs stay, and the restart waits for them.
-      const queueFailed = (e: unknown): Promise<CycleResult> => failure(d, key, e, 'proof (deployed)', { run: undefined });
       let places: Place[];
       try {
         // Every case is asked about before anything is queued: one case without a place means no run at all.
@@ -1909,20 +1930,22 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
       } catch (e) {
         // While the engine or the local Sand Bench is down the question says nothing about the issue: a wait, no attempt.
         if (!(await environmentOk(d))) return environmentFault(d, masked(d, `where the cases of ${key} run could not be told, so nothing was queued: ${errText(e)}`));
-        return queueFailed(e);
+        return attemptFailed(e);
       }
-      // The check above covers the engine and the local Sand Bench. An environment that is not its application's
-      // default is asked itself, before anything is queued: a run on one that is down would only fail its cases for a
-      // reason that is the machine's, and they would go to the fixer.
+      // The check above covers the engine and the local Sand Bench, which every issue needs. An environment that is not
+      // its application's default is asked itself, before anything is queued: a run on one that is down would only fail
+      // its cases for a reason that is not theirs, and they would go to the fixer. A no is this issue's counted attempt
+      // and never an environment fault: such an environment is down for the issues that need it only, so the worker
+      // neither waits nor stops for it (the third attempt parks the issue, and a person brings the environment up).
       for (const p of places) {
-        if (!(await ownEnvironmentOk(d, p))) return environmentFault(d, notAnswering(p, `did not answer its health check, so nothing was queued for ${key}`));
+        if (!(await ownEnvironmentOk(d, p))) return attemptFailed(new Error(notAnswering(p, `did not answer its health check, so nothing was queued for ${key}`)));
       }
       for (const p of places) {
         let id: string;
         try {
           id = await d.engine.queueRun(p.keys, p.app, p.env);
         } catch (e) {
-          return queueFailed(e);
+          return attemptFailed(e);
         }
         // Saved as soon as it is queued: a worker that stops or dies before the next one waits for it after the restart.
         runs = [...runs, queuedOn(id, p)];
@@ -1937,14 +1960,15 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
       // An empty or partial answer leaves the missing cases inconclusive: never a pass.
       for (const res of await d.engine.waitRun(run.id, runWait, [...run.keys])) if (run.keys.includes(res.key)) status.set(res.key, res.status);
       // A case with no result while the engine or the local Sand Bench is down says nothing about the issue: the runs stay
-      // saved, no attempt is counted, and the same runs are read again after the wait. The same holds for a run on an
-      // environment of its own (the staging copy) that does not answer.
+      // saved, no attempt is counted, and the same runs are read again after the wait. A run on an environment of its
+      // own (the staging copy) that does not answer is not that: it is this issue's counted attempt, as before the run,
+      // and it keeps no run, so nothing a stack that went down gave is read later and nothing of it goes to the fixer.
       if (run.keys.some((k) => status.get(k) === 'inconclusive')) {
         if (!(await environmentOk(d))) {
           return environmentFault(d, `the engine or the local Sand Bench stopped answering during the run ${run.id} for ${key}, so its cases have no result`);
         }
         if (!(await ownEnvironmentOk(d, run))) {
-          return environmentFault(d, notAnswering(run, `stopped answering during the run ${run.id} for ${key}, so its cases have no result`));
+          return attemptFailed(new Error(notAnswering(run, `stopped answering during the run ${run.id} for ${key}, so its cases have no result`)));
         }
       }
     }
@@ -2012,9 +2036,9 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
  * The cases the review linked to the issue: rerun at proved in runs of their own (one per application and environment,
  * as in the gated run), after the gated outcome is saved and before the record is posted; a stop is honoured before
  * each wait. Best effort: their results go into the record; a case that cannot be placed (its application cannot be
- * told, the environment it names is not there), and a run that cannot be queued or read, or whose own environment does
- * not answer, is "not run". They never fail the proof or the gate (an unknown key must not make the engine refuse the
- * gated run).
+ * told, the environment it names is not there or not up), and a run that cannot be queued or read, or whose own
+ * environment does not answer, is "not run". They never fail the proof or the gate (an unknown key must not make the
+ * engine refuse the gated run).
  */
 async function rerunLinked(d: WorkerDeps, key: string, linked: string[], runWait: number): Promise<Record<string, string> | 'stopped'> {
   const out: Record<string, string> = Object.fromEntries(linked.map((k) => [k, 'not run']));

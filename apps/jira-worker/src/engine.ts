@@ -11,7 +11,10 @@
  * - `GET /api/v1/test-cases/:id` takes a case key as `:id` and has `data.application` (`{id, key, name}`, or null) and
  *   `data.environment` (the name of the environment the case is written for, a text or null).
  * - `GET /api/v1/environments` has `data[]`, one entry per environment with its `key`, `status` and `base_url` among
- *   its settings (apps/api/src/routes/environments.ts). Only those three are read, and none of the answer is quoted.
+ *   its settings (apps/api/src/routes/environments.ts). Those three are read, and of `config` one text only:
+ *   `config.deployment.state`, where the engine has a stack it looks after itself (`up`, `down`, `deploying`,
+ *   `tearing_down`, `failed` or `unknown`; apps/api/src/infra.ts). Nothing else of the answer is read, and an error
+ *   about the list quotes none of it.
  * - `GET /api/v1/runs/:id` has `data.state` (queued | running | stalled | completed | cancelled), but only lists failed and
  *   inconclusive cases, so it is used for the state alone.
  * - `GET /api/v1/runs/:id/evidence` has `data.cases[{case_key, status, ...}]`: one entry per result, every status included.
@@ -86,12 +89,16 @@ export interface CaseHome {
 /**
  * One environment of the engine's list. `baseUrl` is the address its own health check is asked at (`<baseUrl>/health`):
  * only a plain http or https address is kept (`httpAddress`), without the slashes at its end; absent when the list
- * gives none.
+ * gives none. `state` is where the engine has the stack of an environment it looks after itself (`deploymentState`):
+ * `up` when it runs. The engine tears such a stack down when nothing has used it for a while, and the entry stays
+ * `active` all the while, so the status alone does not say that a case can run there. Absent when the entry names no
+ * state (an environment the engine does not look after).
  */
 export interface ListedEnvironment {
   key: string;
   status: string;
   baseUrl?: string;
+  state?: string;
 }
 
 export interface Engine {
@@ -130,8 +137,9 @@ const isName = (value: unknown): value is string => typeof value === 'string' &&
 
 /**
  * An address the worker may ask and may keep: a text that reads as an http or https address, without the slashes at its
- * end. One that carries a user name, a password, a query or a fragment is not kept: the address is saved with the run
- * and written to the log as it is, and those parts are where a secret would be.
+ * end. One that carries a user name, a password, a query or a fragment is not kept: the address is saved with the run,
+ * and written as it is to the log and to the comment about an attempt that failed because it did not answer, and those
+ * parts are where a secret would be.
  */
 function httpAddress(value: unknown): string | undefined {
   if (!isName(value)) return undefined;
@@ -143,6 +151,17 @@ function httpAddress(value: unknown): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Where the engine has the stack of an environment it looks after itself, from that environment's settings: the text
+ * at `config.deployment.state`, without the spaces around it. Nothing else of the settings is read (they hold the
+ * environment's variables), and anything but a text with something in it means the entry names no state.
+ */
+function deploymentState(config: unknown): string | undefined {
+  const deployment = typeof config === 'object' && config !== null ? (config as { deployment?: unknown }).deployment : undefined;
+  const state = typeof deployment === 'object' && deployment !== null ? (deployment as { state?: unknown }).state : undefined;
+  return isName(state) ? state.trim() : undefined;
 }
 
 function normalise(status: unknown): CaseStatus {
@@ -373,11 +392,17 @@ export function makeEngine(base: string, fetchFn: typeof fetch = fetch, opts: En
     // The answer holds every environment with its settings, so nothing of it is repeated in the error.
     if (!Array.isArray(rows)) throw notRead(`HTTP ${res.status}, and the answer holds no list of environments`);
     const out: ListedEnvironment[] = [];
-    for (const row of rows as Array<{ key?: unknown; status?: unknown; base_url?: unknown } | null>) {
+    for (const row of rows as Array<{ key?: unknown; status?: unknown; base_url?: unknown; config?: unknown } | null>) {
       const key = typeof row === 'object' ? row?.key : undefined;
       if (!isName(key)) continue;
       const baseUrl = httpAddress(row?.base_url);
-      out.push({ key, status: typeof row?.status === 'string' ? row.status : '', ...(baseUrl === undefined ? {} : { baseUrl }) });
+      const state = deploymentState(row?.config);
+      out.push({
+        key,
+        status: typeof row?.status === 'string' ? row.status : '',
+        ...(baseUrl === undefined ? {} : { baseUrl }),
+        ...(state === undefined ? {} : { state }),
+      });
     }
     return out;
   }

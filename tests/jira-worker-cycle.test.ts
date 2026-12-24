@@ -94,8 +94,11 @@ interface Config {
   appOf: (key: string) => string | Error;
   /** The environment the engine says a case names for itself (its `environment` field); undefined when it names none. */
   declares: (key: string) => string | undefined;
-  /** The engine's list of environments, or the error the read of it ends in. */
-  environments: () => Array<{ key: string; status: string; baseUrl?: string }> | Error;
+  /**
+   * The engine's list of environments, or the error the read of it ends in. `state`: where the engine has a stack it
+   * looks after itself (`up`, `down`, `tearing_down`, ...); absent for an environment it does not look after.
+   */
+  environments: () => Array<{ key: string; status: string; baseUrl?: string; state?: string }> | Error;
   /** Whether the environment at that address answers its own health check, by the number of the ask. */
   answers: (baseUrl: string, n: number) => boolean;
   /** Polls during which a merged PR is reported without its merge commit. */
@@ -5080,14 +5083,25 @@ const STAGING_URL = 'http://127.0.0.1:18797';
 const STAGING_NAME = 'the staging copy of the Test Engine';
 const ON_STAGING = `an engine run on ${STAGING_NAME}`;
 const STAGING_DEPLOY = 'node deploy/engine-staging/deploy.mjs deploy';
-type Listed = Array<{ key: string; status: string; baseUrl?: string }>;
+type Listed = Array<{ key: string; status: string; baseUrl?: string; state?: string }>;
 /** The engine's list of environments: as it was before the deploy, and with the staging copy as given (none: not listed). */
-const listed = (staging?: { status: string; baseUrl?: string }) => (): Listed => [
+const listed = (staging?: { status: string; baseUrl?: string; state?: string }) => (): Listed => [
   ...LISTED_BEFORE.map((e) => ({ ...e })),
   ...(staging ? [{ key: TE_STAGING, ...staging }] : []),
 ];
-/** The list once the staging copy is deployed and registered: active, with the address its own health is asked at. */
-const STAGING_UP = listed({ status: 'active', baseUrl: STAGING_URL });
+/**
+ * The list once the staging copy is deployed and registered: active, with the address its own health is asked at, and
+ * the engine has the stack as `up` (what the engine listed after the deploy of 2026-12-24, as the task brief gives it).
+ */
+const STAGING_UP = listed({ status: 'active', baseUrl: STAGING_URL, state: 'up' });
+/** The same entry while the engine has the stack as something else: the entry stays `active` all the while. */
+const stagingAs = (state: string) => listed({ status: 'active', baseUrl: STAGING_URL, state });
+/** What the worker says of a staging copy that does not answer its health check, after the words for when it did not. */
+const stagingSilent = (what: string): string =>
+  `${STAGING_NAME} (environment engine-staging, asked at ${STAGING_URL}/health) ${what}. The worker does not start it; a person does, with: ${STAGING_DEPLOY}`;
+/** What the worker says of a case whose staging copy the engine has as something other than `up`. */
+const stagingNotUp = (caseKey: string, state: string): string =>
+  `${namesIt(caseKey)}, and the engine has that environment as "${state}", not "up", so the case was not run. The worker does not deploy it; a person does, with: ${STAGING_DEPLOY}`;
 /** An issue that adds two cases to the catalogue. */
 const twoCases = (key: string): CatalogueSpec => ({ ...defaultCatalogue(key), caseKeys: [`${key}-CASE-1`, `${key}-CASE-2`] });
 /** What the engine says each case names for itself: the staging copy for these keys, nothing for the rest. */
@@ -5377,39 +5391,97 @@ test('staging env: a record saved with the application and no environment is car
   assert.deepEqual(catalogueTests(odd).map((t) => t.how), ['an engine run on the environment engine-canary of gavriq-test-engine']);
 });
 
-test('staging env: a staging copy that does not answer before the run is an environment fault: nothing is queued and no attempt is counted', async () => {
+test('staging env: a staging copy the engine has as down, being torn down, being deployed or failed fails the attempt in plain words, and nothing is asked or queued', async () => {
+  const attempt = async (key: string, cfg: Partial<Config>): Promise<string> => {
+    const w = new World({ review: engineOnly, appOf: () => TE_APP, declares: () => TE_STAGING, ...cfg });
+    w.addIssue({ key });
+    const d = w.deps();
+    await runCycle(d);
+    assert.equal(await runCycle(d), 'worked', key);
+    assert.equal(stageOf(w, key), 'deployed', key);
+    assert.equal(proofAttempts(w, key), 1, key);
+    assert.equal(w.state.env, undefined, `${key}: the issue's failed attempt, not an environment fault`);
+    assert.equal(w.queueRuns.length, 0, `${key}: nothing was queued, so the engine was never asked for a run on a stack that is not up`);
+    assert.equal(w.times('queueCaseFix'), 0, key);
+    assert.deepEqual(w.healthAsks, [], `${key}: a stack the engine has as not up is not asked for its health`);
+    assert.equal(w.times('environments'), 1, `${key}: read from the one list the worker reads anyway`);
+    return attemptNote(w);
+  };
+  // The entry stays "active" while the engine has torn the stack down, tears it down, deploys it or has lost track of it.
+  let n = 446;
+  for (const state of ['down', 'tearing_down', 'deploying', 'failed', 'unknown']) {
+    const key = `KAN-${n++}`;
+    const said = await attempt(key, { environments: stagingAs(state) });
+    assert.ok(said.includes(`the proof (deployed) step failed: ${stagingNotUp(`${key}-CASE-1`, state)}`), said);
+  }
+  // A status that is not "active" is said first, as before.
+  const retired = await attempt('KAN-451', { environments: listed({ status: 'retired', baseUrl: STAGING_URL, state: 'down' }) });
+  assert.ok(retired.includes('lists that environment with the status "retired", not "active", so the case was not run'), retired);
+  assert.ok(!retired.includes('not "up"'), retired);
+
+  // One case whose stack is not up means no run at all: the other cases of the same issue are not queued either.
+  const mixed = mixedSet('KAN-452', { environments: stagingAs('down') });
+  const dm = mixed.deps();
+  await runCycle(dm);
+  assert.equal(await runCycle(dm), 'worked');
+  assert.equal(proofAttempts(mixed, 'KAN-452'), 1);
+  assert.equal(mixed.queueRuns.length, 0);
+  assert.deepEqual(mixed.healthAsks, []);
+  assert.ok(attemptNote(mixed).includes(stagingNotUp('KAN-452-CASE-2', 'down')), attemptNote(mixed));
+
+  // An entry that names no state says nothing about the stack: the case runs there once its health check answers.
+  const silent = new World({ review: engineOnly, appOf: () => TE_APP, declares: () => TE_STAGING, environments: listed({ status: 'active', baseUrl: STAGING_URL }) });
+  silent.addIssue({ key: 'KAN-453' });
+  await silent.runUntil(silent.deps(), () => stageOf(silent, 'KAN-453') === 'closed');
+  assert.equal(stageOf(silent, 'KAN-453'), 'closed');
+  assert.equal(proofAttempts(silent, 'KAN-453'), 0);
+  assert.deepEqual(silent.queueRuns.map(placeOf), [{ keys: ['KAN-453-CASE-1'], app: TE_APP, env: TE_STAGING }]);
+  assert.deepEqual(silent.healthAsks, [STAGING_URL]);
+
+  // While the engine or the local Sand Bench is down the answer says nothing about the issue: a wait, and no attempt.
+  const down = new World({ review: engineOnly, appOf: () => TE_APP, declares: () => TE_STAGING, environments: stagingAs('down'), envOk: (asked) => asked === 1 });
+  down.addIssue({ key: 'KAN-454' });
+  const dd = down.deps();
+  await runCycle(dd);
+  assert.equal(await runCycle(dd), 'idle');
+  assert.equal(proofAttempts(down, 'KAN-454'), 0);
+  assert.equal(down.state.env?.faults, 1);
+  assert.equal(down.state.env?.reason, `where the cases of KAN-454 run could not be told, so nothing was queued: ${stagingNotUp('KAN-454-CASE-1', 'down')}`);
+  assert.equal(down.queueRuns.length, 0);
+});
+
+test('staging env: a staging copy that does not answer before the run is the counted attempt of the issue that needs it, never an environment fault, and nothing is queued', async () => {
   let up = false;
   const w = new World({ review: engineOnly, appOf: () => TE_APP, declares: () => TE_STAGING, environments: STAGING_UP, answers: () => up });
   w.addIssue({ key: 'KAN-430' });
   const d = w.deps();
   await runCycle(d);
-  assert.equal(await runCycle(d), 'idle');
+  assert.equal(await runCycle(d), 'worked');
   assert.equal(stageOf(w, 'KAN-430'), 'deployed');
   assert.equal(w.queueRuns.length, 0);
   assert.equal(w.times('queueCaseFix'), 0);
-  assert.equal(proofAttempts(w, 'KAN-430'), 0);
-  assert.equal(w.state.env?.faults, 1);
-  assert.equal(
-    w.state.env?.reason,
-    `${STAGING_NAME} (environment engine-staging) did not answer its health check, so nothing was queued for KAN-430. The worker does not start it; a person does, with: ${STAGING_DEPLOY}`,
-  );
+  assert.equal(proofAttempts(w, 'KAN-430'), 1);
+  assert.equal(w.state.env, undefined, 'no fault of the machine: the engine and the local Sand Bench answer, and the other issues need nothing else');
+  assert.equal(backoffLeftMs(w.state, new Date(w.clock)), 0, 'no wait is saved');
+  // The comment on the issue names the environment and the address that was asked.
+  const said = `the proof (deployed) step failed: ${stagingSilent('did not answer its health check, so nothing was queued for KAN-430')}`;
+  assert.ok(attemptNote(w).includes(said), attemptNote(w));
+  assert.ok(w.logs.some((l) => l.includes(`KAN-430: proof attempt 1 of 3 failed: ${said}`)), w.logs.join('\n'));
   assert.deepEqual(w.healthAsks, [STAGING_URL]);
-  // Up again after the wait: the same issue goes through, and the fault is forgotten.
+  // Up again: the next cycle takes the same issue, with no wait in between, and it goes through.
   up = true;
-  w.clock += 5 * MIN;
   assert.equal(await runCycle(d), 'worked');
   assert.equal(stageOf(w, 'KAN-430'), 'closed');
-  assert.equal(w.state.env, undefined);
   assert.deepEqual(w.queueRuns.map(placeOf), [{ keys: ['KAN-430-CASE-1'], app: TE_APP, env: TE_STAGING }]);
 
   // It is asked before anything is queued: the runs of the same issue on the other environments are not queued either.
   const mixed = mixedSet('KAN-431', { answers: () => false });
   const dm = mixed.deps();
   await runCycle(dm);
-  assert.equal(await runCycle(dm), 'idle');
+  assert.equal(await runCycle(dm), 'worked');
   assert.equal(mixed.queueRuns.length, 0);
-  assert.equal(proofAttempts(mixed, 'KAN-431'), 0);
-  assert.equal(mixed.state.env?.faults, 1);
+  assert.equal(proofAttempts(mixed, 'KAN-431'), 1);
+  assert.equal(mixed.state.env, undefined);
 
   // A health ask that throws is an environment that does not answer.
   const thrown = new World({ review: engineOnly, appOf: () => TE_APP, declares: () => TE_STAGING, environments: STAGING_UP });
@@ -5419,9 +5491,10 @@ test('staging env: a staging copy that does not answer before the run is an envi
     throw new Error('the ask itself failed');
   };
   await runCycle(dt);
-  assert.equal(await runCycle(dt), 'idle');
+  assert.equal(await runCycle(dt), 'worked');
   assert.equal(thrown.queueRuns.length, 0);
-  assert.equal(proofAttempts(thrown, 'KAN-432'), 0);
+  assert.equal(proofAttempts(thrown, 'KAN-432'), 1);
+  assert.equal(thrown.state.env, undefined);
   assert.ok(thrown.logs.some((l) => /the health check of an environment failed: the ask itself failed/.test(l)), thrown.logs.join('\n'));
 
   // Only a plain yes is an environment that answers: an ask that comes back with nothing is not one.
@@ -5430,37 +5503,65 @@ test('staging env: a staging copy that does not answer before the run is an envi
   const dv = vague.deps();
   dv.environmentAnswers = (async () => undefined) as unknown as typeof dv.environmentAnswers;
   await runCycle(dv);
-  assert.equal(await runCycle(dv), 'idle');
+  assert.equal(await runCycle(dv), 'worked');
   assert.equal(vague.queueRuns.length, 0);
-  assert.equal(proofAttempts(vague, 'KAN-444'), 0);
-  assert.equal(vague.state.env?.faults, 1);
+  assert.equal(proofAttempts(vague, 'KAN-444'), 1);
+  assert.equal(vague.state.env, undefined);
+
+  // A counted attempt keeps no run: two runs were queued and saved before the worker died, and at the restart the
+  // staging copy is down. The two go with the attempt, and the next attempt queues every case afresh.
+  const half = mixedSet('KAN-445');
+  half.stopWhen = () => half.queueRuns.length === 3;
+  const dh = half.deps();
+  await runCycle(dh);
+  assert.equal(await runCycle(dh), 'stopped');
+  const runsIn = (snap: string): unknown => ((JSON.parse(snap) as WorkerState).issues['KAN-445']?.review as { run?: unknown } | undefined)?.run;
+  const afterTwo = half.saves.find((snap) => Array.isArray(runsIn(snap)) && (runsIn(snap) as unknown[]).length === 2);
+  assert.ok(afterTwo, 'two runs are saved before the third is queued');
+  half.stopWhen = () => false;
+  half.cfg.answers = () => false;
+  assert.equal(await runCycle(half.restart(afterTwo)), 'worked');
+  assert.equal(proofAttempts(half, 'KAN-445'), 1);
+  assert.equal(stageOf(half, 'KAN-445'), 'deployed');
+  assert.equal(runsSaved(half, 'KAN-445').run, undefined, 'the two runs saved before the failure go with the attempt');
+  assert.equal(half.queueRuns.length, 3, 'nothing was queued in the failed attempt');
+  assert.equal(half.waitRuns.length, 0, 'and nothing of the two saved runs was read');
+  half.cfg.answers = () => true;
+  assert.equal(await runCycle(half.deps()), 'worked');
+  assert.equal(stageOf(half, 'KAN-445'), 'closed');
+  assert.deepEqual(half.queueRuns.slice(3).map(placeOf), [
+    { keys: ['OLD-CASE-1'], app: SB_APP, env: SB_ENV },
+    { keys: ['KAN-445-CASE-1'], app: TE_APP, env: TE_ENV },
+    { keys: ['KAN-445-CASE-2'], app: TE_APP, env: TE_STAGING },
+  ]);
+  assert.deepEqual(half.waitRuns.map((x) => x.id), ['run-4', 'run-5', 'run-6']);
 });
 
-test('staging env: cases left without a result while the staging copy is down are an environment fault; with it up they cost the attempt', async () => {
+test('staging env: cases left without a result while the staging copy is down are a counted attempt that keeps no run, never an environment fault; with it up they go to the closing check', async () => {
   const w = new World({ review: engineOnly, appOf: () => TE_APP, declares: () => TE_STAGING, environments: STAGING_UP, waitRunEmpty: true, answers: (_url, n) => n === 1 });
   w.addIssue({ key: 'KAN-433' });
   const d = w.deps();
   await runCycle(d);
   // The staging copy answers before the run and not after it; the engine and the local Sand Bench answer both times.
-  assert.equal(await runCycle(d), 'idle');
+  assert.equal(await runCycle(d), 'worked');
   assert.equal(w.times('queueRun'), 1);
   assert.equal(w.times('queueCaseFix'), 0, 'nothing goes to the fixer');
-  assert.equal(proofAttempts(w, 'KAN-433'), 0);
-  assert.equal(stageOf(w, 'KAN-433'), 'deployed');
-  assert.equal(w.state.env?.faults, 1);
-  assert.equal(
-    w.state.env?.reason,
-    `${STAGING_NAME} (environment engine-staging) stopped answering during the run run-1 for KAN-433, so its cases have no result. The worker does not start it; a person does, with: ${STAGING_DEPLOY}`,
+  assert.equal(proofAttempts(w, 'KAN-433'), 1);
+  assert.equal(stageOf(w, 'KAN-433'), 'deployed', 'the next attempt needs no new rebuild');
+  assert.equal(w.state.env, undefined, 'no fault of the machine, and no wait');
+  assert.equal(backoffLeftMs(w.state, new Date(w.clock)), 0);
+  assert.ok(
+    attemptNote(w).includes(`the proof (deployed) step failed: ${stagingSilent('stopped answering during the run run-1 for KAN-433, so its cases have no result')}`),
+    attemptNote(w),
   );
   assert.deepEqual(w.healthAsks, [STAGING_URL, STAGING_URL]);
-  assert.deepEqual(runsSaved(w, 'KAN-433').run, { id: 'run-1', keys: ['KAN-433-CASE-1'], app: TE_APP, env: TE_STAGING, url: STAGING_URL }, 'the run stays saved');
-  // Up again, and the run has its results: the same run is read again after a restart, from the address that was saved.
+  assert.equal(runsSaved(w, 'KAN-433').run, undefined, 'a counted attempt keeps no run: what it would give is from a stack that was down');
+  // Up again, and a run has results: the next attempt queues a run of its own and reads that one, also after a restart.
   w.cfg.answers = () => true;
   w.cfg.waitRunEmpty = false;
-  w.clock += 5 * MIN;
   assert.equal(await runCycle(w.restart()), 'worked');
-  assert.equal(w.times('queueRun'), 1, 'the saved run is read again, not queued a second time');
-  assert.deepEqual(w.waitRuns.map((x) => x.id), ['run-1', 'run-1']);
+  assert.equal(w.times('queueRun'), 2, 'the run of the failed attempt is not read again');
+  assert.deepEqual(w.waitRuns.map((x) => x.id), ['run-1', 'run-2']);
   assert.equal(stageOf(w, 'KAN-433'), 'closed');
 
   // The staging copy answers and the cases still have no result: that is the issue's failed attempt, as on any environment.
@@ -5484,9 +5585,10 @@ test('staging env: cases left without a result while the staging copy is down ar
   later.stopWhen = () => false;
   later.cfg.answers = () => false;
   later.cfg.environments = () => new Error('the list is not read for a run that is saved');
-  assert.equal(await runCycle(later.restart()), 'idle');
-  assert.equal(proofAttempts(later, 'KAN-435'), 0);
-  assert.match(later.state.env?.reason ?? '', /stopped answering during the run run-1 for KAN-435/);
+  assert.equal(await runCycle(later.restart()), 'worked');
+  assert.equal(proofAttempts(later, 'KAN-435'), 1);
+  assert.equal(later.state.env, undefined);
+  assert.ok(attemptNote(later).includes(stagingSilent('stopped answering during the run run-1 for KAN-435, so its cases have no result')), attemptNote(later));
   assert.equal(later.times('environments'), 1);
 
   // The list gives the environment no address: the check cannot tell, so nothing is asked and the attempt counts as before.
@@ -5500,6 +5602,148 @@ test('staging env: cases left without a result while the staging copy is down ar
   assert.equal(proofAttempts(blind, 'KAN-436'), 1);
   assert.equal(stageOf(blind, 'KAN-436'), 'merged');
   assert.ok(blind.saves.some((snap) => JSON.stringify(savedRun(snap, 'KAN-436')) === JSON.stringify({ id: 'run-1', keys: ['KAN-436-CASE-1'], app: TE_APP, env: TE_STAGING })), 'saved without an address');
+
+  // The runs of the same attempt on the other environments go with it, whatever they gave: the next attempt queues
+  // every case afresh and reads no result from before the failure.
+  const mixed = mixedSet('KAN-461', { caseStatus: (k) => (k === 'KAN-461-CASE-2' ? 'inconclusive' : 'passed'), answers: (_url, n) => n === 1 });
+  const dm = mixed.deps();
+  await runCycle(dm);
+  assert.equal(await runCycle(dm), 'worked');
+  assert.equal(proofAttempts(mixed, 'KAN-461'), 1);
+  assert.equal(stageOf(mixed, 'KAN-461'), 'deployed');
+  assert.equal(mixed.state.env, undefined);
+  assert.equal(mixed.queueRuns.length, 3);
+  assert.equal(runsSaved(mixed, 'KAN-461').run, undefined);
+  assert.ok(attemptNote(mixed).includes(stagingSilent('stopped answering during the run run-3 for KAN-461, so its cases have no result')), attemptNote(mixed));
+  mixed.cfg.caseStatus = () => 'passed';
+  mixed.cfg.answers = () => true;
+  assert.equal(await runCycle(dm), 'worked');
+  assert.equal(stageOf(mixed, 'KAN-461'), 'closed');
+  assert.deepEqual(mixed.waitRuns.map((x) => x.id), ['run-1', 'run-2', 'run-3', 'run-4', 'run-5', 'run-6']);
+});
+
+test('staging env: five cycles in a row with the staging copy down never stop the worker: the issue is parked after its third counted attempt, and goes through after a redeploy and --retry', async () => {
+  const legs: Array<{ key: string; cfg: Partial<Config>; why: (key: string) => string; healthAsks: number }> = [
+    // The engine still has the stack as "up", and it does not answer.
+    { key: 'KAN-455', cfg: { environments: STAGING_UP, answers: () => false }, why: (key) => stagingSilent(`did not answer its health check, so nothing was queued for ${key}`), healthAsks: 3 },
+    // The engine is tearing the stack down: the entry stays "active" and says so.
+    { key: 'KAN-456', cfg: { environments: stagingAs('tearing_down') }, why: (key) => stagingNotUp(`${key}-CASE-1`, 'tearing_down'), healthAsks: 0 },
+  ];
+  for (const { key, cfg, why, healthAsks } of legs) {
+    const w = new World({ review: engineOnly, appOf: () => TE_APP, declares: () => TE_STAGING, ...cfg });
+    w.addIssue({ key });
+    const d = w.deps();
+    await runCycle(d);
+    assert.equal(stageOf(w, key), 'merged', key);
+    const results: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      results.push(await runCycle(d));
+      assert.equal(w.state.env, undefined, `${key}, cycle ${i + 1}: no environment fault is counted and no wait is saved`);
+      // Longer than the longest wait an environment fault saves: a saved wait would be over by the next cycle.
+      w.clock += 61 * MIN;
+    }
+    assert.ok(!results.includes('halted'), `${key}: ${results.join(', ')}`);
+    assert.deepEqual(results, ['worked', 'worked', 'worked', 'idle', 'idle'], key);
+    assert.equal(stageOf(w, key), 'parked', key);
+    assert.equal(w.rec(key).parkedFrom, 'deployed', key);
+    const reason = `3 proof attempts failed; the last one: the proof (deployed) step failed: ${why(key)}`;
+    assert.equal(w.rec(key).parkedReason, reason);
+    assert.ok(w.notes.some((note) => note.comment === `the worker has stopped working on ${key} and labelled it worker-parked: ${reason}` && note.add.includes('worker-parked')), w.notes.map((note) => note.comment).join('\n'));
+    assert.ok(w.issue(key).labels.includes('worker-parked'), key);
+    assert.equal(proofAttempts(w, key), 3, key);
+    assert.equal(w.queueRuns.length, 0, key);
+    assert.equal(w.healthAsks.length, healthAsks, key);
+    assert.equal(w.times('environments'), 3, `${key}: one read of the list for each attempt, none after the park`);
+    // A person deploys the staging copy again, takes the park label off and runs --retry: the issue goes through.
+    w.cfg.environments = STAGING_UP;
+    w.cfg.answers = () => true;
+    ownerUnparks(w, key);
+    assert.equal(retryParked(w.state, key, new Date(w.clock)).ok, true, key);
+    assert.equal(stageOf(w, key), 'deployed', key);
+    await w.runUntil(w.deps(), () => stageOf(w, key) === 'closed', 4);
+    assert.equal(stageOf(w, key), 'closed', key);
+    assert.deepEqual(w.queueRuns.map(placeOf), [{ keys: [`${key}-CASE-1`], app: TE_APP, env: TE_STAGING }], key);
+  }
+});
+
+test('staging env: a staging copy that is down holds back only the issue that needs it: the next issue is picked and closes on its own stack', async () => {
+  const w = new World({
+    review: (c) => (c.key === 'KAN-457' ? engineOnly(c) : defaultReview(c)),
+    appOf: (k) => (k.startsWith('KAN-457') ? TE_APP : SB_APP),
+    declares: (k) => (k.startsWith('KAN-457') ? TE_STAGING : undefined),
+    environments: STAGING_UP,
+    answers: () => false,
+  });
+  w.addIssue({ key: 'KAN-457' });
+  w.addIssue({ key: 'KAN-458', type: 'Task' });
+  const d = w.deps();
+  const results: string[] = [];
+  for (let i = 0; i < 9 && stageOf(w, 'KAN-458') !== 'closed'; i++) {
+    results.push(await runCycle(d));
+    w.clock += 61 * MIN;
+  }
+  assert.ok(!results.includes('halted'), results.join(', '));
+  assert.equal(w.state.env, undefined);
+  // The issue of the staging copy used its three attempts and is parked with the reason ...
+  assert.equal(stageOf(w, 'KAN-457'), 'parked');
+  assert.equal(
+    w.rec('KAN-457').parkedReason,
+    `3 proof attempts failed; the last one: the proof (deployed) step failed: ${stagingSilent('did not answer its health check, so nothing was queued for KAN-457')}`,
+  );
+  assert.equal(w.healthAsks.length, 3);
+  assert.equal(w.times('environments'), 3);
+  // ... and the issue that needs the local Sand Bench only went through untouched.
+  assert.equal(stageOf(w, 'KAN-458'), 'closed');
+  assert.equal(proofAttempts(w, 'KAN-458'), 0);
+  assert.equal(w.rec('KAN-458').attempts, 0);
+  assert.deepEqual(w.queueRuns.map(placeOf), [{ keys: ['KAN-458-CASE-1'], app: SB_APP, env: SB_ENV }]);
+});
+
+test('staging env: the engine and the local Sand Bench keep their rule for an issue of the staging copy too: down, they are an environment fault, and the fifth in a row stops the worker', async () => {
+  const w = new World({ review: engineOnly, appOf: () => TE_APP, declares: () => TE_STAGING, environments: STAGING_UP, envOk: () => false });
+  w.addIssue({ key: 'KAN-459' });
+  const d = w.deps();
+  await runCycle(d);
+  const waits: number[] = [];
+  let last = '';
+  for (let i = 0; i < 5; i++) {
+    last = await runCycle(d);
+    if (last !== 'idle') break;
+    const left = backoffLeftMs(w.state, new Date(w.clock));
+    waits.push(left / MIN);
+    w.clock += left;
+  }
+  assert.deepEqual(waits, [5, 10, 20, 40]);
+  assert.equal(last, 'halted');
+  assert.match(
+    w.state.env?.halted?.reason ?? '',
+    /^5 environment faults in a row, so the worker stops until the owner has looked\. No attempt was counted against an issue\. The last fault: the engine or the local Sand Bench did not answer its health check, so nothing was rerun for KAN-459 /,
+  );
+  assert.equal(proofAttempts(w, 'KAN-459'), 0);
+  assert.equal(stageOf(w, 'KAN-459'), 'deployed', 'the issue is not parked');
+  assert.deepEqual(w.healthAsks, [], 'the staging copy is not asked while a stack every issue needs is down');
+  assert.equal(w.times('environments'), 0);
+  assert.equal(w.queueRuns.length, 0);
+
+  // After the run as well: with the engine or the local Sand Bench down, cases without a result are the machine's
+  // fault. The run stays saved, no attempt is counted, and the staging copy is not asked a second time.
+  const after = new World({ review: engineOnly, appOf: () => TE_APP, declares: () => TE_STAGING, environments: STAGING_UP, waitRunEmpty: true, envOk: (n) => n === 1 });
+  after.addIssue({ key: 'KAN-460' });
+  const da = after.deps();
+  await runCycle(da);
+  assert.equal(await runCycle(da), 'idle');
+  assert.equal(proofAttempts(after, 'KAN-460'), 0);
+  assert.equal(after.state.env?.faults, 1);
+  assert.equal(after.state.env?.reason, 'the engine or the local Sand Bench stopped answering during the run run-1 for KAN-460, so its cases have no result');
+  assert.deepEqual(after.healthAsks, [STAGING_URL], 'asked before the run only');
+  assert.deepEqual(runsSaved(after, 'KAN-460').run, { id: 'run-1', keys: ['KAN-460-CASE-1'], app: TE_APP, env: TE_STAGING, url: STAGING_URL }, 'the run stays saved');
+  after.cfg.envOk = () => true;
+  after.cfg.waitRunEmpty = false;
+  after.clock += 5 * MIN;
+  assert.equal(await runCycle(after.restart()), 'worked');
+  assert.equal(after.times('queueRun'), 1, 'the saved run is read again, not queued a second time');
+  assert.deepEqual(after.waitRuns.map((x) => x.id), ['run-1', 'run-1']);
+  assert.equal(stageOf(after, 'KAN-460'), 'closed');
 });
 
 test('staging env: a case that failed on the staging copy goes to the case-fix path on the staging copy', async () => {
@@ -5596,6 +5840,20 @@ test('staging env: the linked cases run on the environment they name too; one wh
     down.logs.join('\n'),
   );
   assert.ok(down.records[0]!.text.includes('TE-LINKED-STAGING-1 not run, TE-LINKED-LOCAL passed.'), down.records[0]!.text);
+
+  // Listed and active, but the engine has the stack as down: the case is reported and left out, and nothing is asked.
+  const off = linkedWorld('KAN-462', ['TE-LINKED-STAGING-1', 'TE-LINKED-LOCAL'], { environments: stagingAs('down') });
+  await off.runUntil(off.deps(), () => stageOf(off, 'KAN-462') === 'closed');
+  assert.equal(stageOf(off, 'KAN-462'), 'closed', 'a linked case never holds the close back');
+  assert.deepEqual(off.queueRuns.map(placeOf), [
+    { keys: ['KAN-462-CASE-1'], app: TE_APP, env: TE_ENV },
+    { keys: ['TE-LINKED-LOCAL'], app: TE_APP, env: TE_ENV },
+  ]);
+  assert.deepEqual(off.healthAsks, []);
+  assert.ok(off.logs.some((l) => l.includes(`KAN-462: the linked case TE-LINKED-STAGING-1 was not rerun: ${stagingNotUp('TE-LINKED-STAGING-1', 'down')}`)), off.logs.join('\n'));
+  assert.ok(off.records[0]!.text.includes('Linked cases, rerun outside the closing check: TE-LINKED-STAGING-1 not run, TE-LINKED-LOCAL passed.'), off.records[0]!.text);
+  assert.equal(off.state.env, undefined);
+  assert.equal(proofAttempts(off, 'KAN-462'), 0);
 
   // A linked case that failed on the staging copy goes to the case-fix path on the staging copy.
   const red = linkedWorld('KAN-442', ['TE-LINKED-STAGING-1'], { environments: STAGING_UP, caseStatus: (k) => (k === 'TE-LINKED-STAGING-1' ? 'failed' : 'passed'), fixStatus: () => 'passed' });

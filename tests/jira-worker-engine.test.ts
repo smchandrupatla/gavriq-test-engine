@@ -838,6 +838,61 @@ test('environments: a list that cannot be read is an error that says so, and nev
   }
 });
 
+test('environments also reads where the engine has a stack it looks after itself (config.deployment.state), as a text and nothing else of the settings', async () => {
+  /** An entry as `deploy/engine-staging/deploy.mjs register` writes it, with the given `config.deployment`. */
+  const managed = (key: string, deployment: unknown): Record<string, unknown> => ({
+    ...envRow(key, 'active', 'http://a.test'),
+    config: {
+      vars: { engine: 'http://127.0.0.1:18797' },
+      secret_env: { TOKEN: 'NOT-FOR-THE-WORKER' },
+      infra: { driver: 'compose', script: 'deploy/engine-staging/deploy.mjs', state: 'NOT-THE-STATE' },
+      state: 'NOT-THE-STATE',
+      deployment,
+    },
+  });
+  const { engine, calls } = engineWith({
+    [ENVIRONMENTS]: json({
+      data: [
+        managed('is-up', { state: 'up', ref: 'main', commit: 'NOT-FOR-THE-WORKER', compose_project: 'gavriq-test-engine-staging' }),
+        managed('is-down', { state: 'down', torn_down_at: '2026-12-24T10:00:00Z' }),
+        managed('going-down', { state: '  tearing_down  ' }),
+        managed('coming-up', { state: 'deploying' }),
+        // No state, or one that is not a text with something in it: the entry says nothing about where the stack is.
+        managed('no-state', { ref: 'main' }),
+        managed('blank-state', { state: '  ' }),
+        managed('number-state', { state: 1 }),
+        managed('null-state', { state: null }),
+        managed('no-deployment', undefined),
+        managed('null-deployment', null),
+        managed('text-deployment', 'down'),
+        { ...envRow('null-config', 'active', 'http://a.test'), config: null },
+        { ...envRow('text-config', 'active', 'http://a.test'), config: 'down' },
+        { key: 'no-config', status: 'active', base_url: 'http://a.test' },
+      ],
+    }),
+  });
+  const listed = await engine.environments();
+  const at = { status: 'active', baseUrl: 'http://a.test' };
+  assert.deepEqual(listed, [
+    { key: 'is-up', ...at, state: 'up' },
+    { key: 'is-down', ...at, state: 'down' },
+    { key: 'going-down', ...at, state: 'tearing_down' },
+    { key: 'coming-up', ...at, state: 'deploying' },
+    { key: 'no-state', ...at },
+    { key: 'blank-state', ...at },
+    { key: 'number-state', ...at },
+    { key: 'null-state', ...at },
+    { key: 'no-deployment', ...at },
+    { key: 'null-deployment', ...at },
+    { key: 'text-deployment', ...at },
+    { key: 'null-config', ...at },
+    { key: 'text-config', ...at },
+    { key: 'no-config', ...at },
+  ]);
+  assert.ok(!JSON.stringify(listed).includes('NOT-'), 'nothing else of an entry\'s settings is taken');
+  assert.equal(calls.length, 1, 'from the same one request');
+});
+
 // ---------------------------------------------------------------------------------------------------------------- known defects: the live script
 
 // scripts/link-known-defects.mjs changes all the time: people link cases to issues by hand, and every release by this worker
