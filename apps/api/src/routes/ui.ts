@@ -9,6 +9,7 @@ import { authorize, statusOf } from '../gpw-context.js';
 import { roles } from '../../../worker/src/gpw-roles.js';
 import { computeOverviewInsights } from '../overview-insights.js';
 import { sharedRead, type SharedCache } from '../lib/shared-read.js';
+import { fixerJob, workerJob } from '../worker-jobs.js';
 
 /**
  * Lean read models for the unified console (apps/api/public/catalog).
@@ -484,7 +485,7 @@ export async function uiRoutes(app: FastifyInstance) {
     const since = parseSince(q.since);
     const envId = await resolveEnvironmentId(q.environment_id);
 
-    const [executions, workers, changed, sig, envDeployment, elsewhere] = await Promise.all([
+    const [executions, workers, changed, sig, envDeployment, elsewhere, fixers] = await Promise.all([
       query(
         `SELECT e.id, e.key, e.name, e.status, e.trigger_source, e.test_suite_id, e.worker_id,
                 e.metadata->>'run_group' AS run_id,
@@ -540,6 +541,9 @@ export async function uiRoutes(app: FastifyInstance) {
         `SELECT id, name, max_concurrency, capabilities ? 'qa.review' AS gpw,
                 (SELECT count(*)::int FROM gpw_reviews g WHERE g.worker_id=workers.id
                   AND g.finished_at IS NULL AND g.available_at>now()) AS reviewing,
+                (SELECT jsonb_build_object('role', a.role, 'objective', left(a.objective, 140)) FROM gpw_assignments a
+                  WHERE a.worker_id=workers.id AND a.finished_at IS NULL AND a.available_at>now()
+                  ORDER BY a.available_at DESC LIMIT 1) AS assignment,
                 CASE WHEN last_heartbeat IS NULL OR last_heartbeat < now() - interval '60 seconds'
                      THEN 'offline' ELSE status END AS status,
                 last_heartbeat, current_load
@@ -597,6 +601,13 @@ export async function uiRoutes(app: FastifyInstance) {
             [appKey, envId]
           )
         : Promise.resolve({ rows: [] as any[] }),
+      // Fix agents run on the host and register nowhere: one shows here while it holds a proposal (claims older than
+      // 30 minutes are failed by the claim route, so they are left out).
+      query(
+        `SELECT agent_id, case_key, rationale_inputs->>'source' AS source, claimed_at
+           FROM fix_proposals WHERE status = 'claimed' AND claimed_at > now() - interval '30 minutes'
+          ORDER BY agent_id, claimed_at`
+      ),
     ]);
 
     // Deploy-failure loop for this app+env (if one is open): the console banners
@@ -612,7 +623,9 @@ export async function uiRoutes(app: FastifyInstance) {
         catalog_sig: sig.rows[0]?.catalog_sig,
         executions: executions.rows,
         active_elsewhere: elsewhere.rows,
-        workers: workers.rows,
+        // Each worker's job in one line (worker-jobs.ts), so the Workers View can count workers by job.
+        workers: workers.rows.map((w: any) => ({ ...w, job: workerJob(w, executions.rows.filter((e: any) => e.worker_id === w.id && ['running', 'preparing'].includes(e.status))) })),
+        fixers: fixers.rows.map((p: any) => ({ agent_id: p.agent_id, case_key: p.case_key, claimed_at: p.claimed_at, job: fixerJob(p) })),
         gpw_context: {...statusOf(await authorize(appKey,'brief')),application:appKey,
           roles:Object.entries(roles).map(([id,r])=>({id,title:r.title}))},
         changed: changed.rows,
