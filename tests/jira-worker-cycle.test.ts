@@ -4915,3 +4915,23 @@ test('proof app: the linked cases run on their own applications too, and one who
   assert.ok(half.records[0]!.text.includes('Linked cases, rerun outside the closing check: LINKED-SB-3 not run, TE-LINKED-3 passed.'), half.records[0]!.text);
   assert.ok(half.logs.some((l) => /KAN-398: the linked cases of the application sand-bench could not be rerun: the engine did not queue the run: HTTP 422/.test(l)), half.logs.join('\n'));
 });
+
+test('proof app: a stop while the linked cases go through the case-fix path never makes a case-fix run queued twice', async () => {
+  const w = new World({
+    review: (c) => ({ ...engineOnly(c), linkedCases: ['LINKED-SB-1', 'TE-LINKED-1'] }),
+    appOf: (k) => (k === 'LINKED-SB-1' ? SB_APP : TE_APP),
+    caseStatus: (k) => (k === 'LINKED-SB-1' || k === 'TE-LINKED-1' ? 'failed' : 'passed'),
+    fixStatus: () => 'passed',
+  });
+  w.addIssue({ key: 'KAN-401' });
+  // The stop file appears once the first case-fix call is made.
+  w.stopWhen = () => w.caseFixes.length >= 1;
+  const results = await w.runUntil(w.deps(), () => w.caseFixes.length >= 1, 6);
+  assert.equal(results[results.length - 1], 'stopped');
+  w.stopWhen = () => false;
+  await w.runUntil(w.restart(), () => stageOf(w, 'KAN-401') === 'closed');
+  assert.equal(stageOf(w, 'KAN-401'), 'closed');
+  assert.deepEqual(w.caseFixes, [['LINKED-SB-1'], ['TE-LINKED-1']], 'each case-fix run is queued once');
+  assert.deepEqual(w.caseFixPlaces.map((c) => c.app), [SB_APP, TE_APP]);
+  assert.ok(w.records[0]!.text.includes('Linked cases, rerun outside the closing check: LINKED-SB-1 passed, TE-LINKED-1 passed.'), w.records[0]!.text);
+});

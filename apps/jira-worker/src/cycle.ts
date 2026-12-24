@@ -1928,10 +1928,11 @@ async function rerunLinked(d: WorkerDeps, key: string, linked: string[], runWait
       for (const res of results) if (mine.includes(res.key)) out[res.key] = res.status;
     }
     // As in the gated run: only a case that ran and failed goes to the fixer, on the application of its run.
-    for (const run of runs) {
-      const failing = run.keys.filter((k) => out[k] === 'failed');
-      if (!failing.length) continue;
-      if (d.stopRequested()) return 'stopped';
+    const toFix = runs.map((run) => ({ run, failing: run.keys.filter((k) => out[k] === 'failed') })).filter((x) => x.failing.length > 0);
+    // One look at the stop, before the first case-fix call, and none between the calls: what a call gave is held
+    // here only, so a stop after it would lose that result and the restart would send the same cases to the fixer again.
+    if (toFix.length && d.stopRequested()) return 'stopped';
+    for (const { run, failing } of toFix) {
       for (const p of await fixPlacesOf(d, run, failing)) {
         const fixRun = await d.queueCaseFix(p.keys, p.app, p.env);
         for (const res of await d.engine.waitRun(fixRun, runWait, [...p.keys])) if (p.keys.includes(res.key)) out[res.key] = res.status;
