@@ -821,6 +821,7 @@ test('buildDeps in a dry run refuses every writer before it touches anything', a
     ['registerCatalogue', () => d.deploy.registerCatalogue(['apps/api/src/catalog/x.ts'], [], 'x')],
     ['checkCatalogue', () => d.deploy.checkCatalogue('x')],
     ['environmentOk', () => d.environmentOk()],
+    ['environmentAnswers', () => d.environmentAnswers('http://127.0.0.1:18797')],
     ['releaseAndOpenPr', () => d.knownDefects.releaseAndOpenPr('KAN-12')],
     ['recoverPaused', () => w.built.recoverPaused()],
     ['exec', () => d.exec('git', ['diff'], path.join(w.root, 'sbe-wt-kan-12'))],
@@ -854,6 +855,35 @@ test('buildDeps: the environment check asks the engine and the local Sand Bench 
     assert.equal(await built.deps.environmentOk(), false, part);
     assert.ok(printed.some((l) => /environment check: /.test(l) && words.test(l)), `${part}: ${printed.join(' | ')}`);
   }
+  assert.equal(w.touched.some((t) => /^docker /.test(t)), false, 'a look, no command');
+});
+
+test('buildDeps: an environment of its own is asked at the address the cycle gives, and one that does not answer goes to the log', async () => {
+  const w = buildWorld(false);
+  const STAGING = 'http://127.0.0.1:18797';
+  const asked: string[] = [];
+  let status = 200;
+  let refused = false;
+  const fetchFn = (async (input: string | URL | Request) => {
+    asked.push(String(input));
+    if (refused) throw new TypeError('connect ECONNREFUSED');
+    return new Response('ok', { status });
+  }) as typeof fetch;
+  const printed: string[] = [];
+  const built = buildDeps(w.config, { ...w.io, fetch: fetchFn, print: (l) => printed.push(l) });
+  assert.equal(await built.deps.environmentAnswers(STAGING), true);
+  assert.equal(await built.deps.environmentAnswers(`${STAGING}/`), true, 'a slash at the end of the address is not doubled');
+  assert.deepEqual(asked, [`${STAGING}/health`, `${STAGING}/health`], 'its own /health and nothing else: not the engine, not the local Sand Bench');
+  assert.equal(printed.some((l) => /environment check/.test(l)), false, 'nothing is said when it answers');
+  // An answer that is not a success, and no answer at all: both are "does not answer".
+  status = 503;
+  assert.equal(await built.deps.environmentAnswers(STAGING), false);
+  assert.ok(printed.some((l) => /environment check: http:\/\/127\.0\.0\.1:18797 does not answer \/health/.test(l)), printed.join(' | '));
+  status = 200;
+  refused = true;
+  printed.length = 0;
+  assert.equal(await built.deps.environmentAnswers(STAGING), false);
+  assert.ok(printed.some((l) => /environment check: http:\/\/127\.0\.0\.1:18797 does not answer \/health/.test(l)), printed.join(' | '));
   assert.equal(w.touched.some((t) => /^docker /.test(t)), false, 'a look, no command');
 });
 
