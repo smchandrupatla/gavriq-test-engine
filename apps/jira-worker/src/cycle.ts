@@ -126,8 +126,14 @@ export interface WorkerDeps {
 
 const MAX_ATTEMPTS = 3;
 const MAX_DIFF_ROUNDS = 2;
-/** How much of a failed check's log the next implement round is given: the end of it. */
+/**
+ * How much of the failed checks' logs the next implement round is given: the end of each, this many characters in all
+ * (two pull requests that failed at once share it). With at most `FAILED_CHECKS_NAMED` check names for each pull
+ * request, the notes of a failed check fit whole beside the part of the plan a later round keeps (`planForRound`).
+ */
 const FAILED_LOG_CHARS = 3000;
+/** How many failed checks of one pull request are named; the rest are counted (a job matrix can fail fifty at once). */
+const FAILED_CHECKS_NAMED = 10;
 /** This many proof-environment faults in a row stop the worker. */
 const MAX_ENV_FAULTS = 5;
 /** The wait after an environment fault: 5 minutes, doubled for each further one in a row, at most 60. */
@@ -1204,8 +1210,10 @@ async function ownChecksFailed(d: WorkerDeps, key: string, fresh: FailedPr[]): P
   const handled = { ...(saved(recOf(d, key)).handledFailSha ?? {}) };
   const named: string[] = [];
   const notes: string[] = [];
+  const share = Math.floor(FAILED_LOG_CHARS / own.length);
   for (const f of own) {
-    const names = f.checks.map((c) => `${c.name} (${c.conclusion})`).join(', ');
+    const shown = f.checks.slice(0, FAILED_CHECKS_NAMED).map((c) => `${c.name} (${c.conclusion})`).join(', ');
+    const names = f.checks.length > FAILED_CHECKS_NAMED ? `${shown} and ${f.checks.length - FAILED_CHECKS_NAMED} more` : shown;
     named.push(`${f.pr.url}: ${names}`);
     // One read: the run behind the first failed check that has one. A log that cannot be read holds nothing up.
     const withRun = f.checks.find((c) => c.runId !== undefined);
@@ -1213,7 +1221,7 @@ async function ownChecksFailed(d: WorkerDeps, key: string, fresh: FailedPr[]): P
     if (withRun?.runId !== undefined) {
       try {
         // Masked first, cut second: a cut through the middle of a secret would leave a piece the mask no longer finds.
-        tail = masked(d, plainLog(await d.repos.failedCheckLog(f.pr.url, withRun.runId))).trim().slice(-FAILED_LOG_CHARS);
+        tail = masked(d, plainLog(await d.repos.failedCheckLog(f.pr.url, withRun.runId))).trim().slice(-share);
       } catch (e) {
         log(d, `${key}: the log of the failed check ${withRun.name} could not be read: ${errText(e)}`);
       }

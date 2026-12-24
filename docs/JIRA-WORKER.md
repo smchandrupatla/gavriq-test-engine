@@ -458,13 +458,16 @@ It never:
     proof window"). The issue is not parked at the end of the merge wait meanwhile. When `main` cannot be read, nothing
     is decided and the next look asks again (the merge wait goes on, and its end still parks the issue).
   - **Otherwise the issue goes back to the implement step, as one failed attempt** (the third parks it, as with every
-    other failure). The Jira comment names the pull request and the failed checks. The next implement round is told
-    the checks and the last 3,000 characters of what the failed job wrote (`gh run view <id> --log-failed`, read once
-    for each pull request, `.env` values replaced by `***`); when the log cannot be read, the round is told that it is
-    not known, and goes on. The commit is remembered for each pull request, so the same failure is never counted
-    twice, also across a restart; `--retry` forgets it. When the plan and what a round must change are longer together
-    than an implement prompt shows (8,000 characters), the plan is shortened for that round, to no less than 2,000
-    characters, so that the end of the notes is not what is cut off.
+    other failure). The Jira comment names the pull request and the failed checks (the first ten of a pull request;
+    the rest are counted). The next implement round is told the checks and the last 3,000 characters of what the
+    failed job wrote (`gh run view <id> --log-failed`, read once for each pull request, `.env` values replaced by
+    `***`; two pull requests that failed at the same look share the 3,000 characters); when the log cannot be read,
+    the round is told that it is not known, and goes on. The commit is remembered for each pull request, so the same
+    failure is never counted twice, also across a restart; `--retry` forgets it. When the plan and what a round must
+    change are longer together than an implement prompt shows (8,000 characters), the plan is shortened for that
+    round, to no less than 2,000 characters, so that the end of the notes is not what is cut off. The notes of a
+    failed check are made to fit that way; other notes of more than about 5,900 characters (twenty long type errors and
+    more beside them) are still cut at their end.
   - **The fix goes to the pull request that exists.** Before the round the branch is brought up to what GitHub has
     (`git pull --ff-only origin <branch>`: the merge agent may have merged `main` into it there). The round then runs
     like any other: implement, the review of the diff, the checks before a pull request (the type check among them)
@@ -711,8 +714,11 @@ Stated honestly; none of them is hidden by the tests.
     - **Only checks with a conclusion are read.** A commit status set by another service (GitHub lists it with a
       `state`, not a `conclusion`) is not read as failed, by the worker or by the merge script.
     - **The round sees the end of one log.** For each pull request the log of one run is read: the run of the first
-      failed check that names one, its last 3,000 characters. A cause that stands earlier in the log, or in the run
-      of another workflow, is not in the notes; the names of all failed checks are.
+      failed check that names one, its last 3,000 characters (1,500 each when both pull requests of an issue failed
+      at the same look). A cause that stands earlier in the log, or in the run of another workflow, is not in the
+      notes; the names of the failed checks are (the first ten of a pull request). A log of more than 10 MB cannot
+      be read at all, that being the most one command of the worker may print; the round is then told that the log
+      is not known.
     - **A push that GitHub refuses is never forced.** A branch that went two ways (someone else pushed to it and it
       cannot be brought up by fast-forward) fails each attempt and parks the issue after three; a person has to put
       the branch right.

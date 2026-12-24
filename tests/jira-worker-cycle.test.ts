@@ -3623,17 +3623,35 @@ test('live fix 2: a long plan gives way to what the round must change, so the en
   assert.ok(kept.endsWith('…') && longPlan.startsWith(kept.slice(0, -1)), 'the plan is cut at its end, and says so');
   assert.equal((w.rec('KAN-328').review as { result?: { plan?: string } }).result?.plan, longPlan, 'the saved plan, which the closing record writes, is not shortened');
 
-  // Both pull requests failed: the notes alone come to more than 6,000 characters, and the plan still keeps 2,000.
+  // Both pull requests failed: the two logs share the 3,000 characters, so the notes of failed checks always fit whole.
   const both = new World({ review: (c) => ({ ...defaultReview(c), plan: longPlan }), checkFails: (_repo, pushes) => (pushes === 0 ? [SMOKE] : []), failedLog: () => LOG });
   both.addIssue({ key: 'KAN-329' });
   const db = both.deps();
   assert.equal(await runCycle(db), 'worked');
   const bothNotes = bagOf(both, 'KAN-329').notes ?? '';
-  assert.ok(bothNotes.length > 6000, `${bothNotes.length} characters of notes`);
+  const tails = bothNotes.split('\n\n').map((n) => n.slice(n.indexOf(LOG_HEAD) + LOG_HEAD.length));
+  assert.deepEqual(tails.map((t) => t.length), [1500, 1500], 'the end of each log, 3,000 characters in all');
+  assert.ok(tails.every((t) => t.endsWith(end)));
   both.clock += 7 * MIN;
   assert.equal(await runCycle(db), 'worked');
   for (const plan of [both.plans[1] ?? '', both.cataloguePlans[1] ?? '']) {
-    assert.ok(plan.endsWith(`${HEAD}${bothNotes}`), 'the notes follow the plan');
+    assert.ok(plan.endsWith(`${HEAD}${bothNotes}`), 'the notes follow the plan, whole');
+    assert.ok(plan.length <= 8000 && plan.length > 7990, `${plan.length} characters`);
+  }
+
+  // Notes longer than the plan can make room for (20 long type errors): the plan still keeps 2,000 characters.
+  let broken = true;
+  const errors = Array.from({ length: 20 }, (_, i) => tscLine('tests/reports.test.ts', i + 1, `${'e'.repeat(320)}.`)).join('\n');
+  const floor = new World({ review: (c) => ({ ...defaultReview(c), plan: longPlan }), typeCheck: (wt) => (broken && wt.includes('sbe-wt-') ? errors : '') });
+  floor.addIssue({ key: 'KAN-335' });
+  const df = floor.deps();
+  assert.equal(await runCycle(df), 'worked');
+  const floorNotes = bagOf(floor, 'KAN-335').notes ?? '';
+  assert.ok(floorNotes.length > 6000, `${floorNotes.length} characters of notes`);
+  broken = false;
+  assert.equal(await runCycle(df), 'worked');
+  for (const plan of [floor.plans[1] ?? '', floor.cataloguePlans[1] ?? '']) {
+    assert.ok(plan.endsWith(`${HEAD}${floorNotes}`), 'the notes follow the plan');
     const part = planGiven(plan);
     assert.ok(part.length <= 2000 && part.length > 1990 && part.endsWith('…'), `${part.length} characters of the plan are kept`);
   }
@@ -3702,4 +3720,17 @@ test('live fix 3: a step that keeps the stage logs no stage change, and a step b
   assert.equal(stageChanges(p, 'KAN-333').at(-1), 'KAN-333: pr-open → parked');
   assert.deepEqual(stageChanges(p, 'KAN-334'), ['KAN-334: picked → reviewed', 'KAN-334: reviewed → planned']);
   for (const line of [...w.logs, ...p.logs].filter((l) => l.includes('→'))) assert.match(line, STAGE_CHANGE);
+});
+
+test('live fix 2: at most ten failed checks are named, with the count of the rest', async () => {
+  const many: FailedCheck[] = Array.from({ length: 12 }, (_, i) => ({ name: `job ${i + 1}`, conclusion: 'FAILURE', workflow: 'ci', runId: '9001' }));
+  const w = new World({ review: engineOnly, checkFails: (repo, pushes) => (repo === 'engine' && pushes === 0 ? many : []), failedLog: () => 'the log' });
+  w.addIssue({ key: 'KAN-336' });
+  assert.equal(await runCycle(w.deps()), 'worked');
+  const named = 'job 1 (FAILURE), job 2 (FAILURE), job 3 (FAILURE), job 4 (FAILURE), job 5 (FAILURE), job 6 (FAILURE), job 7 (FAILURE), job 8 (FAILURE), job 9 (FAILURE), job 10 (FAILURE) and 2 more';
+  const note = w.notes.find((n) => /attempt 1 of 3/.test(n.comment));
+  assert.ok(note?.comment.endsWith(`${prOf(w, 'engine').url}: ${named}`), note?.comment);
+  assert.ok((bagOf(w, 'KAN-336').notes ?? '').includes(`: ${named}.\n${LOG_HEAD}the log`), bagOf(w, 'KAN-336').notes);
+  assert.equal(w.times('baseChecksRed'), 1, 'main is asked once for a workflow, however many of its checks failed');
+  assert.equal(w.times('failedCheckLog'), 1);
 });
