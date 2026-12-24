@@ -401,6 +401,12 @@ export function closePrompt(c: Candidate, o: { cloudId: string }): string {
 
 // ---------------------------------------------------------------- the code stages
 
+/**
+ * How much of the plan an implement or diff review prompt shows. A later round's plan carries what that round must
+ * change at its end (cycle.ts, `planForRound`, which shortens the plan so that both fit in this).
+ */
+export const PLAN_SHOWN_MAX = 8000;
+
 function planData(plan: ReviewResult): string {
   const added = Object.entries(plan.added ?? {}).map(([k, v]) => `- ${oneLine(k, 100)}: ${multiLine(v, 2000)}`);
   const body = [
@@ -409,7 +415,7 @@ function planData(plan: ReviewResult): string {
     `repositories: ${(plan.repos ?? []).join(', ') || 'none'}`,
     `linked engine cases: ${(plan.linkedCases ?? []).map((k) => oneLine(k, 100)).join(', ') || 'none'}`,
     'plan:',
-    multiLine(plan.plan, 8000) || '(no written plan: work from the summary and the parts below)',
+    multiLine(plan.plan, PLAN_SHOWN_MAX) || '(no written plan: work from the summary and the parts below)',
     ...(added.length ? ['parts added to the description by the review:', ...added] : []),
   ].join('\n');
   return ['<plan-data>', escapeData(body), '</plan-data>'].join('\n');
@@ -439,6 +445,8 @@ function workRules(key: string, where: string): string[] {
     '- Do not run npm install, npm i, npm ci, npm uninstall, npm update or npm link: node_modules in this worktree is a',
     '  link (a junction on Windows) to the node_modules of the checkout this worktree was made from, so an install would',
     '  write through it into that checkout. Use what is installed; run a test with npx tsx --test <file>.',
+    '- Before you finish, run the type check of this repository (npx tsc --noEmit) and correct every error it reports in a',
+    '  file you changed: the worker runs the same check and opens no pull request while one is left.',
     '- Never weaken, delete or skip an existing test or case to make something pass.',
     '- Never read, print, copy or commit secrets, tokens, passwords or .env files.',
     '- Follow the repository\'s own conventions for code, tests and docs (its AGENTS.md or CLAUDE.md), as long as they do',

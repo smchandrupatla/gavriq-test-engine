@@ -1,11 +1,11 @@
-import { evaluateCloseGate, stripTags } from './close-gate.js';
+import { charCount, evaluateCloseGate, firstChars, stripTags } from './close-gate.js';
 import { StageResultError } from './claude-run.js';
 import { DeployStopError, EnvironmentFault, rebuildTargets, undeployable, type Deployer } from './deploy.js';
 import type { CaseStatus, Engine } from './engine.js';
 import { casesWaitingOn } from './known-defects.js';
 import { PICK_TIERS, TIER_WORDS, isEligible, knownKeys, needsGoAhead, rank, type Candidate, type ImpStatus, type PickTier } from './pick.js';
-import type { WorkerLabel } from './prompts.js';
-import { ENGINE_FILES_RULE, engineFileRefusal, sanitizeSlug, type Exec, type PrStatus } from './repos.js';
+import { PLAN_SHOWN_MAX, type WorkerLabel } from './prompts.js';
+import { ENGINE_FILES_RULE, TYPE_CHECK, engineFileRefusal, sanitizeSlug, type Exec, type FailedCheck, type PrStatus, type TypeCheckCommand } from './repos.js';
 import {
   DescriptionChangedError,
   RecordTooLargeError,
@@ -63,6 +63,14 @@ export interface CycleRepos {
   remove(worktreePath: string): MaybePromise<boolean>;
   openPr(cwd: string, o: { title: string; body: string; branch: string; repo: RepoName }): MaybePromise<PrRecord>;
   prState(url: string): MaybePromise<PrStatus>;
+  /** Publishes a later round's commits to a branch whose pull request already exists: a plain push, never forced. */
+  pushBranch(cwd: string, branch: string): MaybePromise<void>;
+  /** Brings a branch with an open pull request up to what GitHub has (the merge agent may have updated it there): fast-forward only. */
+  pullBranch(cwd: string, branch: string): MaybePromise<void>;
+  /** True when the newest completed run on main (of that workflow, when one is named) failed too. */
+  baseChecksRed(prUrl: string, workflow: string | undefined): MaybePromise<boolean>;
+  /** The end of what the failed jobs of a GitHub Actions run wrote. */
+  failedCheckLog(prUrl: string, runId: string): MaybePromise<string>;
   /** Given an issue worktree of that repository, never the real Sand Bench checkout. */
   onMain(repoPath: string, sha: string): MaybePromise<boolean>;
 }
@@ -79,8 +87,10 @@ export interface WorkerDeps {
   save(): void;
   stages: Stages;
   repos: CycleRepos;
-  /** Runs git (diff, rev-parse) and the unit tests in an issue worktree. */
+  /** Runs git (diff, rev-parse), the unit tests and the type check in an issue worktree. */
   exec: Exec;
+  /** The type check of each repository before a pull request (null: it has none). Default: `TYPE_CHECK` in repos.ts. */
+  typeCheck?: Readonly<Record<RepoName, TypeCheckCommand | null>>;
   engine: Engine;
   deploy: Pick<Deployer, 'windowOpen' | 'deployLocal' | 'registerCatalogue' | 'checkCatalogue'>;
   /** The same quiet-queue check the deployer uses; registerCatalogue neither takes the lock nor waits for quiet. */
@@ -116,6 +126,14 @@ export interface WorkerDeps {
 
 const MAX_ATTEMPTS = 3;
 const MAX_DIFF_ROUNDS = 2;
+/**
+ * How much of the failed checks' logs the next implement round is given: the end of each, this many characters in all
+ * (two pull requests that failed at once share it). With at most `FAILED_CHECKS_NAMED` check names for each pull
+ * request, the notes of a failed check fit whole beside the part of the plan a later round keeps (`planForRound`).
+ */
+const FAILED_LOG_CHARS = 3000;
+/** How many failed checks of one pull request are named; the rest are counted (a job matrix can fail fifty at once). */
+const FAILED_CHECKS_NAMED = 10;
 /** This many proof-environment faults in a row stop the worker. */
 const MAX_ENV_FAULTS = 5;
 /** The wait after an environment fault: 5 minutes, doubled for each further one in a row, at most 60. */
@@ -138,6 +156,19 @@ const SAND_BENCH_TEST = /^(?:tests\/|sit\/cases\/)/;
  */
 const TEST_ONLY_ALLOWED = /^(?:tests\/|sit\/|improvements\/|docs\/(?!api\/))|\.md$/i;
 // What the engine side may touch is one list for every kind of work: `engineFileRefusal` in repos.ts (R74).
+
+/**
+ * The part of an issue's record that belongs to one repository: its changed files (the deleted ones among them), what
+ * it deletes, its tests with the results the worker's own checks gave, and for the test engine the cases.
+ */
+interface RepoFacts {
+  files: string[];
+  deleted: string[];
+  tests: TestRecord[];
+  catalogueFiles?: string[];
+  newCaseKeys?: string[];
+  droppedKeys?: string[];
+}
 
 /**
  * What the worker keeps about an issue between cycles, saved in the record's `review` field (state.ts gives the record no
@@ -170,6 +201,22 @@ interface Saved {
   /** What the next implement round must change (the diff review's notes, the local checks' failures). */
   notes?: string;
   prWaitFrom?: string;
+  /**
+   * Per pull request (its URL): the head commit whose failed check already sent the issue back to the implement step, so
+   * the same failure is never counted twice. `--retry` clears it.
+   */
+  handledFailSha?: Record<string, string>;
+  /**
+   * Per repository: what the record held for it when its branch was last published (its pull request opened, or a later
+   * round pushed to it). A round whose commits never reach GitHub, because the pull request was merged while it ran,
+   * is taken out of the record again with this: the record names what is on main, never commits that were dropped.
+   */
+  pushed?: Partial<Record<RepoName, RepoFacts>>;
+  /**
+   * Per repository: true from the start of a round in a worktree whose pull request exists until that round is pushed.
+   * While it is true the worktree may hold commits GitHub never got. `--retry` keeps it.
+   */
+  roundNotPushed?: Partial<Record<RepoName, boolean>>;
   /** What the proof pass rebuilt, what it could not deploy, and the Sand Bench main commit right after the rebuild. */
   deploy?: { deployed: string[]; undeployable: string[]; sha?: string };
   registered?: boolean;
@@ -209,11 +256,17 @@ function recOf(d: WorkerDeps, key: string): IssueRecord {
   return r;
 }
 
-/** Moves the issue to `stage` (or keeps it), merges `bag` into its saved bookkeeping, and saves at once. */
+/**
+ * Moves the issue to `stage` (or keeps it), merges `bag` into its saved bookkeeping, and saves at once. A change of stage
+ * is one line in the log, `KEY: <old> → <new>`: the log of the first live run showed only the pick and the merge, and
+ * the stages in between stood in the state file only. The line holds the key and two stage names, nothing from Jira
+ * or from a run; a step that keeps the stage writes none.
+ */
 function put(d: WorkerDeps, key: string, stage: Stage, patch: Partial<IssueRecord> = {}, bag: Partial<Saved> = {}): IssueRecord {
   const r = recOf(d, key);
   const next = advance(d.state, key, stage, { ...patch, review: { ...saved(r), ...bag } as Record<string, unknown> });
   d.save();
+  if (r.stage !== stage) log(d, `${key}: ${r.stage} → ${stage}`);
   return next;
 }
 
@@ -472,6 +525,8 @@ export function retryParked(state: WorkerState, key: string, now: Date): RetryOu
   const s = saved(r);
   const bag: Saved = { ...s, labels: (s.labels ?? []).filter((l) => !PARK_LABELS.includes(l)), retried: { at: now.toISOString(), to } };
   delete bag.pendingPark;
+  // A check that still fails on the issue's pull request is work again, with the new attempts.
+  delete bag.handledFailSha;
   if (to === 'picked') {
     // A fresh first review round: the issue may have changed since it was parked.
     delete bag.reviewRound;
@@ -798,15 +853,200 @@ function runUnit(d: WorkerDeps, wt: string, path: string): TestRecord['status'] 
   }
 }
 
+/** How a comment or a log line names each repository. */
+const REPO_WORDS: Record<RepoName, string> = { 'sand-bench': 'Sand Bench', engine: 'the test engine' };
+/** One error as tsc prints it with `--pretty false`: `path(line,col): error TSnnnn: message`. Capture 1 is the path. */
+const TSC_ERROR = /^(.+?)\((\d+),(\d+)\): error TS\d+: /;
+/** How many type errors a failed check names, and how long each named line may be. */
+const TYPE_ERRORS_NAMED = 20;
+const TYPE_ERROR_LINE_MAX = 300;
+
+/** A path as git or tsc prints it, made comparable: forward slashes, no leading `./`, lower case (Windows names files either way). */
+const comparablePath = (p: string): string => p.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').toLowerCase();
+
+const printedBy = (x: unknown): string => (typeof x === 'string' ? x : x instanceof Uint8Array ? Buffer.from(x).toString('utf8') : '');
+
+/**
+ * The type check of one worktree, before any pull request: null when the change may go on, otherwise the problem for the
+ * checks before the PR (its lines already masked, so they can be kept for the next implement round as they are).
+ *
+ * A type error counts only when it is in a file the change touches (`touched`: the changed and added files git showed
+ * for the branch, without the deleted ones). Errors anywhere else were there before the change: one log line with
+ * their count, and they fail nothing. A command that could not be run, was stopped at its time limit, or ended with an
+ * error and not one line this code can read, is a failed check: a type check never passes without having been read.
+ */
+function typeCheckProblem(d: WorkerDeps, key: string, repo: RepoName, wt: string, touched: string[]): string | null {
+  const where = REPO_WORDS[repo];
+  const check = (d.typeCheck ?? TYPE_CHECK)[repo];
+  if (!check) {
+    log(d, `${key}: no type check is configured in ${where}`);
+    return null;
+  }
+  // Masked first, cut second: a cut through the middle of a secret would leave a piece the mask no longer finds.
+  const short = (text: string): string => {
+    const clean = masked(d, text);
+    return clean.length > TYPE_ERROR_LINE_MAX ? `${clean.slice(0, TYPE_ERROR_LINE_MAX - 1)}…` : clean;
+  };
+  try {
+    d.exec(check.cmd, [...check.args], wt);
+    return null;
+  } catch (e) {
+    const err = (typeof e === 'object' && e !== null ? e : {}) as { status?: unknown; code?: unknown; stdout?: unknown; stderr?: unknown };
+    const printed = `${printedBy(err.stdout)}\n${printedBy(err.stderr)}`;
+    const errors = printed.split(/\r?\n/).map((l) => l.trim()).filter((l) => TSC_ERROR.test(l));
+    if (typeof err.status !== 'number' || !errors.length) {
+      const said = err.code === 'ETIMEDOUT' ? 'it did not end within its time limit' : printed.replace(/\s+/g, ' ').trim() || errText(e);
+      return `the type check of ${where} could not be run (${check.cmd} ${check.args.join(' ')}): ${short(said)}`;
+    }
+    const mine = new Set(touched.map(comparablePath));
+    const own = errors.filter((l) => mine.has(comparablePath(TSC_ERROR.exec(l)?.[1] ?? '')));
+    const others = errors.length - own.length;
+    if (others) {
+      log(d, `${key}: the type check of ${where} shows ${others} error${others === 1 ? '' : 's'} in files the change does not touch; they are the base's own and do not fail the check`);
+    }
+    if (!own.length) return null;
+    const count = `${own.length} error${own.length === 1 ? '' : 's'}${own.length > TYPE_ERRORS_NAMED ? `; the first ${TYPE_ERRORS_NAMED} are named` : ''}`;
+    return `the type check of ${where} failed in files the change touches (${count}):\n${own.slice(0, TYPE_ERRORS_NAMED).map(short).join('\n')}`;
+  }
+}
+
 /** A test as reported by a run, without anything it claimed about the result. */
 const asClaim = (t: TestRecord): TestRecord => ({ name: t.name, kind: t.kind, path: t.path, ...(t.how ? { how: t.how } : {}) });
 
+/**
+ * True when the issue's pull request in that repository is merged already. A later round (one made after a check failed
+ * on the other pull request) leaves that repository as it is: its change is on main, so nothing is implemented, reviewed,
+ * checked or pushed there, and what was recorded for it stays.
+ */
+const prMerged = (r: IssueRecord, repo: RepoName): boolean => r.prs.some((p) => p.repo === repo && p.merged === true);
+
+/** Whether a test belongs to that repository: the cases are the test engine's, unit and SIT tests Sand Bench's. */
+const testOf = (repo: RepoName) => (t: TestRecord): boolean => (repo === 'engine') === (t.kind === 'catalogue');
+
+/** The deleted files that are tests: the worker never deletes one, so they fail the checks before the pull request. */
+const deletedTestsOf = (sbGone: string[], enGone: string[]): string[] => [
+  ...sbGone.filter((f) => SAND_BENCH_TEST.test(f)),
+  ...enGone.filter((f) => CATALOGUE_FILE.test(f) || f.startsWith('tests/')),
+];
+
+/** What the record holds for one repository right now (copies, so a later round cannot change a note of it). */
+function repoFacts(r: IssueRecord, repo: RepoName): RepoFacts {
+  const s = saved(r);
+  const tests = r.tests.filter(testOf(repo)).map((t) => ({ ...t }));
+  if (repo === 'sand-bench') return { files: [...(r.changedFiles ?? [])], deleted: [...(s.deleted?.sandBench ?? [])], tests };
+  return {
+    files: [...(s.engineFiles ?? [])],
+    deleted: [...(s.deleted?.engine ?? [])],
+    tests,
+    catalogueFiles: [...(r.catalogueFiles ?? [])],
+    newCaseKeys: [...(r.newCaseKeys ?? [])],
+    droppedKeys: [...(s.droppedKeys ?? [])],
+  };
+}
+
+/** The bookkeeping of a branch that was just published: what the record holds for its repository is what GitHub has. */
+function publishedNow(r: IssueRecord, repo: RepoName): Partial<Saved> {
+  const s = saved(r);
+  return { pushed: { ...s.pushed, [repo]: repoFacts(r, repo) }, roundNotPushed: { ...s.roundNotPushed, [repo]: false } };
+}
+
+/**
+ * A round is about to run in a worktree whose pull request exists: from here until its push the worktree may hold
+ * commits GitHub never got. What was pushed is noted first when no note of it exists: only in a state saved before
+ * this rule, where the record at the start of a later round is what the last push left (unless that state was saved
+ * in the middle of a round, which this code cannot tell).
+ */
+function roundStarts(d: WorkerDeps, key: string, repo: RepoName): void {
+  const r = recOf(d, key);
+  if (!r.prs.some((p) => p.repo === repo && !p.merged)) return;
+  const s = saved(r);
+  put(d, key, r.stage, {}, { pushed: { ...s.pushed, [repo]: s.pushed?.[repo] ?? repoFacts(r, repo) }, roundNotPushed: { ...s.roundNotPushed, [repo]: true } });
+}
+
+/** The log line for a round that was dropped because its pull request was merged meanwhile (after the key and the URL). */
+const ROUND_DROPPED = 'was merged while a round of the worker ran: the commits of that round were not pushed and are not on main, so the record keeps what was pushed before';
+
+/**
+ * The pull request of that repository turned out to be merged. When a round ran in its worktree since the branch was
+ * last published, the commits of that round were never pushed and are not on main: the record goes back to what was
+ * pushed (files, deletions, tests, cases), so the closing check and the closing record never name them. No attempt is
+ * counted and nothing is parked: the pull request is on main, and the issue is fine. Nothing in the worktree is
+ * touched either: the commits stay on the local branch (see `unpushedRoundWhy` for what that means at the proof).
+ * True when a round was dropped that way.
+ */
+function keepWhatWasPushed(d: WorkerDeps, key: string, repo: RepoName): boolean {
+  const r = recOf(d, key);
+  const s = saved(r);
+  const was = s.pushed?.[repo];
+  if (!s.roundNotPushed?.[repo] || !was) return false;
+  const deleted = {
+    sandBench: repo === 'sand-bench' ? [...was.deleted] : (s.deleted?.sandBench ?? []),
+    engine: repo === 'engine' ? [...was.deleted] : (s.deleted?.engine ?? []),
+  };
+  const mine = was.tests.map((t) => ({ ...t }));
+  const others = r.tests.filter((t) => !testOf(repo)(t));
+  // In the order implementOnce writes them: Sand Bench's tests, then the cases.
+  const tests = repo === 'sand-bench' ? [...mine, ...others] : [...others, ...mine];
+  const bag: Partial<Saved> = { deleted, deletedTests: deletedTestsOf(deleted.sandBench, deleted.engine) };
+  if (repo === 'sand-bench') {
+    put(d, key, r.stage, { changedFiles: [...was.files], tests }, bag);
+  } else {
+    put(
+      d,
+      key,
+      r.stage,
+      { catalogueFiles: [...(was.catalogueFiles ?? [])], newCaseKeys: [...(was.newCaseKeys ?? [])], tests },
+      { ...bag, engineFiles: [...was.files], droppedKeys: [...(was.droppedKeys ?? [])] },
+    );
+  }
+  return true;
+}
+
+/**
+ * The first thing the implement step does: a pull request of the issue that was merged since the worker last read it
+ * (a person can merge one whose check failed) is recorded as merged, so no further round is made in its repository: a
+ * round there could never be pushed. When a round already ran there and was not pushed (it failed its own checks, or
+ * the worker was stopped), the record goes back to what was pushed (`keepWhatWasPushed`). A state that cannot be read
+ * decides nothing: the round goes on, and the push asks again.
+ */
+async function seeMergedPrs(d: WorkerDeps, key: string): Promise<void> {
+  for (const pr of recOf(d, key).prs) {
+    if (pr.merged) continue;
+    let st: PrStatus;
+    try {
+      st = await d.repos.prState(pr.url);
+    } catch (e) {
+      log(d, `${key}: could not read the state of ${pr.url} before the round: ${errText(e)}`);
+      continue;
+    }
+    if (st.state !== 'merged') continue;
+    const dropped = keepWhatWasPushed(d, key, pr.repo);
+    const now = recOf(d, key);
+    const seen: PrRecord = { ...pr, merged: true, ...(st.mergeCommit ? { mergeCommit: st.mergeCommit } : {}) };
+    put(d, key, now.stage, { prs: now.prs.map((p) => (p.url === pr.url ? seen : p)) });
+    log(d, dropped ? `${key}: ${pr.url} ${ROUND_DROPPED}` : `${key}: ${pr.url} is merged already, so no further round is made in ${REPO_WORDS[pr.repo]}`);
+  }
+}
+
 async function implementStep(d: WorkerDeps, key: string): Promise<Step> {
+  await seeMergedPrs(d, key);
+  {
+    // Every pull request of the issue is merged already: nothing is left to implement or to push, and the merge wait
+    // reads them as merged (a person merged one whose check had failed, or the issue was parked meanwhile and put back).
+    const r = recOf(d, key);
+    const repos = saved(r).result?.repos ?? [];
+    if (repos.length && repos.every((repo) => prMerged(r, repo))) {
+      put(d, key, 'pr-open');
+      return 'continue';
+    }
+  }
   if (!saved(recOf(d, key)).approved) {
     for (let round = 1; ; round++) {
       if (!saved(recOf(d, key)).implemented) await implementOnce(d, key);
       const r = recOf(d, key);
-      const wt = { ...(r.worktrees['sand-bench'] ? { sandBench: r.worktrees['sand-bench'] } : {}), ...(r.worktrees.engine ? { engine: r.worktrees.engine } : {}) };
+      const sbTree = r.worktrees['sand-bench'];
+      const enTree = r.worktrees.engine;
+      const wt = { ...(sbTree && !prMerged(r, 'sand-bench') ? { sandBench: sbTree } : {}), ...(enTree && !prMerged(r, 'engine') ? { engine: enTree } : {}) };
       const verdict = await d.stages.reviewDiff(candidateOf(r), wt, saved(r).result);
       if (verdict.approve) break;
       put(d, key, 'implementing', {}, { implemented: false, notes: verdict.notes });
@@ -819,33 +1059,97 @@ async function implementStep(d: WorkerDeps, key: string): Promise<Step> {
     put(d, key, 'implementing', {}, { approved: true, notes: undefined });
     if (d.stopRequested()) return 'stopped';
   }
-  // One PR per repository; one that is already recorded is never opened again, and openPr itself reuses an open or merged one.
+  // One PR per repository; one that is already recorded is never opened again (openPr itself reuses an open or merged
+  // one): the commits of a later round are pushed to its branch.
   const r0 = recOf(d, key);
   const result = saved(r0).result;
-  // The engine branch is looked at once more before anything is pushed: the checks above ran code the implement run
-  // wrote (a unit test, the catalogue files), and that code could have committed more files since the round was checked.
+  // The engine branch is looked at once more before anything is pushed, in every round: the checks above ran code the
+  // implement run wrote (a unit test, the catalogue files), and that code could have committed more files since the
+  // round was checked.
   const engineWt = r0.worktrees.engine;
-  if (engineWt && result?.repos.includes('engine') && !r0.prs.some((p) => p.repo === 'engine')) {
+  if (engineWt && result?.repos.includes('engine') && !prMerged(r0, 'engine')) {
     const refused = engineRefused(gitChanged(d, engineWt), gitDeleted(d, engineWt));
     if (refused.length) {
       const why = engineRefusedWhy(key, refused);
       return failAttempt(d, key, why, 'implementing', { implemented: false, approved: false, notes: `${why}. ${ENGINE_UNDO}` });
     }
   }
+  let pushed = false;
   for (const repo of result?.repos ?? []) {
     const r = recOf(d, key);
-    if (r.prs.some((p) => p.repo === repo)) continue;
+    const have = r.prs.find((p) => p.repo === repo);
+    if (have?.merged) continue;
     const wt = r.worktrees[repo];
     const branch = saved(r).branches?.[repo];
     if (!wt || !branch) throw new Error(`the ${repo} worktree or its branch is not recorded`);
+    if (have) {
+      if (await pushToPr(d, key, have, wt, branch)) pushed = true;
+      continue;
+    }
     const files = repo === 'sand-bench' ? (r.changedFiles ?? []) : (saved(r).engineFiles ?? []);
-    const tests = r.tests.filter((t) => (repo === 'engine') === (t.kind === 'catalogue'));
+    const tests = r.tests.filter(testOf(repo));
     const text = buildPrText(candidateOf(r), repo, { ...(result?.plan ? { summary: result.plan } : {}), tests, changedFiles: files });
     const pr = await d.repos.openPr(wt, { ...text, branch, repo });
-    put(d, key, 'implementing', { prs: [...recOf(d, key).prs.filter((p) => p.repo !== repo), { ...pr, repo }] });
+    put(d, key, 'implementing', { prs: [...recOf(d, key).prs.filter((p) => p.repo !== repo), { ...pr, repo }] }, publishedNow(recOf(d, key), repo));
   }
-  put(d, key, 'pr-open', {}, { prWaitFrom: saved(recOf(d, key)).prWaitFrom ?? d.now().toISOString() });
+  // The wait for the merge agents counts from when the pull requests were opened, and starts again when a later round
+  // was pushed to one of them: its checks run anew.
+  const now = d.now().toISOString();
+  put(d, key, 'pr-open', {}, { prWaitFrom: pushed ? now : (saved(recOf(d, key)).prWaitFrom ?? now) });
   return 'continue';
+}
+
+/**
+ * The commits of a later round go to the pull request that already exists: one plain push of its branch (repos.ts,
+ * never forced), and only while the pull request is open. A closed one is the merge wait's to park; when its state
+ * cannot be read the push is made all the same. One that was merged while the round ran gets nothing: the commits of
+ * the round stay local, and the record goes back to what was pushed (`keepWhatWasPushed`). True when it pushed.
+ */
+async function pushToPr(d: WorkerDeps, key: string, pr: PrRecord, wt: string, branch: string): Promise<boolean> {
+  let state: PrStatus['state'] | undefined;
+  try {
+    state = (await d.repos.prState(pr.url)).state;
+  } catch (e) {
+    log(d, `${key}: could not read the state of ${pr.url} before the push: ${errText(e)}`);
+  }
+  if (state === 'merged') {
+    const dropped = keepWhatWasPushed(d, key, pr.repo);
+    log(d, dropped ? `${key}: ${pr.url} ${ROUND_DROPPED}` : `${key}: ${pr.url} is merged, so nothing is pushed to it`);
+    return false;
+  }
+  if (state === 'closed') {
+    log(d, `${key}: ${pr.url} is closed, so nothing is pushed to it`);
+    return false;
+  }
+  await d.repos.pushBranch(wt, branch);
+  put(d, key, recOf(d, key).stage, {}, publishedNow(recOf(d, key), pr.repo));
+  log(d, `${key}: pushed the branch ${branch} to its pull request ${pr.url}, which already exists`);
+  return true;
+}
+
+/**
+ * Before a round adds commits to a branch whose pull request is open, the branch is brought up to what GitHub has: the
+ * merge agent may have merged main into it there, the failed check ran on that commit, and a push from a branch without
+ * it would be rejected. Fast-forward only; a branch that cannot be brought up fails the round before anything is written.
+ *
+ * main is fetched right after the pull. The pull fetches the one branch only, so `origin/main` stays where the last
+ * fetch of main in that repository left it (the worktrees of a repository share that ref); a branch the merge agent
+ * merged main into then holds commits of a newer main, and every git read of the round (`gitChanged`, `gitDeleted`,
+ * `addedLines`, the diff review's own diff) compares with `origin/main` and would list what main changed in between
+ * as the issue's change: refused in the test engine, with a note telling the next round to undo files that are
+ * main's. A main that cannot be fetched fails the round here, before the implement run: no round is made on file
+ * lists that may be wrong.
+ */
+async function pullOpenPr(d: WorkerDeps, r: IssueRecord, repo: RepoName, wt: string): Promise<void> {
+  const branch = saved(r).branches?.[repo];
+  if (!branch || !r.prs.some((p) => p.repo === repo && !p.merged)) return;
+  await d.repos.pullBranch(wt, branch);
+  try {
+    d.exec('git', ['fetch', 'origin', 'main'], wt);
+  } catch (e) {
+    // The text only, never the error itself: what a command printed is masked where the failed attempt is written.
+    throw new Error(`main could not be fetched in the ${REPO_WORDS[repo]} worktree after its branch was pulled, so the round was not started: ${errText(e)}`);
+  }
 }
 
 /** The changed engine files the worker's pull request may not touch, each as the comment names it. */
@@ -861,37 +1165,62 @@ const engineRefusedWhy = (key: string, refused: Array<{ line: string; why: strin
 
 const ENGINE_UNDO = `Undo the changes to those files: a change the product needs belongs in the Sand Bench repository, and nothing else in the test engine is the worker's to change. ${ENGINE_FILES_RULE}`;
 
+/** A later round's plan keeps at least this much of the review's plan when it gives way to what the round must change. */
+const PLAN_KEPT_MIN = 2000;
+const ROUND_NOTES_HEAD = '\n\nWhat this round must change (from the diff review or the checks of the previous round):\n';
+
+/**
+ * The plan a later round is given: the review's plan, then what this round must change. The implement prompt shows
+ * `PLAN_SHOWN_MAX` characters of the two together and cuts the end, and the end is where the notes stand (the end of a
+ * failed check's log, the last type errors). So when the two are too long together the plan gives way, down to
+ * `PLAN_KEPT_MIN` characters: what the plan asked for is on the branch already, what the round must change is only in
+ * the notes. The saved plan, which the closing record writes, is never shortened.
+ */
+function planForRound(plan: string, notes: string): string {
+  const room = Math.max(PLAN_KEPT_MIN, PLAN_SHOWN_MAX - charCount(ROUND_NOTES_HEAD) - charCount(notes));
+  const kept = charCount(plan) > room ? `${firstChars(plan, room - 1).trimEnd()}…` : plan;
+  return `${kept}${ROUND_NOTES_HEAD}${notes}`;
+}
+
 /** One implement round in each worktree; the file list and the tests are then taken from git, not from the run. */
 async function implementOnce(d: WorkerDeps, key: string): Promise<void> {
   const r = recOf(d, key);
   const s = saved(r);
   const result = s.result;
   if (!result) throw new Error('the saved review result is missing');
-  const plan: ReviewResult = s.notes ? { ...result, plan: `${result.plan ?? ''}\n\nWhat this round must change (from the diff review or the checks of the previous round):\n${s.notes}` } : result;
+  const plan: ReviewResult = s.notes ? { ...result, plan: planForRound(result.plan ?? '', s.notes) } : result;
   const c = candidateOf(r);
   const claims: TestRecord[] = [];
   let caseKeys: string[] = [];
   const sb = r.worktrees['sand-bench'];
   const en = r.worktrees.engine;
-  if (result.repos.includes('sand-bench')) {
+  // A repository whose pull request is merged already is left as it is (see `prMerged`): no run there, and the files,
+  // case keys and tests recorded for it in the earlier round are kept.
+  const keptSb = result.repos.includes('sand-bench') && prMerged(r, 'sand-bench');
+  const keptEn = result.repos.includes('engine') && prMerged(r, 'engine');
+  const inSb = result.repos.includes('sand-bench') && !keptSb;
+  const inEn = result.repos.includes('engine') && !keptEn;
+  if (inSb) {
     if (!sb) throw new Error('the Sand Bench worktree is not recorded');
+    await pullOpenPr(d, r, 'sand-bench', sb);
+    roundStarts(d, key, 'sand-bench');
     claims.push(...(await d.stages.implementProduction(c, { sandBench: sb }, plan)).tests);
   }
-  if (result.repos.includes('engine')) {
+  if (inEn) {
     if (!en) throw new Error('the engine worktree is not recorded');
+    await pullOpenPr(d, r, 'engine', en);
+    roundStarts(d, key, 'engine');
     const out = await d.stages.implementCatalogue(c, { engine: en }, plan);
     caseKeys = unique(out.caseKeys);
     claims.push(...out.tests);
   }
-  const inSb = result.repos.includes('sand-bench');
-  const inEn = result.repos.includes('engine');
   // Every changed file, deletions included (a commit that only deletes files is still a commit).
-  const sbFiles = sb && inSb ? gitChanged(d, sb) : [];
-  const enFiles = en && inEn ? gitChanged(d, en) : [];
-  if (result.repos.includes('sand-bench') && !sbFiles.length) throw new Error('the implement run left no commit in the Sand Bench worktree');
-  if (result.repos.includes('engine') && !enFiles.length) throw new Error('the implement run left no commit in the engine worktree');
-  const sbGone = sb && inSb ? gitDeleted(d, sb) : [];
-  const enGone = en && inEn ? gitDeleted(d, en) : [];
+  const sbFiles = sb && inSb ? gitChanged(d, sb) : keptSb ? (r.changedFiles ?? []) : [];
+  const enFiles = en && inEn ? gitChanged(d, en) : keptEn ? (s.engineFiles ?? []) : [];
+  if (inSb && !sbFiles.length) throw new Error('the implement run left no commit in the Sand Bench worktree');
+  if (inEn && !enFiles.length) throw new Error('the implement run left no commit in the engine worktree');
+  const sbGone = sb && inSb ? gitDeleted(d, sb) : keptSb ? (s.deleted?.sandBench ?? []) : [];
+  const enGone = en && inEn ? gitDeleted(d, en) : keptEn ? (s.deleted?.engine ?? []) : [];
   // In the test engine only case files, tests and documentation may change, whatever the kind of work (R74).
   const enRefused = engineRefused(enFiles, enGone);
   if (result.kind === 'test-only') {
@@ -911,18 +1240,22 @@ async function implementOnce(d: WorkerDeps, key: string): Promise<void> {
     throw new Error(why);
   }
   // The worker never deletes a test: a deleted test or catalogue file fails the checks before the PR.
-  const deletedTests = [...sbGone.filter((f) => SAND_BENCH_TEST.test(f)), ...enGone.filter((f) => CATALOGUE_FILE.test(f) || f.startsWith('tests/'))];
+  const deletedTests = deletedTestsOf(sbGone, enGone);
   // Where tests are counted as proof, a deleted file never counts.
   const sbKept = sbFiles.filter((f) => !sbGone.includes(f));
-  const catalogueFiles = enFiles.filter((f) => !enGone.includes(f) && CATALOGUE_FILE.test(f));
+  const catalogueFiles = keptEn ? (r.catalogueFiles ?? []) : enFiles.filter((f) => !enGone.includes(f) && CATALOGUE_FILE.test(f));
   // A case key counts only when it stands in a line the worker's own diff added to a catalogue file.
-  const added = en && catalogueFiles.length && caseKeys.length ? addedLines(d, en, catalogueFiles) : [];
-  const verified = caseKeys.filter((k) => added.some((l) => hasKey(l, k)));
-  const droppedKeys = caseKeys.filter((k) => !verified.includes(k));
-  if (droppedKeys.length) log(d, `${key}: case keys the run reported but its diff does not add were dropped: ${droppedKeys.join(', ')}`);
-  // Only tests whose file git shows as changed count; any status the run reported is dropped.
-  const tests: TestRecord[] = claims.filter((t) => (t.kind === 'unit' || t.kind === 'sit') && sbKept.includes(t.path)).map(asClaim);
-  for (const caseKey of verified) {
+  const added = en && inEn && catalogueFiles.length && caseKeys.length ? addedLines(d, en, catalogueFiles) : [];
+  const verified = keptEn ? (r.newCaseKeys ?? []) : caseKeys.filter((k) => added.some((l) => hasKey(l, k)));
+  const droppedKeys = keptEn ? (s.droppedKeys ?? []) : caseKeys.filter((k) => !verified.includes(k));
+  if (inEn && droppedKeys.length) log(d, `${key}: case keys the run reported but its diff does not add were dropped: ${droppedKeys.join(', ')}`);
+  // Only tests whose file git shows as changed count; any status the run reported is dropped. The tests of a merged
+  // repository stay as they were recorded, with the result the worker's own run of them gave.
+  const tests: TestRecord[] = keptSb
+    ? r.tests.filter((t) => t.kind === 'unit' || t.kind === 'sit')
+    : claims.filter((t) => (t.kind === 'unit' || t.kind === 'sit') && sbKept.includes(t.path)).map(asClaim);
+  if (keptEn) tests.push(...r.tests.filter((t) => t.kind === 'catalogue'));
+  for (const caseKey of keptEn ? [] : verified) {
     const claimed = claims.find((t) => t.kind === 'catalogue' && t.name.includes(caseKey) && catalogueFiles.includes(t.path));
     tests.push({ name: caseKey, kind: 'catalogue', path: claimed?.path ?? catalogueFiles[0] ?? 'apps/api/src/catalog', how: 'an engine run on the local Sand Bench' });
   }
@@ -935,19 +1268,25 @@ async function implementOnce(d: WorkerDeps, key: string): Promise<void> {
   );
 }
 
-/** The checks before any PR: unit tests run here, SIT recorded deferred, the catalogue checks in the engine worktree. */
+/**
+ * The checks before any PR: unit tests run here, SIT recorded deferred, the catalogue checks in the engine worktree, and
+ * the type check of each worktree (the first live run opened a pull request whose new test did not compile).
+ */
 async function localGates(d: WorkerDeps, key: string): Promise<string[]> {
   const r = recOf(d, key);
   const problems: string[] = [];
   const sb = r.worktrees['sand-bench'];
+  // A repository whose pull request is merged already is not checked again (see `prMerged`): its tests keep their results.
+  const sbMerged = prMerged(r, 'sand-bench');
   const tests = r.tests.map((t): TestRecord => {
+    if (t.kind !== 'catalogue' && sbMerged) return t;
     if (t.kind === 'sit') return { ...t, status: 'deferred' };
     if (t.kind !== 'unit') return t;
     const status = sb ? runUnit(d, sb, t.path) : 'inconclusive';
     if (status !== 'passed') problems.push(`the unit test "${t.name}" (${t.path}) ${status === 'failed' ? 'failed' : 'could not be run'}`);
     return { ...t, status };
   });
-  if (r.worktrees.engine && saved(r).result?.repos.includes('engine')) {
+  if (r.worktrees.engine && saved(r).result?.repos.includes('engine') && !prMerged(r, 'engine')) {
     try {
       d.deploy.checkCatalogue(r.worktrees.engine);
     } catch (e) {
@@ -955,6 +1294,19 @@ async function localGates(d: WorkerDeps, key: string): Promise<string[]> {
     }
   }
   const s = saved(r);
+  for (const repo of s.result?.repos ?? []) {
+    if (prMerged(r, repo)) continue;
+    const wt = r.worktrees[repo];
+    if (!wt) {
+      problems.push(`the type check of ${REPO_WORDS[repo]} could not be run: its worktree is not recorded`);
+      continue;
+    }
+    // The files git showed for the branch in this round, without the ones the change deletes.
+    const changed = repo === 'sand-bench' ? (r.changedFiles ?? []) : (s.engineFiles ?? []);
+    const gone = (repo === 'sand-bench' ? s.deleted?.sandBench : s.deleted?.engine) ?? [];
+    const problem = typeCheckProblem(d, key, repo, wt, changed.filter((f) => !gone.includes(f)));
+    if (problem) problems.push(problem);
+  }
   if (s.deletedTests?.length) problems.push(`the change deletes test files, which the worker never does: ${s.deletedTests.join(', ')}`);
   if (!tests.some((t) => t.kind === 'unit' || t.kind === 'catalogue')) {
     problems.push('no unit test or catalogue case was added or fixed (only files git shows as changed count)');
@@ -968,6 +1320,81 @@ async function localGates(d: WorkerDeps, key: string): Promise<string[]> {
 
 // ---------------------------------------------------------------- pr-open -> merged
 
+/** An open pull request of the issue with a failed check: the commit its branch stands at, and the checks. */
+interface FailedPr {
+  pr: PrRecord;
+  sha: string;
+  checks: FailedCheck[];
+}
+
+/** A log as it is printed to a terminal, without the colour codes and byte-order marks GitHub's logs carry. */
+const plainLog = (text: string): string => text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\uFEFF/g, '');
+
+/**
+ * A check failed on one of the issue's own open pull requests, at a commit not handled yet. The first live run waited
+ * 45 minutes on such a pull request and parked; now it is the issue's work.
+ *
+ * main is looked at first. When the newest completed run of the failed check's workflow on main failed too, that check
+ * is main's trouble and not this change's; a pull request whose every failed check is of that kind is not at fault,
+ * and the step throws an `EnvironmentFault` ("the checks of main are red too"): no attempt, nothing recorded, the
+ * usual wait, and the same look again after it. Otherwise the issue goes back to `implementing` as one failed attempt
+ * (the third parks it): the next implement round is told the failed checks and the end of the failed job's log, and the
+ * commit is recorded so the same failure is never counted twice. The pull request itself is left as it is: never
+ * closed, never labelled (the labels of the merge agents are a person's).
+ *
+ * Returns null when main could not be read: nothing is decided, and the next look asks again.
+ */
+async function ownChecksFailed(d: WorkerDeps, key: string, fresh: FailedPr[]): Promise<Step | null> {
+  const own: FailedPr[] = [];
+  const mainsOwn: string[] = [];
+  for (const f of fresh) {
+    const red = new Map<string, boolean>();
+    try {
+      for (const c of f.checks) {
+        const workflow = c.workflow ?? '';
+        if (!red.has(workflow)) red.set(workflow, (await d.repos.baseChecksRed(f.pr.url, c.workflow)) === true);
+      }
+    } catch (e) {
+      log(d, `${key}: the checks of main could not be read for ${f.pr.url} (${errText(e)}), so nothing is decided about its failed check yet`);
+      return null;
+    }
+    const mine = f.checks.filter((c) => red.get(c.workflow ?? '') !== true);
+    if (mine.length) own.push({ ...f, checks: mine });
+    else mainsOwn.push(f.pr.url);
+  }
+  if (!own.length) throw new EnvironmentFault(`the checks of main are red too, so ${mainsOwn.join(' and ')} cannot merge; fix main first`);
+  const handled = { ...(saved(recOf(d, key)).handledFailSha ?? {}) };
+  const named: string[] = [];
+  const notes: string[] = [];
+  const share = Math.floor(FAILED_LOG_CHARS / own.length);
+  for (const f of own) {
+    const shown = f.checks.slice(0, FAILED_CHECKS_NAMED).map((c) => `${c.name} (${c.conclusion})`).join(', ');
+    const names = f.checks.length > FAILED_CHECKS_NAMED ? `${shown} and ${f.checks.length - FAILED_CHECKS_NAMED} more` : shown;
+    named.push(`${f.pr.url}: ${names}`);
+    // One read: the run behind the first failed check that has one. A log that cannot be read holds nothing up.
+    const withRun = f.checks.find((c) => c.runId !== undefined);
+    let tail = '';
+    if (withRun?.runId !== undefined) {
+      try {
+        // Masked first, cut second: a cut through the middle of a secret would leave a piece the mask no longer finds.
+        tail = masked(d, plainLog(await d.repos.failedCheckLog(f.pr.url, withRun.runId))).trim().slice(-share);
+      } catch (e) {
+        log(d, `${key}: the log of the failed check ${withRun.name} could not be read: ${errText(e)}`);
+      }
+    }
+    const wrote = tail ? `The end of what the failed job wrote:\n${tail}` : 'What the failed job wrote is not known: the log could not be read.';
+    notes.push(`The checks of the pull request ${f.pr.url} failed at commit ${f.sha || '(not known)'}: ${names}.\n${wrote}`);
+    handled[f.pr.url] = f.sha;
+  }
+  return failAttempt(
+    d,
+    key,
+    `a check failed on the worker's own pull request, so the change goes back to the implement step to be put right: ${named.join('; ')}`,
+    'implementing',
+    { implemented: false, approved: false, notes: masked(d, notes.join('\n\n')), handledFailSha: handled },
+  );
+}
+
 async function mergeWaitStep(d: WorkerDeps, key: string): Promise<Step> {
   const from = Date.parse(saved(recOf(d, key)).prWaitFrom ?? '') || d.now().getTime();
   const deadline = from + d.mergeWaitMin * 60_000;
@@ -976,6 +1403,7 @@ async function mergeWaitStep(d: WorkerDeps, key: string): Promise<Step> {
     const r = recOf(d, key);
     const prs: PrRecord[] = [];
     const closed: PrRecord[] = [];
+    const failing: FailedPr[] = [];
     for (const pr of r.prs) {
       if (pr.merged && pr.mergeCommit) {
         prs.push(pr);
@@ -989,7 +1417,11 @@ async function mergeWaitStep(d: WorkerDeps, key: string): Promise<Step> {
       }
       if (st?.state === 'closed') closed.push(pr);
       else if (st?.state === 'merged') prs.push({ ...pr, merged: true, ...(st.mergeCommit ? { mergeCommit: st.mergeCommit } : {}) });
-      else prs.push(pr);
+      else {
+        prs.push(pr);
+        // Open pull requests only: one that was merged in spite of a failed check counts as merged.
+        if (st?.state === 'open' && st.failedChecks?.length) failing.push({ pr, sha: st.headSha ?? '', checks: st.failedChecks });
+      }
     }
     // An abandoned PR is kept out of prs: the gate fails on any unmerged PR it is given.
     put(d, key, 'pr-open', { prs });
@@ -1007,10 +1439,17 @@ async function mergeWaitStep(d: WorkerDeps, key: string): Promise<Step> {
       log(d, `${key}: merged, waiting for the proof window`);
       return 'worked';
     }
+    // A failed check at a commit not handled yet is looked at before the deadline: a red main must not park the issue.
+    const handled = saved(recOf(d, key)).handledFailSha ?? {};
+    const fresh = failing.filter((f) => handled[f.pr.url] !== f.sha);
+    if (fresh.length) {
+      const out = await ownChecksFailed(d, key, fresh);
+      if (out !== null) return out;
+    }
     const left = deadline - d.now().getTime();
     if (left <= 0) {
       const open = prs.filter((p) => !(p.merged && p.mergeCommit)).map((p) => p.url);
-      return park(d, key, `the pull request ${open.join(', ')} was not merged within ${d.mergeWaitMin} minutes. The worker merges nothing; the merge agent may be holding it (a conflict, a failing check).`, ['worker-parked']);
+      return park(d, key, `the pull request ${open.join(', ')} was not merged within ${d.mergeWaitMin} minutes. The worker merges nothing; the merge agent may be holding it (a conflict, a failing check, or a label such as needs-operator, which only a person takes off).`, ['worker-parked']);
     }
     if (d.stopRequested()) return 'stopped';
     await d.waitMs(Math.min(pollMs, left));
@@ -1188,7 +1627,14 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
       // What is copied into the running engine must be main's content, not the PR branch's (main may have changed
       // the same file since the branch was cut): never copy when that cannot be shown.
       const notMain = bringToMain(d, src, files);
-      if (notMain) return proofFailed(d, key, [notMain]);
+      if (notMain) {
+        // Commits of a round that was never pushed stand in the way: no further attempt can change that, and the worker
+        // discards nothing, so the issue stops here with the cause in plain words (no proof attempt is spent).
+        if (notMain.fastForward !== undefined && s.roundNotPushed?.engine) {
+          return park(d, key, unpushedRoundWhy(key, r, notMain.fastForward), ['worker-parked']);
+        }
+        return proofFailed(d, key, [notMain.why]);
+      }
       const down = await notReady();
       if (down) return down;
       // registerCatalogue pauses the workers and restarts the engine: only on a quiet queue (checked right before).
@@ -1318,26 +1764,60 @@ async function rerunLinked(d: WorkerDeps, key: string, linked: string[], runWait
   return out;
 }
 
+/** Why the engine worktree does not hold main's content. `fastForward`: what git said when it was the fast-forward it refused. */
+interface NotMain {
+  why: string;
+  fastForward?: string;
+}
+
 /**
  * Brings the engine worktree to origin/main (`fetch`, then `merge --ff-only`: main holds the merged branch head, so the
- * worktree stays on its own branch) and checks that the files to copy are exactly main's. Returns why not, or ''.
+ * worktree stays on its own branch) and checks that the files to copy are exactly main's. Returns why not, or null.
  */
-function bringToMain(d: WorkerDeps, wt: string, files: string[]): string {
+function bringToMain(d: WorkerDeps, wt: string, files: string[]): NotMain | null {
+  const notBrought = (e: unknown): string =>
+    `the engine worktree could not be brought to origin/main (git fetch and a fast-forward merge), so the new cases were not rolled into the engine: ${errText(e)}`;
   try {
     d.exec('git', ['fetch', 'origin', 'main'], wt);
+  } catch (e) {
+    return { why: notBrought(e) };
+  }
+  try {
     d.exec('git', ['merge', '--ff-only', 'origin/main'], wt);
   } catch (e) {
-    return `the engine worktree could not be brought to origin/main (git fetch and a fast-forward merge), so the new cases were not rolled into the engine: ${errText(e)}`;
+    return { why: notBrought(e), fastForward: errText(e) };
   }
   try {
     d.exec('git', ['diff', '--quiet', 'origin/main', '--', ...files], wt);
   } catch (e) {
     const differs = (e as { status?: unknown } | null)?.status === 1;
-    return differs
-      ? `after the update the catalogue files in the engine worktree still differ from origin/main (${files.join(', ')}), so they were not rolled into the engine`
-      : `the catalogue files could not be compared with origin/main, so they were not rolled into the engine: ${errText(e)}`;
+    return {
+      why: differs
+        ? `after the update the catalogue files in the engine worktree still differ from origin/main (${files.join(', ')}), so they were not rolled into the engine`
+        : `the catalogue files could not be compared with origin/main, so they were not rolled into the engine: ${errText(e)}`,
+    };
   }
-  return '';
+  return null;
+}
+
+/**
+ * Why the proof stops for good when the engine worktree cannot be fast-forwarded to main and a round ran in it that was
+ * never pushed (its pull request was merged while the round ran, see `keepWhatWasPushed`). The commits of that round
+ * are on the local branch, main does not hold them, and so git refuses the fast-forward every time: a proof attempt
+ * would change nothing. The worker resets, deletes and forces nothing to get past them; a person moves them out of the
+ * way. With the branch renamed, `--retry` makes the worktree again on a new branch of the old name, cut from main.
+ */
+function unpushedRoundWhy(key: string, r: IssueRecord, gitSaid: string): string {
+  const pr = r.prs.find((p) => p.repo === 'engine');
+  const branch = saved(r).branches?.engine;
+  const rename = branch ? `git branch -m ${branch} ${branch}-not-pushed` : 'rename the branch of the issue so that its name ends in -not-pushed';
+  return (
+    `the test engine pull request${pr ? ` ${pr.url}` : ''} was merged while a round of the worker was still running. ` +
+    'The commits of that round were never pushed and are still in the engine worktree, so git cannot fast-forward it to main and the new cases cannot be rolled into the engine ' +
+    `(git said: ${gitSaid}). The worker never discards commits. What was merged is recorded as it was pushed; only the proof is held up. ` +
+    `To let it go on, with the worker stopped: in the test engine checkout move those commits out of the way by renaming their branch (${rename}), ` +
+    `take worker-parked off the issue in Jira, and run --retry ${key}. The worker then makes the worktree again from main and starts the proof over.`
+  );
 }
 
 /** What the record says under "Verified on" when no case ran on the deployed build: unit tests alone never name a build as verified. */

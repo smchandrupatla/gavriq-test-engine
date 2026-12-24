@@ -318,6 +318,7 @@ function world(o: { spawn?: (input: string, n: number) => { exitCode: number; st
   const io: WorkerIo = {
     exec,
     quickExec,
+    typeCheckExec: exec,
     deployExec: dexec,
     fetch: fetchFn,
     spawn,

@@ -4,7 +4,7 @@ import { StageResultError, type RunResult, type Runner, type StageName } from '.
 import { appendReviewSection, assess } from '../apps/jira-worker/src/completeness.js';
 import { NOTES_HEADING, NO_PLAN, RECORD_HEADINGS, validateRecord } from '../apps/jira-worker/src/close-gate.js';
 import { PICK_PAGE_SIZE, PICK_TIERS, buildPickJql, type Candidate } from '../apps/jira-worker/src/pick.js';
-import { PLAN_MAX, proseText } from '../apps/jira-worker/src/prompts.js';
+import { PLAN_MAX, PLAN_SHOWN_MAX, proseText } from '../apps/jira-worker/src/prompts.js';
 import { ENGINE_FILES_RULE } from '../apps/jira-worker/src/repos.js';
 import type { PrRecord, TestRecord } from '../apps/jira-worker/src/state.js';
 import {
@@ -219,6 +219,8 @@ test('the Bug implement prompt asks for a failing test first', async () => {
   }
   assert.match(p, /every commit message.*KAN-41/i);
   assert.match(p, /junction/i);
+  // Live fix 1: the hint. The worker's own type check before the pull request is what enforces it.
+  assert.match(p, /Before you finish, run the type check of this repository \(npx tsc --noEmit\) and correct every error it reports in a\s+file you changed/);
 });
 
 test('the Story implement prompt asks for a test per acceptance criterion', async () => {
@@ -228,6 +230,19 @@ test('the Story implement prompt asks for a test per acceptance criterion', asyn
   assert.match(p, /at least one test for each acceptance criterion/i);
   assert.equal(/see it FAIL/.test(p), false, 'the Bug rule is not given to a Story');
   assert.ok(p.includes('Acceptance criterion 1: a saved report opens.'), 'the plan is passed as data');
+});
+
+test('an implement prompt shows PLAN_SHOWN_MAX characters of the plan: what stands at its end is kept up to there and cut beyond it (live fix 2)', async () => {
+  // A later round's plan ends with what the round must change (cycle.ts shortens the plan so that both fit in this length).
+  const end = 'the last line of what this round must change';
+  const fits = `${'p'.repeat(PLAN_SHOWN_MAX - end.length)}${end}`;
+  assert.equal(PLAN_SHOWN_MAX, 8000);
+  const { run, calls } = fake({ implement: res({ changedFiles: [], caseKeys: [], tests: [] }) });
+  await stages(run).implementCatalogue(BUG, { engine: 'D:/wt/gte-jw-kan-41-1' }, { ...PLAN, plan: fits });
+  await stages(run).implementProduction(BUG, { sandBench: 'D:/wt/sbe-wt-kan-41-1' }, { ...PLAN, plan: fits });
+  await stages(run).implementCatalogue(BUG, { engine: 'D:/wt/gte-jw-kan-41-1' }, { ...PLAN, plan: `p${fits}` });
+  assert.ok(calls[0]!.prompt.includes(end) && calls[1]!.prompt.includes(end), 'a plan of exactly that length is shown whole');
+  assert.equal(calls[2]!.prompt.includes(end), false, 'one character more and the end is what is cut');
 });
 
 test('the catalogue implement prompt names the skills, the screen shape and forbids weakening a case', async () => {
@@ -242,6 +257,7 @@ test('the catalogue implement prompt names the skills, the screen shape and forb
   assert.equal(calls[0]!.cwd, 'D:/wt/gte-jw-kan-41-1');
   // R78: true for the engine worktree too, now that it is linked to the engine checkout's node_modules.
   assert.match(p, /node_modules in this worktree is a\s+link \(a junction on Windows\) to the node_modules of the checkout this worktree was made from/);
+  assert.match(p, /Before you finish, run the type check of this repository \(npx tsc --noEmit\)/, 'the catalogue run is told the same (live fix 1)');
 });
 
 test('the catalogue implement prompt states what the engine pull request may change, for every kind of work (R74)', async () => {

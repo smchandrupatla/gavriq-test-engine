@@ -6,6 +6,7 @@ import path from 'node:path';
 import * as repos from '../apps/jira-worker/src/repos.js';
 import {
   ENGINE_FILES_RULE,
+  TYPE_CHECK,
   createWorktree,
   defaultExec,
   engineFileRefusal,
@@ -724,7 +725,7 @@ const SHA = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 test('prState reports merged with the merge commit', () => {
   const { exec, calls } = fake([[/^gh pr view /, JSON.stringify({ state: 'MERGED', mergeCommit: { oid: SHA } })]]);
   assert.deepEqual(prState(PR_URL, exec), { state: 'merged', mergeCommit: SHA });
-  assert.deepEqual(calls.map((c) => [c.cmd, c.args]), [['gh', ['pr', 'view', PR_URL, '--json', 'state,mergeCommit']]]);
+  assert.deepEqual(calls.map((c) => [c.cmd, c.args]), [['gh', ['pr', 'view', PR_URL, '--json', 'state,mergeCommit,headRefOid,statusCheckRollup']]]);
   assert.equal(at(calls, 0).cwd, process.cwd());
 });
 
@@ -876,6 +877,147 @@ test('mergerFresh is false when the log is missing', () => {
 });
 
 // ---------------------------------------------------------------------------
+// A failing check on the worker's own pull request (live fix 2)
+// ---------------------------------------------------------------------------
+
+const HEAD = 'b1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+const checkRun = (name: string, status: string, conclusion: string, more: Record<string, unknown> = {}): Record<string, unknown> => ({
+  __typename: 'CheckRun', name, status, conclusion, workflowName: 'ci', detailsUrl: 'https://github.com/gavriq/sand-bench-enterprise/actions/runs/9001/job/77', ...more,
+});
+
+test('prState asks for the head commit and the checks, and names the failed ones as the merge script counts them', () => {
+  const rollup = [
+    checkRun('smoke', 'COMPLETED', 'FAILURE'),
+    checkRun('long job', 'COMPLETED', 'TIMED_OUT', { detailsUrl: 'https://github.com/gavriq/sand-bench-enterprise/actions/runs/9002/job/1' }),
+    checkRun('stopped job', 'COMPLETED', 'CANCELLED', { workflowName: 'nightly-browsers' }),
+    checkRun('gate', 'COMPLETED', 'ACTION_REQUIRED', { detailsUrl: 'https://ci.example.com/build/5' }),
+    checkRun('never started', 'COMPLETED', 'STARTUP_FAILURE', { workflowName: undefined, detailsUrl: undefined }),
+    // Not failed: passed, of no account, and everything still under way (no conclusion yet).
+    checkRun('unit', 'COMPLETED', 'SUCCESS'), checkRun('docs', 'COMPLETED', 'NEUTRAL'), checkRun('optional', 'COMPLETED', 'SKIPPED'),
+    checkRun('build', 'IN_PROGRESS', ''), checkRun('deploy', 'QUEUED', ''), checkRun('later', 'PENDING', ''), checkRun('waiting', 'WAITING', ''),
+    // A commit status has neither field the merge script reads, so it is not counted here either.
+    { __typename: 'StatusContext', context: 'external/ci', state: 'FAILURE', targetUrl: 'https://ci.example.com/1' },
+    null, 'text', 7,
+  ];
+  const { exec, calls } = fake([[/^gh pr view /, JSON.stringify({ state: 'OPEN', mergeCommit: null, headRefOid: HEAD, statusCheckRollup: rollup })]]);
+  assert.deepEqual(prState(PR_URL, exec), {
+    state: 'open',
+    headSha: HEAD,
+    failedChecks: [
+      { name: 'smoke', conclusion: 'FAILURE', workflow: 'ci', runId: '9001' },
+      { name: 'long job', conclusion: 'TIMED_OUT', workflow: 'ci', runId: '9002' },
+      { name: 'stopped job', conclusion: 'CANCELLED', workflow: 'nightly-browsers', runId: '9001' },
+      { name: 'gate', conclusion: 'ACTION_REQUIRED', workflow: 'ci' },
+      { name: 'never started', conclusion: 'STARTUP_FAILURE' },
+    ],
+  });
+  assert.deepEqual(calls.map((c) => [c.cmd, c.args]), [['gh', ['pr', 'view', PR_URL, '--json', 'state,mergeCommit,headRefOid,statusCheckRollup']]]);
+
+  // Nothing failed, or nothing to read: the fields are left out and the state is all there is, as before.
+  for (const more of [{ headRefOid: HEAD, statusCheckRollup: [checkRun('unit', 'COMPLETED', 'SUCCESS'), checkRun('build', 'IN_PROGRESS', '')] }, { headRefOid: HEAD, statusCheckRollup: [] }, { headRefOid: HEAD, statusCheckRollup: null }, { headRefOid: HEAD, statusCheckRollup: 'x' }]) {
+    const quiet = fake([[/^gh pr view /, JSON.stringify({ state: 'OPEN', ...more })]]);
+    assert.deepEqual(prState(PR_URL, quiet.exec), { state: 'open', headSha: HEAD }, JSON.stringify(more));
+  }
+  for (const oid of [undefined, null, '', 7, 'not-a-commit', '--upload-pack=x']) {
+    const odd = fake([[/^gh pr view /, JSON.stringify({ state: 'OPEN', headRefOid: oid })]]);
+    assert.deepEqual(prState(PR_URL, odd.exec), { state: 'open' }, `head ${JSON.stringify(oid)}`);
+  }
+  // A merged pull request keeps its merge commit beside the new fields.
+  const merged = fake([[/^gh pr view /, JSON.stringify({ state: 'MERGED', mergeCommit: { oid: SHA }, headRefOid: HEAD, statusCheckRollup: [checkRun('smoke', 'COMPLETED', 'FAILURE')] })]]);
+  assert.deepEqual(prState(PR_URL, merged.exec), { state: 'merged', mergeCommit: SHA, headSha: HEAD, failedChecks: [{ name: 'smoke', conclusion: 'FAILURE', workflow: 'ci', runId: '9001' }] });
+  // What GitHub names a check or a workflow is text from outside: one line, cut, and an odd workflow name is not passed on.
+  const odd = fake([[/^gh pr view /, JSON.stringify({ state: 'OPEN', headRefOid: HEAD, statusCheckRollup: [checkRun(`a\nname ${'x'.repeat(200)}`, 'COMPLETED', 'FAILURE', { workflowName: '--repo=evil/x', detailsUrl: 'https://github.com/o/r/actions/runs/12x/job/1' })] })]]);
+  const got = prState(PR_URL, odd.exec).failedChecks ?? [];
+  assert.equal(got.length, 1);
+  assert.ok(got[0]!.name.length <= 100 && !/\n/.test(got[0]!.name) && got[0]!.name.startsWith('a name xxx'), got[0]!.name);
+  assert.equal(got[0]!.workflow, undefined);
+  assert.equal(got[0]!.runId, undefined);
+});
+
+test('pushBranch publishes one branch this app made with a plain push, never forced, and nothing else', () => {
+  const { exec, calls } = fake();
+  repos.pushBranch(CWD, PR.branch, exec);
+  assert.deepEqual(calls.map((c) => [c.cmd, c.args, c.cwd]), [['git', ['push', '-u', 'origin', PR.branch], CWD]], 'the same push openPr makes, and no list, no create');
+  repos.pushBranch(ENG_WT, 'claude/jira-kan-123-fix-login', exec);
+  assert.deepEqual(at(calls, 1).args, ['push', '-u', 'origin', 'claude/jira-kan-123-fix-login']);
+  for (const branch of ['', 'main', 'master', 'HEAD', 'origin/main', '-x', '--force', '--force-with-lease', '+fix/kan-1-x', 'fix/kan-1-x:main', 'fix/other-thing', 'fix/KAN-1-x', 'claude/other', 'refs/heads/fix/kan-1-x', ' fix/kan-1-x', 'fix/kan-1-x y']) {
+    const bad = fake();
+    assert.throws(() => repos.pushBranch(CWD, branch, bad.exec), /branch/i, JSON.stringify(branch));
+    assert.equal(bad.calls.length, 0, `no command for ${JSON.stringify(branch)}`);
+  }
+  // A push GitHub rejects (the branch moved there) is an error, never retried with force.
+  const rejected = fake([[/^git push /, () => { throw exitError(1); }]]);
+  assert.throws(() => repos.pushBranch(CWD, PR.branch, rejected.exec), /exit code 1/);
+  assert.equal(rejected.calls.length, 1);
+});
+
+test('pullBranch brings a branch up to what GitHub has by fast-forward only, for a branch this app made', () => {
+  const { exec, calls } = fake();
+  repos.pullBranch(CWD, PR.branch, exec);
+  assert.deepEqual(calls.map((c) => [c.cmd, c.args, c.cwd]), [['git', ['pull', '--ff-only', 'origin', PR.branch], CWD]]);
+  for (const branch of ['', 'main', 'origin/main', '--rebase', '--force', '+fix/kan-1-x', 'fix/other-thing', 'claude/other']) {
+    const bad = fake();
+    assert.throws(() => repos.pullBranch(CWD, branch, bad.exec), /branch/i, JSON.stringify(branch));
+    assert.equal(bad.calls.length, 0, `no command for ${JSON.stringify(branch)}`);
+  }
+  const diverged = fake([[/^git pull /, () => { throw exitError(128); }]]);
+  assert.throws(() => repos.pullBranch(CWD, PR.branch, diverged.exec), /exit code 128/, 'a branch that cannot be fast-forwarded is an error, not a merge or a reset');
+});
+
+test('baseChecksRed reads the newest completed run of that workflow on main, in the pull request\'s repository', () => {
+  const runs = (...conclusions: string[]): Rule => [/^gh run list /, JSON.stringify(conclusions.map((conclusion) => ({ conclusion })))];
+  const { exec, calls } = fake([runs('failure')]);
+  assert.equal(repos.baseChecksRed(PR_URL, 'ci', exec), true);
+  assert.deepEqual(calls.map((c) => [c.cmd, c.args]), [
+    ['gh', ['run', 'list', '--repo', 'gavriq/sand-bench-enterprise', '--branch', 'main', '--workflow', 'ci', '--status', 'completed', '--limit', '1', '--json', 'conclusion']],
+  ]);
+  assert.equal(at(calls, 0).cwd, process.cwd());
+  // Without a workflow name (a check that is not a GitHub Actions job): the newest completed run on main, whatever it is.
+  const any = fake([runs('timed_out')]);
+  assert.equal(repos.baseChecksRed('https://github.example.com/org/repo-name/pull/7', undefined, any.exec), true);
+  assert.deepEqual(at(any.calls, 0).args, ['run', 'list', '--repo', 'github.example.com/org/repo-name', '--branch', 'main', '--status', 'completed', '--limit', '1', '--json', 'conclusion']);
+  for (const [conclusion, red] of [['failure', true], ['FAILURE', true], ['timed_out', true], ['startup_failure', true], ['success', false], ['cancelled', false], ['skipped', false], ['neutral', false], ['action_required', false], ['', false]] as Array<[string, boolean]>) {
+    assert.equal(repos.baseChecksRed(PR_URL, 'ci', fake([runs(conclusion)]).exec), red, conclusion);
+  }
+  assert.equal(repos.baseChecksRed(PR_URL, 'ci', fake([runs()]).exec), false, 'no completed run of it on main: main is not known to be red');
+  for (const out of ['', 'not json', '{}', 'null', '[7]', '[{"conclusion":7}]']) {
+    assert.throws(() => repos.baseChecksRed(PR_URL, 'ci', fake([[/^gh run list /, out]]).exec), /checks of main/i, JSON.stringify(out));
+  }
+  // Only a pull request URL and a plain workflow name reach gh.
+  for (const url of ['', '--repo=evil/x', 'https://github.com/gavriq/x/issues/12', 'https://github.com/-x/y/pull/1', 'https://github.com/x/-y/pull/1', 'http://github.com/gavriq/x/pull/12', 'https://github.com/gavriq/x/pull/12/files']) {
+    const bad = fake([runs('failure')]);
+    assert.throws(() => repos.baseChecksRed(url, 'ci', bad.exec), /pull request URL/i, JSON.stringify(url));
+    assert.equal(bad.calls.length, 0);
+  }
+  for (const workflow of ['', '-x', '--repo=evil/x', 'a\nb', 'x'.repeat(101), 'ci;rm']) {
+    const bad = fake([runs('failure')]);
+    assert.throws(() => repos.baseChecksRed(PR_URL, workflow, bad.exec), /workflow/i, JSON.stringify(workflow));
+    assert.equal(bad.calls.length, 0);
+  }
+  for (const workflow of ['ci', 'CI checks (pull request)', 'build-and-test', '.github/workflows/ci.yml', 'ci_2']) {
+    assert.equal(repos.baseChecksRed(PR_URL, workflow, fake([runs('success')]).exec), false, workflow);
+  }
+});
+
+test('failedCheckLog reads what the failed jobs of one run wrote, once, and gives back its end', () => {
+  const { exec, calls } = fake([[/^gh run view /, 'smoke\tTypecheck\t2026-12-24T10:00:00Z tests/x.test.ts(3,1): error TS2532: Object is possibly undefined.\n']]);
+  assert.match(repos.failedCheckLog(PR_URL, '9001', exec), /error TS2532/);
+  assert.deepEqual(calls.map((c) => [c.cmd, c.args]), [['gh', ['run', 'view', '9001', '--repo', 'gavriq/sand-bench-enterprise', '--log-failed']]]);
+  assert.equal(at(calls, 0).cwd, process.cwd());
+  const long = fake([[/^gh run view /, `${'a'.repeat(300_000)}THE END`]]);
+  const tail = repos.failedCheckLog(PR_URL, '9001', long.exec);
+  assert.ok(tail.length <= 100_000 && tail.endsWith('THE END'), 'the end of a long log, not all of it');
+  for (const id of ['', '12x', '-1', '--log', '9001 --repo evil/x', '1'.repeat(21)]) {
+    const bad = fake();
+    assert.throws(() => repos.failedCheckLog(PR_URL, id, bad.exec), /run id/i, JSON.stringify(id));
+    assert.equal(bad.calls.length, 0);
+  }
+  const noUrl = fake();
+  assert.throws(() => repos.failedCheckLog('https://github.com/gavriq/x/issues/12', '9001', noUrl.exec), /pull request URL/i);
+  assert.equal(noUrl.calls.length, 0);
+});
+
+// ---------------------------------------------------------------------------
 // Merge policy
 // ---------------------------------------------------------------------------
 
@@ -898,6 +1040,8 @@ function runEverything(): Call[] {
     noExistingPr,
     createReply,
     [/^gh pr view /, JSON.stringify({ state: 'MERGED', mergeCommit: { oid: SHA } })],
+    [/^gh run list /, '[{"conclusion":"failure"}]'],
+    [/^gh run view /, 'the log of the failed job'],
   ]);
   createWorktree(paths, 'sand-bench', 'KAN-123', 'Fix login', exec, noLink);
   createWorktree(paths, 'sand-bench', 'KAN-124', 'Existing branch', exec, noLink);
@@ -911,6 +1055,11 @@ function runEverything(): Call[] {
   openPr(CWD, { ...PR, title: 'KAN-126: merged', body: 'KAN-126', branch: 'fix/kan-126-already-merged' }, exec);
   prState(PR_URL, exec);
   onMain(CWD, SHA, exec);
+  // Live fix 2: a later round's commits go to the pull request that exists, and the reads about a failed check.
+  repos.pullBranch(CWD, PR.branch, exec);
+  repos.pushBranch(CWD, PR.branch, exec);
+  repos.baseChecksRed(PR_URL, 'ci', exec);
+  repos.failedCheckLog(PR_URL, '9001', exec);
   return calls;
 }
 
@@ -953,13 +1102,34 @@ test('no command carries a force, admin or forced-refspec argument, apart from g
     }
   }
   const pushes = calls.filter((c) => c.cmd === 'git' && c.args[0] === 'push');
-  assert.equal(pushes.length, 2, 'the new PR and the open PR are pushed to; the merged PR is not');
+  assert.equal(pushes.length, 3, 'the new PR, the open PR and a later round\'s commits are pushed; the merged PR is not');
   for (const c of pushes) {
     assert.equal(c.args.length, 4, 'a push is always a plain upstream push of one branch');
     assert.deepEqual(c.args.slice(0, 3), ['push', '-u', 'origin']);
     assert.match(at(c.args, 3), /^(fix\/|claude\/jira-)[a-z][a-z0-9]*-\d+-/, 'and the branch is one this app makes, never main');
   }
   assert.equal(calls.filter((c) => c.args.includes('--force')).length, 2, '--force appears only on the two worktree removals');
+  // The one pull is a fast-forward of one of this app's branches: no rebase, no reset, no merge commit of the worker's making.
+  const pulls = calls.filter((c) => c.cmd === 'git' && c.args[0] === 'pull');
+  assert.equal(pulls.length, 1);
+  assert.deepEqual(at(pulls, 0).args.slice(0, 3), ['pull', '--ff-only', 'origin']);
+  assert.equal(calls.some((c) => c.cmd === 'git' && ['reset', 'rebase', 'checkout', 'clean', 'commit'].includes(at(c.args, 0))), false);
+});
+
+test('a pull request is only opened, read and pushed to: never closed, reopened, edited, labelled, commented on or reviewed', () => {
+  const calls = runEverything();
+  const gh = calls.filter((c) => c.cmd === 'gh').map((c) => `${c.args[0]} ${c.args[1]}`);
+  assert.deepEqual([...new Set(gh)].sort(), ['pr create', 'pr list', 'pr view', 'run list', 'run view'], 'every gh command the module runs');
+  for (const c of calls) {
+    for (const a of c.args) assert.ok(!/^--(?:add-label|remove-label|label|delete-branch|body-file)$/.test(a), `${a} in ${lineOf(c)}`);
+  }
+  // The labels the merge agents use (needs-operator, hold, wip, do-not-merge) are a person's: the code has no word for them.
+  const code = fs
+    .readFileSync(new URL('../apps/jira-worker/src/repos.ts', import.meta.url), 'utf8')
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*(\/\/|\/\*|\*)/.test(line))
+    .join('\n');
+  assert.doesNotMatch(code, /label|needs-operator|do-not-merge|['"`](?:edit|close|reopen|comment|review|ready)['"`]/i);
 });
 
 test('in the real Sand Bench checkout only fetch, rev-parse and worktree list, prune, add and remove are run', () => {
@@ -1059,10 +1229,28 @@ test('ENGINE_FILES_RULE says in words what engineFileRefusal enforces (R74)', ()
   assert.equal(/\n/.test(ENGINE_FILES_RULE), false, 'one line: it goes into prompts, comments and notes');
 });
 
+test('TYPE_CHECK: one table says how each repository is type-checked: the compiler itself, no shell, nothing written (live fix 1)', () => {
+  assert.deepEqual(Object.keys(TYPE_CHECK).sort(), ['engine', 'sand-bench']);
+  for (const [repo, check] of Object.entries(TYPE_CHECK)) {
+    assert.ok(check, `${repo} has a type check`);
+    assert.equal(check.cmd, 'node', `${repo}: started with node, never npx or a shell`);
+    assert.deepEqual([...check.args], ['node_modules/typescript/bin/tsc', '--noEmit', '--pretty', 'false'], repo);
+  }
+  // It is the check this repository's own script and CI run (`npm run typecheck`).
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { scripts?: Record<string, string> };
+  assert.equal(pkg.scripts?.typecheck, 'tsc --noEmit');
+  // The command stands in the table and nowhere else in the worker's code.
+  const folder = new URL('../apps/jira-worker/src/', import.meta.url);
+  for (const name of fs.readdirSync(folder).filter((n) => n.endsWith('.ts') && n !== 'repos.ts')) {
+    assert.doesNotMatch(fs.readFileSync(new URL(name, folder), 'utf8'), /typescript\/bin\/tsc/, name);
+  }
+});
+
 test('the exported surface is exactly the functions the policy tests cover', () => {
   const functions = Object.entries(repos).filter(([, v]) => typeof v === 'function').map(([k]) => k).sort();
   assert.deepEqual(functions, [
-    'createWorktree', 'defaultExec', 'engineFileRefusal', 'linkDirectory', 'makeDefaultExec', 'mergerFresh', 'onMain', 'openPr', 'prState', 'removeNodeModulesLink', 'removeWorktree', 'sanitizeSlug',
+    'baseChecksRed', 'createWorktree', 'defaultExec', 'engineFileRefusal', 'failedCheckLog', 'linkDirectory', 'makeDefaultExec', 'mergerFresh', 'onMain', 'openPr', 'prState', 'pullBranch', 'pushBranch',
+    'removeNodeModulesLink', 'removeWorktree', 'sanitizeSlug',
   ]);
 });
 

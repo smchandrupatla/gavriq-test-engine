@@ -12,7 +12,8 @@
  *   shared by the deployer and the cycle; a failed query is not quiet.
  * - The case-fix path is the engine's own auto-fix loop (`metadata.auto_fix` on, as scripts/fix-case-loop.mjs queues it);
  *   what the cycle then reads is a fresh run of the same cases, with the fixer off.
- * - The cycle's own `exec` runs only git and test commands, and only inside an issue worktree (`sbe-wt-<key>`, `gte-jw-<key>`).
+ * - The cycle's own `exec` runs only git and test commands and the type check of the worktree's repository, and only
+ *   inside an issue worktree (`sbe-wt-<key>`, `gte-jw-<key>`). The type check has a time limit of its own (10 minutes).
  * - Every Jira stage starts in an empty scratch folder beside the state file (in a dry run: an empty folder of the system
  *   temp folder), and the review reads code only in the clean Sand Bench worktree and in the engine reference worktree
  *   `gte-jw-reference` (detached at origin/main, made when missing, refreshed before each review): never the live engine
@@ -30,9 +31,23 @@ import { makeEngine } from './engine.js';
 import { casesWaitingOn, removeIssue } from './known-defects.js';
 import type { Candidate, ImpStatus } from './pick.js';
 import { readBackPrompt } from './prompts.js';
-import { createWorktree, makeDefaultExec, onMain, openPr, prState, removeWorktree, type Exec, type RepoPaths } from './repos.js';
+import {
+  TYPE_CHECK,
+  baseChecksRed,
+  createWorktree,
+  failedCheckLog,
+  makeDefaultExec,
+  onMain,
+  openPr,
+  prState,
+  pullBranch,
+  pushBranch,
+  removeWorktree,
+  type Exec,
+  type RepoPaths,
+} from './repos.js';
 import { STAGE_TIMEOUT_MS, StageNotRunError, makeStages } from './stages.js';
-import { loadState, saveState, type PrRecord } from './state.js';
+import { loadState, saveState, type PrRecord, type RepoName } from './state.js';
 
 /** The Atlassian site of project KAN (gavriqlabsglobal.atlassian.net). */
 export const CLOUD_ID = 'c9f90e14-2bc3-40e4-833f-d3ce69fefb27';
@@ -67,6 +82,8 @@ export interface WorkerIo {
   exec: Exec;
   /** The queue count and the spec listing (a short time limit). */
   quickExec: Exec;
+  /** The type check of an issue worktree before a pull request (its own time limit: 10 minutes). */
+  typeCheckExec: Exec;
   /** docker and git for the rebuild (honours env and its own time limits). */
   deployExec: DeployExec;
   fetch: typeof fetch;
@@ -99,6 +116,7 @@ export function realIo(): WorkerIo {
     // 30 minutes: Sand Bench unit tests run in the issue worktree under this limit.
     exec: makeDefaultExec(30 * MIN),
     quickExec: makeDefaultExec(MIN),
+    typeCheckExec: makeDefaultExec(10 * MIN),
     deployExec: makeDeployExec(),
     fetch: globalThis.fetch,
     spawn: defaultSpawn,
@@ -652,12 +670,18 @@ export function makeKnownDefects(o: { exec: Exec; engineRoot: string; log(line: 
 
 // ---------------------------------------------------------------- the cycle's exec
 
-const ISSUE_WORKTREE: Array<{ name: RegExp; beside: (p: RepoPaths) => string }> = [
-  { name: /^sbe-wt-[a-z][a-z0-9]*-\d+$/i, beside: (p) => p.sandBenchReal },
-  { name: /^gte-jw-[a-z][a-z0-9]*-\d+$/i, beside: (p) => p.engineRoot },
+const ISSUE_WORKTREE: Array<{ repo: RepoName; name: RegExp; beside: (p: RepoPaths) => string }> = [
+  { repo: 'sand-bench', name: /^sbe-wt-[a-z][a-z0-9]*-\d+$/i, beside: (p) => p.sandBenchReal },
+  { repo: 'engine', name: /^gte-jw-[a-z][a-z0-9]*-\d+$/i, beside: (p) => p.engineRoot },
 ];
 
-/** The git and node commands the cycle runs in an issue worktree, in the shapes cycle.ts uses. */
+/** True for exactly the type-check command the table in repos.ts has for this repository: no other script, no other option. */
+function isTypeCheck(repo: RepoName, cmd: string, args: string[]): boolean {
+  const check = TYPE_CHECK[repo];
+  return check !== null && cmd === check.cmd && args.length === check.args.length && check.args.every((a, i) => args[i] === a);
+}
+
+/** The git and node commands the cycle runs in an issue worktree, in the shapes cycle.ts uses (the type check apart: `isTypeCheck`). */
 function allowedInWorktree(cmd: string, args: string[]): boolean {
   const is = (...want: string[]): boolean => args.length === want.length && want.every((w, i) => args[i] === w);
   if (cmd === 'git') {
@@ -669,16 +693,19 @@ function allowedInWorktree(cmd: string, args: string[]): boolean {
 }
 
 /**
- * The exec the cycle gets: only `git fetch|merge --ff-only|diff|rev-parse` and `node --import tsx --test <file>`, and only
- * with an issue worktree as the folder (`sbe-wt-<key>` beside the Sand Bench checkout, `gte-jw-<key>` beside the engine).
- * Anything else throws before it runs: never the real checkout, the clean one or the engine checkout itself.
+ * The exec the cycle gets: only `git fetch|merge --ff-only|diff|rev-parse`, `node --import tsx --test <file>` and the type
+ * check of the worktree's own repository (the command in `TYPE_CHECK`, word for word), and only with an issue worktree as
+ * the folder (`sbe-wt-<key>` beside the Sand Bench checkout, `gte-jw-<key>` beside the engine). Anything else throws
+ * before it runs: never the real checkout, the clean one or the engine checkout itself. The type check runs through
+ * `typeCheckExec` when one is given (its own, shorter time limit); everything else through `exec`.
  */
-export function issueWorktreeExec(exec: Exec, p: RepoPaths): Exec {
+export function issueWorktreeExec(exec: Exec, p: RepoPaths, typeCheckExec: Exec = exec): Exec {
   return (cmd, args, cwd) => {
     const target = path.resolve(String(cwd).replace(/\\/g, '/'));
     const name = path.basename(target);
-    const inWorktree = ISSUE_WORKTREE.some((w) => w.name.test(name) && samePath(path.dirname(target), path.dirname(path.resolve(w.beside(p)))));
-    if (!inWorktree) throw new Error(`refusing to run ${cmd} in ${cwd}: the cycle runs commands only in an issue worktree`);
+    const worktree = ISSUE_WORKTREE.find((w) => w.name.test(name) && samePath(path.dirname(target), path.dirname(path.resolve(w.beside(p)))));
+    if (!worktree) throw new Error(`refusing to run ${cmd} in ${cwd}: the cycle runs commands only in an issue worktree`);
+    if (isTypeCheck(worktree.repo, cmd, args)) return typeCheckExec(cmd, args, cwd);
     if (!allowedInWorktree(cmd, args)) throw new Error(`refusing to run ${cmd} ${args.join(' ').slice(0, 120)}: not a command the cycle runs in a worktree`);
     return exec(cmd, args, cwd);
   };
@@ -907,6 +934,7 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
   const runner = config.dryRun ? readOnlyRunner(beating) : beating;
   const exec: Exec = (cmd, args, cwd) => around(() => io.exec(cmd, args, cwd));
   const quickExec: Exec = (cmd, args, cwd) => around(() => io.quickExec(cmd, args, cwd));
+  const typeCheckExec: Exec = (cmd, args, cwd) => around(() => io.typeCheckExec(cmd, args, cwd));
   // Wrapped only when it carries the brand, so an exec that drops env and the time limit is still refused by makeDeployer.
   const dexec: DeployExec =
     (io.deployExec as { honoursEnvAndTimeout?: unknown } | null)?.honoursEnvAndTimeout === true
@@ -1013,15 +1041,29 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
         }
       : stages,
     repos: dry
-      ? { create: refuseAsync('createWorktree'), remove: refuseAsync('removeWorktree'), openPr: refuseAsync('openPr'), prState: refuseAsync('prState'), onMain: refuseAsync('onMain') }
+      ? {
+          create: refuseAsync('createWorktree'),
+          remove: refuseAsync('removeWorktree'),
+          openPr: refuseAsync('openPr'),
+          prState: refuseAsync('prState'),
+          pushBranch: refuseAsync('pushBranch'),
+          pullBranch: refuseAsync('pullBranch'),
+          baseChecksRed: refuseAsync('baseChecksRed'),
+          failedCheckLog: refuseAsync('failedCheckLog'),
+          onMain: refuseAsync('onMain'),
+        }
       : {
           create: (repo, key, slug) => createWorktree(repoPaths, repo, key, slug, exec),
           remove: (wt) => removeWorktree(repoPaths, wt, exec),
           openPr: (cwd, o) => openPr(cwd, o, exec),
           prState: (url) => prState(url, exec),
+          pushBranch: (cwd, branch) => pushBranch(cwd, branch, exec),
+          pullBranch: (cwd, branch) => pullBranch(cwd, branch, exec),
+          baseChecksRed: (url, workflow) => baseChecksRed(url, workflow, exec),
+          failedCheckLog: (url, runId) => failedCheckLog(url, runId, exec),
           onMain: (repoPath, sha) => onMain(repoPath, sha, exec),
         },
-    exec: dry ? refuse("the cycle's exec") : issueWorktreeExec(exec, repoPaths),
+    exec: dry ? refuse("the cycle's exec") : issueWorktreeExec(exec, repoPaths, typeCheckExec),
     engine: dry ? { ...engine, queueRun: refuseAsync('engine.queueRun'), clearTriage: refuseAsync('engine.clearTriage') } : engine,
     deploy: dry
       ? { windowOpen: refuseAsync('windowOpen'), deployLocal: refuseAsync('deployLocal'), registerCatalogue: refuseAsync('registerCatalogue'), checkCatalogue: refuse('checkCatalogue') }

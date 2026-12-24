@@ -95,18 +95,32 @@ log files are then the named engine root's.
   run): that command dies and its step fails, which can cost the issue an attempt. A second Ctrl+C exits with exit code
   130 as soon as the worker gets control back (progress is saved after every step, so a restart resumes). **Remove the stop
   file before starting again:** while it exists the worker does not start.
+  **A stop does not keep an issue untouched once its review has started.** The review is one step, one Claude run, and
+  it writes to Jira at the end of that run: the parts it adds below the description, the label `worker-reviewed` and
+  its comment. A stop file made while a review runs takes effect after it: the review finishes and writes, then the
+  worker stops. The first live run showed this. Only `--dry-run` writes nothing to Jira.
 - **Status:** `node --import tsx apps/jira-worker/src/worker.ts --status` prints the number of issues in each stage, every
   parked issue with its reason, and the planned issues waiting for `worker-go`. While the worker waits after an
   environment fault it also prints how many faults in a row there were, until when nothing is tried and why; and after the
   worker stopped itself, when and why. It reads the state file only.
-- **One cycle:** `--once` runs one cycle and stops.
+- **One cycle:** `--once` runs one cycle and stops. **One cycle is not one issue, and a later cycle can take a new
+  issue.** A cycle carries on the issue that is in work until its pull requests are merged, an attempt fails, or the
+  issue is parked or waits for you. When no issue is in work, the cycle proves the merged ones, but only when a proof
+  window is open: the proof gap has passed and the engine queue is quiet, which means not one execution other than
+  the worker's own is queued, preparing or running (see "The proof window"). When no window is open the cycle does
+  not wait for one: it **takes the next issue** from Jira and starts its review, which writes to Jira. The first live
+  run showed this too.
+  For a supervised run on one issue, create `logs/jira-worker.stop` as soon as the issue is where you want it, and
+  expect a review of the next issue that has already started to finish and write to Jira first (see Stop). No option
+  keeps a cycle to one issue or to the proof alone (residual risk 28).
 - **Preview:** `--dry-run` makes the same searches the worker makes (Bugs, then Tasks, then every other type, each only
   when the one before had nothing to take), lists what each returned, and for the first issue the worker would take reads
   its description and prints what the review would add (checklist names only, never the Jira text) and whether it would
   wait for `worker-go`. It runs only the read-only pick and read-back stages and writes nothing to Jira, git, GitHub, the
   engine or docker, and no file under the engine checkout (its Claude runs start in an empty folder it makes in the
   system temp folder and removes again). It takes no lock, so it can run beside a running worker. When Jira refuses a
-  search it prints what Jira said and ends with exit code 1.
+  search it prints what Jira said and ends with exit code 1. "Writes nothing" is true of `--dry-run` only: every other
+  cycle that takes an issue writes to Jira from its first step, the review, on.
 - **One worker at a time.** The worker takes the lock `logs/jira-worker.state.json.lock` (its pid, start time and a
   heartbeat) before it touches anything. It rewrites the heartbeat (at most every 30 seconds) before and after every Claude
   run and every git, gh, test, docker or queue command, and before every sleep of every wait, so its longest gap is one
@@ -131,7 +145,8 @@ log files are then the named engine root's.
   its pull requests and its results. Use it when the cause of the park is gone and the work so far is still good: an
   issue parked before any code was written gets a fresh review; one parked while implementing gets a new implement round
   on its branch; one parked in the merge wait waits again from now (a pull request merged in the meantime is seen at the
-  first look); one parked in its proof gets three new proof attempts. It changes the saved progress only and writes
+  first look, and a check that still fails on it is taken up again as the issue's work); one parked in its proof gets
+  three new proof attempts. It changes the saved progress only and writes
   nothing to Jira. **Remove `worker-parked` (or `needs-owner`) from the issue in Jira first:** the worker never removes
   `worker-parked` itself. When the worker next runs it makes the issue's worktrees again (on the branches it already
   has), posts one comment that it carries on, and goes on from there. If a park label is still on the issue then, the
@@ -149,7 +164,7 @@ log files are then the named engine root's.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--idle-min N` | 20 | Minutes to sleep when there is nothing to do (1 to 1440). An idle worker spends no Claude runs while it sleeps. |
-| `--merge-wait-min N` | 45 | Minutes to wait for every PR of an issue to be merged before parking it (1 to 10080). |
+| `--merge-wait-min N` | 45 | Minutes to wait for every PR of an issue to be merged before parking it (1 to 10080). Counted again from each fix the worker pushes to a PR whose check failed. |
 | `--stories wait\|auto` | wait | See above. |
 | `--run-ceiling N` | 20 | Claude runs per rolling hour (1 to 200). At the ceiling the worker waits; it does not fail anything. |
 | `--proof-gap-min N` | 180 | Minutes between two rebuilds of the local Sand Bench (0 to 10080; 0: whenever the queue is quiet). |
@@ -212,9 +227,13 @@ All start with `Jira worker:` and appear under your account.
   `claude/jira-kan-<n>-<slug>` in this repository.
 - **"attempt N of 3 … did not succeed"** with what went wrong: the worker will try again (the issue stays In Progress).
   After the merge it reads **"proof attempt N of 3"**: the proof has three attempts of its own, whatever was used before.
+  One that says "a check failed on the worker's own pull request" names the pull request and the failed checks: the
+  next round puts it right on that same pull request.
 - **"the owner asked the worker to try … again (--retry)"**: the first comment after a `--retry`, with the step it
   carries on from.
-- **"the worker has stopped working on … and labelled it …"** with the reason: parked or `needs-owner`.
+- **"the worker has stopped working on … and labelled it …"** with the reason: parked or `needs-owner`. One whose
+  reason says that a pull request "was merged while a round of the worker was still running" also says what to do by
+  hand before `--retry`; see "A pull request that was merged meanwhile" under "The safety model".
 - **The closing record:** problem or request, root cause or design, what changed and the files, every test with its
   status and how it was run, each PR with its link and merge commit, and what it was verified on. The code builds this text
   from facts; the model only posts it.
@@ -288,9 +307,11 @@ cases are rerun and the closing check runs.
 - **Trouble that is the machine's is not an issue's failed attempt.** A rebuild that is refused before anything was built
   (a port setting missing from `.env`, the rebuild lock held for 60 minutes, the engine queue not quiet within 45 minutes,
   the clean worktree not brought to `origin/main`, the running image not kept), an engine or a local Sand Bench that does
-  not answer when the reruns are due, a roll-in refused because the engine image is behind `main`, and a review that
+  not answer when the reruns are due, a roll-in refused because the engine image is behind `main`, a review that
   could not start because the engine reference worktree `gte-jw-reference` could not be made or brought to `origin/main`
-  (a stale `index.lock`, a half-made folder; the issue stays at `picked`) are environment
+  (a stale `index.lock`, a half-made folder; the issue stays at `picked`), and a failed check on the worker's own pull
+  request while the checks of `main` are red too (the issue stays at `pr-open`; see "A failed check on the worker's own
+  pull request" under "The safety model") are environment
   faults. Nothing is counted against an issue and nothing is posted on it. The worker does nothing at all for 5 minutes,
   then takes the same step again; each further fault in a row doubles the wait (10, 20, 40 minutes, at most 60), and the
   **fifth fault in a row stops the worker** with the last reason. The wait is saved, so a restart does not shorten it.
@@ -359,6 +380,9 @@ It changes:
 
 It never:
 - merges anything, force-pushes, or uses `--admin` or `--auto`;
+- closes, reopens, edits, labels or comments on a pull request, its own included: it opens one, reads its state and its
+  checks, and pushes the commits of a later round to its branch. The labels of the merge agents (`needs-operator`,
+  `hold`, `wip`, `do-not-merge`) are a person's to put on and to take off;
 - works in or edits the real Sand Bench checkout `D:\smchandrupatla\sand-bench-enterprise` (only its repository is asked to
   fetch and to make or remove worktrees);
 - touches the `gavriq-sfs-platform` stack (ports 8787, 8080, 5432) or rebuilds anything but `api` and `web`;
@@ -400,9 +424,88 @@ It never:
   module there must be added to that list; `tests/jira-worker-repos.test.ts` fails until it is). The changed files are
   read from git after each implement round: one file outside the list fails the round before the diff review, the Jira
   comment names the files, the next round is told to undo them, and it counts as an attempt (three park the issue). The
-  branch is read once more right before the first push, because the checks in between run code the implement run wrote.
+  branch is read once more right before every push (the first, and the push of each later round to a pull request that
+  exists), because the checks in between run code the implement run wrote.
   The follow-up pull request that takes released lines out of `scripts/link-known-defects.mjs` is built by the code
   itself, not by a model run, and is not under this list. The engine run's prompt states the same list.
+- **A type check before any pull request.** The first live run opened a pull request whose new test did not compile;
+  the repository's CI refused it and a person had to correct it. So the checks before a pull request now type-check
+  each worktree the change is in, beside the unit tests and the catalogue checks:
+  `node node_modules/typescript/bin/tsc --noEmit --pretty false`. That is the check each repository's own `typecheck`
+  script makes (`tsc --noEmit`), started with `node` because the worker runs its commands without a shell. The command
+  stands once, in `TYPE_CHECK` in `apps/jira-worker/src/repos.ts`; a repository entered there as having no type check
+  is skipped with the log line "no type check is configured in …", and no command is made up for it. The check has
+  10 minutes. **An error counts only when it is in a file the change touches:** the files git shows as changed or added
+  on the branch, not the ones the change deletes. The round then fails before any pull request is opened: the Jira
+  comment and the next implement round get the number of errors and the first 20 error lines (each cut at 300
+  characters, `.env` values replaced by `***`), and it is one of the three attempts. Errors in files the change does
+  not touch were there before it: the log says how many ("shows N errors in files the change does not touch") and
+  nothing fails. A type check that could not be read fails the round too, with "the type check of … could not be
+  run": no compiler in the worktree, a check stopped at its time limit, or an error with no line of the form
+  `path(line,col): error TSnnnn: …`. It never passes unread. The implement prompt also asks the run to make the type
+  check itself before it finishes; the gate is what enforces it. See residual risk 26 for what this does not catch.
+- **A failed check on the worker's own pull request is the issue's work.** At the first live run the check of the
+  worker's pull request failed and nothing in the worker looked at checks: the issue would have waited its 45 minutes
+  and parked, and a person put the pull request right. Now every look at an open pull request during the merge wait
+  (one every 5 minutes) also reads the commit its branch stands at and the checks of that commit that failed: the ones
+  GitHub reports as FAILURE, TIMED_OUT, CANCELLED, ACTION_REQUIRED or STARTUP_FAILURE, the set
+  `scripts/pr-merger/poll.mjs` counts as failing. A check still under way is not a failed one, and a pull request that
+  was merged all the same counts as merged.
+  - **`main` is looked at first.** `gh run list --branch main --workflow <the failed check's workflow> --status
+    completed --limit 1` in the pull request's repository: when the newest completed run of that workflow on `main`
+    failed, timed out or could not start, the failed check is `main`'s trouble and not the change's. When that is so for
+    every failed check, the pull request is not at fault and it is an environment fault ("the checks of main are red
+    too, so <pull request> cannot merge; fix main first"): no attempt, no comment on the issue, the usual wait
+    (5 minutes, doubled up to 60) and the same look again after it; the fifth in a row stops the worker (see "The
+    proof window"). The issue is not parked at the end of the merge wait meanwhile. When `main` cannot be read, nothing
+    is decided and the next look asks again (the merge wait goes on, and its end still parks the issue).
+  - **Otherwise the issue goes back to the implement step, as one failed attempt** (the third parks it, as with every
+    other failure). The Jira comment names the pull request and the failed checks (the first ten of a pull request;
+    the rest are counted). The next implement round is told the checks and the last 3,000 characters of what the
+    failed job wrote (`gh run view <id> --log-failed`, read once for each pull request, `.env` values replaced by
+    `***`; two pull requests that failed at the same look share the 3,000 characters); when the log cannot be read,
+    the round is told that it is not known, and goes on. The commit is remembered for each pull request, so the same
+    failure is never counted twice, also across a restart; `--retry` forgets it. When the plan and what a round must
+    change are longer together than an implement prompt shows (8,000 characters), the plan is shortened for that
+    round, to no less than 2,000 characters, so that the end of the notes is not what is cut off. The notes of a
+    failed check are made to fit that way; other notes of more than about 5,900 characters (twenty long type errors and
+    more beside them) are still cut at their end.
+  - **The fix goes to the pull request that exists.** Before the round the branch is brought up to what GitHub has
+    (`git pull --ff-only origin <branch>`: the merge agent may have merged `main` into it there), and `main` is
+    fetched in that worktree right after it (`git fetch origin main`). The pull fetches the one branch only. Without
+    the fetch the branch would be compared with a `main` as old as the last fetch of it in that repository, and
+    every file `main` changed since then would be listed as the issue's change: in this repository, where the worker
+    may change only test cases, tests and documentation, the round would be refused for files that are `main`'s and
+    the next round told to undo them. The round then runs like any other: implement, the review of the diff, the
+    checks before a pull request (the type check among them) and, for an engine branch, the look at what it may
+    change. Then one plain `git push -u origin <branch>`: no second pull request and never a forced push. A push
+    GitHub refuses, a branch that cannot be brought up by fast-forward, or a `main` that cannot be fetched, is a
+    failed attempt. **The merge wait (45 minutes) starts again at that push.** In an issue with two pull requests,
+    one that is merged already is left as it is. While both are open, the round runs in both repositories and both
+    branches are pushed, also the one whose checks had passed: when the round committed something there, the checks
+    of that pull request start again too.
+  - **A pull request that was merged meanwhile gets no further round, and a round it overtook is taken out of the
+    record.** A pull request can be merged while the worker is still at work on its failed check: a person can merge
+    it whatever its checks say, or correct it by hand so that the merge agent merges it (on the first live run a
+    person corrected #200 on its branch). The implement step first reads each open pull request of the issue: one
+    that is merged is recorded as merged, and no round is made in its repository. One that is merged while a round
+    runs is found at that round's push, or at the next look when the round failed its own checks: nothing is pushed,
+    and the files, tests and cases that round put into the issue's record are taken out again. The record then holds
+    what the worker last pushed (it notes that when it opens the pull request and at every push), and that is on
+    `main`. No attempt is counted and nothing is parked; the log says "was merged while a round of the worker ran".
+    The commits of that round are not thrown away: they stay on the issue's local branch. For Sand Bench that changes
+    nothing more, because the proof builds `main` in the clean worktree. In this repository the proof fast-forwards
+    the issue's worktree to `main` before it rolls new cases in, and git refuses that while commits stand there
+    that `main` does not have. The worker resets, deletes and forces nothing. It parks the issue at once with
+    `worker-parked` (no proof attempt is spent, because none could succeed), and the comment says what happened and
+    what to do: with the worker stopped, rename the branch in this repository's checkout (`git branch -m <branch>
+    <branch>-not-pushed`, which keeps the commits), take `worker-parked` off, and run `--retry`. The worktree is then
+    made again from `main` and the proof starts over. Residual risk 27 says what this does not cover.
+  - **The labels on a pull request are a person's.** The worker never puts one on or takes one off, the merge agents'
+    `needs-operator`, `hold`, `wip` and `do-not-merge` included, and it never closes or merges a pull request. One that
+    carries such a label and has no failed check waits as before and parks at the end of the merge wait. In this
+    repository that means a person usually still has to take `needs-operator` off after the worker's fix: see
+    residual risk 27, which also lists what else this does not cover.
 - **What a Jira run can read on this machine.** Every run that talks to Jira (pick, review, claim, note, record,
   read-back, close) starts in the empty folder `logs/jira-worker.scratch`, not in a checkout; the worker refuses to start
   when that folder holds anything. Six of them (all but the review) are refused every local tool: reading, searching and
@@ -414,7 +517,9 @@ It never:
   risk 17 for what that means.
 - **Bounded.** Three attempts per issue for the work up to the merge and three more for the proof after it, then
   `worker-parked`. A PR that is not merged within `--merge-wait-min`, or is closed, parks the issue; the worker never
-  reopens or merges it. At most `--run-ceiling` Claude runs an hour. A Claude run that fails and says nothing is not the
+  reopens or merges it. A check that failed on it is taken up before that, as one of the three attempts, and the wait
+  is counted again from the push of the fix (see "A failed check on the worker's own pull request"). At most
+  `--run-ceiling` Claude runs an hour. A Claude run that fails and says nothing is not the
   issue's failed attempt: the worker waits 5 minutes and takes the same step again. **Three such runs in a row stop the
   whole worker** (exit code 1, the reason printed): that pattern means Claude itself is not working (a stale binary path,
   a logged-out connector, a usage limit). Timeouts and refused runs do not count toward that stop; a run cut off at its
@@ -426,7 +531,7 @@ It never:
   counted, the same step is run again after 5 minutes (at the same cap), and three such runs in a row stop the worker. The
   worst case is about $15 × `--run-ceiling` (20) = $300 an hour if every run were an implement run at its cap.
 - **Resumable.** Progress is saved after every step; a restart resumes the same issue with the same worktrees, branch, PRs
-  and engine run, and never opens a second PR.
+  and engine run, and never opens a second PR (a later round is pushed to the one that exists).
 
 ## Residual risks and known limits
 
@@ -586,6 +691,87 @@ Stated honestly; none of them is hidden by the tests.
     cut there. The review's check reads the plan as the code writes it; if Jira shows the posted record differently (its
     own markup around the text), the closing check may still refuse it after the proof, and the issue parks with that
     reason after three proof attempts.
+26. **What the type check before a pull request does not catch, and where it is stricter than CI.** It fails a round
+    only for errors in files the change touches. A change that breaks the types of a file it does not touch (it changes
+    a function, and a caller elsewhere no longer compiles) passes, with only the log line that counts such errors, and
+    is caught by the repository's CI once the pull request is open, not before; the failed check then comes back as
+    the issue's work, at the price of one attempt (residual risk 27). The other way round, an error that was
+    already in a touched file before the change counts as the change's: the code cannot tell, and the next round is
+    told to correct it. Sand Bench's CI compares its errors with a list of known ones
+    (`scripts/deploy/known-typecheck-errors.json` there, empty when this was written); the worker does not read that
+    list, so for a touched file it is stricter than that CI. The touched files are the list git gave when the implement
+    round ended, and paths are compared without regard to case. An error line that names no file (a broken
+    `tsconfig.json`) is not counted when file errors are printed beside it; alone, it is "could not be run". A Sand
+    Bench checkout without `node_modules` gives its worktrees no link, so the type check there "could not be run" in
+    every round and the issue parks after three attempts, as it already would for its unit tests: run `npm ci` in the
+    real Sand Bench checkout. Not seen live yet: the gate has only run against fakes. The same command, tried by hand
+    in a scratch project, printed its errors in the form the gate reads, with paths relative to the folder and exit
+    code 2, and this repository's whole check took 37 seconds on this machine; that a Sand Bench worktree is checked
+    within the 10 minutes is a first-run live check.
+27. **What the handling of a failed check on the worker's own pull request does not cover.** None of it has run
+    against GitHub yet: the code was tried with fakes only. Of each check in `statusCheckRollup` it reads `conclusion`
+    and `status` the way `scripts/pr-merger/poll.mjs` does; the other three parts it reads (`name`, `workflowName`,
+    and `detailsUrl` for the run id) were not checked against a live answer. `gh pr view <number> --json
+    statusCheckRollup` on a pull request with a check shows them. Without a workflow name, `main` is asked for its
+    newest completed run of any workflow, which can be a nightly job that has nothing to do with the check; without a
+    run id the log is not read and the round is told that it is not known.
+    - **In this repository a person usually still has to take `needs-operator` off.** `scripts/pr-merger/poll.mjs`
+      looks every 120 seconds and puts `needs-operator` on a pull request at the third look that finds it blocked (a
+      failing check or a conflict), so within about six minutes; it then leaves the pull request alone and never
+      takes the label off. The worker looks every 5 minutes and its fix round takes longer than that, so the fix is
+      usually pushed to a pull request that already carries the label. The checks then pass, nobody merges it, and
+      the issue parks at the end of the new merge wait unless a person takes the label off in time. After such a
+      park: take the label off, then `--retry`. The worker does not read labels, so its reason cannot say that this
+      is what happened: it says the pull request "was not merged within 45 minutes" and that a conflict, a failing
+      check or such a label may be holding it. A higher `PR_MERGER_MAX_ATTEMPTS` for the merge script gives the
+      worker more time; whether the script should take its own label off when the checks pass again is the owner's
+      decision. What Sand Bench's merge agent does with a failed check was not looked at for this.
+    - **A `main` that is red costs no attempt and parks nothing.** The environment fault repeats until `main` is
+      green: the worker waits 5, 10, 20 and 40 minutes, works on no other issue in those waits, and stops at the fifth
+      fault in a row. Started again while `main` is still red, it does the same again. The count is the one shared
+      count of environment faults (residual risk 20). A cancelled run on `main` does not count as red, and only the
+      newest completed run is read.
+    - **Once `main` is green again, a check that failed only because `main` was red is taken as the change's own.**
+      GitHub does not run it again by itself and the worker never asks for a rerun, so the failure still stands on
+      the pull request: one attempt, and a round told to correct something that may not be the change's. The same
+      holds for a check that fails for no reason of the change's (a job that fails now and then). A round that then
+      commits nothing leaves the pull request at the same commit, which is not counted a second time: the issue waits
+      and parks at the end of the merge wait, unless someone has the check run again and it passes.
+    - **Only checks with a conclusion are read.** A commit status set by another service (GitHub lists it with a
+      `state`, not a `conclusion`) is not read as failed, by the worker or by the merge script.
+    - **The round sees the end of one log.** For each pull request the log of one run is read: the run of the first
+      failed check that names one, its last 3,000 characters (1,500 each when both pull requests of an issue failed
+      at the same look). A cause that stands earlier in the log, or in the run of another workflow, is not in the
+      notes; the names of the failed checks are (the first ten of a pull request). A log of more than 10 MB cannot
+      be read at all, that being the most one command of the worker may print; the round is then told that the log
+      is not known.
+    - **A push that GitHub refuses is never forced.** A branch that went two ways (someone else pushed to it and it
+      cannot be brought up by fast-forward) fails each attempt and parks the issue after three; a person has to put
+      the branch right.
+    - **A pull request merged while a round runs: what the record and the proof then rest on.** The record goes back
+      to what the worker itself last pushed. Commits a person pushed to the branch by hand before the merge are on
+      `main` and are not listed in it. The commits of the overtaken round stay on the local branch until a person
+      moves them: for an issue with new test cases in this repository that means one park, and the by-hand steps of
+      its comment, before the proof can run (see "The safety model"). Whether a round was overtaken is judged by
+      whether one started since the last push, not by comparing commits; git itself decides at the proof whether the
+      worktree can be fast-forwarded, so a round that committed nothing parks nothing. Two cases are not covered. A
+      merge in the moment between the worker's look at the pull request and its push: the push then goes to the
+      branch of a merged pull request, and the record lists that round. And a state that the code before this rule
+      saved in the middle of a later round: what was pushed is then taken from the record as it stood when the next
+      round started.
+    - **The text of the pull request is the first round's.** Title and body are written when it is opened and not
+      rewritten after a later round (the worker never edits a pull request), so the files and tests listed there can
+      be behind what the branch holds.
+    - **A pull request whose commit GitHub does not name** (no `headRefOid` in the answer) is handled once and not
+      again: a later failure on it is not taken up, and the issue parks at the end of the merge wait.
+28. **A cycle cannot be kept to one issue, and a step that has begun runs to its end.** There is no option that makes
+    the worker prove merged issues only, or work on one named issue only. A cycle with no issue in work and no proof
+    window open takes the next issue from Jira, and that issue's review writes to Jira (the parts added below the
+    description, `worker-reviewed`, a comment) before a stop file made in the meantime takes effect. On a machine
+    whose engine queue is rarely quiet (other loops keep queuing runs), merged issues therefore wait for their proof
+    while the worker goes on taking new ones: the proof comes before a pick in every cycle, but only when its window
+    is open. The first live run met both (see "What the first live run showed"); the proof has not been seen live.
+    For a supervised run, the stop file and a look at the queue before each `--once` are the only controls.
 
 ## First supervised run (checklist)
 
@@ -615,7 +801,9 @@ fails and every `[IMP-…]` issue is passed over).
      close prompt carries that shape only for the case that the tool itself reports a required resolution; on this
      workflow it is not used.
 
-   What is still to be seen live is a real transition: the worker has not moved an issue yet (step 3). If the workflow
+   One real transition has been made since: on the first live run the claim moved KAN-2050 from To Do to In Progress,
+   put the label `jira-worker` on it and wrote the comment "started on branch …", which is what the claim run is
+   asked to do. The move to Done by the close run is still to be seen live (step 3). If the workflow
    is changed later (a screen, a required field, a renamed status), make the read-only check again and correct the
    prompts before the worker runs (`apps/jira-worker/src/prompts.ts`, `claimPrompt` and `closePrompt`; the tool list is
    in `apps/jira-worker/src/claude-run.ts`).
@@ -626,9 +814,9 @@ fails and every `[IMP-…]` issue is passed over).
    two folders, and prints no warning about a rule it does not understand; a run with the note stage's flags has no file
    tool at all; and the Atlassian tools still answer from that empty folder.
 3. `--once` on one small, well-described Bug while watching: the worktree, the PR, the merge by Sand Bench's merge agent,
-   the rebuild, the reruns and the closing record, and that the Jira closes only after the closing check passes. These
-   are the worker's first real transitions: check in Jira that the claim moved the issue to In Progress and the close
-   moved it to Done, each at the first try and with no field asked for. Also check
+   the rebuild, the reruns and the closing record, and that the Jira closes only after the closing check passes. The
+   claim's transition was made once (step 2); the close's has not been made yet. Check in Jira that the claim moved
+   the issue to In Progress and the close moved it to Done, each at the first try and with no field asked for. Also check
    that the Sand Bench unit test ran under `node --import tsx --test` (limit 10). While the rebuild and its wait for
    the stack run, check that `docker image ls` shows `sand-bench-enterprise-api:jira-worker-previous` (and `-web` when
    the web was rebuilt); some minutes after the rebuild has ended a space reclaim removes it again, which is right.
@@ -638,13 +826,60 @@ fails and every `[IMP-…]` issue is passed over).
    the log has no "environment check" line while everything is up. Read the closing record in Jira: the review's plan
    stands whole under "Root cause or design" (Jira did not cut or reflow the long line), the notes, if any, come last,
    and "Verified on" says what really ran; the closing check read that same comment back and passed.
+   One `--once` does not get that far: the cycle ends when the pull requests are merged, and the rebuild, the reruns
+   and the close need a later cycle with a proof window open. A cycle started without one takes the next issue
+   instead, and its review writes to Jira (see "One cycle" and "Stop" above). So watch the engine queue before each
+   further `--once`, and make the stop file as soon as the issue is where you want it. The first live run got as far
+   as the merged pull request: see "What the first live run showed" below.
 4. Only then, and once the code is merged, start the loop with `.tmp/start-loop.sh` and leave it running; write down what the first hours looked like.
+
+### What the first live run showed (KAN-2050, 2026-12-24)
+
+The first `--once` cycle on a real issue took KAN-2050, wrote its review into Jira, claimed it (To Do to In Progress,
+the label `jira-worker`, the comment "started on branch …"), built the work (three engine test cases and one test
+file; no product change) and opened this repository's pull request #200. That pull request is merged.
+What needed a person, and why:
+
+- **The check of the pull request failed, and the worker had no answer to it.** CI's `smoke` check
+  (`npm run typecheck`) failed on #200: the worker's new test file had four type errors (a value that could be
+  undefined; the test run itself, `node --test`, does not check types). The worker made no type check before it
+  opened the pull request, and it had no step for a failed check on its own pull request.
+  `scripts/pr-merger/poll.mjs`, which merges only when every check passed, labelled #200 `needs-operator`; the worker
+  would have waited its 45 minutes and parked the issue. A person corrected the test on the branch (commit
+  `2b78c5b`), and #200 was merged after `main` had been merged into its branch.
+- **`main` did not pass the type check either at that time**: 14 lines in a catalogue file the change did not touch
+  failed it, and with it the `smoke` check of every pull request and every push. A person corrected that too (commit
+  `6af99e6`, pull request #201).
+- **Two statements of these notes were wrong**, and are corrected above: a review that has started writes to Jira
+  before a stop file takes effect ("Stop"), and a cycle with no proof window open takes a new issue ("One cycle").
+- **The log said too little**: it showed the pick and the merge, and the stages in between stood in the state file
+  only.
+
+What was changed after it, none of it run live yet: a type check before any pull request (the four errors in the new
+test would have failed the round before a pull request was opened; the 14 errors of `main` would have been counted in
+the log and not held against the change), the handling of a failed check on the worker's own pull request (both under
+"The safety model"; residual risks 26 and 27 say what they do not cover), and a log line for every stage change
+("Files"). With `main` red as it was, the second of these would have waited as an environment fault until `main` was
+green and then taken the failed check as the change's own: the case residual risk 27 describes. A review of that
+handling added two things, also not run live: `main` is fetched after the pull that comes before a later round, and a
+pull request that is merged while a round runs no longer leaves that round's files and tests in the issue's record
+(both under "The safety model").
+
+**The proof has not been seen live.** During that run the engine queue never emptied (some execution other than the
+worker's own was always queued, preparing or running), so no proof window opened. The rebuild of the local Sand Bench,
+the roll-in of new cases, the reruns, the closing record and the move to Done are all still to be seen: everything
+step 3 lists from "the rebuild" on is unchecked.
 
 ## Files
 
 - `logs/jira-worker.state.json` saved progress (per issue, and the environment faults, the wait and the last stop the
   worker made itself); `.lock` beside it is the single-instance lock (pid, start, heartbeat).
-- `logs/jira-worker.log` the worker's own log (no `.env` values; no Jira bodies). It grows without limit; rotate it by hand.
+- `logs/jira-worker.log` the worker's own log (no `.env` values; no Jira bodies). Every change of an issue's stage is one
+  line there, for example `KAN-123: implementing → pr-open`: the key and the two stage names, nothing else. A step that
+  keeps the stage writes no such line, and a step back (`pr-open → implementing` after a failed check) or a park
+  (`pr-open → parked`) is written like any other. `grep "KAN-123: " logs/jira-worker.log` shows where an issue has been.
+  The first live run's log showed only the pick and the merge; these lines were added after it and have not been seen
+  in a live log yet. The log grows without limit; rotate it by hand.
 - `logs/jira-worker.stop` the stop file.
 - `logs/jira-worker.scratch` the empty folder the Jira runs start in (beside the state file; keep it empty).
 - `D:\smchandrupatla\gte-jw-reference` the engine reference worktree the review reads (see "What it changes").
