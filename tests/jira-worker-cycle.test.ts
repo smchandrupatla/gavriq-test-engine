@@ -5423,6 +5423,17 @@ test('staging env: a staging copy that does not answer before the run is an envi
   assert.equal(thrown.queueRuns.length, 0);
   assert.equal(proofAttempts(thrown, 'KAN-432'), 0);
   assert.ok(thrown.logs.some((l) => /the health check of an environment failed: the ask itself failed/.test(l)), thrown.logs.join('\n'));
+
+  // Only a plain yes is an environment that answers: an ask that comes back with nothing is not one.
+  const vague = new World({ review: engineOnly, appOf: () => TE_APP, declares: () => TE_STAGING, environments: STAGING_UP });
+  vague.addIssue({ key: 'KAN-444' });
+  const dv = vague.deps();
+  dv.environmentAnswers = (async () => undefined) as unknown as typeof dv.environmentAnswers;
+  await runCycle(dv);
+  assert.equal(await runCycle(dv), 'idle');
+  assert.equal(vague.queueRuns.length, 0);
+  assert.equal(proofAttempts(vague, 'KAN-444'), 0);
+  assert.equal(vague.state.env?.faults, 1);
 });
 
 test('staging env: cases left without a result while the staging copy is down are an environment fault; with it up they cost the attempt', async () => {

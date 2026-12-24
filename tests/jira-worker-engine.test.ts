@@ -797,6 +797,7 @@ test('environments: a row without a key is left out, a status that is no text is
         // An address that carries a login, a query or a fragment is not kept: it would be saved and logged as it is.
         envRow('login-address', 'active', 'http://user:NOT-FOR-THE-WORKER@a.test'),
         envRow('user-address', 'active', 'http://user@a.test'),
+        envRow('password-address', 'active', 'http://:NOT-FOR-THE-WORKER@a.test'),
         envRow('query-address', 'active', 'http://a.test/?token=NOT-FOR-THE-WORKER'),
         envRow('fragment-address', 'active', 'http://a.test/#NOT-FOR-THE-WORKER'),
         envRow('spaced', 'active', '  https://b.test/base/  '),
@@ -813,6 +814,7 @@ test('environments: a row without a key is left out, a status that is no text is
     { key: 'file-address', status: 'active' },
     { key: 'login-address', status: 'active' },
     { key: 'user-address', status: 'active' },
+    { key: 'password-address', status: 'active' },
     { key: 'query-address', status: 'active' },
     { key: 'fragment-address', status: 'active' },
     { key: 'spaced', status: 'active', baseUrl: 'https://b.test/base' },
