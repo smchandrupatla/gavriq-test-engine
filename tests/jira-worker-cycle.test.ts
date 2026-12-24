@@ -89,7 +89,9 @@ interface Config {
   storiesAuto: boolean;
   noteError?: (n: number) => Error | undefined;
   deployError?: () => Error | undefined;
-  queueRunError?: (keys: string[]) => Error | undefined;
+  queueRunError?: (keys: string[], app?: string, env?: string) => Error | undefined;
+  /** The application the engine says a case belongs to, or the error the question ends in (a case it does not know, no answer). */
+  appOf: (key: string) => string | Error;
   /** Polls during which a merged PR is reported without its merge commit. */
   mergeCommitMissingPolls: number;
   mainSha: string;
@@ -188,6 +190,7 @@ class World {
     caseStatus: () => 'passed',
     fixStatus: () => 'failed',
     waitRunEmpty: false,
+    appOf: () => 'sand-bench',
     knownDefects: '',
     descriptionComplete: true,
     closeFailures: 0,
@@ -235,9 +238,14 @@ class World {
   onMainCalls: Array<{ path: string; sha: string }> = [];
   registerCalls: Array<{ files: string[]; keys: string[]; src: string; argc: number }> = [];
   deployCalls: string[][] = [];
-  queueRuns: Array<{ id: string; keys: string[] }> = [];
+  /** Every run queued, with the application and environment it was queued on. */
+  queueRuns: Array<{ id: string; keys: string[]; app?: string; env?: string }> = [];
+  /** Every case the engine was asked the application of, in order. */
+  appAsks: string[] = [];
   waitRuns: Array<{ id: string; timeoutMin: number; keys: string[] | undefined }> = [];
   caseFixes: string[][] = [];
+  /** Where each call of the case-fix path was told to run its cases. */
+  caseFixPlaces: Array<{ keys: string[]; app?: string; env?: string }> = [];
   /** Every pick run: its tier and the keys it was told to leave out. */
   picks: Array<{ tier: PickTier; known: string[] }> = [];
   triage: string[] = [];
@@ -621,12 +629,18 @@ class World {
         throw new Error(`the fake exec does not know ${cmd} ${args.join(' ')}`);
       },
       engine: {
-        queueRun: async (keys) => {
-          const err = this.cfg.queueRunError?.(keys);
+        applicationOf: async (k) => {
+          this.appAsks.push(k);
+          const app = this.cfg.appOf(k);
+          if (app instanceof Error) throw app;
+          return app;
+        },
+        queueRun: async (keys, app, env) => {
+          const err = this.cfg.queueRunError?.(keys, app, env);
           if (err) throw err;
           const id = `run-${this.queueRuns.length + 1}`;
           this.calls.push(`queueRun ${keys.join(',')}`);
-          this.queueRuns.push({ id, keys: [...keys] });
+          this.queueRuns.push({ id, keys: [...keys], app, env });
           return id;
         },
         waitRun: async (id, timeoutMin, keys) => {
@@ -674,9 +688,10 @@ class World {
         this.calls.push('environmentOk');
         return this.cfg.envOk(this.count('environmentOk'));
       },
-      queueCaseFix: async (keys) => {
+      queueCaseFix: async (keys, app, env) => {
         this.calls.push(`queueCaseFix ${keys.join(',')}`);
         this.caseFixes.push([...keys]);
+        this.caseFixPlaces.push({ keys: [...keys], app, env });
         return `fix-${this.caseFixes.length}`;
       },
       knownDefects: {
@@ -4530,4 +4545,496 @@ test('failed log: the words of a marker in the middle of a line are what the job
     text: 'a\nsmoke\tstep\t##[error]Process completed with exit code 1.\nb',
     cut: 'none',
   });
+});
+
+// ---------------------------------------------------------------- the proof runs each case on its own application
+
+const SB_APP = 'sand-bench';
+const SB_ENV = 'sand-bench-local';
+const TE_APP = 'gavriq-test-engine';
+const TE_ENV = 'engine-local';
+const ON_SAND_BENCH = 'an engine run on the local Sand Bench';
+const ON_TEST_ENGINE = 'an engine run on the local Test Engine';
+/** The engine's answer when asked which application a case belongs to: the test engine for these keys, Sand Bench for the rest. */
+const engineCases = (...keys: string[]) => (k: string): string => (keys.includes(k) ? TE_APP : SB_APP);
+const placeOf = (q: { keys: string[]; app?: string; env?: string }): { keys: string[]; app: string | undefined; env: string | undefined } => ({ keys: q.keys, app: q.app, env: q.env });
+/** What the record saved of an issue's runs. */
+const runsSaved = (w: World, key: string): { run?: unknown; linkedRun?: unknown } => (w.rec(key).review ?? {}) as { run?: unknown; linkedRun?: unknown };
+const catalogueTests = (w: World): Array<{ name: string; status?: string; how?: string }> =>
+  (w.records[0]?.facts.tests ?? []).filter((t) => t.kind === 'catalogue').map((t) => ({ name: t.name, status: t.status, how: t.how }));
+const waitingOn = (key: string): string => KD_WAITING.replace(/KAN-1'/g, `${key}'`);
+/** The gated run a saved state holds for an issue when it is one run (not a list); undefined otherwise. */
+const savedRun = (snapshot: string | undefined, key: string): { id?: string } | undefined => {
+  const run = ((JSON.parse(snapshot ?? '{}') as WorkerState).issues?.[key]?.review as { run?: unknown } | undefined)?.run;
+  return run && !Array.isArray(run) ? (run as { id?: string }) : undefined;
+};
+
+test('proof app: a case of the test engine is queued on its own application and environment, not on Sand Bench', async () => {
+  const w = new World({ review: engineOnly, appOf: () => TE_APP });
+  w.addIssue({ key: 'KAN-380' });
+  const d = w.deps();
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-380'), 'merged');
+  // Before the proof nothing has run, and the worker does not yet know where the case will: the record names no stack.
+  assert.equal(w.rec('KAN-380').tests.find((t) => t.kind === 'catalogue')?.how, 'an engine run on the local stack of its application');
+  assert.equal(w.appAsks.length, 0);
+  await w.runUntil(d, () => stageOf(w, 'KAN-380') === 'closed');
+  assert.equal(stageOf(w, 'KAN-380'), 'closed');
+  assert.deepEqual(w.queueRuns.map(placeOf), [{ keys: ['KAN-380-CASE-1'], app: TE_APP, env: TE_ENV }]);
+  assert.deepEqual(w.appAsks, ['KAN-380-CASE-1'], 'the engine is asked once which application the case belongs to');
+  // The record says what really ran.
+  assert.deepEqual(catalogueTests(w), [{ name: 'KAN-380-CASE-1', status: 'passed', how: ON_TEST_ENGINE }]);
+  assert.equal(w.records[0]!.facts.verifiedOn, 'engine run run-1 on the local Test Engine; the test engine on main, new cases rolled in');
+  assert.ok(w.records[0]!.text.includes(`; run with: ${ON_TEST_ENGINE}`), 'the posted record carries it');
+});
+
+test('proof app: a set of Sand Bench cases still gets exactly the one run it got before', async () => {
+  const w = new World({ knownDefects: waitingOn('KAN-381') });
+  w.addIssue({ key: 'KAN-381' });
+  w.stopWhen = () => w.queueRuns.length === 1;
+  const d = w.deps();
+  await runCycle(d);
+  assert.equal(await runCycle(d), 'stopped');
+  assert.deepEqual(w.queueRuns.map(placeOf), [{ keys: ['OLD-CASE-1', 'KAN-381-CASE-1'], app: SB_APP, env: SB_ENV }]);
+  assert.deepEqual(w.appAsks, ['OLD-CASE-1', 'KAN-381-CASE-1']);
+  // What is saved is the one run in the shape it always had, and with it where it was queued.
+  assert.deepEqual(runsSaved(w, 'KAN-381').run, { id: 'run-1', keys: ['OLD-CASE-1', 'KAN-381-CASE-1'], app: SB_APP, env: SB_ENV });
+  w.stopWhen = () => false;
+  await w.runUntil(w.restart(), () => stageOf(w, 'KAN-381') === 'closed');
+  assert.equal(stageOf(w, 'KAN-381'), 'closed');
+  assert.equal(w.queueRuns.length, 1, 'no second run');
+  assert.deepEqual(w.waitRuns.map((x) => ({ id: x.id, keys: x.keys })), [{ id: 'run-1', keys: ['OLD-CASE-1', 'KAN-381-CASE-1'] }]);
+  assert.deepEqual(w.appAsks, ['OLD-CASE-1', 'KAN-381-CASE-1'], 'a saved run is not asked about again');
+  assert.deepEqual(catalogueTests(w).map((t) => t.how), [ON_SAND_BENCH, ON_SAND_BENCH]);
+  assert.match(w.records[0]!.facts.verifiedOn, /^the local Sand Bench at main abc1234, rebuilt: .*; engine run run-1 on the local Sand Bench; the test engine on main, new cases rolled in$/);
+});
+
+test('proof app: cases of two applications get a run each, both are waited for and the results are put together', async () => {
+  // A case waiting on the issue is a Sand Bench case; the case the issue adds belongs to the test engine.
+  // First a pass in one run and a fail in the other: each case keeps its own result, and the proof does not pass.
+  const w = new World({ knownDefects: waitingOn('KAN-382'), appOf: engineCases('KAN-382-CASE-1'), caseStatus: (k) => (k === 'OLD-CASE-1' ? 'passed' : 'failed') });
+  w.addIssue({ key: 'KAN-382' });
+  const d = w.deps();
+  await runCycle(d);
+  assert.equal(await runCycle(d), 'worked');
+  assert.deepEqual(w.queueRuns.map(placeOf), [
+    { keys: ['OLD-CASE-1'], app: SB_APP, env: SB_ENV },
+    { keys: ['KAN-382-CASE-1'], app: TE_APP, env: TE_ENV },
+  ]);
+  assert.deepEqual(w.waitRuns.map((x) => ({ id: x.id, keys: x.keys })), [
+    { id: 'run-1', keys: ['OLD-CASE-1'] },
+    { id: 'run-2', keys: ['KAN-382-CASE-1'] },
+    { id: 'fix-1', keys: ['KAN-382-CASE-1'] },
+  ]);
+  assert.deepEqual(w.rec('KAN-382').tests.filter((t) => t.kind === 'catalogue').map((t) => [t.name, t.status, t.how]), [
+    ['KAN-382-CASE-1', 'failed', ON_TEST_ENGINE],
+    ['OLD-CASE-1', 'passed', ON_SAND_BENCH],
+  ]);
+  assert.equal(stageOf(w, 'KAN-382'), 'merged', 'the closing check did not pass');
+  assert.equal(w.rec('KAN-382').proofAttempts, 1);
+  assert.equal(runsSaved(w, 'KAN-382').run, undefined, 'a failed proof keeps no run: the next attempt queues afresh');
+
+  // Both pass: the issue closes, and the record names both runs and where each case ran.
+  const ok = new World({ knownDefects: waitingOn('KAN-383'), appOf: engineCases('KAN-383-CASE-1') });
+  ok.addIssue({ key: 'KAN-383' });
+  await ok.runUntil(ok.deps(), () => stageOf(ok, 'KAN-383') === 'closed');
+  assert.equal(stageOf(ok, 'KAN-383'), 'closed');
+  assert.deepEqual(ok.queueRuns.map(placeOf), [
+    { keys: ['OLD-CASE-1'], app: SB_APP, env: SB_ENV },
+    { keys: ['KAN-383-CASE-1'], app: TE_APP, env: TE_ENV },
+  ]);
+  assert.deepEqual(catalogueTests(ok), [
+    { name: 'KAN-383-CASE-1', status: 'passed', how: ON_TEST_ENGINE },
+    { name: 'OLD-CASE-1', status: 'passed', how: ON_SAND_BENCH },
+  ]);
+  assert.match(ok.records[0]!.facts.verifiedOn, /; engine run run-1 on the local Sand Bench; engine run run-2 on the local Test Engine; the test engine on main, new cases rolled in$/);
+  assert.deepEqual(ok.triage, ['OLD-CASE-1'], 'the waiting case that passed is released as before');
+
+  // A result counts only for a case of the run it came from: what the second run says about a case of the first is not taken.
+  const odd = new World({ knownDefects: waitingOn('KAN-400'), appOf: engineCases('KAN-400-CASE-1'), caseStatus: (k) => (k === 'OLD-CASE-1' ? 'failed' : 'passed') });
+  odd.addIssue({ key: 'KAN-400' });
+  const dOdd = odd.deps();
+  const wait = dOdd.engine.waitRun;
+  dOdd.engine = {
+    ...dOdd.engine,
+    waitRun: async (id, min, keys) => [...(await wait(id, min, keys)), ...(id === 'run-2' ? [{ key: 'OLD-CASE-1', status: 'passed' as const }] : [])],
+  };
+  await runCycle(dOdd);
+  await runCycle(dOdd);
+  assert.deepEqual(odd.rec('KAN-400').tests.filter((t) => t.kind === 'catalogue').map((t) => [t.name, t.status]), [['KAN-400-CASE-1', 'passed'], ['OLD-CASE-1', 'failed']]);
+  assert.deepEqual(odd.caseFixPlaces, [{ keys: ['OLD-CASE-1'], app: SB_APP, env: SB_ENV }], 'so the case that failed still goes to the case-fix path');
+});
+
+test('proof app: a restart in the middle waits for the runs that were saved and queues none of them again', async () => {
+  // Stopped once both runs are queued: both are in the record, each with where it was queued.
+  const w = new World({ knownDefects: waitingOn('KAN-384'), appOf: engineCases('KAN-384-CASE-1') });
+  w.addIssue({ key: 'KAN-384' });
+  w.stopWhen = () => w.queueRuns.length === 2;
+  const d = w.deps();
+  await runCycle(d);
+  assert.equal(await runCycle(d), 'stopped');
+  assert.equal(w.waitRuns.length, 0);
+  assert.deepEqual(runsSaved(w, 'KAN-384').run, [
+    { id: 'run-1', keys: ['OLD-CASE-1'], app: SB_APP, env: SB_ENV },
+    { id: 'run-2', keys: ['KAN-384-CASE-1'], app: TE_APP, env: TE_ENV },
+  ]);
+  w.stopWhen = () => false;
+  const asked = w.appAsks.length;
+  await w.runUntil(w.restart(), () => stageOf(w, 'KAN-384') === 'closed');
+  assert.equal(stageOf(w, 'KAN-384'), 'closed');
+  assert.equal(w.queueRuns.length, 2, 'nothing is queued a second time');
+  assert.deepEqual(w.waitRuns.map((x) => ({ id: x.id, keys: x.keys })), [
+    { id: 'run-1', keys: ['OLD-CASE-1'] },
+    { id: 'run-2', keys: ['KAN-384-CASE-1'] },
+  ]);
+  assert.equal(w.appAsks.length, asked, 'the saved runs say where they were queued: the engine is not asked again');
+  assert.deepEqual(catalogueTests(w).map((t) => t.how), [ON_TEST_ENGINE, ON_SAND_BENCH]);
+
+  // The worker died after the first run was queued and saved and before the second was queued: no attempt failed, so
+  // the restart waits for the run it finds and queues only the case that has none.
+  const half = new World({ knownDefects: waitingOn('KAN-385'), appOf: engineCases('KAN-385-CASE-1') });
+  half.addIssue({ key: 'KAN-385' });
+  half.stopWhen = () => half.queueRuns.length === 2;
+  const dh = half.deps();
+  await runCycle(dh);
+  assert.equal(await runCycle(dh), 'stopped');
+  const afterFirst = half.saves.find((snap) => savedRun(snap, 'KAN-385')?.id === 'run-1');
+  assert.ok(afterFirst, 'the first run is saved before the second is queued');
+  assert.deepEqual(savedRun(afterFirst, 'KAN-385'), { id: 'run-1', keys: ['OLD-CASE-1'], app: SB_APP, env: SB_ENV });
+  half.stopWhen = () => false;
+  await half.runUntil(half.restart(afterFirst), () => stageOf(half, 'KAN-385') === 'closed');
+  assert.equal(stageOf(half, 'KAN-385'), 'closed');
+  assert.equal(half.rec('KAN-385').proofAttempts ?? 0, 0);
+  assert.deepEqual(half.queueRuns.slice(2).map(placeOf), [{ keys: ['KAN-385-CASE-1'], app: TE_APP, env: TE_ENV }], 'only the case without a run is queued');
+  assert.deepEqual(half.waitRuns.map((x) => x.id), ['run-1', 'run-3']);
+
+  // A stop that comes while the first run is waited for is honoured before the second wait: both runs stay saved.
+  const mid = new World({ knownDefects: waitingOn('KAN-399'), appOf: engineCases('KAN-399-CASE-1') });
+  mid.addIssue({ key: 'KAN-399' });
+  mid.stopWhen = () => mid.waitRuns.length === 1;
+  const dm = mid.deps();
+  await runCycle(dm);
+  assert.equal(await runCycle(dm), 'stopped');
+  assert.deepEqual(mid.waitRuns.map((x) => x.id), ['run-1'], 'the second run is not waited for after the stop');
+  assert.equal(stageOf(mid, 'KAN-399'), 'deployed');
+  assert.deepEqual((runsSaved(mid, 'KAN-399').run as Array<{ id: string }>).map((x) => x.id), ['run-1', 'run-2']);
+  mid.stopWhen = () => false;
+  await mid.runUntil(mid.restart(), () => stageOf(mid, 'KAN-399') === 'closed');
+  assert.equal(stageOf(mid, 'KAN-399'), 'closed');
+  assert.equal(mid.queueRuns.length, 2);
+  assert.deepEqual(mid.waitRuns.map((x) => x.id), ['run-1', 'run-1', 'run-2'], 'both are read after the restart');
+});
+
+test('proof app: a record the earlier code saved, with its one run and no application, is carried on from', async () => {
+  const w = new World({ knownDefects: waitingOn('KAN-386') });
+  w.addIssue({ key: 'KAN-386' });
+  w.cfg.review = (c) => ({ ...defaultReview(c), linkedCases: ['LINKED-CASE-9'] });
+  w.stopWhen = () => w.queueRuns.length === 1;
+  const d = w.deps();
+  await runCycle(d);
+  assert.equal(await runCycle(d), 'stopped');
+  // As the code before this change saved it: the id and the keys, nothing else.
+  const old = JSON.parse(w.saves[w.saves.length - 1] ?? '{}') as WorkerState;
+  (old.issues['KAN-386']!.review as { run?: unknown }).run = { id: 'run-1', keys: ['OLD-CASE-1', 'KAN-386-CASE-1'] };
+  w.stopWhen = () => w.queueRuns.length === 2; // and again once the linked run is queued
+  const asked = w.appAsks.length;
+  assert.equal(await runCycle(w.restart(JSON.stringify(old))), 'stopped');
+  assert.deepEqual(w.queueRuns.map((q) => q.keys), [['OLD-CASE-1', 'KAN-386-CASE-1'], ['LINKED-CASE-9']], 'the saved run is waited for, not queued again');
+  assert.deepEqual(w.waitRuns.map((x) => ({ id: x.id, keys: x.keys })), [{ id: 'run-1', keys: ['OLD-CASE-1', 'KAN-386-CASE-1'] }]);
+  assert.deepEqual(w.appAsks.slice(asked), ['LINKED-CASE-9'], 'only the linked case, which has no run yet, is asked about');
+  // The linked run too, in the shape the earlier code saved it.
+  const old2 = JSON.parse(w.saves[w.saves.length - 1] ?? '{}') as WorkerState;
+  assert.deepEqual((old2.issues['KAN-386']!.review as { linkedRun?: unknown }).linkedRun, { id: 'run-2', keys: ['LINKED-CASE-9'], app: SB_APP, env: SB_ENV });
+  (old2.issues['KAN-386']!.review as { linkedRun?: unknown }).linkedRun = { id: 'run-2', keys: ['LINKED-CASE-9'] };
+  w.stopWhen = () => false;
+  await w.runUntil(w.restart(JSON.stringify(old2)), () => stageOf(w, 'KAN-386') === 'closed');
+  assert.equal(stageOf(w, 'KAN-386'), 'closed');
+  assert.equal(w.queueRuns.length, 2);
+  assert.deepEqual(w.waitRuns.map((x) => x.id), ['run-1', 'run-2']);
+  // The earlier code queued every run on the local Sand Bench, and the record says so; its run is named as it was.
+  assert.deepEqual(catalogueTests(w).map((t) => t.how), [ON_SAND_BENCH, ON_SAND_BENCH]);
+  assert.match(w.records[0]!.facts.verifiedOn, /; engine run run-1; the test engine on main, new cases rolled in$/);
+  assert.ok(w.records[0]!.text.includes('LINKED-CASE-9 passed'));
+
+  // A case of such a run that failed goes to the case-fix path of the application the engine names for it.
+  const red = new World({ caseStatus: () => 'failed', fixStatus: () => 'passed' });
+  red.addIssue({ key: 'KAN-387' });
+  red.stopWhen = () => red.queueRuns.length === 1;
+  const dr = red.deps();
+  await runCycle(dr);
+  assert.equal(await runCycle(dr), 'stopped');
+  const was = JSON.parse(red.saves[red.saves.length - 1] ?? '{}') as WorkerState;
+  (was.issues['KAN-387']!.review as { run?: unknown }).run = { id: 'run-1', keys: ['KAN-387-CASE-1'] };
+  red.stopWhen = () => false;
+  red.appAsks.length = 0;
+  await red.runUntil(red.restart(JSON.stringify(was)), () => stageOf(red, 'KAN-387') === 'closed');
+  assert.equal(stageOf(red, 'KAN-387'), 'closed');
+  assert.deepEqual(red.appAsks, ['KAN-387-CASE-1'], 'asked for the case-fix path, since the saved run does not say');
+  assert.deepEqual(red.caseFixPlaces, [{ keys: ['KAN-387-CASE-1'], app: SB_APP, env: SB_ENV }]);
+});
+
+test('proof app: a run the engine refuses still fails the proof attempt with what the engine said', async () => {
+  const refusal = 'the engine did not queue the run: HTTP 422 {"error":"No runnable cases match this application, environment and scope"}';
+  const w = new World({ review: engineOnly, appOf: () => TE_APP, queueRunError: () => new Error(refusal) });
+  w.addIssue({ key: 'KAN-388' });
+  const d = w.deps();
+  await runCycle(d);
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-388'), 'deployed');
+  assert.equal(w.rec('KAN-388').proofAttempts, 1);
+  const said = w.notes.map((n) => n.comment).find((c) => c.includes('proof attempt 1 of 3'));
+  assert.ok(said?.includes(`the proof (deployed) step failed: ${refusal}`), said);
+});
+
+test('proof app: a case whose application cannot be told fails the attempt and names the case, and nothing is run on Sand Bench in its place', async () => {
+  const attempt = async (key: string, cfg: Partial<Config>): Promise<{ w: World; said: string }> => {
+    const w = new World({ knownDefects: waitingOn(key), ...cfg });
+    w.addIssue({ key });
+    const d = w.deps();
+    await runCycle(d);
+    assert.equal(await runCycle(d), 'worked');
+    assert.equal(stageOf(w, key), 'deployed');
+    assert.equal(w.rec(key).proofAttempts, 1);
+    assert.equal(w.queueRuns.length, 0, 'nothing was queued, not even the cases whose application is known');
+    assert.equal(w.times('queueCaseFix'), 0);
+    return { w, said: w.notes.map((n) => n.comment).find((c) => c.includes('proof attempt 1 of 3')) ?? '' };
+  };
+  // The engine does not know the case.
+  const gone = await attempt('KAN-389', { appOf: (k) => (k === 'KAN-389-CASE-1' ? new Error('the engine does not know the case KAN-389-CASE-1, so the application it belongs to is not known') : SB_APP) });
+  assert.match(gone.said, /the engine does not know the case KAN-389-CASE-1/);
+  // The engine's answer names no application.
+  const none = await attempt('KAN-390', { appOf: (k) => (k === 'KAN-390-CASE-1' ? new Error("the engine's answer for the case KAN-390-CASE-1 names no application") : SB_APP) });
+  assert.match(none.said, /KAN-390-CASE-1 names no application/);
+  // An application the worker has no local environment for.
+  const other = await attempt('KAN-391', { appOf: (k) => (k === 'KAN-391-CASE-1' ? 'payments-hub' : SB_APP) });
+  assert.match(other.said, /the case KAN-391-CASE-1 belongs to the application payments-hub, and the worker has no local environment to run that application's cases on \(it has one for sand-bench and gavriq-test-engine\)/);
+  // Names that an object carries by itself are no applications either.
+  const odd = await attempt('KAN-392', { appOf: () => 'constructor' });
+  assert.match(odd.said, /belongs to the application constructor, and the worker has no local environment/);
+
+  // While the engine or the local Sand Bench is down the question says nothing about the issue: no attempt, a wait.
+  const down = new World({ appOf: () => new Error('the application of the case KAN-393-CASE-1 could not be read: the engine did not answer (fetch failed)'), envOk: (n) => n === 1 });
+  down.addIssue({ key: 'KAN-393' });
+  const dd = down.deps();
+  await runCycle(dd);
+  assert.equal(await runCycle(dd), 'idle');
+  assert.equal(stageOf(down, 'KAN-393'), 'deployed');
+  assert.equal(down.rec('KAN-393').proofAttempts ?? 0, 0, 'nothing is counted against the issue');
+  assert.equal(down.state.env?.faults, 1);
+  assert.match(down.state.env?.reason ?? '', /the application of the case KAN-393-CASE-1 could not be read/);
+  assert.equal(down.queueRuns.length, 0);
+});
+
+test('proof app: a case that failed goes to the case-fix path of its own application', async () => {
+  const w = new World({ knownDefects: waitingOn('KAN-394'), appOf: engineCases('KAN-394-CASE-1'), caseStatus: () => 'failed', fixStatus: () => 'passed' });
+  w.addIssue({ key: 'KAN-394' });
+  await w.runUntil(w.deps(), () => stageOf(w, 'KAN-394') === 'closed');
+  assert.equal(stageOf(w, 'KAN-394'), 'closed');
+  assert.deepEqual(w.caseFixPlaces, [
+    { keys: ['OLD-CASE-1'], app: SB_APP, env: SB_ENV },
+    { keys: ['KAN-394-CASE-1'], app: TE_APP, env: TE_ENV },
+  ]);
+  assert.deepEqual(w.waitRuns.map((x) => ({ id: x.id, keys: x.keys })), [
+    { id: 'run-1', keys: ['OLD-CASE-1'] },
+    { id: 'run-2', keys: ['KAN-394-CASE-1'] },
+    { id: 'fix-1', keys: ['OLD-CASE-1'] },
+    { id: 'fix-2', keys: ['KAN-394-CASE-1'] },
+  ]);
+  assert.deepEqual(catalogueTests(w).map((t) => t.status), ['passed', 'passed'], 'the result after the fix is what counts');
+
+  // One case-fix call that cannot be made does not hold the other back.
+  const part = new World({ knownDefects: waitingOn('KAN-395'), appOf: engineCases('KAN-395-CASE-1'), caseStatus: () => 'failed', fixStatus: () => 'passed' });
+  part.addIssue({ key: 'KAN-395' });
+  const dp = part.deps();
+  const fix = dp.queueCaseFix;
+  dp.queueCaseFix = async (keys, app, env) => {
+    if (app === SB_APP) throw new Error("the engine's fix loop for run run-9 had not ended after 90 minutes; it was asked to stop");
+    return fix(keys, app, env);
+  };
+  await runCycle(dp);
+  await runCycle(dp);
+  assert.deepEqual(part.caseFixPlaces, [{ keys: ['KAN-395-CASE-1'], app: TE_APP, env: TE_ENV }]);
+  assert.deepEqual(part.rec('KAN-395').tests.filter((t) => t.kind === 'catalogue').map((t) => [t.name, t.status]), [['KAN-395-CASE-1', 'passed'], ['OLD-CASE-1', 'failed']]);
+  assert.ok(part.logs.some((l) => /KAN-395: the case-fix path could not be used: the engine's fix loop for run run-9/.test(l)));
+});
+
+test('proof app: the linked cases run on their own applications too, and one whose application is not known is left "not run"', async () => {
+  const w = new World({
+    review: (c) => ({ ...engineOnly(c), linkedCases: ['LINKED-SB-1', 'TE-LINKED-1', 'LINKED-GONE-1', 'LINKED-SB-2'] }),
+    appOf: (k) => (k === 'LINKED-GONE-1' ? new Error('the engine does not know the case LINKED-GONE-1, so the application it belongs to is not known') : k.startsWith('LINKED-SB-') ? SB_APP : TE_APP),
+  });
+  w.addIssue({ key: 'KAN-396' });
+  // Stopped once every linked run is queued: they are all in the record before the first is waited for.
+  w.stopWhen = () => w.queueRuns.length === 3;
+  const d = w.deps();
+  await w.runUntil(d, () => w.queueRuns.length === 3, 6);
+  assert.deepEqual(w.queueRuns.map(placeOf), [
+    { keys: ['KAN-396-CASE-1'], app: TE_APP, env: TE_ENV },
+    { keys: ['LINKED-SB-1', 'LINKED-SB-2'], app: SB_APP, env: SB_ENV },
+    { keys: ['TE-LINKED-1'], app: TE_APP, env: TE_ENV },
+  ]);
+  assert.deepEqual(runsSaved(w, 'KAN-396').linkedRun, [
+    { id: 'run-2', keys: ['LINKED-SB-1', 'LINKED-SB-2'], app: SB_APP, env: SB_ENV },
+    { id: 'run-3', keys: ['TE-LINKED-1'], app: TE_APP, env: TE_ENV },
+  ]);
+  assert.ok(!w.waitRuns.some((x) => x.id === 'run-2' || x.id === 'run-3'), 'the stop is honoured before the linked waits');
+  assert.ok(w.logs.some((l) => /KAN-396: the linked case LINKED-GONE-1 was not rerun: the engine does not know the case LINKED-GONE-1/.test(l)), w.logs.join('\n'));
+  w.stopWhen = () => false;
+  await w.runUntil(w.restart(), () => stageOf(w, 'KAN-396') === 'closed');
+  assert.equal(stageOf(w, 'KAN-396'), 'closed', 'a linked case never holds the close back');
+  assert.equal(w.queueRuns.length, 3, 'the linked runs are waited for, not queued again');
+  assert.deepEqual(w.waitRuns.map((x) => x.id), ['run-1', 'run-2', 'run-3']);
+  assert.ok(w.records[0]!.text.includes('Linked cases, rerun outside the closing check: LINKED-SB-1 passed, TE-LINKED-1 passed, LINKED-GONE-1 not run, LINKED-SB-2 passed.'), w.records[0]!.text);
+
+  // A linked case that failed goes to the case-fix path of its own application.
+  const red = new World({
+    review: (c) => ({ ...engineOnly(c), linkedCases: ['TE-LINKED-2'] }),
+    appOf: () => TE_APP,
+    caseStatus: (k) => (k === 'TE-LINKED-2' ? 'failed' : 'passed'),
+    fixStatus: () => 'passed',
+  });
+  red.addIssue({ key: 'KAN-397' });
+  await red.runUntil(red.deps(), () => stageOf(red, 'KAN-397') === 'closed');
+  assert.deepEqual(red.caseFixPlaces, [{ keys: ['TE-LINKED-2'], app: TE_APP, env: TE_ENV }]);
+  assert.ok(red.records[0]!.text.includes('TE-LINKED-2 passed'));
+
+  // A linked run the engine refuses leaves its cases "not run"; the linked run of the other application still counts.
+  const half = new World({
+    review: (c) => ({ ...engineOnly(c), linkedCases: ['LINKED-SB-3', 'TE-LINKED-3'] }),
+    appOf: (k) => (k === 'LINKED-SB-3' ? SB_APP : TE_APP),
+    queueRunError: (keys) => (keys.includes('LINKED-SB-3') ? new Error('the engine did not queue the run: HTTP 422 no runnable cases') : undefined),
+  });
+  half.addIssue({ key: 'KAN-398' });
+  await half.runUntil(half.deps(), () => stageOf(half, 'KAN-398') === 'closed');
+  assert.equal(stageOf(half, 'KAN-398'), 'closed');
+  assert.deepEqual(half.queueRuns.map(placeOf), [
+    { keys: ['KAN-398-CASE-1'], app: TE_APP, env: TE_ENV },
+    { keys: ['TE-LINKED-3'], app: TE_APP, env: TE_ENV },
+  ]);
+  assert.deepEqual(half.waitRuns.map((x) => x.id), ['run-1', 'run-2']);
+  assert.ok(half.records[0]!.text.includes('Linked cases, rerun outside the closing check: LINKED-SB-3 not run, TE-LINKED-3 passed.'), half.records[0]!.text);
+  assert.ok(half.logs.some((l) => /KAN-398: the linked cases of the application sand-bench could not be rerun: the engine did not queue the run: HTTP 422/.test(l)), half.logs.join('\n'));
+});
+
+test('proof app: a failed attempt keeps no run: after a refused second run every case is queued afresh, also after a park and --retry', async () => {
+  const refusal = 'the engine did not queue the run: HTTP 422 {"error":"No runnable cases match this application, environment and scope"}';
+  let refuse = true;
+  const w = new World({
+    knownDefects: waitingOn('KAN-402'),
+    appOf: engineCases('KAN-402-CASE-1'),
+    queueRunError: (_keys, app) => (app === TE_APP && refuse ? new Error(refusal) : undefined),
+  });
+  w.addIssue({ key: 'KAN-402' });
+  const d = w.deps();
+  await runCycle(d);
+  // Attempt 1: the Sand Bench run is queued and saved, the test engine's run is refused.
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-402'), 'deployed');
+  assert.equal(proofAttempts(w, 'KAN-402'), 1);
+  assert.ok(w.saves.some((snap) => savedRun(snap, 'KAN-402')?.id === 'run-1'), 'the first run was saved when it was queued');
+  assert.equal(runsSaved(w, 'KAN-402').run, undefined, 'the attempt that failed keeps no run');
+  assert.ok(w.notes.some((n) => n.comment.includes(`the proof (deployed) step failed: ${refusal}`)), 'the comment still carries what the engine said');
+  // Attempts 2 and 3 fail the same way; each queues the Sand Bench case afresh and reads nothing; the third parks.
+  await w.runUntil(d, () => stageOf(w, 'KAN-402') === 'parked', 4);
+  assert.equal(stageOf(w, 'KAN-402'), 'parked');
+  assert.equal(w.rec('KAN-402').parkedFrom, 'deployed');
+  assert.deepEqual(w.queueRuns.map((q) => [q.id, q.keys.join()]), [['run-1', 'OLD-CASE-1'], ['run-2', 'OLD-CASE-1'], ['run-3', 'OLD-CASE-1']]);
+  assert.equal(w.waitRuns.length, 0);
+  assert.equal(runsSaved(w, 'KAN-402').run, undefined, 'the parked issue holds no run');
+  // Later the owner has put right what the engine refused, and runs --retry: both runs are queued afresh.
+  refuse = false;
+  ownerUnparks(w, 'KAN-402');
+  assert.equal(retryParked(w.state, 'KAN-402', new Date(w.clock)).ok, true);
+  await w.runUntil(w.deps(), () => stageOf(w, 'KAN-402') === 'closed', 4);
+  assert.equal(stageOf(w, 'KAN-402'), 'closed');
+  assert.deepEqual(w.queueRuns.slice(3).map((q) => ({ id: q.id, ...placeOf(q) })), [
+    { id: 'run-4', keys: ['OLD-CASE-1'], app: SB_APP, env: SB_ENV },
+    { id: 'run-5', keys: ['KAN-402-CASE-1'], app: TE_APP, env: TE_ENV },
+  ]);
+  assert.deepEqual(w.waitRuns.map((x) => x.id), ['run-4', 'run-5'], 'no result is read from a run queued before the park');
+  assert.match(w.records[0]!.facts.verifiedOn, /; engine run run-4 on the local Sand Bench; engine run run-5 on the local Test Engine; /);
+});
+
+test('proof app: a lookup that fails after a run was saved clears that run when the attempt is counted, and keeps it when the machine is down', async () => {
+  // The state a worker that died after the first of two runs was queued leaves behind.
+  const prepare = async (key: string, cfg: Partial<Config> = {}): Promise<{ w: World; snapshot: string }> => {
+    const w = new World({ knownDefects: waitingOn(key), appOf: engineCases(`${key}-CASE-1`), ...cfg });
+    w.addIssue({ key });
+    w.stopWhen = () => w.queueRuns.length === 2;
+    const d = w.deps();
+    await runCycle(d);
+    assert.equal(await runCycle(d), 'stopped');
+    const snapshot = w.saves.find((snap) => savedRun(snap, key)?.id === 'run-1');
+    assert.ok(snapshot);
+    w.stopWhen = () => false;
+    return { w, snapshot };
+  };
+  // The engine cannot say where the case without a run belongs, and the machine is up: a counted failed attempt.
+  const a = await prepare('KAN-403');
+  a.w.cfg.appOf = () => new Error('the engine does not know the case KAN-403-CASE-1, so the application it belongs to is not known');
+  assert.equal(await runCycle(a.w.restart(a.snapshot)), 'worked');
+  assert.equal(stageOf(a.w, 'KAN-403'), 'deployed');
+  assert.equal(proofAttempts(a.w, 'KAN-403'), 1);
+  assert.equal(runsSaved(a.w, 'KAN-403').run, undefined, 'the run saved before the failed attempt is not kept');
+  assert.equal(a.w.waitRuns.length, 0);
+  // The same while the engine or the local Sand Bench is down: not an attempt, so the saved run stays and is read later.
+  const b = await prepare('KAN-404');
+  const asked = b.w.times('environmentOk');
+  b.w.cfg.appOf = () => new Error('the application of the case KAN-404-CASE-1 could not be read from the engine: fetch failed');
+  b.w.cfg.envOk = (n) => n === asked + 1;
+  assert.equal(await runCycle(b.w.restart(b.snapshot)), 'idle');
+  assert.equal(proofAttempts(b.w, 'KAN-404'), 0);
+  assert.deepEqual(runsSaved(b.w, 'KAN-404').run, { id: 'run-1', keys: ['OLD-CASE-1'], app: SB_APP, env: SB_ENV });
+});
+
+test('proof app: --retry never brings back a run from before the park', async () => {
+  // An issue parked in its reruns with a run still in its record (a park that did not come from a refused run).
+  const w = new World({ knownDefects: waitingOn('KAN-405'), appOf: engineCases('KAN-405-CASE-1'), queueRunError: () => new Error('the engine did not queue the run: HTTP 503') });
+  w.addIssue({ key: 'KAN-405' });
+  await w.runUntil(w.deps(), () => stageOf(w, 'KAN-405') === 'parked', 6);
+  assert.equal(w.rec('KAN-405').parkedFrom, 'deployed');
+  const bagOf = (): { run?: unknown; linkedRun?: unknown } => w.rec('KAN-405').review as { run?: unknown; linkedRun?: unknown };
+  bagOf().run = [{ id: 'run-old-1', keys: ['OLD-CASE-1'], app: SB_APP, env: SB_ENV }, { id: 'run-old-2', keys: ['KAN-405-CASE-1'], app: TE_APP, env: TE_ENV }];
+  bagOf().linkedRun = { id: 'run-old-3', keys: ['LINKED-CASE-1'] };
+  ownerUnparks(w, 'KAN-405');
+  assert.equal(retryParked(w.state, 'KAN-405', new Date(w.clock)).ok, true);
+  assert.equal(stageOf(w, 'KAN-405'), 'deployed');
+  assert.equal(bagOf().run, undefined);
+  assert.equal(bagOf().linkedRun, undefined);
+  w.cfg.queueRunError = undefined;
+  await w.runUntil(w.deps(), () => stageOf(w, 'KAN-405') === 'closed', 4);
+  assert.equal(stageOf(w, 'KAN-405'), 'closed');
+  assert.deepEqual(w.waitRuns.map((x) => x.id), ['run-1', 'run-2'], 'only runs queued after --retry are read');
+
+  // Parked at the closing check: the gated results are in the record already and nothing reads the engine through
+  // the run again, so its name stays for "Verified on"; a linked run of before the park is not waited for again.
+  const p = w.rec('KAN-405');
+  p.stage = 'parked';
+  p.parkedFrom = 'proved';
+  (p.review as { run?: unknown; linkedRun?: unknown }).run = { id: 'run-1', keys: ['OLD-CASE-1'], app: SB_APP, env: SB_ENV };
+  (p.review as { run?: unknown; linkedRun?: unknown }).linkedRun = { id: 'run-old-4', keys: ['LINKED-CASE-1'] };
+  assert.equal(retryParked(w.state, 'KAN-405', new Date(w.clock)).ok, true);
+  assert.equal(stageOf(w, 'KAN-405'), 'proved');
+  assert.deepEqual(bagOf().run, { id: 'run-1', keys: ['OLD-CASE-1'], app: SB_APP, env: SB_ENV });
+  assert.equal(bagOf().linkedRun, undefined);
+});
+
+test('proof app: a stop while the linked cases go through the case-fix path never makes a case-fix run queued twice', async () => {
+  const w = new World({
+    review: (c) => ({ ...engineOnly(c), linkedCases: ['LINKED-SB-1', 'TE-LINKED-1'] }),
+    appOf: (k) => (k === 'LINKED-SB-1' ? SB_APP : TE_APP),
+    caseStatus: (k) => (k === 'LINKED-SB-1' || k === 'TE-LINKED-1' ? 'failed' : 'passed'),
+    fixStatus: () => 'passed',
+  });
+  w.addIssue({ key: 'KAN-401' });
+  // The stop file appears once the first case-fix call is made.
+  w.stopWhen = () => w.caseFixes.length >= 1;
+  const results = await w.runUntil(w.deps(), () => w.caseFixes.length >= 1, 6);
+  assert.equal(results[results.length - 1], 'stopped');
+  w.stopWhen = () => false;
+  await w.runUntil(w.restart(), () => stageOf(w, 'KAN-401') === 'closed');
+  assert.equal(stageOf(w, 'KAN-401'), 'closed');
+  assert.deepEqual(w.caseFixes, [['LINKED-SB-1'], ['TE-LINKED-1']], 'each case-fix run is queued once');
+  assert.deepEqual(w.caseFixPlaces.map((c) => c.app), [SB_APP, TE_APP]);
+  assert.ok(w.records[0]!.text.includes('Linked cases, rerun outside the closing check: LINKED-SB-1 passed, TE-LINKED-1 passed.'), w.records[0]!.text);
 });

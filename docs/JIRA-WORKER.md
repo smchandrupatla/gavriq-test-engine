@@ -87,7 +87,8 @@ node --import tsx apps/jira-worker/src/worker.ts --once --engine-root D:/smchand
 log files are then the named engine root's.
 
 - **Stop:** create the stop file `logs/jira-worker.stop`. The worker finishes the step it is in and exits 0. The idle
-  sleep and the merge wait end within seconds; a step can still be long: an engine run is waited for up to 90 minutes, the
+  sleep and the merge wait end within seconds; a step can still be long: an engine run is waited for up to 90 minutes
+  (an issue with cases of two applications has two runs, and the stop is looked at between them), the
   engine's fix loop for failing cases also up to 90 minutes (on purpose: a stop there would be recorded as a failed proof,
   costing an attempt and posting a misleading comment), a Claude run up to its stage limit (45 minutes for implement), and
   a rebuild up to about two hours. **The stop file is the clean way to stop.** Ctrl+C in the terminal also asks the worker
@@ -146,7 +147,9 @@ log files are then the named engine root's.
   issue parked before any code was written gets a fresh review; one parked while implementing gets a new implement round
   on its branch; one parked in the merge wait waits again from now (a pull request merged in the meantime is seen at the
   first look, and a check that still fails on it is taken up again as the issue's work); one parked in its proof gets
-  three new proof attempts. It changes the saved progress only and writes
+  three new proof attempts, and its reruns queue every case afresh: no engine run from before the park is waited for
+  or read again (an issue parked at the closing check keeps the results it has, see residual risk 21). It changes the
+  saved progress only and writes
   nothing to Jira. **Remove `worker-parked` (or `needs-owner`) from the issue in Jira first:** the worker never removes
   `worker-parked` itself. When the worker next runs it makes the issue's worktrees again (on the branches it already
   has), posts one comment that it carries on, and goes on from there. If a park label is still on the issue then, the
@@ -245,6 +248,13 @@ All start with `Jira worker:` and appear under your account.
     run (passed or failed; the Tests section says which), or a linked case that passed. Otherwise it says exactly "Not
     run on the deployed build: unit tests ran on the branch before the merge" and names no commit, also when the local
     Sand Bench was rebuilt.
+  - **A case that ran says where it ran.** In the Tests section a catalogue case reads "run with: an engine run on the
+    local Sand Bench" or "run with: an engine run on the local Test Engine", by the application the case belongs to
+    (see "Each case is run on the local environment of its own application" under "The proof window"). "Verified on"
+    names each engine run the same way ("engine run <id> on the local Test Engine"), one entry per run. A run saved by
+    the code before this was written is named "engine run <id>" alone. "Verified on" is one line of at most 200
+    characters, as before: with two runs and a rebuilt Sand Bench the end of the line can be cut off, and the Tests
+    section still says where each case ran.
   - The closing check refuses a record that does not say what was done: the words "Not written down by the work" (what
     the code writes when no plan was saved) or fewer than 20 visible characters under "Root cause or design". So the
     review must write a plan of at least 20 visible characters before any work starts; a review result without one is a
@@ -263,7 +273,7 @@ engine's `.env`), the worker waits until the api and the web answer, and the dat
 New catalogue cases are then rolled into the engine:
 the engine's own catalogue files are saved and the imports of the new files checked, the engine workers are paused, the
 files copied, the engine restarted and seeded (retried on deadlocks), and the workers unpaused whatever happened. Then the
-cases are rerun and the closing check runs.
+cases are rerun, each on the local environment of the application it belongs to, and the closing check runs.
 
 - Rebuilds are serialised by the lock `logs/jira-worker.deploy.lock`. A lock older than **150 minutes** is stale and taken
   over; a live rebuild refreshes it after each long step. The end time of the last rebuild is in
@@ -321,8 +331,72 @@ cases are rerun and the closing check runs.
   and it costs no attempt.
 - **Before anything is rerun the worker asks whether the engine and the local Sand Bench answer** (the engine's
   `/health`, the local api's `/health` and the local web's `/`; what does not answer is named in the log). It asks once
-  per issue, before the roll-in or the run, and again when a case comes back with no result. An issue with nothing to
-  roll in or rerun is not held up by it.
+  per issue, before the roll-in or the run, and again when a case comes back with no result or when the engine could
+  not say which application a case belongs to. An issue with nothing to roll in or rerun is not held up by it. The
+  check does not look at which application the cases belong to: an issue whose cases are all the engine's own waits
+  too while the local Sand Bench does not answer.
+- **Each case is run on the local environment of its own application.** A run in the engine is for one application and
+  one environment, and the engine refuses a run when none of the named cases belongs to that pair (HTTP 422, "No
+  runnable cases match this application, environment and scope"). So before it queues anything the worker asks the
+  engine, for every case, which application the case belongs to (`GET /api/v1/test-cases/<case key>`, the field
+  `data.application.key`), and takes the environment from one table (`LOCAL_STACKS` in
+  `apps/jira-worker/src/engine.ts`):
+
+  | application | environment | what the record calls it |
+  | --- | --- | --- |
+  | `sand-bench` | `sand-bench-local` | the local Sand Bench |
+  | `gavriq-test-engine` | `engine-local` | the local Test Engine |
+
+  The cases of one issue can belong to both: a case waiting on the issue in the known-defect lists is a Sand Bench
+  case, and a case the issue added can be either. Then one run is queued per application, and each is saved as soon as
+  it is queued. They are waited for one after the other, and the results are put together as the results of the one
+  run were: a case with no result is never a pass, a case that failed goes to the case-fix path of its own application,
+  and a case with no result while the engine or the local Sand Bench is down is an environment fault. The linked cases
+  are sorted and run the same way. An issue whose cases all belong to Sand Bench gets the one run it always got.
+  - **A case whose application cannot be told is never run on Sand Bench in its place.** A case the engine does not
+    know, an answer that names no application, and an application that has no line in the table (any third
+    application) fail the proof attempt. The comment names the case and what was missing. Nothing is queued in that
+    attempt, also not for the cases whose application is known. The issue stays at `deployed`, a later cycle asks
+    again, and the third failed attempt parks the issue. To let the worker run the cases of another application, add
+    its line to the table. An engine that could not be asked at all fails the attempt the same way. One exception
+    holds for all of these: when the engine or the local Sand Bench does not answer its health check right after
+    the failed question, it is an environment fault and no attempt is counted.
+  - A linked case whose application cannot be told is left "not run" and the log says why; a linked run the engine
+    refuses leaves its own cases "not run". Neither holds the close back, and the linked cases of the other
+    application are still run.
+  - **The saved progress.** An issue with one run keeps it as before (`run: {id, keys}`), now with the application and
+    the environment beside it (`app`, `env`). Only an issue with runs on two applications holds a list of them, and
+    the linked cases' `linkedRun` follows the same rule. After a stop or a crash the restarted worker waits for every
+    run it finds and queues only the cases that no saved run holds: nothing is queued twice. A stop or a crash is not a
+    failed attempt. A run saved before this was written has no `app`: it is waited
+    for, not queued again, and taken as a run on the local Sand Bench, which is where that code queued every run.
+    When one of its cases failed, the engine is asked for that case's application before the case-fix path is used.
+  - **A failed attempt keeps no run.** When the engine refuses the second of two runs, or cannot say where a case
+    belongs after a first run was already saved, the attempt fails with the engine's words and the run that was saved
+    is taken out of the record with it, as after a closing check that failed. The next attempt queues every case
+    afresh and reads no result from before the failure; so does the first attempt after a park and `--retry`. The run
+    that had been queued is not stopped: it runs in the engine, and the worker does not read it. An environment fault
+    is not a failed attempt: the saved runs stay and are read after the wait.
+  - The waits come one after the other. With two runs a proof can wait twice as long (up to 90 minutes for each run),
+    and a stop is honoured between the two waits, not during one.
+  - **What was seen live, and what was not.** On 2026-12-24 the first real proof (KAN-2050) failed its first attempt
+    at this point. The worker then queued every run on `sand-bench` and `sand-bench-local`; the three cases the issue
+    added belong to `gavriq-test-engine`, and the engine answered with the HTTP 422 above. The controller then asked
+    the engine about those three cases with `"dry_run": true` (`POST /api/v1/runs`; the engine answers with its plan
+    and queues nothing):
+
+    | application | environment | cases the engine would run |
+    | --- | --- | --- |
+    | `sand-bench` | `sand-bench-local` | 0 (a real run: the HTTP 422) |
+    | `gavriq-test-engine` | `engine-local` | 3 |
+    | `gavriq-test-engine` | `local-dev` | none: the engine answers "Environment is retired" |
+
+    Seen live the same day, also read-only: `GET /api/v1/test-cases/<case key>` answers for a key and held
+    `gavriq-test-engine` in `data.application.key` for the three; and the engine lists the environments `engine-local`,
+    `sand-bench-local`, `sand-bench-render`, `gate-trial` (retired) and `local-dev` (retired). An environment has no application
+    in the engine, so the two pairs of the table are a convention the worker follows, not something the engine
+    states. Nothing else was looked at live. **No engine case has been run through the worker yet**, and no real run
+    of the three cases on `engine-local` has been made: whether they pass there is not known.
 - Before pausing engine workers the names are written to `logs/jira-worker.deploy.lock.paused`. If the worker dies between
   pause and unpause, the next start (`recoverPaused`, before the first cycle) and the next roll-out unpause them. If that
   unpause fails the worker stops at start-up and says so: unpause them by hand (`docker unpause <names>`) and start again.
@@ -344,7 +418,9 @@ cases are rerun and the closing check runs.
   applies to the local Sand Bench and this engine only.
 - A case that fails after the rebuild goes through the engine's own case-fix path: a run with the engine's auto-fix loop on
   (the host fixer agents must be running for it to patch anything), then, once that loop has ended, a fresh run of the same
-  cases with the fixer off. That fresh run's result is what counts. **Only a case that ran and failed is sent there.** A
+  cases with the fixer off. Both runs are queued on the application and environment of the cases they hold, the same
+  pair as the run the cases failed in; failed cases of two applications get a case-fix call each, and one call that
+  cannot be made does not hold the other back. That fresh run's result is what counts. **Only a case that ran and failed is sent there.** A
   case that was skipped or came back with no result is never sent to the fixer (it is not a wrong test); it still does
   not count as passed, so the proof fails for that attempt unless the environment was down (see above).
 
@@ -374,7 +450,9 @@ It changes:
   `sbe-local-stack` during a proof window. Two image tags, `sand-bench-enterprise-api:jira-worker-previous` and
   `sand-bench-enterprise-web:jira-worker-previous`, hold what ran before the rebuild that is under way; each rebuild
   moves them, and after a rebuild has ended the space reclaim removes an image no container runs any more.
-- **This engine:** runs queued at priority tier 3 with `trigger_source: 'jira-worker'`; catalogue files copied into the
+- **This engine:** runs queued at priority tier 3 with `trigger_source: 'jira-worker'`, each on the application its
+  cases belong to and that application's local environment (`sand-bench` on `sand-bench-local`, `gavriq-test-engine` on
+  `engine-local`), after one read per case of which application that is; catalogue files copied into the
   running engine container (after its own copies were saved, see "The proof window"), the engine restarted and seeded, its
   workers paused and unpaused; the triage of a case that waited on a fixed issue cleared.
 
@@ -593,7 +671,9 @@ Stated honestly; none of them is hidden by the tests.
     opens and merged issues wait without parking. `--status` shows them at `merged`; look for old rows in `executions`.
 13. **Linked cases** (cases the issue names) are rerun after the gated run but do not count for the closing check. Their
     results are in the record's notes. One that passed is enough for "Verified on" to name the build; one that failed is
-    only noted.
+    only noted. They are run on their own application's local environment like the other cases; one whose application
+    the engine cannot tell is "not run" in the notes, with the reason in the log only. "Verified on" names the gated
+    runs, never the linked cases' runs.
 14. **A duplicate closing record** can be posted if the worker dies between posting it and saving that it did.
 15. **Worktrees of an issue** are removed when it closes or parks; a crash at that moment leaves them for the operator.
 16. **A fix the engine's fixer applies** through the case-fix path lives in the engine's catalogue until the fix loop's own
@@ -665,7 +745,10 @@ Stated honestly; none of them is hidden by the tests.
     was not committed when the issue was parked is gone). When a local branch was deleted by hand, the worktree is made
     on a new branch of the same name off `origin/main`: right for a merged issue, whose change `main` holds, but an issue
     parked while implementing then writes its code again. An issue parked before `--retry` existed has no recorded stage
-    and can only be forgotten.
+    and can only be forgotten. The engine runs saved before the park are dropped for an issue put back to its proof or
+    its reruns, and the cases are queued afresh. One put back to the closing check (parked at `proved`) keeps the
+    results of its gated cases as they were read before the park, with the run "Verified on" names for them: the
+    reruns are not made again there, only the linked cases' runs are.
 22. **A silent failure that is the issue's own cannot be told from a Claude outage.** A run that ends with an error and
     prints nothing is never counted against the issue. If one issue makes a run fail that way every time, the worker
     stops after the third run in a row, and stops again on the same issue after each start: the log line "Claude did not
@@ -810,8 +893,41 @@ Stated honestly; none of them is hidden by the tests.
     description, `worker-reviewed`, a comment) before a stop file made in the meantime takes effect. On a machine
     whose engine queue is rarely quiet (other loops keep queuing runs), merged issues therefore wait for their proof
     while the worker goes on taking new ones: the proof comes before a pick in every cycle, but only when its window
-    is open. The first live run met both (see "What the first live run showed"); the proof has not been seen live.
+    is open. The first live run met both (see "What the first live run showed"); the proof has been seen live only as
+    far as its first run, which the engine refused.
     For a supervised run, the stop file and a look at the queue before each `--once` are the only controls.
+29. **What running each case on its own application rests on, and what has not been seen.** The change was made after
+    the first real proof was refused by the engine (see "Each case is run on the local environment of its own
+    application" under "The proof window") and has not run live.
+    - **The three cases of KAN-2050 cannot pass their proof on this machine as it is.** They name the environment
+      `engine-staging`; no staging engine is deployed on this machine and `engine-staging` is not registered in the
+      engine (the controller's finding), so their proof cannot pass until one is. What the reviewer of this change
+      read from the local engine on 2026-12-24, read-only, with nothing run: the Environment field of the three cases
+      (`TE-CHAOS-REFUSED-CASE-SAVED`, `TE-CHAOS-REFUSED-RUN-VERDICT`, `TE-CHAOS-UNKNOWN-LABEL-SAVED`) is
+      `engine-staging`; their first step looks for the case `TE-FIX-PASS` and skips the case when it is missing; and
+      `GET /api/v1/test-cases/TE-FIX-PASS` answers 404 on `engine-local`. The worker still queues the three on
+      `engine-local`, where they are expected to be skipped (a reading of the cases, not something that was run), and
+      a skipped case is not a pass. Where they are to run is the owner's decision; nothing was changed for it.
+    - **The engine's auto-fix loop is also switched on for an engine case that fails at the proof.** The case-fix path
+      is the same for both applications: a run with auto-fix on (3 attempts), then a fresh run with it off, now on
+      `gavriq-test-engine` and `engine-local` for a case of the engine itself. Whether that loop does anything
+      meaningful for such a case on `engine-local` has not been seen: no engine case has gone through it from the
+      worker, and the loop was not looked at for this application.
+    - **The two pairs are a convention.** The engine keeps no link between an application and an environment, so the
+      table in `apps/jira-worker/src/engine.ts` is the only place that says `gavriq-test-engine` runs on
+      `engine-local`. If an environment is renamed or retired in the engine (`local-dev` is retired there), the run is
+      refused and the proof attempt fails with the engine's words until the table is corrected.
+    - **The application is asked at the proof, not when the case is written.** A new case in an application without a
+      line in the table is found only after the merge, and then costs the issue its proof attempts. The question is
+      one read per case, asked again each time a case has to be queued again.
+    - **A long key** (over 90 characters) is found through the engine's search (the first 5 matches), which leaves out
+      archived and deprecated cases: a case the search does not list counts as one the engine does not know.
+    - **One run that cannot be queued fails the attempt although the other was queued.** The run that was queued is
+      taken out of the record with the failed attempt and never read; the engine still runs it, and the next attempt
+      queues its cases again. With a refusal that repeats, three attempts leave three such runs behind.
+    - **Saved runs are trusted as they are.** A run in the state file is waited for under the application saved with
+      it; nothing asks the engine again whether that is still right, and a run saved before this change is taken as
+      a Sand Bench run without being checked.
 
 ## First supervised run (checklist)
 
@@ -908,10 +1024,19 @@ last 78 lines were the job's clean-up and the log of its database, and the 14 ty
 round would have been told which check failed and not why. The notes now hold the end of the step that failed
 (residual risk 27 says what that does not show); this too has not run live.
 
-**The proof has not been seen live.** During that run the engine queue never emptied (some execution other than the
-worker's own was always queued, preparing or running), so no proof window opened. The rebuild of the local Sand Bench,
-the roll-in of new cases, the reruns, the closing record and the move to Done are all still to be seen: everything
-step 3 lists from "the rebuild" on is unchecked.
+**The proof has been seen live only as far as its first run, which the engine refused.** During that first run the
+engine queue never emptied (some execution other than the worker's own was always queued, preparing or running), so
+no proof window opened. Later the same day KAN-2050 reached the proof. Its three new cases were rolled into the
+engine (the controller found them there, automated and active), and the first proof attempt then failed: the worker
+queued the run on Sand Bench's application, the three cases belong to the test engine's own, and the engine answered
+HTTP 422 "No runnable cases match this application, environment and scope". The worker now asks the engine which
+application each case belongs to and runs it on that application's local environment ("Each case is run on the local
+environment of its own application" under "The proof window", with what the controller read from the engine
+afterwards; residual risk 29 says what that rests on). This has not run live: no engine case has been run through
+the worker yet. Nothing about a rebuild of the local Sand Bench was reported from that pass. The roll-in of new cases
+is the only part of the proof that has been seen to work. A rebuild, a run of cases that gives results, the closing
+record and the move to Done are all still to be seen: everything step 3 lists from "the rebuild" on is unchecked.
+The three cases of KAN-2050 are not expected to pass on `engine-local` either (residual risk 29, its first point).
 
 ## Files
 

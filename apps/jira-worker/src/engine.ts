@@ -1,10 +1,13 @@
 /**
- * The engine's HTTP API as the Jira worker uses it: queue a run of named cases, wait for it, read what each case did, and clear
- * the "known defect" triage of a case whose Jira issue is closed.
+ * The engine's HTTP API as the Jira worker uses it: ask which application a case belongs to, queue a run of named cases on
+ * that application's local environment, wait for it, read what each case did, and clear the "known defect" triage of a case
+ * whose Jira issue is closed.
  *
  * The shapes below are the ones the live engine sent (captured in tests/fixtures/jira-worker-run.json; the source of truth is
  * apps/api/src/routes/trigger.ts):
- * - `POST /api/v1/runs` answers 202 `{data: {run_id, ...}}`.
+ * - `POST /api/v1/runs` answers 202 `{data: {run_id, ...}}`. A run is for one application and one environment; with a pair
+ *   none of the named cases belongs to it answers 422 "No runnable cases match this application, environment and scope".
+ * - `GET /api/v1/test-cases/:id` takes a case key as `:id` and has `data.application` (`{id, key, name}`, or null).
  * - `GET /api/v1/runs/:id` has `data.state` (queued | running | stalled | completed | cancelled), but only lists failed and
  *   inconclusive cases, so it is used for the state alone.
  * - `GET /api/v1/runs/:id/evidence` has `data.cases[{case_key, status, ...}]`: one entry per result, every status included.
@@ -16,6 +19,7 @@
  * - `waitRun` never throws. A slow, failing or restarting engine is "busy": it keeps polling until its own deadline.
  * - The run is queued with `auto_fix` off. The worker must see the raw result, and the engine's own fixer must not rewrite a
  *   case the worker has just written; the loops' regular priority rules pick failing cases up later.
+ * - No run is queued on an application or an environment the client picked itself: the caller names both (`LOCAL_STACKS`).
  *
  * `fetch`, the clock and the sleep are injected, so tests run without the network and without waiting.
  */
@@ -36,9 +40,40 @@ export interface EngineOptions {
   requestTimeoutMs?: number;
 }
 
+/**
+ * Where the worker runs the cases of an application: the application's key in the engine, the environment on this
+ * machine its cases are queued on, and what the record calls that place.
+ */
+export interface LocalStack {
+  application: string;
+  environment: string;
+  name: string;
+}
+
+/**
+ * The one place that pairs an application with its local environment. The engine itself keeps no such link (an
+ * environment has no application), so a run queued on the wrong pair is refused there or runs nothing. A case of an
+ * application that is not listed here is not run at all: the worker has nowhere to run it.
+ */
+export const LOCAL_STACKS: readonly LocalStack[] = [
+  { application: 'sand-bench', environment: 'sand-bench-local', name: 'the local Sand Bench' },
+  { application: 'gavriq-test-engine', environment: 'engine-local', name: 'the local Test Engine' },
+];
+
+/** The local stack of an application, by its exact key; undefined for any other text. */
+export const localStackOf = (application: string): LocalStack | undefined => LOCAL_STACKS.find((s) => s.application === application);
+
 export interface Engine {
-  /** Queues a run of these cases and returns its run id. Throws on an empty list, a refusal or an answer without a run id. */
-  queueRun(caseKeys: string[], app?: string, env?: string): Promise<string>;
+  /**
+   * The key of the application a case belongs to, as the engine has it. Throws, naming the case, when the engine does not
+   * know the case, when its answer names no application, and when it could not be asked.
+   */
+  applicationOf(caseKey: string): Promise<string>;
+  /**
+   * Queues a run of these cases on that application and environment and returns its run id. Throws on an empty list, a
+   * missing application or environment (nothing is sent then), a refusal or an answer without a run id.
+   */
+  queueRun(caseKeys: string[], app: string, env: string): Promise<string>;
   /**
    * Waits up to `timeoutMin` minutes for the run to finish, then returns one result per requested case, in the requested order.
    * `caseKeys` is optional: without it the keys remembered by `queueRun` are used, and failing that the keys the evidence lists.
@@ -55,6 +90,9 @@ const SEVERITY: Record<CaseStatus, number> = { passed: 0, skipped: 1, inconclusi
 const MAX_KEY_IN_PATH = 90;
 
 const unique = (keys: string[]): string[] => [...new Set(keys)];
+
+/** A key the engine could have given or could take: a text with something in it. */
+const isName = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
 
 function normalise(status: unknown): CaseStatus {
   return status === 'passed' || status === 'failed' || status === 'skipped' ? status : 'inconclusive';
@@ -85,12 +123,17 @@ function resultsFor(requested: string[], cases: Array<{ key: string; status: Cas
 
 const allInconclusive = (keys: string[]): CaseResult[] => keys.map((key) => ({ key, status: 'inconclusive' }));
 
-async function readText(res: Response): Promise<string> {
+/** The body of an answer as text; null when it could not be read (the connection was cut, the read ran out of time). */
+async function readBody(res: Response): Promise<string | null> {
   try {
     return await res.text();
   } catch {
-    return '';
+    return null;
   }
+}
+
+async function readText(res: Response): Promise<string> {
+  return (await readBody(res)) ?? '';
 }
 
 async function readJson(res: Response): Promise<unknown> {
@@ -116,8 +159,10 @@ export function makeEngine(base: string, fetchFn: typeof fetch = fetch, opts: En
 
   const writeHeaders = { 'content-type': 'application/json', 'x-actor-id': 'jira-worker' };
 
-  async function queueRun(caseKeys: string[], app = 'sand-bench', env = 'sand-bench-local'): Promise<string> {
+  async function queueRun(caseKeys: string[], app: string, env: string): Promise<string> {
     if (!caseKeys.length) throw new Error('queueRun needs at least one case key');
+    // No place of its own to fall back on: a run on another application's environment runs none of the cases.
+    if (!isName(app) || !isName(env)) throw new Error('queueRun needs the application and the environment the cases run on');
     const keys = unique(caseKeys);
     const res = await request('/api/v1/runs', {
       method: 'POST',
@@ -203,21 +248,60 @@ export function makeEngine(base: string, fetchFn: typeof fetch = fetch, opts: En
     }
   }
 
-  async function clearTriage(caseKey: string): Promise<void> {
+  /** The id of a case whose key is too long for a route parameter, found by search; null when the search does not list it. */
+  async function idOfLongKey(caseKey: string): Promise<string | null> {
+    const res = await request(`/api/v1/test-cases?q=${encodeURIComponent(caseKey)}&limit=5`);
+    const answer = await readText(res);
+    if (!res.ok) throw new Error(`could not look up ${caseKey.slice(0, 60)}...: HTTP ${res.status} ${answer.slice(0, 200)}`);
+    let found: unknown;
+    try {
+      found = (JSON.parse(answer) as { data?: unknown } | null)?.data;
+    } catch {
+      throw new Error(`could not look up ${caseKey.slice(0, 60)}...: the engine's answer was not JSON: ${answer.slice(0, 200)}`);
+    }
+    const match = Array.isArray(found) ? (found as Array<{ id?: unknown; key?: unknown } | null>).find((c) => c?.key === caseKey) : undefined;
+    return typeof match?.id === 'string' && match.id ? match.id : null;
+  }
+
+  async function applicationOf(caseKey: string): Promise<string> {
+    const unknown = `the engine does not know the case ${caseKey}, so the application it belongs to is not known`;
+    const notRead = (e: unknown): Error => new Error(`the application of the case ${caseKey} could not be read from the engine: ${e instanceof Error ? e.message : String(e)}`);
     let ref = caseKey;
     if (caseKey.length > MAX_KEY_IN_PATH) {
-      const res = await request(`/api/v1/test-cases?q=${encodeURIComponent(caseKey)}&limit=5`);
-      const answer = await readText(res);
-      if (!res.ok) throw new Error(`could not look up ${caseKey.slice(0, 60)}...: HTTP ${res.status} ${answer.slice(0, 200)}`);
-      let found: unknown;
+      let id: string | null;
       try {
-        found = (JSON.parse(answer) as { data?: unknown } | null)?.data;
-      } catch {
-        throw new Error(`could not look up ${caseKey.slice(0, 60)}...: the engine's answer was not JSON: ${answer.slice(0, 200)}`);
+        id = await idOfLongKey(caseKey);
+      } catch (e) {
+        throw notRead(e);
       }
-      const match = Array.isArray(found) ? (found as Array<{ id?: unknown; key?: unknown } | null>).find((c) => c?.key === caseKey) : undefined;
-      if (typeof match?.id === 'string' && match.id) ref = match.id;
+      if (id === null) throw new Error(unknown);
+      ref = id;
     }
+    let res: Response;
+    try {
+      res = await request(`/api/v1/test-cases/${encodeURIComponent(ref)}`);
+    } catch (e) {
+      throw notRead(e);
+    }
+    const body = await readBody(res);
+    const answer = body ?? '';
+    if (res.status === 404) throw new Error(unknown);
+    if (!res.ok) throw notRead(`HTTP ${res.status} ${answer.slice(0, 200)}`);
+    // An answer that could not be read is not an answer without an application.
+    if (body === null) throw notRead(`HTTP ${res.status}, and the body of the answer could not be read`);
+    let app: unknown;
+    try {
+      app = (JSON.parse(answer) as { data?: { application?: { key?: unknown } | null } | null } | null)?.data?.application?.key;
+    } catch {
+      app = undefined;
+    }
+    if (!isName(app)) throw new Error(`the engine's answer for the case ${caseKey} names no application`);
+    return app;
+  }
+
+  async function clearTriage(caseKey: string): Promise<void> {
+    let ref = caseKey;
+    if (caseKey.length > MAX_KEY_IN_PATH) ref = (await idOfLongKey(caseKey)) ?? caseKey;
     const res = await request(`/api/v1/test-cases/${encodeURIComponent(ref)}/triage`, {
       method: 'PATCH',
       headers: writeHeaders,
@@ -228,5 +312,5 @@ export function makeEngine(base: string, fetchFn: typeof fetch = fetch, opts: En
     if (!res.ok) throw new Error(`could not clear the triage of ${caseKey.slice(0, 60)}: HTTP ${res.status} ${answer.slice(0, 200)}`);
   }
 
-  return { queueRun, waitRun, clearTriage };
+  return { applicationOf, queueRun, waitRun, clearTriage };
 }
