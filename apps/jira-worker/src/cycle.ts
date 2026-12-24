@@ -226,11 +226,17 @@ function recOf(d: WorkerDeps, key: string): IssueRecord {
   return r;
 }
 
-/** Moves the issue to `stage` (or keeps it), merges `bag` into its saved bookkeeping, and saves at once. */
+/**
+ * Moves the issue to `stage` (or keeps it), merges `bag` into its saved bookkeeping, and saves at once. A change of stage
+ * is one line in the log, `KEY: <old> → <new>`: the log of the first live run showed only the pick and the merge, and
+ * the stages in between stood in the state file only. The line holds the key and two stage names, nothing from Jira
+ * or from a run; a step that keeps the stage writes none.
+ */
 function put(d: WorkerDeps, key: string, stage: Stage, patch: Partial<IssueRecord> = {}, bag: Partial<Saved> = {}): IssueRecord {
   const r = recOf(d, key);
   const next = advance(d.state, key, stage, { ...patch, review: { ...saved(r), ...bag } as Record<string, unknown> });
   d.save();
+  if (r.stage !== stage) log(d, `${key}: ${r.stage} → ${stage}`);
   return next;
 }
 

@@ -538,6 +538,10 @@ test('makeLog writes one timestamped line to stdout and the log file, never a se
   assert.ok(printed[0]!.includes('abc'), 'values shorter than 6 characters are not masked (too many false hits)');
   assert.ok(!printed[0]!.includes('\n'));
   assert.equal(fs.readFileSync(file, 'utf8'), `${printed[0]}\n`);
+  // A stage change (live fix 3) reaches stdout and the file as the cycle wrote it, the arrow included.
+  log('KAN-12: implementing → pr-open');
+  assert.equal(printed[1], '2026-12-24T10:00:00.000Z KAN-12: implementing → pr-open');
+  assert.ok(fs.readFileSync(file, 'utf8').endsWith('\n2026-12-24T10:00:00.000Z KAN-12: implementing → pr-open\n'));
 });
 
 test('pathsFor resolves every file against the engine root, with either slash', () => {

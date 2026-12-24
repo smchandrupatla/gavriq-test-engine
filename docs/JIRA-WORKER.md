@@ -765,7 +765,12 @@ fails and every `[IMP-…]` issue is passed over).
 
 - `logs/jira-worker.state.json` saved progress (per issue, and the environment faults, the wait and the last stop the
   worker made itself); `.lock` beside it is the single-instance lock (pid, start, heartbeat).
-- `logs/jira-worker.log` the worker's own log (no `.env` values; no Jira bodies). It grows without limit; rotate it by hand.
+- `logs/jira-worker.log` the worker's own log (no `.env` values; no Jira bodies). Every change of an issue's stage is one
+  line there, for example `KAN-123: implementing → pr-open`: the key and the two stage names, nothing else. A step that
+  keeps the stage writes no such line, and a step back (`pr-open → implementing` after a failed check) or a park
+  (`pr-open → parked`) is written like any other. `grep "KAN-123: " logs/jira-worker.log` shows where an issue has been.
+  The first live run's log showed only the pick and the merge; these lines were added after it and have not been seen
+  in a live log yet. The log grows without limit; rotate it by hand.
 - `logs/jira-worker.stop` the stop file.
 - `logs/jira-worker.scratch` the empty folder the Jira runs start in (beside the state file; keep it empty).
 - `D:\smchandrupatla\gte-jw-reference` the engine reference worktree the review reads (see "What it changes").

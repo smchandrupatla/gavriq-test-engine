@@ -3648,3 +3648,58 @@ test('live fix 2: a long plan gives way to what the round must change, so the en
   assert.equal(await runCycle(ds), 'worked');
   assert.equal(short.cataloguePlans[1], `Change the code for KAN-330 and add tests.${HEAD}${shortNotes}`);
 });
+
+// ---------------------------------------------------------------- live fix 3: the log shows every stage change
+
+/** One stage change as the log writes it: the key and two stage names, nothing else. */
+const STAGE_CHANGE = /^KAN-\d+: (picked|reviewed|planned|claimed|implementing|pr-open|merged|deployed|proved|closed|parked) → (picked|reviewed|planned|claimed|implementing|pr-open|merged|deployed|proved|closed|parked)$/;
+const stageChanges = (w: World, key: string): string[] => w.logs.filter((l) => l.startsWith(`${key}: `) && l.includes(' → '));
+
+test('live fix 3: the log shows every stage change of an issue once, in order, with the key and the stage names only', async () => {
+  const w = new World();
+  w.addIssue({ key: 'KAN-331', summary: 'A title → with an arrow of its own' });
+  const d = w.deps();
+  await w.runUntil(d, () => stageOf(w, 'KAN-331') === 'closed');
+  assert.equal(stageOf(w, 'KAN-331'), 'closed');
+  assert.deepEqual(stageChanges(w, 'KAN-331'), [
+    'KAN-331: picked → reviewed',
+    'KAN-331: reviewed → claimed',
+    'KAN-331: claimed → implementing',
+    'KAN-331: implementing → pr-open',
+    'KAN-331: pr-open → merged',
+    'KAN-331: merged → deployed',
+    'KAN-331: deployed → proved',
+    'KAN-331: proved → closed',
+  ]);
+  for (const line of w.logs.filter((l) => l.includes('→'))) assert.match(line, STAGE_CHANGE, 'the key and the stage names, and nothing from Jira or from a run');
+});
+
+test('live fix 3: a step that keeps the stage logs no stage change, and a step back or a park is logged like any other', async () => {
+  // The diff review sends the first round back (the stage stays `implementing`), and later the check of the pull request fails.
+  const w = new World({ review: engineOnly, checkFails: failsOnce, approve: (_k, n) => n !== 1 });
+  w.addIssue({ key: 'KAN-332' });
+  const d = w.deps();
+  await w.runUntil(d, () => stageOf(w, 'KAN-332') === 'merged');
+  assert.equal(stageOf(w, 'KAN-332'), 'merged');
+  assert.equal(w.times('implementCatalogue'), 3, 'three rounds were made');
+  assert.equal(w.rec('KAN-332').attempts, 1);
+  assert.deepEqual(stageChanges(w, 'KAN-332'), [
+    'KAN-332: picked → reviewed',
+    'KAN-332: reviewed → claimed',
+    'KAN-332: claimed → implementing',
+    'KAN-332: implementing → pr-open',
+    'KAN-332: pr-open → implementing',
+    'KAN-332: implementing → pr-open',
+    'KAN-332: pr-open → merged',
+  ]);
+
+  // A planned issue and a parked one.
+  const p = new World({ prFate: () => 'never', mergeWaitMin: 45 });
+  p.addIssue({ key: 'KAN-333' });
+  p.addIssue({ key: 'KAN-334', type: 'Story' });
+  const dp = p.deps();
+  await p.runUntil(dp, () => stageOf(p, 'KAN-333') === 'parked' && stageOf(p, 'KAN-334') === 'planned');
+  assert.equal(stageChanges(p, 'KAN-333').at(-1), 'KAN-333: pr-open → parked');
+  assert.deepEqual(stageChanges(p, 'KAN-334'), ['KAN-334: picked → reviewed', 'KAN-334: reviewed → planned']);
+  for (const line of [...w.logs, ...p.logs].filter((l) => l.includes('→'))) assert.match(line, STAGE_CHANGE);
+});
