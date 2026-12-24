@@ -155,7 +155,8 @@ const defaultCatalogue = (key: string): CatalogueSpec => ({
   tests: [{ name: `${key}-CASE-1 saved report opens`, kind: 'catalogue', path: 'apps/api/src/catalog/kan-cases.ts', status: 'passed' }],
 });
 
-interface GhPr { repo: RepoName; branch: string; cwd: string; number: number; url: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; mergeCommit: string; polls: number; head: string; pushes: number }
+/** `onGitHub`: the branch's files as they were last pushed. A merge takes those, never commits that were only made locally. */
+interface GhPr { repo: RepoName; branch: string; cwd: string; number: number; url: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; mergeCommit: string; polls: number; head: string; pushes: number; onGitHub: Map<string, string[]> }
 
 /**
  * Every fake call is logged here. A cycle that loops for ever on fakes that answer at once never yields to the event loop,
@@ -478,7 +479,7 @@ class World {
           this.prCreates++;
           const number = 100 + this.gh.length;
           const url = `https://github.com/gavriq/${o.repo}/pull/${number}`;
-          this.gh.push({ repo: o.repo, branch: o.branch, cwd, number, url, state: 'OPEN', mergeCommit: sha(number), polls: 0, head: sha(1000 + number), pushes: 0 });
+          this.gh.push({ repo: o.repo, branch: o.branch, cwd, number, url, state: 'OPEN', mergeCommit: sha(number), polls: 0, head: sha(1000 + number), pushes: 0, onGitHub: copyFiles(this.files(cwd)) });
           this.openedUrls.add(url);
           return { repo: o.repo, number, url, merged: false };
         },
@@ -497,7 +498,7 @@ class World {
             // A merge commit: main gets the branch's catalogue lines on top of whatever main has by now.
             if (p.repo === 'engine') {
               const main = this.files('main');
-              for (const [f, l] of this.files(p.cwd)) main.set(f, [...new Set([...(main.get(f) ?? []), ...l])]);
+              for (const [f, l] of p.onGitHub) main.set(f, [...new Set([...(main.get(f) ?? []), ...l])]);
             }
           }
           if (p.state === 'OPEN' && fate === 'close') p.state = 'CLOSED';
@@ -518,6 +519,7 @@ class World {
           const err = this.cfg.pushError?.(p.repo);
           if (err) throw err;
           p.pushes++;
+          p.onGitHub = copyFiles(this.files(cwd));
           this.notPushed.delete(cwd);
           if (this.cfg.pushMovesHead) p.head = sha(2000 + p.number * 10 + p.pushes);
         },
@@ -3469,17 +3471,8 @@ test('live fix 2: a pull request merged in spite of a failed check counts as mer
   assert.equal(w.rec('KAN-317').attempts, 0);
   assert.equal(w.times('baseChecksRed') + w.times('failedCheckLog'), 0);
 
-  // Merged by a person while the fix round ran: nothing is pushed to it any more, and it counts as merged.
-  const late = new World({ review: engineOnly, checkFails: engineFails });
-  late.addIssue({ key: 'KAN-322' });
-  const d = late.deps();
-  assert.equal(await runCycle(d), 'worked');
-  assert.equal(stageOf(late, 'KAN-322'), 'implementing');
-  late.cfg.mergedDespiteChecks = true;
-  assert.equal(await runCycle(d), 'worked');
-  assert.equal(stageOf(late, 'KAN-322'), 'merged');
-  assert.equal(late.pushCalls.length, 0);
-  assert.ok(late.logs.some((l) => /KAN-322: .* is merged, so nothing is pushed to it/.test(l)), late.logs.join(' | '));
+  // Merged by a person while the fix round ran (KAN-322), or before it started (KAN-345): the tests of fix round 1 at
+  // the end of this file, which check the record (files, tests, case keys) and the proof as well as the stage.
 });
 
 test('live fix 2: a log that cannot be read does not hold the fix up', async () => {
@@ -3823,4 +3816,344 @@ test('fix round 1 (I1): main is fetched after the pull, so what main changed in 
   assert.equal(f.times('implementCatalogue'), 1, 'no round without a fresh main');
   assert.ok(f.notes.some((n) => /could not resolve host/.test(n.comment)) && !f.notes.some((n) => ENGINE_REFUSED.test(n.comment)));
   assert.equal(f.pushCalls.length, 0);
+});
+
+test('fix round 1 (I2): a pull request merged while a fix round ran: the record keeps what was pushed, never the round that was dropped', async () => {
+  // Sand Bench. The second round adds a test file; a person merges the pull request while that round runs.
+  const extra: TestRecord = { name: 'the extra case of round two', kind: 'unit', path: 'tests/reports-extra.test.ts' };
+  const w = new World({
+    checkFails: (repo, pushes) => (repo === 'sand-bench' && pushes === 0 ? [SMOKE] : []),
+    production: (_key, n) => {
+      if (n < 2) return defaultProduction();
+      w.cfg.mergedDespiteChecks = true;
+      return { commit: [...defaultProduction().commit, 'tests/reports-extra.test.ts', 'apps/api/src/extra.ts'], deleted: ['apps/api/src/old.ts'], tests: [...defaultProduction().tests, extra] };
+    },
+  });
+  w.addIssue({ key: 'KAN-343' });
+  const d = w.deps();
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-343'), 'implementing');
+  const before = w.rec('KAN-343');
+  const pushedTests = before.tests.map((t) => ({ ...t }));
+  assert.deepEqual(before.changedFiles, defaultProduction().commit);
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-343'), 'merged');
+  assert.equal(w.times('implementProduction'), 2, 'the round ran');
+  assert.equal(w.pushCalls.length, 0, 'and nothing of it was pushed');
+  const rec = w.rec('KAN-343');
+  assert.equal(rec.attempts, 1, 'no attempt is counted for it');
+  assert.deepEqual(rec.changedFiles, defaultProduction().commit, 'the files that were pushed and merged, not the dropped round\'s');
+  assert.deepEqual(rec.tests, pushedTests, 'the tests that are on main, with the results the worker\'s own run gave');
+  assert.deepEqual(factsOf(w, 'KAN-343').deleted?.sandBench, [], 'no deletion of the dropped round');
+  assert.ok(
+    w.logs.some((l) => /^KAN-343: https:\/\/github\.com\/gavriq\/sand-bench\/pull\/\d+ was merged while a round of the worker ran: the commits of that round were not pushed and are not on main, so the record keeps what was pushed before$/.test(l)),
+    w.logs.join(' | '),
+  );
+  // Sand Bench is proved from main, not from the issue worktree: the issue closes, and its record names nothing that is not on main.
+  await w.runUntil(d, () => stageOf(w, 'KAN-343') === 'closed');
+  assert.equal(stageOf(w, 'KAN-343'), 'closed');
+  const closing = w.records.find((r) => r.key === 'KAN-343');
+  assert.ok(closing);
+  assert.equal(closing.facts.tests.some((t) => t.path === 'tests/reports-extra.test.ts'), false);
+  assert.equal(closing.facts.changedFiles.some((f) => /reports-extra|extra\.ts|old\.ts/.test(f)), false, closing.facts.changedFiles.join(', '));
+  assert.equal(closing.text.includes('reports-extra'), false);
+  assert.equal(proofAttempts(w, 'KAN-343'), 0);
+
+  // Two pull requests, both with a failed check. The round runs in both repositories; Sand Bench's is merged while it
+  // runs, the test engine's is still open and gets its push. Only the repository of the merged one goes back.
+  let held = false;
+  const both: World = new World({
+    checkFails: (_repo, pushes) => (pushes === 0 ? [SMOKE] : []),
+    prFate: (repo) => (repo === 'engine' && held && both.pushCalls.length === 0 ? 'never' : 'merge'),
+    production: (_key, n) => {
+      if (n < 2) return defaultProduction();
+      both.cfg.mergedDespiteChecks = true;
+      held = true;
+      return { commit: [...defaultProduction().commit, 'tests/reports-extra.test.ts'], tests: [...defaultProduction().tests, extra] };
+    },
+    catalogue: (key, n) => (n < 2 ? defaultCatalogue(key) : { ...defaultCatalogue(key), commit: [...defaultCatalogue(key).commit, 'docs/round-two.md'] }),
+  });
+  both.addIssue({ key: 'KAN-351' });
+  const db = both.deps();
+  assert.equal(await runCycle(db), 'worked');
+  assert.equal(stageOf(both, 'KAN-351'), 'implementing');
+  const sbTests = both.rec('KAN-351').tests.filter((t) => t.kind !== 'catalogue').map((t) => ({ ...t }));
+  assert.equal(await runCycle(db), 'worked');
+  assert.equal(stageOf(both, 'KAN-351'), 'merged', both.logs.join(' | '));
+  assert.equal(both.rec('KAN-351').attempts, 1);
+  assert.deepEqual(both.pushCalls.map((p) => p.cwd), [enWt('KAN-351')], 'the open pull request got its push');
+  assert.deepEqual(both.rec('KAN-351').changedFiles, defaultProduction().commit, 'Sand Bench: what was pushed');
+  assert.deepEqual(both.rec('KAN-351').tests.filter((t) => t.kind !== 'catalogue'), sbTests);
+  assert.deepEqual(factsOf(both, 'KAN-351').engineFiles, ['apps/api/src/catalog/kan-cases.ts', 'docs/round-two.md'], 'the test engine: the round that was pushed');
+  assert.deepEqual(both.rec('KAN-351').tests.filter((t) => t.kind === 'catalogue').map((t) => t.name), ['KAN-351-CASE-1'], 'and its case is still in the record');
+  assert.equal(both.logs.filter((l) => /was merged while a round of the worker ran/.test(l)).length, 1);
+  await both.runUntil(db, () => stageOf(both, 'KAN-351') === 'closed');
+  assert.equal(stageOf(both, 'KAN-351'), 'closed', 'the pushed engine round is on main, so the proof goes through');
+  assert.equal(proofAttempts(both, 'KAN-351'), 0);
+});
+
+test('fix round 1 (I2): in the engine the record goes back too, and the proof says in plain words why the worktree cannot be brought to main', async () => {
+  const late = new World({
+    review: engineOnly,
+    checkFails: engineFails,
+    catalogue: (key, n) => {
+      if (n < 2) return defaultCatalogue(key);
+      late.cfg.mergedDespiteChecks = true;
+      return {
+        commit: ['apps/api/src/catalog/kan-cases.ts', 'apps/api/src/catalog/kan-more-cases.ts', 'tests/kan-322-more.test.ts'],
+        caseKeys: [`${key}-CASE-1`, `${key}-CASE-2`, `${key}-CASE-9`],
+        added: [`  { key: '${key}-CASE-1', title: 'saved report opens' },`, `  { key: '${key}-CASE-2', title: 'saved report opens twice' },`],
+        tests: [],
+      };
+    },
+  });
+  late.addIssue({ key: 'KAN-322' });
+  const d = late.deps();
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(late, 'KAN-322'), 'implementing');
+  const pushedTests = late.rec('KAN-322').tests.map((t) => ({ ...t }));
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(late, 'KAN-322'), 'merged');
+  assert.equal(late.times('implementCatalogue'), 2);
+  assert.equal(late.pushCalls.length, 0);
+  const rec = late.rec('KAN-322');
+  assert.equal(rec.attempts, 1);
+  assert.deepEqual(factsOf(late, 'KAN-322').engineFiles, ['apps/api/src/catalog/kan-cases.ts'], 'the files that were pushed and merged');
+  assert.deepEqual(rec.catalogueFiles, ['apps/api/src/catalog/kan-cases.ts']);
+  assert.deepEqual(rec.newCaseKeys, ['KAN-322-CASE-1'], 'no case key of the dropped round');
+  assert.deepEqual(rec.tests, pushedTests);
+  assert.deepEqual(factsOf(late, 'KAN-322').droppedKeys, [], 'nor a key that round reported and did not add');
+  assert.ok(late.logs.some((l) => /KAN-322: .*\/pull\/\d+ was merged while a round of the worker ran: the commits of that round were not pushed/.test(l)), late.logs.join(' | '));
+
+  // The proof: the engine worktree holds the commits that were never pushed, so git cannot fast-forward it to main.
+  // The worker discards nothing; it stops on the issue at once and says what happened and what to do by hand.
+  await late.runUntil(d, () => stageOf(late, 'KAN-322') === 'parked');
+  assert.equal(stageOf(late, 'KAN-322'), 'parked', late.logs.join(' | '));
+  const why = late.rec('KAN-322').parkedReason ?? '';
+  assert.match(why, /was merged while a round of the worker was still running/);
+  assert.match(why, /The commits of that round were never pushed and are still in the engine worktree, so git cannot fast-forward it to main and the new cases cannot be rolled into the engine/);
+  assert.match(why, /Not possible to fast-forward/, 'with what git said');
+  assert.match(why, /The worker never discards commits\./);
+  assert.match(why, /git branch -m claude\/jira-kan-322-\S+ claude\/jira-kan-322-\S+-not-pushed/);
+  assert.match(why, /--retry KAN-322/);
+  assert.equal(proofAttempts(late, 'KAN-322'), 0, 'no proof attempt is spent on something no attempt can change');
+  assert.equal(late.registerCalls.length, 0, 'nothing was rolled into the engine');
+  assert.equal(late.times('git ff-merge'), 1, 'one try, and nothing after it');
+  assert.ok(late.issue('KAN-322').labels.includes('worker-parked'));
+  assert.equal(late.rec('KAN-322').parkedFrom, 'deployed');
+
+  // What the reason asks a person to do leads on: the unpushed commits moved out of the way (their branch renamed, so
+  // the worktree is made again from main), the label taken off, and --retry. The proof then rolls in what is on main.
+  late.notPushed.delete(enWt('KAN-322'));
+  ownerUnparks(late, 'KAN-322');
+  assert.equal(retryParked(late.state, 'KAN-322', new Date(late.clock)).ok, true);
+  await late.runUntil(d, () => stageOf(late, 'KAN-322') === 'closed');
+  assert.equal(stageOf(late, 'KAN-322'), 'closed', late.logs.join(' | '));
+  assert.deepEqual(late.registerCalls.map((c) => c.keys), [['KAN-322-CASE-1']]);
+  assert.deepEqual(late.copied.at(-1), { 'apps/api/src/catalog/kan-cases.ts': ["  { key: 'KAN-322-CASE-1', title: 'saved report opens' },"] }, 'main\'s content: the line that was pushed, not the lines of the dropped round');
+  assert.deepEqual(late.records.find((r) => r.key === 'KAN-322')?.facts.changedFiles, ['test engine: apps/api/src/catalog/kan-cases.ts']);
+
+  // A fast-forward that fails for another reason is what it was before: a proof attempt with git's own words.
+  const plain = new World({ review: engineOnly, ffFails: true });
+  plain.addIssue({ key: 'KAN-344' });
+  const dp = plain.deps();
+  assert.equal(await runCycle(dp), 'worked');
+  await plain.runUntil(dp, () => proofAttempts(plain, 'KAN-344') === 1);
+  assert.equal(proofAttempts(plain, 'KAN-344'), 1);
+  assert.equal(stageOf(plain, 'KAN-344'), 'merged', 'back to the next proof window, not parked');
+  assert.ok(plain.notes.some((n) => /could not be brought to origin\/main/.test(n.comment)) && !plain.notes.some((n) => /never pushed/.test(n.comment)));
+
+  // A round was dropped, but at the proof it is the fetch that fails (the network): the next attempt can go through, so
+  // this is a proof attempt as before and not the end of the issue.
+  let down = false;
+  const net = new World({
+    review: engineOnly,
+    checkFails: engineFails,
+    catalogue: (key, n) => {
+      if (n < 2) return defaultCatalogue(key);
+      net.cfg.mergedDespiteChecks = true;
+      return { ...defaultCatalogue(key), commit: [...defaultCatalogue(key).commit, 'docs/late.md'] };
+    },
+    onFetch: () => {
+      if (down) throw Object.assign(new Error('fatal: unable to access the remote: could not resolve host'), { status: 128 });
+    },
+  });
+  net.addIssue({ key: 'KAN-350' });
+  const dn = net.deps();
+  assert.equal(await runCycle(dn), 'worked');
+  assert.equal(await runCycle(dn), 'worked');
+  assert.equal(stageOf(net, 'KAN-350'), 'merged');
+  down = true;
+  await net.runUntil(dn, () => proofAttempts(net, 'KAN-350') === 1);
+  assert.equal(proofAttempts(net, 'KAN-350'), 1);
+  assert.equal(stageOf(net, 'KAN-350'), 'merged');
+  assert.ok(net.notes.some((n) => /could not be brought to origin\/main/.test(n.comment) && /could not resolve host/.test(n.comment)));
+  assert.equal(net.notes.some((n) => /never pushed/.test(n.comment)), false);
+  assert.equal(net.times('git ff-merge'), 0, 'the fast-forward was not reached');
+});
+
+test('fix round 1 (I2): a pull request that is merged already gets no further round, also after a round that failed', async () => {
+  // Merged by a person between the failed check and the next cycle: no pull, no round, no push.
+  const early = new World({ review: engineOnly, checkFails: engineFails });
+  early.addIssue({ key: 'KAN-345' });
+  const d = early.deps();
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(early, 'KAN-345'), 'implementing');
+  const pushed = JSON.stringify([early.rec('KAN-345').tests, early.rec('KAN-345').newCaseKeys, factsOf(early, 'KAN-345').engineFiles]);
+  early.cfg.mergedDespiteChecks = true;
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(early, 'KAN-345'), 'merged');
+  assert.equal(early.times('implementCatalogue'), 1, 'no round on a merged pull request');
+  assert.equal(early.pullCalls.length + early.pushCalls.length, 0);
+  assert.equal(JSON.stringify([early.rec('KAN-345').tests, early.rec('KAN-345').newCaseKeys, factsOf(early, 'KAN-345').engineFiles]), pushed);
+  assert.ok(early.logs.some((l) => /KAN-345: .*\/pull\/\d+ is merged already, so no further round is made in the test engine/.test(l)), early.logs.join(' | '));
+  await early.runUntil(d, () => stageOf(early, 'KAN-345') === 'closed');
+  assert.equal(stageOf(early, 'KAN-345'), 'closed', 'nothing was left unpushed, so the proof goes through');
+
+  // The round ran and failed its own checks while the pull request was merged: the next cycle sees the merge, takes the
+  // round's facts out of the record again, and makes no further round.
+  let broken = false;
+  const failed = new World({
+    checkFails: (repo, pushes) => (repo === 'sand-bench' && pushes === 0 ? [SMOKE] : []),
+    production: (_key, n) => {
+      if (n < 2) return defaultProduction();
+      failed.cfg.mergedDespiteChecks = true;
+      broken = true;
+      return { commit: [...defaultProduction().commit, 'apps/api/src/extra.ts'], tests: defaultProduction().tests };
+    },
+    typeCheck: (wt) => (broken && wt.includes('sbe-wt-') ? tscLine('apps/api/src/extra.ts') : ''),
+  });
+  failed.addIssue({ key: 'KAN-346' });
+  const df = failed.deps();
+  assert.equal(await runCycle(df), 'worked');
+  assert.equal(await runCycle(df), 'worked');
+  assert.equal(stageOf(failed, 'KAN-346'), 'implementing');
+  assert.equal(failed.rec('KAN-346').attempts, 2, 'the failed check, then the type check of the round');
+  assert.ok((failed.rec('KAN-346').changedFiles ?? []).includes('apps/api/src/extra.ts'), 'the record holds the round that is still under way');
+  assert.equal(await runCycle(df), 'worked');
+  assert.equal(stageOf(failed, 'KAN-346'), 'merged');
+  assert.equal(failed.times('implementProduction'), 2, 'no third round');
+  assert.equal(failed.rec('KAN-346').attempts, 2);
+  assert.deepEqual(failed.rec('KAN-346').changedFiles, defaultProduction().commit, 'the record is what was pushed and merged');
+  assert.equal(failed.pushCalls.length, 0);
+  assert.ok(failed.logs.some((l) => /KAN-346: .* was merged while a round of the worker ran: the commits of that round were not pushed/.test(l)), failed.logs.join(' | '));
+  await failed.runUntil(df, () => stageOf(failed, 'KAN-346') === 'closed');
+  assert.equal(stageOf(failed, 'KAN-346'), 'closed');
+  assert.equal(failed.records.find((r) => r.key === 'KAN-346')?.facts.changedFiles.some((f) => f.includes('extra.ts')), false);
+});
+
+test('fix round 1 (I2): what counts as pushed moves on with every push, and a state saved before this rule is kept from the start of the round', async () => {
+  // Round two is pushed (it adds a file); round three is dropped by a merge: the record goes back to round two, not to round one.
+  const w = new World({
+    review: engineOnly,
+    checkFails: (repo, pushes) => (repo === 'engine' && pushes < 2 ? [SMOKE] : []),
+    catalogue: (key, n) => {
+      if (n === 1) return defaultCatalogue(key);
+      if (n === 3) w.cfg.mergedDespiteChecks = true;
+      return { ...defaultCatalogue(key), commit: ['apps/api/src/catalog/kan-cases.ts', n === 2 ? 'docs/round-two.md' : 'docs/round-three.md'] };
+    },
+  });
+  w.addIssue({ key: 'KAN-347' });
+  const d = w.deps();
+  assert.equal(await runCycle(d), 'worked');
+  w.clock += 7 * MIN;
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(w.pushCalls.length, 1, 'round two was pushed');
+  assert.equal(stageOf(w, 'KAN-347'), 'implementing', 'and its check failed again');
+  w.clock += 7 * MIN;
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-347'), 'merged');
+  assert.equal(w.pushCalls.length, 1);
+  assert.deepEqual(factsOf(w, 'KAN-347').engineFiles, ['apps/api/src/catalog/kan-cases.ts', 'docs/round-two.md']);
+
+  // A round that failed its own checks was never pushed, so it never becomes "what was pushed": the round after it is
+  // dropped by a merge, and the record goes back past both of them.
+  let bad = false;
+  const twice = new World({
+    review: engineOnly,
+    checkFails: engineFails,
+    catalogue: (key, n) => {
+      if (n === 1) return defaultCatalogue(key);
+      bad = n === 2;
+      if (n === 3) twice.cfg.mergedDespiteChecks = true;
+      return { ...defaultCatalogue(key), commit: [...defaultCatalogue(key).commit, 'tests/kan-349-more.test.ts', ...(n === 3 ? ['docs/round-three.md'] : [])] };
+    },
+    typeCheck: (wt) => (bad && wt.includes('gte-jw-') ? tscLine('tests/kan-349-more.test.ts') : ''),
+  });
+  twice.addIssue({ key: 'KAN-349' });
+  const dt = twice.deps();
+  assert.equal(await runCycle(dt), 'worked');
+  assert.equal(await runCycle(dt), 'worked');
+  assert.equal(twice.rec('KAN-349').attempts, 2, 'the failed check, then the type check of round two');
+  assert.deepEqual(factsOf(twice, 'KAN-349').engineFiles, ['apps/api/src/catalog/kan-cases.ts', 'tests/kan-349-more.test.ts']);
+  assert.equal(await runCycle(dt), 'worked');
+  assert.equal(stageOf(twice, 'KAN-349'), 'merged', twice.logs.join(' | '));
+  assert.equal(twice.times('implementCatalogue'), 3);
+  assert.equal(twice.pushCalls.length, 0);
+  assert.equal(twice.rec('KAN-349').attempts, 2);
+  assert.deepEqual(factsOf(twice, 'KAN-349').engineFiles, ['apps/api/src/catalog/kan-cases.ts'], 'what the pull request was opened with');
+
+  // A state saved by the code before this rule has no such note: it is taken when the first later round starts.
+  const old = new World({
+    review: engineOnly,
+    checkFails: engineFails,
+    catalogue: (key, n) => {
+      if (n < 2) return defaultCatalogue(key);
+      old.cfg.mergedDespiteChecks = true;
+      return { ...defaultCatalogue(key), commit: ['apps/api/src/catalog/kan-cases.ts', 'docs/late.md'] };
+    },
+  });
+  old.addIssue({ key: 'KAN-348' });
+  const dOld = old.deps();
+  assert.equal(await runCycle(dOld), 'worked');
+  const bag = old.rec('KAN-348').review as Record<string, unknown>;
+  assert.ok(bag.pushed, 'the new code notes what was pushed when it opens the pull request');
+  delete bag.pushed;
+  delete bag.roundNotPushed;
+  assert.equal(await runCycle(dOld), 'worked');
+  assert.equal(stageOf(old, 'KAN-348'), 'merged');
+  assert.deepEqual(factsOf(old, 'KAN-348').engineFiles, ['apps/api/src/catalog/kan-cases.ts']);
+});
+
+test('fix round 1 (I2): only a merge counts, and only a round that started: a closed pull request and a failed pull are not taken for a dropped round', async () => {
+  // Closed without being merged while the issue waits for its fix round: never recorded or logged as merged. It is
+  // the merge wait's to park, as before.
+  let closing = false;
+  const shut = new World({ review: engineOnly, checkFails: engineFails, prFate: () => (closing ? 'close' : 'merge') });
+  shut.addIssue({ key: 'KAN-352' });
+  const d = shut.deps();
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(shut, 'KAN-352'), 'implementing');
+  closing = true;
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(shut, 'KAN-352'), 'parked');
+  assert.match(shut.rec('KAN-352').parkedReason ?? '', /was closed without being merged/);
+  assert.equal(shut.logs.some((l) => /is merged already|was merged while a round/.test(l)), false, shut.logs.join(' | '));
+  assert.ok(shut.logs.some((l) => /KAN-352: .*\/pull\/\d+ is closed, so nothing is pushed to it/.test(l)));
+  assert.equal(shut.pushCalls.length, 0);
+
+  // The pull before the round fails, so no round starts and nothing is marked as not pushed. Merged after that, the
+  // pull request is simply merged: there is no round to take out of the record.
+  let pullFails = false;
+  const noRound = new World({
+    review: engineOnly,
+    checkFails: engineFails,
+    pullError: () => (pullFails ? new Error('fatal: Not possible to fast-forward, aborting.') : undefined),
+  });
+  noRound.addIssue({ key: 'KAN-353' });
+  const dn = noRound.deps();
+  assert.equal(await runCycle(dn), 'worked');
+  pullFails = true;
+  assert.equal(await runCycle(dn), 'worked');
+  assert.equal(stageOf(noRound, 'KAN-353'), 'implementing');
+  assert.equal(noRound.rec('KAN-353').attempts, 2);
+  assert.equal(noRound.times('implementCatalogue'), 1);
+  assert.notEqual((factsOf(noRound, 'KAN-353').roundNotPushed as { engine?: boolean } | undefined)?.engine, true, 'no round started');
+  noRound.cfg.mergedDespiteChecks = true;
+  assert.equal(await runCycle(dn), 'worked');
+  assert.equal(stageOf(noRound, 'KAN-353'), 'merged');
+  assert.ok(noRound.logs.some((l) => /KAN-353: .*\/pull\/\d+ is merged already, so no further round is made in the test engine/.test(l)), noRound.logs.join(' | '));
+  assert.equal(noRound.logs.some((l) => /was merged while a round/.test(l)), false);
+  await noRound.runUntil(dn, () => stageOf(noRound, 'KAN-353') === 'closed');
+  assert.equal(stageOf(noRound, 'KAN-353'), 'closed');
 });
