@@ -476,8 +476,12 @@ async function failAttempt(d: WorkerDeps, key: string, why: string, stage?: Stag
   return 'worked';
 }
 
-/** A stage threw: what that means for the issue. Nothing here rethrows, so one issue can never crash the loop. */
-async function failure(d: WorkerDeps, key: string, e: unknown, where: string): Promise<CycleResult> {
+/**
+ * A stage threw: what that means for the issue. Nothing here rethrows, so one issue can never crash the loop. `bag` is
+ * saved with the failed attempt and only with it: where nothing is counted (the hourly limit, a tripped breaker, an
+ * outage, an environment fault) and where the issue is parked for another reason, the saved bookkeeping stays as it is.
+ */
+async function failure(d: WorkerDeps, key: string, e: unknown, where: string, bag: Partial<Saved> = {}): Promise<CycleResult> {
   if (e instanceof StageNotRunError) return 'idle'; // the hourly limit: try later, count nothing
   if (d.breaker.tripped) return 'tripped'; // Claude itself is not working: not this issue's attempt
   if (e instanceof StageOutageError) return outage(d, e); // one run that said nothing: wait, count nothing
@@ -497,7 +501,7 @@ async function failure(d: WorkerDeps, key: string, e: unknown, where: string): P
   if (e instanceof RecordTooLargeError) {
     return park(d, key, `the closing record for ${key} is too long for one Jira comment even in its shortest form, so it cannot be posted: ${errText(e)}`, ['worker-parked']);
   }
-  return failAttempt(d, key, `the ${where} step failed: ${errText(e)}`);
+  return failAttempt(d, key, `the ${where} step failed: ${errText(e)}`, undefined, bag);
 }
 
 async function removeWorktrees(d: WorkerDeps, key: string): Promise<void> {
@@ -578,6 +582,12 @@ export function retryParked(state: WorkerState, key: string, now: Date): RetryOu
   }
   // The wait for the merge agents starts over: a pull request merged since the park is seen at the first look.
   if (to === 'pr-open') bag.prWaitFrom = now.toISOString();
+  // No engine run of before the park is waited for again: what it would give is as old as the park, and the build it
+  // ran on may be gone. The reruns queue every case afresh. At `proved` the gated results are in the record already and
+  // nothing reads the engine through `run` again, so it stays as the name "Verified on" gives that run; only the
+  // linked cases' runs, which would still be waited for, go.
+  if (to === 'merged' || to === 'deployed') delete bag.run;
+  if (to === 'merged' || to === 'deployed' || to === 'proved') delete bag.linkedRun;
   const next: IssueRecord = { ...r, stage: to, attempts: 0, proofAttempts: 0, updatedAt: now.toISOString(), review: bag as Record<string, unknown> };
   delete next.parkedReason;
   state.issues[key] = next;
@@ -1807,6 +1817,12 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
     // Only the cases no saved run holds are queued: a restart waits for the runs it finds and queues none of them again.
     const open = keys.filter((k) => !runs.some((run) => run.keys.includes(k)));
     if (open.length) {
+      // A failed attempt keeps no run of this step, as a failed closing check keeps none: when a lookup or a queueing
+      // fails and the attempt is counted, the runs saved so far are taken out of the record with it, so the next attempt
+      // (also one after a park and `--retry`) queues every case afresh and reads no result from before the failure.
+      // `failure` does both in one save, and clears nothing where it counts nothing. A stop or a crash is no failed
+      // attempt: the saved runs stay, and the restart waits for them.
+      const queueFailed = (e: unknown): Promise<CycleResult> => failure(d, key, e, 'proof (deployed)', { run: undefined });
       let places: Place[];
       try {
         // Every case is asked about before anything is queued: one case without a place means no run at all.
@@ -1814,11 +1830,17 @@ async function rerun(d: WorkerDeps, key: string): Promise<Step> {
       } catch (e) {
         // While the engine or the local Sand Bench is down the question says nothing about the issue: a wait, no attempt.
         if (!(await environmentOk(d))) return environmentFault(d, masked(d, `where the cases of ${key} run could not be told, so nothing was queued: ${errText(e)}`));
-        throw e;
+        return queueFailed(e);
       }
       for (const p of places) {
-        // Saved as soon as it is queued: when a later run is refused, the earlier ones are waited for and not queued again.
-        runs = [...runs, { id: await d.engine.queueRun(p.keys, p.app, p.env), keys: p.keys, app: p.app, env: p.env }];
+        let id: string;
+        try {
+          id = await d.engine.queueRun(p.keys, p.app, p.env);
+        } catch (e) {
+          return queueFailed(e);
+        }
+        // Saved as soon as it is queued: a worker that stops or dies before the next one waits for it after the restart.
+        runs = [...runs, { id, keys: p.keys, app: p.app, env: p.env }];
         r = put(d, key, 'deployed', {}, { run: toSave(runs) });
       }
       if (d.stopRequested()) return 'stopped';
