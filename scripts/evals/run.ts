@@ -8,7 +8,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runFixerEval, type EvalRun } from '../../evals/lib/runner.js';
+import { runFixerEval, runInsightsEval, type EvalRun } from '../../evals/lib/runner.js';
 import type { Split } from '../../evals/lib/split.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -23,6 +23,7 @@ const promptModule = args.includes('--prompt-module') ? flag('prompt-module', ''
 
 const RUNNERS: Record<string, () => Promise<EvalRun>> = {
   'fixer-quality': () => runFixerEval({ split, limit, concurrency, promptModule }),
+  'insights-review': () => runInsightsEval({ split, limit, concurrency }),
 };
 
 const run = RUNNERS[target];
@@ -30,7 +31,7 @@ if (!run || !['dev', 'holdout'].includes(split) || (limit !== 'all' && !(limit >
   console.error(`usage: npx tsx scripts/evals/run.ts <${Object.keys(RUNNERS).join('|')}> --split dev|holdout [--limit 40|all] [--concurrency 2] [--prompt-module path] [--json]`);
   process.exit(2);
 }
-const result = await run();
+const result = await run().catch((e: Error) => { console.error(e.message); process.exit(1); });
 const dir = path.join(ROOT, 'evals/runs');
 mkdirSync(dir, { recursive: true });
 const file = path.join(dir, `${target}-${split}-${result.started_at.replace(/[:.]/g, '-')}.json`);

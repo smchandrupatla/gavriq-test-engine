@@ -11,6 +11,8 @@ import { labelFor } from '../../evals/lib/labels.js';
 import { splitOf } from '../../evals/lib/split.js';
 import type { FixerEvalCase } from '../../evals/fixer-quality/case.js';
 import { findCaseSource } from '../../apps/api/src/routes/catalog-source.js';
+import { reviewOf, type Analysis } from '../../apps/api/src/insights/analysis.js';
+import type { InsightsEvalCase } from '../../evals/lib/runner.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -64,7 +66,23 @@ function exportFixerQuality(container: string): void {
   writeCases('fixer-quality', kept);
 }
 
-const TARGETS: Record<string, (container: string) => void> = { 'fixer-quality': exportFixerQuality };
+function exportInsightsReview(container: string): void {
+  const rows = psqlJson<Array<{ app: string; version: number; snapshot: InsightsEvalCase['snapshot']; prev: { version: number; created_at: string; kpis: unknown; analysis: Analysis } | null }> | null>(container, `
+    select json_agg(t) from (
+      select a.key as app, q.version, q.snapshot,
+        (select json_build_object('version', p.version, 'created_at', p.created_at, 'kpis', p.snapshot->'kpis', 'analysis', p.analysis)
+           from quality_insights p where p.application_id = q.application_id and p.status = 'ready' and p.version < q.version
+           order by p.version desc limit 1) as prev
+      from quality_insights q join applications a on a.id = q.application_id
+      where q.status = 'ready' and q.snapshot is not null
+      order by a.key, q.version) t`) ?? [];
+  writeCases('insights-review', rows.map((r) => ({
+    id: `${r.app}#v${r.version}`, label: 'either' as const, focus: 'review', snapshot: r.snapshot,
+    previous: r.prev ? reviewOf(r.prev.version, new Date(r.prev.created_at).toISOString(), r.prev.kpis as never, r.prev.analysis) : null,
+  })));
+}
+
+const TARGETS: Record<string, (container: string) => void> = { 'fixer-quality': exportFixerQuality, 'insights-review': exportInsightsReview };
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   const args = process.argv.slice(2);
