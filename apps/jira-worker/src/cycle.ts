@@ -69,7 +69,7 @@ export interface CycleRepos {
   pullBranch(cwd: string, branch: string): MaybePromise<void>;
   /** True when the newest completed run on main (of that workflow, when one is named) failed too. */
   baseChecksRed(prUrl: string, workflow: string | undefined): MaybePromise<boolean>;
-  /** The end of what the failed jobs of a GitHub Actions run wrote. */
+  /** What the failed jobs of a GitHub Actions run wrote, whole (the cycle keeps the step that failed: `failedStepText`). */
   failedCheckLog(prUrl: string, runId: string): MaybePromise<string>;
   /** Given an issue worktree of that repository, never the real Sand Bench checkout. */
   onMain(repoPath: string, sha: string): MaybePromise<boolean>;
@@ -127,8 +127,8 @@ export interface WorkerDeps {
 const MAX_ATTEMPTS = 3;
 const MAX_DIFF_ROUNDS = 2;
 /**
- * How much of the failed checks' logs the next implement round is given: the end of each, this many characters in all
- * (two pull requests that failed at once share it). With at most `FAILED_CHECKS_NAMED` check names for each pull
+ * How much of the failed checks' logs the next implement round is given: the end of the step that failed in each
+ * (`failedStepText`), this many characters in all (two pull requests that failed at once share it). With at most `FAILED_CHECKS_NAMED` check names for each pull
  * request, the notes of a failed check fit whole beside the part of the plan a later round keeps (`planForRound`).
  */
 const FAILED_LOG_CHARS = 3000;
@@ -1331,6 +1331,60 @@ interface FailedPr {
 const plainLog = (text: string): string => text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\uFEFF/g, '');
 
 /**
+ * The start of every line `gh run view <id> --log-failed` prints: the job, the step and a timestamp, with tabs between
+ * the three. On the first real log read (2026-12-24) these were about 45 characters of every line and said nothing.
+ */
+const LOG_LINE_COLUMNS = /^[^\t]*\t[^\t]*\t\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?/;
+/** How GitHub marks an error line in a job's log, and the line with which a step that failed ends. */
+const LOG_ERROR = '##[error]';
+const LOG_STEP_FAILED = '##[error]Process completed with exit code';
+
+/** Where the text of a failed job's log ends: `step`, `error` or `none` (see `failedStepText`). */
+type LogCut = 'step' | 'error' | 'none';
+
+/**
+ * What a fix round should read of a failed job's log: the end of the step that failed, not the end of the log. After
+ * the step that failed a job goes on writing (its clean-up, the log of a database it had started), and on the first
+ * real log that was 78 lines: the end of the log said nothing about the failure, which stood above it.
+ *
+ * In this order, which is the rule for anything a command printed:
+ * 1. Colour codes and byte-order marks go, and the whole log is cleared of secrets (`mask`), before any of it is
+ *    dropped or cut: a cut through a secret would leave a piece the mask no longer finds.
+ * 2. Where it ends. The first line that holds `##[error]Process completed with exit code` ends the first step that
+ *    failed, and is kept (`step`). When there is no such line, the last line that holds `##[error]` is the end
+ *    (`error`). When no line holds `##[error]`, the whole log stays (`none`, the end of the log as before).
+ *    Everything after that line is dropped.
+ * 3. The columns at the start of each line go (`LOG_LINE_COLUMNS`; a line without all three stays as it is), and so
+ *    does the `##[error]` marker; the text after the marker stays.
+ * 4. What is left is cleared of secrets once more: a secret of several lines stands in the log with the columns
+ *    between its lines, and is found only now.
+ * 5. The last `budget` characters of that are the text.
+ */
+export function failedStepText(log: string, budget: number, mask: (text: string) => string = (t) => t): { text: string; cut: LogCut } {
+  const lines = mask(plainLog(log)).split(/\r?\n/);
+  let end = lines.findIndex((l) => l.includes(LOG_STEP_FAILED));
+  let cut: LogCut = 'step';
+  if (end === -1) {
+    end = lines.length - 1;
+    while (end >= 0 && !lines[end]?.includes(LOG_ERROR)) end--;
+    cut = end === -1 ? 'none' : 'error';
+  }
+  const kept = cut === 'none' ? lines : lines.slice(0, end + 1);
+  const text = mask(kept.map((l) => l.replace(LOG_LINE_COLUMNS, '').split(LOG_ERROR).join('')).join('\n')).trim();
+  return { text: budget > 0 ? text.slice(-budget) : '', cut };
+}
+
+/**
+ * What stands above the text of a failed job's log in the notes of a round: it says where that text ends. None is
+ * longer than the one line used before (`none`), so the room the notes of a failed check need is what it was.
+ */
+const LOG_CUT_HEAD: Record<LogCut, string> = {
+  step: 'The log up to the first failed step:',
+  error: 'The log up to its last error line:',
+  none: 'The end of what the failed job wrote:',
+};
+
+/**
  * A check failed on one of the issue's own open pull requests, at a commit not handled yet. The first live run waited
  * 45 minutes on such a pull request and parked; now it is the issue's work.
  *
@@ -1338,8 +1392,8 @@ const plainLog = (text: string): string => text.replace(/\u001b\[[0-9;?]*[A-Za-z
  * is main's trouble and not this change's; a pull request whose every failed check is of that kind is not at fault,
  * and the step throws an `EnvironmentFault` ("the checks of main are red too"): no attempt, nothing recorded, the
  * usual wait, and the same look again after it. Otherwise the issue goes back to `implementing` as one failed attempt
- * (the third parks it): the next implement round is told the failed checks and the end of the failed job's log, and the
- * commit is recorded so the same failure is never counted twice. The pull request itself is left as it is: never
+ * (the third parks it): the next implement round is told the failed checks and the end of the step that failed in the
+ * job's log (`failedStepText`), and the commit is recorded so the same failure is never counted twice. The pull request itself is left as it is: never
  * closed, never labelled (the labels of the merge agents are a person's).
  *
  * Returns null when main could not be read: nothing is decided, and the next look asks again.
@@ -1373,16 +1427,16 @@ async function ownChecksFailed(d: WorkerDeps, key: string, fresh: FailedPr[]): P
     named.push(`${f.pr.url}: ${names}`);
     // One read: the run behind the first failed check that has one. A log that cannot be read holds nothing up.
     const withRun = f.checks.find((c) => c.runId !== undefined);
-    let tail = '';
+    let tail: { text: string; cut: LogCut } = { text: '', cut: 'none' };
     if (withRun?.runId !== undefined) {
       try {
-        // Masked first, cut second: a cut through the middle of a secret would leave a piece the mask no longer finds.
-        tail = masked(d, plainLog(await d.repos.failedCheckLog(f.pr.url, withRun.runId))).trim().slice(-share);
+        // The whole log is cleared of secrets first; then the step that failed is taken from it, and that is cut last.
+        tail = failedStepText(await d.repos.failedCheckLog(f.pr.url, withRun.runId), share, (text) => masked(d, text));
       } catch (e) {
         log(d, `${key}: the log of the failed check ${withRun.name} could not be read: ${errText(e)}`);
       }
     }
-    const wrote = tail ? `The end of what the failed job wrote:\n${tail}` : 'What the failed job wrote is not known: the log could not be read.';
+    const wrote = tail.text ? `${LOG_CUT_HEAD[tail.cut]}\n${tail.text}` : 'What the failed job wrote is not known: the log could not be read.';
     notes.push(`The checks of the pull request ${f.pr.url} failed at commit ${f.sha || '(not known)'}: ${names}.\n${wrote}`);
     handled[f.pr.url] = f.sha;
   }

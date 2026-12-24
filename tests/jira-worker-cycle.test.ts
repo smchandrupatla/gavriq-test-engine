@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NOT_RUN_ON_BUILD, backoffLeftMs, retryParked, runCycle, type Stages, type WorkerDeps } from '../apps/jira-worker/src/cycle.js';
+import { NOT_RUN_ON_BUILD, backoffLeftMs, failedStepText, retryParked, runCycle, type Stages, type WorkerDeps } from '../apps/jira-worker/src/cycle.js';
 import { StageResultError } from '../apps/jira-worker/src/claude-run.js';
 import { DeployStopError, EnvironmentFault } from '../apps/jira-worker/src/deploy.js';
 import type { CaseResult, CaseStatus } from '../apps/jira-worker/src/engine.js';
 import { MAX_EXCLUDED_KEYS, PICK_PAGE_SIZE, tierOf, type Candidate, type ImpStatus, type PickTier } from '../apps/jira-worker/src/pick.js';
-import { sanitizeSlug, type FailedCheck } from '../apps/jira-worker/src/repos.js';
+import { failedCheckLog, sanitizeSlug, type FailedCheck } from '../apps/jira-worker/src/repos.js';
 import type { PrRecord, RepoName, TestRecord, WorkerState } from '../apps/jira-worker/src/state.js';
 import {
   DescriptionChangedError,
@@ -4156,4 +4156,295 @@ test('fix round 1 (I2): only a merge counts, and only a round that started: a cl
   assert.equal(noRound.logs.some((l) => /was merged while a round/.test(l)), false);
   await noRound.runUntil(dn, () => stageOf(noRound, 'KAN-353') === 'closed');
   assert.equal(stageOf(noRound, 'KAN-353'), 'closed');
+});
+
+// ---------------------------------------------------------------- the log of a failed check: what failed, not the clean-up after it
+
+/**
+ * A failed run's log as `gh run view <id> --log-failed` prints it: every line starts with the job, the step and a
+ * timestamp, and the first line holds a byte-order mark after the second tab.
+ */
+const ghLog = (lines: string[]): string =>
+  lines.map((text, i) => `smoke\tUNKNOWN STEP\t${i === 0 ? '\uFEFF' : ''}2026-12-24T10:15:${String(10 + (i % 50)).padStart(2, '0')}.${String(1000000 + i * 7919).slice(0, 7)}Z ${text}`).join('\n');
+
+const RUN_SETUP = [
+  "Current runner version: '2.338.2'",
+  '##[group]Runner Image Provisioner',
+  'Hosted Compute Agent',
+  'Version: 20261207.648',
+  '##[endgroup]',
+  '##[group]Run actions/checkout@v4',
+  'with:',
+  '  repository: gavriq/test-engine',
+  '##[endgroup]',
+  'Syncing repository: gavriq/test-engine',
+  '##[group]Run npm ci',
+  '\u001b[36;1mnpm ci\u001b[0m',
+  'shell: /usr/bin/bash -e {0}',
+  '##[endgroup]',
+  'added 412 packages, and audited 413 packages in 9s',
+];
+const TSC_STEP = [
+  '##[group]Run npm run typecheck',
+  '\u001b[36;1mnpm run typecheck\u001b[0m',
+  'shell: /usr/bin/bash -e {0}',
+  'env:',
+  '  DATABASE_URL: ***127.0.0.1:5432/sitconsole',
+  '##[endgroup]',
+  '',
+  '> test-engine@0.3.3 typecheck',
+  '> tsc --noEmit',
+  '',
+];
+const TYPE_ERRORS = Array.from({ length: 14 }, (_, i) =>
+  i % 2
+    ? `tests/kan-cases.test.ts(${300 + i * 7},81): error TS2698: Spread types may only be created from object types.`
+    : `tests/kan-cases.test.ts(${300 + i * 7},41): error TS18046: 's' is of type 'unknown'.`,
+);
+const EXIT_2 = 'Process completed with exit code 2.';
+/** What a job writes after the step that failed: its own clean-up, then the log of the database it had started. */
+const CLEAN_UP = [
+  'Post job cleanup.',
+  '[command]/usr/bin/git version',
+  'git version 2.56.1',
+  "Temporarily overriding HOME='/home/runner/work/_temp/0f0f' before making global git config changes",
+  '[command]/usr/bin/git config --global --add safe.directory /home/runner/work/test-engine/test-engine',
+  "fatal: No url found for submodule path '.worktrees/one' in .gitmodules",
+  "##[warning]The process '/usr/bin/git' failed with exit code 128",
+  'Print service container logs: 0f0f_postgres16alpine_0f0f',
+  '##[command]/usr/bin/docker logs --details d7256b95',
+  ' The files belonging to this database system will be owned by user "postgres".',
+  ...Array.from({ length: 64 }, (_, i) => ` 2026-12-24 10:14:${String(i % 60).padStart(2, '0')}.050 UTC [${41 + i}] LOG:  checkpoint ${i + 1} complete: wrote ${900 + i} buffers; the database system is ready to accept connections`),
+  ' server stopped',
+  'Stop and remove container: 0f0f_postgres16alpine_0f0f',
+  '##[command]/usr/bin/docker rm --force d7256b95',
+  'Remove container network: github_network_0f0f',
+  'Cleaning up orphan processes',
+  '##[warning]Node.js 20 is deprecated. The following actions are being forced to run on Node.js 24: actions/checkout@v4',
+];
+const TYPE_CHECK_RUN = ghLog([...RUN_SETUP, ...TSC_STEP, ...TYPE_ERRORS.map((e) => `##[error]${e}`), `##[error]${EXIT_2}`, ...CLEAN_UP]);
+const STEP_HEAD = 'The log up to the first failed step:\n';
+const ERROR_HEAD = 'The log up to its last error line:\n';
+/** Nothing of the log's own wrapping: the job and step columns, a timestamp, the error marker, a byte-order mark, a colour code. */
+const LOG_WRAPPING = /smoke\tUNKNOWN STEP|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z|##\[error\]|\uFEFF|\u001b/;
+const noCleanUp = (text: string): void => {
+  for (const line of CLEAN_UP) assert.equal(text.includes(line.trim()), false, `a line of the clean-up is in the notes: ${line}`);
+};
+/** What follows `head` in the notes of the one pull request that failed. */
+const afterHead = (notes: string, head: string): string => {
+  assert.ok(notes.includes(`.\n${head}`), notes.slice(0, 400));
+  return notes.slice(notes.indexOf(head) + head.length);
+};
+
+test('failed log: the notes hold the step that failed, with its errors, and not one line of the clean-up after it', async () => {
+  assert.equal(CLEAN_UP.length, 80);
+  assert.ok(ghLog(CLEAN_UP).length > 8000, 'the clean-up alone is longer than what the round is shown');
+  const w = new World({ review: engineOnly, checkFails: failsOnce, failedLog: () => TYPE_CHECK_RUN });
+  w.addIssue({ key: 'KAN-360' });
+  const d = w.deps();
+  assert.equal(await runCycle(d), 'worked');
+  assert.equal(stageOf(w, 'KAN-360'), 'implementing');
+  const tail = afterHead(bagOf(w, 'KAN-360').notes ?? '', STEP_HEAD);
+  for (const e of TYPE_ERRORS) assert.ok(tail.includes(`\n${e}\n`), `the error line is whole and stands alone: ${e}`);
+  assert.ok(tail.endsWith(`\n${EXIT_2}`), tail.slice(-120));
+  assert.ok(tail.includes('\n> tsc --noEmit\n'), 'what the step ran stands above its errors');
+  noCleanUp(tail);
+  assert.equal(LOG_WRAPPING.test(tail), false, tail.slice(0, 300));
+  assert.ok(tail.length <= 3000, `${tail.length} characters`);
+  // The next round is told exactly that.
+  w.clock += 7 * MIN;
+  assert.equal(await runCycle(d), 'worked');
+  const plan = w.cataloguePlans[1] ?? '';
+  assert.ok(plan.includes(TYPE_ERRORS[0] ?? '?') && plan.includes(TYPE_ERRORS[13] ?? '?') && plan.endsWith(EXIT_2), plan.slice(-200));
+  noCleanUp(plan);
+
+  // Both pull requests of an issue failed: each gets half of the room, and each half is the end of its failed step.
+  const both = new World({ checkFails: (_repo, pushes) => (pushes === 0 ? [SMOKE] : []), failedLog: () => TYPE_CHECK_RUN });
+  both.addIssue({ key: 'KAN-361' });
+  assert.equal(await runCycle(both.deps()), 'worked');
+  const parts = (bagOf(both, 'KAN-361').notes ?? '').split('The checks of the pull request ').slice(1);
+  assert.equal(parts.length, 2);
+  for (const part of parts) {
+    const half = part.slice(part.indexOf(STEP_HEAD) + STEP_HEAD.length).trimEnd();
+    assert.ok(part.includes(STEP_HEAD) && half.length <= 1500 && half.length > 1400, `${half.length} characters`);
+    assert.ok(half.endsWith(`\n${TYPE_ERRORS[13]}\n${EXIT_2}`), half.slice(-200));
+    noCleanUp(half);
+  }
+});
+
+test('failed log: a test that failed is shown by what stands above the one line that ends the step', async () => {
+  const TEST_RUN = ghLog([
+    ...RUN_SETUP,
+    '##[group]Run npm test',
+    'shell: /usr/bin/bash -e {0}',
+    '##[endgroup]',
+    '> test-engine@0.3.3 test',
+    '> node --import tsx --test tests/*.test.ts',
+    ...Array.from({ length: 30 }, (_, i) => `✔ saved report ${i + 1} opens (${i + 2}.1ms)`),
+    '✖ saved report keeps its filters (12.4ms)',
+    '  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:',
+    "  + 'all'",
+    "  - 'last 7 days'",
+    '      at TestContext.<anonymous> (tests/reports.test.ts:41:10)',
+    'ℹ tests 31',
+    'ℹ fail 1',
+    '##[error]Process completed with exit code 1.',
+    ...CLEAN_UP,
+  ]);
+  const w = new World({ review: engineOnly, checkFails: failsOnce, failedLog: () => TEST_RUN });
+  w.addIssue({ key: 'KAN-362' });
+  assert.equal(await runCycle(w.deps()), 'worked');
+  const tail = afterHead(bagOf(w, 'KAN-362').notes ?? '', STEP_HEAD);
+  for (const line of ['✖ saved report keeps its filters (12.4ms)', '  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:', "  - 'last 7 days'", '      at TestContext.<anonymous> (tests/reports.test.ts:41:10)', 'ℹ fail 1']) {
+    assert.ok(tail.includes(`\n${line}\n`), line);
+  }
+  assert.ok(tail.endsWith('\nProcess completed with exit code 1.'));
+  noCleanUp(tail);
+  assert.equal(LOG_WRAPPING.test(tail), false);
+});
+
+test('failed log: an error line written after the step that failed does not pull the clean-up in', async () => {
+  const LATER = ghLog([
+    ...RUN_SETUP,
+    ...TSC_STEP,
+    ...TYPE_ERRORS.map((e) => `##[error]${e}`),
+    `##[error]${EXIT_2}`,
+    '##[group]Run actions/upload-artifact@v4',
+    '##[error]No files were found with the provided path: reports/. No artifacts will be uploaded.',
+    '##[error]Process completed with exit code 1.',
+    ...CLEAN_UP,
+    "##[error]The process '/usr/bin/docker' failed with exit code 125",
+    'the very last line of the job',
+  ]);
+  const w = new World({ review: engineOnly, checkFails: failsOnce, failedLog: () => LATER });
+  w.addIssue({ key: 'KAN-363' });
+  assert.equal(await runCycle(w.deps()), 'worked');
+  const tail = afterHead(bagOf(w, 'KAN-363').notes ?? '', STEP_HEAD);
+  assert.ok(tail.endsWith(`\n${TYPE_ERRORS[13]}\n${EXIT_2}`), tail.slice(-200));
+  for (const later of ['upload-artifact', 'No files were found', 'exit code 1.', 'exit code 125', 'the very last line']) assert.equal(tail.includes(later), false, later);
+  noCleanUp(tail);
+});
+
+test('failed log: with no line that ends a step the last error line is the end, and with no error line at all it is the end of the log as before', async () => {
+  // A job stopped at its time limit: an error line, and no "Process completed" line.
+  const TIMED_OUT = ghLog([
+    ...RUN_SETUP,
+    '##[group]Run npm test',
+    '##[endgroup]',
+    '✔ saved report 1 opens (2.1ms)',
+    '##[error]The job has exceeded the maximum execution time of 30m0s',
+    '##[error]The operation was canceled.',
+    ...CLEAN_UP,
+  ]);
+  const w = new World({ review: engineOnly, checkFails: failsOnce, failedLog: () => TIMED_OUT });
+  w.addIssue({ key: 'KAN-364' });
+  assert.equal(await runCycle(w.deps()), 'worked');
+  const tail = afterHead(bagOf(w, 'KAN-364').notes ?? '', ERROR_HEAD);
+  assert.ok(tail.endsWith('\n✔ saved report 1 opens (2.1ms)\nThe job has exceeded the maximum execution time of 30m0s\nThe operation was canceled.'), tail.slice(-200));
+  noCleanUp(tail);
+  assert.equal(LOG_WRAPPING.test(tail), false);
+
+  // No error line anywhere, and no columns in front of the lines: exactly the end of the log, as before.
+  const PLAIN = `${'an earlier line of output\n'.repeat(300)}the runner lost its connection`;
+  const plain = new World({ review: engineOnly, checkFails: failsOnce, failedLog: () => `\n${PLAIN}\n\n` });
+  plain.addIssue({ key: 'KAN-365' });
+  assert.equal(await runCycle(plain.deps()), 'worked');
+  assert.equal(afterHead(bagOf(plain, 'KAN-365').notes ?? '', LOG_HEAD), PLAIN.slice(-3000));
+
+  // No error line, but the columns: the end of the log without them.
+  const lines = [...RUN_SETUP, ...Array.from({ length: 200 }, (_, i) => `npm warn deprecated package-${i}: no longer supported`), 'the runner lost its connection'];
+  const cols = new World({ review: engineOnly, checkFails: failsOnce, failedLog: () => ghLog(lines) });
+  cols.addIssue({ key: 'KAN-366' });
+  assert.equal(await runCycle(cols.deps()), 'worked');
+  const end = afterHead(bagOf(cols, 'KAN-366').notes ?? '', LOG_HEAD);
+  assert.equal(end.length, 3000);
+  assert.ok(end.endsWith('\nnpm warn deprecated package-199: no longer supported\nthe runner lost its connection'), end.slice(-120));
+  assert.equal(LOG_WRAPPING.test(end), false);
+});
+
+test('failed log: a long log is read whole, so a failure at its start is not lost behind a long clean-up', async () => {
+  const longCleanUp = Array.from({ length: 1600 }, (_, i) => ` 2026-12-24 10:14:57.${String(i).padStart(4, '0')} UTC [41] LOG:  checkpoint ${i} complete: wrote 935 buffers`);
+  const BIG = ghLog([...RUN_SETUP, ...TSC_STEP, ...TYPE_ERRORS.map((e) => `##[error]${e}`), `##[error]${EXIT_2}`, ...CLEAN_UP, ...longCleanUp]);
+  const failureEnds = BIG.indexOf(EXIT_2) + EXIT_2.length;
+  assert.ok(failureEnds < 5000, 'the failure is at the start of the log');
+  assert.ok(BIG.length - failureEnds > 100_000, `${BIG.length - failureEnds} characters of clean-up follow it`);
+  // The log goes through the real reader of repos.ts (its command answered by a fake), then through the cycle.
+  const asked: string[] = [];
+  const w = new World({
+    review: engineOnly,
+    checkFails: failsOnce,
+    failedLog: (runId) =>
+      failedCheckLog('https://github.com/gavriq/test-engine/pull/7', runId, (cmd, args) => {
+        asked.push(`${cmd} ${args.join(' ')}`);
+        return BIG;
+      }),
+  });
+  w.addIssue({ key: 'KAN-367' });
+  assert.equal(await runCycle(w.deps()), 'worked');
+  assert.deepEqual(asked, ['gh run view 9001 --repo gavriq/test-engine --log-failed']);
+  const tail = afterHead(bagOf(w, 'KAN-367').notes ?? '', STEP_HEAD);
+  for (const e of TYPE_ERRORS) assert.ok(tail.includes(`\n${e}\n`), e);
+  assert.ok(tail.endsWith(`\n${EXIT_2}`));
+  assert.equal(/checkpoint|UTC \[41\]/.test(tail), false);
+  noCleanUp(tail);
+});
+
+test('failed log: a secret in the part that is kept never reaches the notes, not even a piece of it at the cut', async () => {
+  const SECRET = 'hunter22-demo-password';
+  const said = `tests/kan.test.ts(12,5): error TS2322: Type '"`;
+  const rest = `"' is not assignable to type 'number'.`;
+  // After the secret come exactly 2,990 characters of the step: a cut 3,000 from the end goes through the secret.
+  const filler = 'z'.repeat(2990 - rest.length - 1 - 1 - EXIT_2.length);
+  const LOG = ghLog([...RUN_SETUP, ...TSC_STEP, `##[error]${said}${SECRET}${rest}`, filler, `##[error]${EXIT_2}`, ...CLEAN_UP]);
+  const whole = failedStepText(LOG, 100_000).text;
+  assert.equal(whole.length - whole.indexOf(SECRET) - SECRET.length, 2990);
+  const w = new World({ review: engineOnly, checkFails: failsOnce, failedLog: () => LOG });
+  w.addIssue({ key: 'KAN-368' });
+  const d = w.deps();
+  d.mask = (text) => text.split(SECRET).join('***');
+  assert.equal(await runCycle(d), 'worked');
+  const tail = afterHead(bagOf(w, 'KAN-368').notes ?? '', STEP_HEAD);
+  assert.ok(tail.includes(`'"***"' is not assignable to type 'number'.\n${filler}\n${EXIT_2}`), 'masked, and the step is whole after it');
+  assert.equal(tail.length, 3000);
+  for (const text of [JSON.stringify(w.state), w.logs.join('\n'), w.issue('KAN-368').comments.join('\n')]) {
+    assert.equal(/hunter|password/.test(text), false, 'no secret, and no piece of one');
+  }
+
+  // A secret of two lines stands in the log with the columns between its lines, so it is found only once they are
+  // gone: the text is cleared again after the columns are dropped and before it is cut.
+  const TWO = 'first-half-of-the-key\nsecond-half-of-the-key';
+  const tailAfter = `\n${'y'.repeat(2990 - 1 - 1 - EXIT_2.length)}\n${EXIT_2}`;
+  const twoLines = ghLog([...RUN_SETUP, 'KEY=first-half-of-the-key', 'second-half-of-the-key', 'y'.repeat(2990 - 1 - 1 - EXIT_2.length), `##[error]${EXIT_2}`, ...CLEAN_UP]);
+  assert.equal(twoLines.includes(TWO), false);
+  const cleared = failedStepText(twoLines, 3000, (text) => text.split(TWO).join('***'));
+  assert.ok(cleared.text.endsWith(`=***${tailAfter}`), cleared.text.slice(0, 80));
+  assert.equal(/the-key/.test(cleared.text), false, 'no piece of it is left at the cut');
+
+  // And the whole log is cleared before anything is taken out of a line: a secret that holds something the reduction
+  // removes (here the error marker) would otherwise be left in a form the mask no longer knows.
+  const ODD = 'tok##[error]en-9f8e7d6c';
+  const odd = failedStepText(ghLog([...RUN_SETUP, `the key is ${ODD} today`, `##[error]${EXIT_2}`, ...CLEAN_UP]), 3000, (text) => text.split(ODD).join('***'));
+  assert.ok(odd.text.endsWith(`\nthe key is *** today\n${EXIT_2}`), odd.text.slice(-120));
+  assert.equal(/en-9f8e7d6c|tok/.test(odd.text), false);
+});
+
+test('failed log: the reduction itself (columns, markers, where it ends, how much is kept)', () => {
+  const line = (text: string): string => `smoke\tUNKNOWN STEP\t2026-12-24T10:15:30.1234567Z ${text}`;
+  // The columns go only when all three are there; any other line stays as it is.
+  assert.deepEqual(failedStepText([line('one'), 'build\tCompile\t2026-12-24T10:15:30Z two', 'a\tb\tthree', 'plain four', line('')].join('\r\n'), 1000), {
+    text: 'one\ntwo\na\tb\tthree\nplain four',
+    cut: 'none',
+  });
+  assert.equal(failedStepText(`smoke\tUNKNOWN STEP\t\uFEFF2026-12-24T10:15:30.1234567Z \u001b[31mred\u001b[0m`, 1000).text, 'red');
+  // The first line that ends a step is the end, and it is kept; the marker goes, the text after it stays.
+  const twoSteps = [line('a'), line('##[error]b failed'), line('##[error]Process completed with exit code 2.'), line('c'), line('##[error]Process completed with exit code 1.'), line('d')].join('\n');
+  assert.deepEqual(failedStepText(twoSteps, 1000), { text: 'a\nb failed\nProcess completed with exit code 2.', cut: 'step' });
+  // No such line: the last error line.
+  assert.deepEqual(failedStepText([line('a'), line('##[error]b'), line('c'), line('##[error]d'), line('e')].join('\n'), 1000), { text: 'a\nb\nc\nd', cut: 'error' });
+  // Lines without the columns are read the same way.
+  assert.deepEqual(failedStepText('a\n##[error]b\n##[error]Process completed with exit code 1.\nc', 1000), { text: 'a\nb\nProcess completed with exit code 1.', cut: 'step' });
+  // The room: the end of what is left, and nothing when there is no room.
+  assert.equal(failedStepText(twoSteps, 12).text, 'exit code 2.');
+  assert.equal(failedStepText(twoSteps, 0).text, '');
+  assert.deepEqual(failedStepText('', 1000), { text: '', cut: 'none' });
 });
