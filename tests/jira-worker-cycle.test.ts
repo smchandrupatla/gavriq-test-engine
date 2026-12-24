@@ -4644,6 +4644,20 @@ test('proof app: cases of two applications get a run each, both are waited for a
   ]);
   assert.match(ok.records[0]!.facts.verifiedOn, /; engine run run-1 on the local Sand Bench; engine run run-2 on the local Test Engine; the test engine on main, new cases rolled in$/);
   assert.deepEqual(ok.triage, ['OLD-CASE-1'], 'the waiting case that passed is released as before');
+
+  // A result counts only for a case of the run it came from: what the second run says about a case of the first is not taken.
+  const odd = new World({ knownDefects: waitingOn('KAN-400'), appOf: engineCases('KAN-400-CASE-1'), caseStatus: (k) => (k === 'OLD-CASE-1' ? 'failed' : 'passed') });
+  odd.addIssue({ key: 'KAN-400' });
+  const dOdd = odd.deps();
+  const wait = dOdd.engine.waitRun;
+  dOdd.engine = {
+    ...dOdd.engine,
+    waitRun: async (id, min, keys) => [...(await wait(id, min, keys)), ...(id === 'run-2' ? [{ key: 'OLD-CASE-1', status: 'passed' as const }] : [])],
+  };
+  await runCycle(dOdd);
+  await runCycle(dOdd);
+  assert.deepEqual(odd.rec('KAN-400').tests.filter((t) => t.kind === 'catalogue').map((t) => [t.name, t.status]), [['KAN-400-CASE-1', 'passed'], ['OLD-CASE-1', 'failed']]);
+  assert.deepEqual(odd.caseFixPlaces, [{ keys: ['OLD-CASE-1'], app: SB_APP, env: SB_ENV }], 'so the case that failed still goes to the case-fix path');
 });
 
 test('proof app: a restart in the middle waits for the runs that were saved and queues none of them again', async () => {
