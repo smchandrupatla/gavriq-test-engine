@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { runFixerEval } from '../evals/lib/runner.js';
+import { measured, runFixerEval } from '../evals/lib/runner.js';
 import { splitOf } from '../evals/lib/split.js';
 import type { ModelReply } from '../evals/lib/model.js';
 import type { FixerEvalCase } from '../evals/fixer-quality/case.js';
@@ -42,7 +42,28 @@ test('a call that throws scores that case 0 as an error and the run finishes', a
   assert.equal(c.points, 0);
   assert.match(c.reason, /timed out/);
   assert.equal(run.cases.length, inDev.length);
-  assert.equal(run.worst[0]!.id, c.id);
+  assert.equal(run.errors, 1);
+  // A failed call says nothing about the prompt, so it is not shown to the proposer as "what went wrong".
+  assert.ok(!run.worst.some((w) => w.id === c.id));
+  assert.equal(measured(run), inDev.length >= 10);
+});
+
+test('a run where most calls fail is not a measurement', async () => {
+  const run = await runFixerEval({ split: 'dev', limit: 'all', concurrency: 2, casesPath, call: async () => { throw new Error('rate limited'); } });
+  assert.equal(run.errors, inDev.length);
+  assert.equal(measured(run), false);
+});
+
+test('a fixer run counts outcomes, invented values and the mean quality gain', async () => {
+  const rewrite = (prompt: string) => {
+    const key = /CASE KEY: (\S+)/.exec(prompt)![1]!;
+    return SOURCE(key).replace('expected_status: 200,', "expected_status: 200, expect_json: [{ path: 'status', equals: 'ok' }],");
+  };
+  const run = await runFixerEval({ split: 'dev', limit: 'all', concurrency: 2, casesPath,
+    call: async (prompt) => reply(prompt.includes(`CASE KEY: ${inDev[0]!.case_key}\n`) ? 'NO_CHANGE' : rewrite(prompt)) });
+  assert.deepEqual(run.outcomes, { no_change: 1, rewrite: inDev.length - 1 });
+  assert.equal(run.invented, inDev.length - 1);
+  assert.ok(run.mean_gain! > 0);
 });
 
 test('never more calls in flight than the concurrency', async () => {

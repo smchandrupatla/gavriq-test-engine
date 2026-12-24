@@ -30,7 +30,8 @@ const PRICES: Record<string, [number, number, number]> = {
 
 export function costFromUsage(model: string, usage: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null }): number {
   const p = PRICES[model];
-  if (!p) return 0;
+  // Without a price the spending limit would count this reply as free, so a billed run refuses it.
+  if (!p) throw new Error(`no price for ${model}: add it to PRICES in evals/lib/model.ts before a billed run`);
   const [input, output, read] = p;
   return (usage.input_tokens * input + usage.output_tokens * output + (usage.cache_read_input_tokens ?? 0) * read
     + (usage.cache_creation_input_tokens ?? 0) * input * 1.25) / 1e6;

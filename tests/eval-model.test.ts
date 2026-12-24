@@ -36,5 +36,6 @@ test('API cost follows the price list', () => {
   assert.equal(costFromUsage('claude-opus-5-5', { input_tokens: 1e6, output_tokens: 1e6 }), 24);
   assert.equal(costFromUsage('claude-opus-5-5', { input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 1e6 }), 24.2);
   assert.equal(costFromUsage('claude-opus-5-5', { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 1e6 }), 5);
-  assert.equal(costFromUsage('some-other-model', { input_tokens: 1e6, output_tokens: 1e6 }), 0);
+  // A billed reply from a model with no price would make the spending limit blind, so it is refused.
+  assert.throws(() => costFromUsage('some-other-model', { input_tokens: 1e6, output_tokens: 1e6 }), /no price for some-other-model/);
 });

@@ -38,4 +38,4 @@ const file = path.join(dir, `${target}-${split}-${result.started_at.replace(/[:.
 writeFileSync(file, JSON.stringify(result, null, 2));
 const { cases: _cases, ...summary } = result;
 if (args.includes('--json')) console.log(JSON.stringify({ ...summary, file }));
-else console.log(`score=${result.score.toFixed(3)} n=${result.n} cost_usd=${result.cost_usd.toFixed(2)} (${result.cost_kind}) model=${result.model} seconds=${result.seconds} file=${path.relative(ROOT, file)}`);
+else console.log(`score=${result.score.toFixed(3)} n=${result.n} errors=${result.errors}${result.outcomes ? ` outcomes=${Object.entries(result.outcomes).map(([k, v]) => `${k}:${v}`).join(',')} invented=${result.invented} mean_gain=${result.mean_gain!.toFixed(1)}` : ''} cost_usd=${result.cost_usd.toFixed(2)} (${result.cost_kind}) model=${result.model} seconds=${result.seconds} file=${path.relative(ROOT, file)}`);

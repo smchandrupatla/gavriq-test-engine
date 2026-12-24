@@ -16,7 +16,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runResearch, type ResearchDeps } from '../evals/lib/research.js';
+import { fileTarget, runResearch, type ResearchDeps } from '../evals/lib/research.js';
 import { callModel } from '../evals/lib/model.js';
 import type { EvalRun } from '../evals/lib/runner.js';
 import { psqlJson } from './evals/export.js';
@@ -81,8 +81,8 @@ function tsxJson(scriptArgs: string[]): Promise<EvalRun> {
 const score = (split: 'dev' | 'holdout') => tsxJson(['scripts/evals/run.ts', target, '--split', split, '--limit', '40', '--concurrency', String(concurrency), '--json']);
 
 const deps: ResearchDeps = {
-  readTarget: () => readFileSync(path.join(dir, targetFile), 'utf8'),
-  writeTarget: (text) => writeFileSync(path.join(dir, targetFile), text),
+  // The checkout has CRLF line ends on Windows; the proposer sees and quotes LF text, and the file keeps its own.
+  ...fileTarget(path.join(dir, targetFile)),
   checkTarget: async () => {
     const probe = `import { readFileSync } from 'node:fs';
       import { pathToFileURL } from 'node:url';
@@ -115,9 +115,10 @@ const deps: ResearchDeps = {
   appendTsv: (row) => appendFileSync(tsv, row + '\n'),
   tsvTail: (lines) => readFileSync(tsv, 'utf8').trim().split('\n').slice(1).slice(-lines).join('\n'),
   log: (line) => console.log(`[prompt-research] ${new Date().toISOString()} ${line}`),
+  // Any failure here (type check, push, gh) means no pull request; runResearch logs the reason and keeps the result.
   openDraftPr: async (summary) => {
     const check = spawnSync('npm', ['run', 'typecheck'], { cwd: dir, encoding: 'utf8', shell: process.platform === 'win32' });
-    if (check.status !== 0) { console.log('The type check failed on the best commit, so no pull request was opened. The branch is kept locally.'); return false; }
+    if (check.status !== 0) throw new Error('the type check failed on the best commit; the branch is kept locally');
     git(dir, 'push', '-q', '-u', 'origin', branch);
     const title = `Prompt research: fixer quality prompt (${tag})`;
     const body = `Kept edits to \`${targetFile}\` from \`scripts/prompt-research.ts\`, scored on the fixed fixer-quality eval (\`evals/fixer-quality/\`).\n\n${summary}\n\nThis is a draft on purpose: read the prompt change and mark it ready when it should reach the live fixer.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)`;
@@ -131,4 +132,9 @@ process.on('SIGINT', () => { console.log('Stopping after the current step.'); ac
 deps.log(`worktree ${dir}, branch ${branch}, budget $${budgetUsd}, at most ${maxRounds} rounds`);
 const result = await runResearch({ budgetUsd, maxRounds, signal: ac.signal }, deps).catch((e: Error) => { console.error(e.message); process.exit(1); });
 console.log(JSON.stringify(result, null, 2));
-console.log(result.prOpened ? 'A draft pull request is open.' : `No pull request: ${result.kept.length ? 'the holdout did not beat the baseline by more than the margin, or the type check failed' : 'no edit was kept'}. The branch stays local in ${dir}.`);
+const why: Record<string, string> = {
+  unmeasured: 'the baseline lost more than one call in ten, so it measured nothing (see results.tsv)',
+  'no-cost': 'an eval reported no cost for replies it got, so the spending limit could not see it',
+};
+console.log(result.prOpened ? 'A draft pull request is open.'
+  : `No pull request: ${why[result.stopped] ?? (result.kept.length ? 'the final holdout did not beat the baseline by more than the margin, could not be scored, or the pull request step failed (see the log above and results.tsv)' : 'no edit was kept')}. The branch stays local in ${dir}.`);

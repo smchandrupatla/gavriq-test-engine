@@ -1,6 +1,7 @@
 /**
  * Runs an eval: renders each case's prompt with the prompt module under test, asks the model with bounded parallelism,
- * scores every reply, and sums up. A case whose call fails scores 0 with the reason; the run goes on.
+ * scores every reply, and sums up. A case whose call fails scores 0 with the reason and counts as an error; the run
+ * goes on. A run with more than one error in ten is not a measurement of the prompt (see measured()).
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -28,9 +29,21 @@ export interface EvalRun<C extends Scored = Scored> {
   target: string; split: Split; n: number; score: number;
   cost_usd: number; cost_kind: 'estimate' | 'billed';
   by_label: Record<string, { n: number; score: number }>;
+  /** Cases whose model call failed; they score 0 and are left out of worst. */
+  errors: number;
+  /** The lowest-scoring cases whose call succeeded: what the prompt got wrong. */
   worst: Array<{ id: string; points: number; reason: string }>;
+  /** fixer-quality only: how the replies ended, values invented across all rewrites, mean quality-score gain of rewrites. */
+  outcomes?: Record<string, number>; invented?: number; mean_gain?: number;
   cases: C[];
   model: string; started_at: string; seconds: number;
+}
+
+export const MAX_ERROR_SHARE = 0.1;
+
+/** Whether the run measured the prompt: at most one case in ten lost to a failed call. */
+export function measured(run: Pick<EvalRun, 'n' | 'errors'>): boolean {
+  return run.n > 0 && run.errors <= run.n * MAX_ERROR_SHARE;
 }
 
 export function readJsonl<T>(file: string): T[] {
@@ -62,7 +75,8 @@ export function summarise<C extends Scored>(target: string, split: Split, cases:
     cost_usd: got.reduce((s, r) => s + r.costUsd, 0),
     cost_kind: got.some((r) => r.costKind === 'billed') ? 'billed' : 'estimate',
     by_label,
-    worst: [...cases].sort((a, b) => a.points - b.points || (a.id < b.id ? -1 : 1)).slice(0, 5).map(({ id, points, reason }) => ({ id, points, reason })),
+    errors: replies.filter((r) => r === null).length,
+    worst: cases.filter((_, i) => replies[i] !== null).sort((a, b) => a.points - b.points || (a.id < b.id ? -1 : 1)).slice(0, 5).map(({ id, points, reason }) => ({ id, points, reason })),
     cases,
     model: [...models.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'unknown',
     started_at: new Date(started).toISOString(),
@@ -92,7 +106,15 @@ export async function runFixerEval(opts: {
       return { score, reply: null };
     }
   });
-  return summarise('fixer-quality', opts.split, results.map((r) => r.score), results.map((r) => r.reply), started);
+  const run = summarise('fixer-quality', opts.split, results.map((r) => r.score), results.map((r) => r.reply), started);
+  const outcomes: Record<string, number> = {};
+  for (const c of run.cases) outcomes[c.outcome] = (outcomes[c.outcome] ?? 0) + 1;
+  const rewrites = run.cases.filter((c) => c.outcome === 'rewrite');
+  return {
+    ...run, outcomes,
+    invented: run.cases.reduce((n, c) => n + c.invented.length, 0),
+    mean_gain: rewrites.length ? rewrites.reduce((g, c) => g + c.gain, 0) / rewrites.length : 0,
+  };
 }
 
 export interface InsightsEvalCase { id: string; label: Label; focus: string; snapshot: Snapshot; previous: PreviousReview | null }

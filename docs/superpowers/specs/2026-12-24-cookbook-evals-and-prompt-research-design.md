@@ -152,10 +152,16 @@ Each eval is a folder: `evals/<target>/cases.jsonl` (inputs, committed), `evals/
   2. The driver applies it to the target file only, refuses anything else, runs the repo's type check for that file and
      the prompt-render test, and commits.
   3. Scores `dev`. Kept when score exceeds the best by more than the margin; otherwise `git reset --hard` to the best
-     commit. A crash or a type error is logged as `crash` and reset.
-  4. Appends `commit, score, cost_usd, keep|discard|crash, description` to `results.tsv`.
-- Stops when the next round's expected cost (mean round cost so far) would pass the budget, at `--max-rounds`, or on
-  Ctrl-C. Then it scores `holdout` on the best commit and prints baseline vs best on both splits.
+     commit. A crash or a type error is logged as `crash` and reset. So is a round whose eval lost more than one call
+     in ten: it did not measure the prompt.
+  4. Appends `commit, score, cost_usd, keep|discard|crash, description` to `results.tsv`; the final holdout adds a
+     `holdout` row (or `crash`) before any pull request.
+- Stops when the next round's expected cost (the largest round so far, never less than one dev run) plus the final
+  holdout would pass the budget, at `--max-rounds`, or on Ctrl-C. Each baseline eval also starts only if the budget can
+  pay for it. It stops at once when the baseline lost more than one call in ten (`unmeasured`) or when an eval reports
+  no cost for replies it got (`no-cost`): the spending limit cannot see that eval. Then it scores `holdout` on the
+  best commit and prints baseline vs best on both splits. *(Amended at the final review, 2026-12-24: a mean round cost
+  let one long proposal overspend.)*
 - "Holdout improved" means the best commit beats the baseline holdout score by more than the noise margin. Only then
   does it push the branch and open a pull request with the table and the kept edits; otherwise it leaves the branch
   local and says so. It never merges, never force-pushes, never adds `worker-go`.
