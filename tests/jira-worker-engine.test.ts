@@ -617,6 +617,22 @@ test('applicationOf: an engine that fails or does not answer is an error that na
   await assert.rejects(() => silent.engine.applicationOf('K'), message('the application of the case K could not be read from the engine: connect ECONNREFUSED'));
 });
 
+test('applicationOf: an answer whose body cannot be read is "could not be read", not an answer without an application', async () => {
+  // The connection is cut, or the read runs into its time limit, after the status line has arrived.
+  const cut = (status: number): Make => () =>
+    new Response(new ReadableStream({ start: (c) => c.error(new Error('terminated')) }), { status });
+  const ok = engineWith({ 'GET /api/v1/test-cases/K': cut(200) });
+  await assert.rejects(() => ok.engine.applicationOf('K'), message('the application of the case K could not be read from the engine: HTTP 200, and the body of the answer could not be read'));
+  // An answer that was read and is empty is still an answer without an application.
+  const empty = engineWith({ 'GET /api/v1/test-cases/K': text('') });
+  await assert.rejects(() => empty.engine.applicationOf('K'), message("the engine's answer for the case K names no application"));
+  // The status says enough for a case the engine does not know, whatever became of the body.
+  const gone = engineWith({ 'GET /api/v1/test-cases/K': cut(404) });
+  await assert.rejects(() => gone.engine.applicationOf('K'), message('the engine does not know the case K, so the application it belongs to is not known'));
+  const failing = engineWith({ 'GET /api/v1/test-cases/K': cut(500) });
+  await assert.rejects(() => failing.engine.applicationOf('K'), /^Error: the application of the case K could not be read from the engine: HTTP 500/);
+});
+
 test('applicationOf: a key too long for the address is found by search and asked for by id', async () => {
   const search = 'GET /api/v1/test-cases?q=' + encodeURIComponent(FAILED_KEY) + '&limit=5';
   const { engine, calls } = engineWith({

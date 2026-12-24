@@ -123,12 +123,17 @@ function resultsFor(requested: string[], cases: Array<{ key: string; status: Cas
 
 const allInconclusive = (keys: string[]): CaseResult[] => keys.map((key) => ({ key, status: 'inconclusive' }));
 
-async function readText(res: Response): Promise<string> {
+/** The body of an answer as text; null when it could not be read (the connection was cut, the read ran out of time). */
+async function readBody(res: Response): Promise<string | null> {
   try {
     return await res.text();
   } catch {
-    return '';
+    return null;
   }
+}
+
+async function readText(res: Response): Promise<string> {
+  return (await readBody(res)) ?? '';
 }
 
 async function readJson(res: Response): Promise<unknown> {
@@ -278,9 +283,12 @@ export function makeEngine(base: string, fetchFn: typeof fetch = fetch, opts: En
     } catch (e) {
       throw notRead(e);
     }
-    const answer = await readText(res);
+    const body = await readBody(res);
+    const answer = body ?? '';
     if (res.status === 404) throw new Error(unknown);
     if (!res.ok) throw notRead(`HTTP ${res.status} ${answer.slice(0, 200)}`);
+    // An answer that could not be read is not an answer without an application.
+    if (body === null) throw notRead(`HTTP ${res.status}, and the body of the answer could not be read`);
     let app: unknown;
     try {
       app = (JSON.parse(answer) as { data?: { application?: { key?: unknown } | null } | null } | null)?.data?.application?.key;
