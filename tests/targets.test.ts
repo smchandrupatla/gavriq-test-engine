@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import pg from 'pg';
-import { environmentType, readManifests, registerTarget, registerTargets, validateManifest } from '../apps/api/src/targets.ts';
+import { environmentBaseUrl, environmentType, readManifests, registerTarget, registerTargets, validateManifest } from '../apps/api/src/targets.ts';
 
 const good = { key: 'demo-app', name: 'Demo', environments: [{ name: 'local', base_url: 'http://localhost:3000' }] };
 
@@ -86,5 +86,18 @@ describe('target manifests', () => {
   it('the committed sand-bench manifest is valid and registers', async () => {
     const keys = await registerTargets(async () => ({}), 'targets');
     assert.ok(keys.includes('sand-bench'));
+  });
+
+  it('a moved local port is taken from base_url_env; without it the manifest address stands', () => {
+    const env = { base_url: 'http://host.docker.internal:8080', base_url_env: 'SB_LOCAL_WEB_URL' };
+    assert.equal(environmentBaseUrl(env, { SB_LOCAL_WEB_URL: 'http://127.0.0.1:28080/' }), 'http://127.0.0.1:28080');
+    assert.equal(environmentBaseUrl(env, {}), 'http://host.docker.internal:8080');
+    assert.equal(environmentBaseUrl(env, { SB_LOCAL_WEB_URL: 'not a url' }), 'http://host.docker.internal:8080');
+    assert.equal(environmentBaseUrl({ base_url: 'https://x.example.com' }, { SB_LOCAL_WEB_URL: 'http://127.0.0.1:1' }), 'https://x.example.com');
+  });
+
+  it('the sand-bench local environment follows SB_LOCAL_WEB_URL', () => {
+    const local = readManifests('targets').find((m) => m.key === 'sand-bench')!.environments.find((e) => e.name === 'local')!;
+    assert.equal(local.base_url_env, 'SB_LOCAL_WEB_URL');
   });
 });
