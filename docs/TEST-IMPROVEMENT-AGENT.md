@@ -29,6 +29,8 @@ Approving a proposal writes the reviewed replacement into its catalog source and
 
 ## Continuous quality loop (cases that already pass)
 
+The prompts the fixer uses here live in `apps/fixer-agent/src/prompts/quality.ts`. They are scored offline by the fixer-quality eval and improved by the prompt-research loop: see [CLAUDE-COOKBOOK-PATTERNS.md](CLAUDE-COOKBOOK-PATTERNS.md).
+
 The periodic review above is slow and waits for a person. `scripts/quality-loop.mjs` is the continuous version: it keeps improving
 cases that pass, proves each change on the workers, and puts back any change that does not hold. Design:
 [2026-12-20-continuous-case-quality-design.md](superpowers/specs/2026-12-20-continuous-case-quality-design.md).

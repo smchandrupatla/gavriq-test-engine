@@ -13,6 +13,8 @@ Versions are stored in `quality_insights` (one row per version, numbered per app
 
 ## Who writes the review
 
+The analyst's system prompt is in `apps/api/src/insights/prompt.ts` and is sent as a cached block. The insights-review eval scores it, and needs an API key: see [CLAUDE-COOKBOOK-PATTERNS.md](CLAUDE-COOKBOOK-PATTERNS.md).
+
 1. **Claude** — when `ANTHROPIC_API_KEY` is set on the API, **Refresh insights** sends the snapshot and the previous review to the Claude API and stores the structured answer (`INSIGHTS_MODEL`, default `claude-opus-5`; `INSIGHTS_EFFORT`, default `high`). Test-case names, environment names and failure messages leave the engine in that request.
 2. **An external agent** — reads `GET /api/v1/insights/snapshot`, writes a review and posts it (see below). Stored as a ready version under the agent's name.
 3. **Built-in rules** — when no key is configured, or the AI call fails. Threshold-driven, deterministic, and labelled as such with a notice on the version.

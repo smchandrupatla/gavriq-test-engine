@@ -29,3 +29,7 @@ record-agent.pid
 .tmp/*.json
 # Run logs and loop state written by the scripts (fix loop, sweep, quality loop, PR merger, reclaim)
 /logs/
+
+# prompt evals and prompt research (evals/, scripts/prompt-research.ts)
+evals/runs/
+results.tsv
