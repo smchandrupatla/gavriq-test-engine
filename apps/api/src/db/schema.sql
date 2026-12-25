@@ -1187,6 +1187,25 @@ CREATE INDEX IF NOT EXISTS run_fix_loops_current_idx ON run_fix_loops (current_r
 -- Per-attempt audit of what the loop did (rerun / redeploy / park / stop) so the
 -- console can show a step history without re-reading every attempt's run.
 ALTER TABLE run_fix_loops ADD COLUMN IF NOT EXISTS fix_actions JSONB NOT NULL DEFAULT '[]'::jsonb;
+-- Passes in a row since the loop's last failure; a loop that failed converges at 3 (case-ownership.ts).
+ALTER TABLE run_fix_loops ADD COLUMN IF NOT EXISTS passes_in_row INT NOT NULL DEFAULT 0;
+
+-- The worker that ran a failing case owns it until the case passes 3 times in a row, the loop sets it aside or parks,
+-- or the worker stops reporting (owner decision 2026-12-24). The claim route gives an owned case only to its owner
+-- and gives an owner nothing else.
+CREATE TABLE IF NOT EXISTS case_owners (
+  loop_run_id   TEXT NOT NULL,
+  case_key      TEXT NOT NULL,
+  worker_id     TEXT NOT NULL,
+  passes_in_row INT NOT NULL DEFAULT 0,
+  state         TEXT NOT NULL DEFAULT 'fixing',   -- fixing | proving | passed | released
+  reason        TEXT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (loop_run_id, case_key)
+);
+CREATE INDEX IF NOT EXISTS case_owners_active ON case_owners(worker_id) WHERE state IN ('fixing','proving');
+CREATE INDEX IF NOT EXISTS case_owners_active_case ON case_owners(case_key) WHERE state IN ('fixing','proving');
 
 -- ---------------------------------------------------------------------------
 -- AI test-case fixer: one row per proposed patch an off-engine fixer agent

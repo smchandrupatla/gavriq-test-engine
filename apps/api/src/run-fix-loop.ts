@@ -32,6 +32,7 @@ import { isEnvironmentFailure } from './classify.js';
 import { queueRun, loadRun, summarize, onlineWorkers, type RunRequest } from './routes/trigger.js';
 import { createDeployment, infraConfig } from './infra.js';
 import { findCaseSource } from './routes/catalog-source.js';
+import { ACTIVE_OWNER_STATES, nextPassCount, ownerSlots, PASSES_TO_PROVE } from './case-ownership.js';
 
 export type FixLoopState = 'running' | 'converged' | 'parked' | 'stopped';
 export type FixLoopPhase =
@@ -56,14 +57,14 @@ export type FixDecision =
   | { action: 'wait'; phase: 'waiting_results' }
   | { action: 'converge' }
   | { action: 'park'; failing_case_keys: string[]; reason: string }
-  | { action: 'rerun'; case_keys: string[]; need_redeploy: boolean };
+  | { action: 'rerun'; case_keys: string[]; need_redeploy: boolean; proving?: boolean };
 
 /**
  * Decide what the loop does given the completed attempt's failing cases.
  * Pure; the periodic tick turns the decision into database writes and API calls.
  */
 export function decide(
-  loop: { attempt: number; max_attempts: number; case_keys: string[] },
+  loop: { attempt: number; max_attempts: number; case_keys: string[]; passes_in_row?: number },
   failures: FailingCase[],
   state: 'in_flight' | 'completed' | 'cancelled'
 ): FixDecision {
@@ -74,7 +75,12 @@ export function decide(
 
   const tracked = new Set(loop.case_keys);
   const failing = failures.filter((f) => tracked.has(f.case_key));
-  if (!failing.length) return { action: 'converge' };
+  if (!failing.length) {
+    // A loop that never failed is done. One that did needs PASSES_TO_PROVE passes in a row (case-ownership.ts); a
+    // passing loop is never parked by the attempt cap, so proof reruns may go past it.
+    if (loop.attempt <= 1 || nextPassCount(Number(loop.passes_in_row || 0), true) >= PASSES_TO_PROVE) return { action: 'converge' };
+    return { action: 'rerun', case_keys: [...loop.case_keys], need_redeploy: false, proving: true };
+  }
 
   if (loop.attempt >= loop.max_attempts) {
     return {
@@ -243,7 +249,10 @@ async function advance(loop: any): Promise<void> {
   );
 
   if (decision.action === 'converge') {
-    const reason = `All tracked cases passed on attempt ${loop.attempt}.`;
+    const reason = loop.attempt > 1
+      ? `All tracked cases passed ${PASSES_TO_PROVE} times in a row (attempt ${loop.attempt}).`
+      : `All tracked cases passed on attempt ${loop.attempt}.`;
+    await releaseOwners(loop.run_id, 'passed', reason);
     await query(
       `UPDATE run_fix_loops SET state = 'converged', phase = 'rerunning', reason = $2, last_error = NULL, updated_at = now() WHERE run_id = $1`,
       [loop.run_id, reason]
@@ -260,6 +269,19 @@ async function advance(loop: any): Promise<void> {
   // 'wait' is possible in theory but failuresFor already returned 'in_flight' above
   // and we exited before calling decide; still, narrow explicitly for the type checker.
   if (decision.action !== 'rerun') return;
+
+  // A failure starts the run of passes again and gives each failing case an owner (the worker that ran it).
+  if (!decision.proving) {
+    if (Number(loop.passes_in_row || 0) > 0) {
+      await query(`UPDATE run_fix_loops SET passes_in_row = 0, updated_at = now() WHERE run_id = $1`, [loop.run_id]);
+      loop.passes_in_row = 0;
+    }
+    await query(
+      `UPDATE case_owners SET state = 'fixing', passes_in_row = 0, updated_at = now() WHERE loop_run_id = $1 AND state = ANY($2::text[])`,
+      [loop.run_id, [...ACTIVE_OWNER_STATES]]
+    );
+    await takeOwnership(loop, decision.case_keys);
+  }
 
   // Fixer step: when a failure classifies as a real defect (not transient) and
   // the fixer agent is enabled, open one fix_proposal per failing case and
@@ -298,6 +320,7 @@ async function advance(loop: any): Promise<void> {
   const nextRunId = await startNextAttempt(loop, decision.case_keys, decision.need_redeploy);
   if (!nextRunId) return; // startNextAttempt already recorded an error / phase.
 
+  const passes = decision.proving ? nextPassCount(Number(loop.passes_in_row || 0), true) : 0;
   await query(
     `UPDATE run_fix_loops SET
        attempt = attempt + 1,
@@ -305,6 +328,7 @@ async function advance(loop: any): Promise<void> {
        case_keys = $3,
        phase = 'rerunning',
        reason = $4,
+       passes_in_row = $5,
        last_error = NULL,
        updated_at = now()
      WHERE run_id = $1`,
@@ -312,9 +336,18 @@ async function advance(loop: any): Promise<void> {
       loop.run_id,
       nextRunId,
       decision.case_keys,
-      `Attempt ${loop.attempt + 1} of ${loop.max_attempts} queued for ${decision.case_keys.length} case(s)${decision.need_redeploy ? ' after a redeploy' : ''}.`,
+      decision.proving
+        ? `Passed ${passes} time${passes === 1 ? '' : 's'} in a row; attempt ${loop.attempt + 1} queued to prove it (${PASSES_TO_PROVE} needed).`
+        : `Attempt ${loop.attempt + 1} of ${loop.max_attempts} queued for ${decision.case_keys.length} case(s)${decision.need_redeploy ? ' after a redeploy' : ''}.`,
+      passes,
     ]
   );
+  if (decision.proving) {
+    await query(
+      `UPDATE case_owners SET state = 'proving', passes_in_row = $2, updated_at = now() WHERE loop_run_id = $1 AND state = ANY($3::text[])`,
+      [loop.run_id, passes, [...ACTIVE_OWNER_STATES]]
+    );
+  }
 }
 
 async function startNextAttempt(loop: any, caseKeys: string[], needRedeploy: boolean): Promise<string | null> {
@@ -395,7 +428,60 @@ async function setParked(runId: string, parked: string[], reason: string): Promi
     `UPDATE run_fix_loops SET state = 'parked', phase = 'capped', parked_case_keys = $2, reason = $3, updated_at = now() WHERE run_id = $1`,
     [runId, parked, reason]
   );
+  await releaseOwners(runId, 'released', `The loop parked: ${reason}`);
   await recordFixAction(runId, 'park', reason, { parked_case_keys: parked });
+}
+
+// --- case ownership (case-ownership.ts) ---------------------------------
+
+/** End the loop's ownerships: 'passed' when its cases were proved, 'released' when the loop stopped chasing them. */
+export async function releaseOwners(runId: string, state: 'passed' | 'released', reason: string, caseKey?: string): Promise<void> {
+  await query(
+    `UPDATE case_owners SET state = $2, reason = $3, updated_at = now()
+      WHERE loop_run_id = $1 AND state = ANY($4::text[]) AND ($5::text IS NULL OR case_key = $5)`,
+    [runId, state, reason.slice(0, 500), [...ACTIVE_OWNER_STATES], caseKey ?? null]
+  );
+}
+
+/**
+ * Give each failing case the worker that ran it in the current attempt, as its owner. Only a case this engine can fix
+ * (it has a catalogue source) is owned; a worker owns one case at a time; at most half the live workers own a case.
+ * A case beyond that is rerun without an owner, as before, and is offered an owner again on its next failure.
+ */
+async function takeOwnership(loop: any, caseKeys: string[]): Promise<void> {
+  const fixable = caseKeys.filter((k) => findCaseSource(k));
+  if (!fixable.length) return;
+  const active = [...ACTIVE_OWNER_STATES];
+  const { rows: count } = await query<{ live: number; owners: number }>(
+    `SELECT (SELECT count(*)::int FROM workers WHERE last_heartbeat > now() - interval '60 seconds') AS live,
+            (SELECT count(*)::int FROM case_owners WHERE state = ANY($1::text[])) AS owners`,
+    [active]
+  );
+  let slots = ownerSlots(Number(count[0]?.live || 0), Number(count[0]?.owners || 0));
+  for (const key of fixable) {
+    if (slots <= 0) break;
+    const { rows } = await query<{ worker_id: string }>(
+      `SELECT e.worker_id FROM executions e JOIN test_cases tc ON tc.id = ANY(e.test_case_ids)
+        WHERE e.metadata->>'run_group' = $1 AND tc.key = $2 AND e.worker_id IS NOT NULL
+        ORDER BY e.finished_at DESC NULLS LAST LIMIT 1`,
+      [loop.current_run_id, key]
+    );
+    const worker = rows[0]?.worker_id;
+    if (!worker) continue;
+    const taken = await query(
+      `INSERT INTO case_owners (loop_run_id, case_key, worker_id)
+       SELECT $1, $2, $3
+        WHERE NOT EXISTS (SELECT 1 FROM case_owners WHERE state = ANY($4::text[]) AND (case_key = $2 OR worker_id = $3))
+       ON CONFLICT (loop_run_id, case_key) DO UPDATE
+         SET worker_id = EXCLUDED.worker_id, state = 'fixing', passes_in_row = 0, reason = NULL, updated_at = now()
+       WHERE case_owners.state <> ALL($4::text[])`,
+      [loop.run_id, key, worker, active]
+    );
+    if ((taken.rowCount ?? 0) > 0) {
+      slots--;
+      await recordFixAction(loop.run_id, 'rerun', `${worker} owns ${key}: it reruns it until it passes ${PASSES_TO_PROVE} times in a row, and takes no other case meanwhile.`, { case_key: key, worker_id: worker });
+    }
+  }
 }
 
 /**
@@ -519,6 +605,7 @@ export async function setCaseAside(runId: string, caseKey: string, kind: 'prod_d
       RETURNING case_keys, parked_case_keys`,
     [runId, caseKey, kind, reason.slice(0, 500)]
   );
+  await releaseOwners(runId, 'released', `Set aside (${kind}): ${reason}`, caseKey);
   await recordFixAction(runId, kind === 'false_positive' ? 'converge' : 'park', reason, { case_key: caseKey, kind });
   const loop = rows[0];
   if (loop && !(loop.case_keys || []).length) {
@@ -537,6 +624,9 @@ export async function stopFixLoop(runId: string, reason?: string): Promise<boole
     `UPDATE run_fix_loops SET state = 'stopped', reason = $2, updated_at = now() WHERE run_id = $1 AND state = 'running'`,
     [runId, text]
   );
-  if ((rowCount ?? 0) > 0) await recordFixAction(runId, 'stop', text);
+  if ((rowCount ?? 0) > 0) {
+    await releaseOwners(runId, 'released', `The loop was stopped: ${text}`);
+    await recordFixAction(runId, 'stop', text);
+  }
   return (rowCount ?? 0) > 0;
 }
