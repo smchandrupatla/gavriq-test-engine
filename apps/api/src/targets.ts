@@ -6,7 +6,8 @@ export interface TargetManifest {
   key: string;
   name: string;
   repo?: string;
-  environments: { name: string; base_url: string; type?: string }[];
+  /** base_url_env: an environment variable that, when set, replaces base_url (the local Sand Bench port is moved in .env, SB_LOCAL_WEB_URL). */
+  environments: { name: string; base_url: string; base_url_env?: string; type?: string }[];
   services?: Record<string, string>;
   suites?: { dir?: string; taxonomy?: 'manifest' | 'filename-prefix'; catalog?: string };
   auth?: Record<string, string>;
@@ -37,6 +38,12 @@ export function validateManifest(m: unknown): string[] {
     });
   }
   return errors;
+}
+
+/** The address an environment is registered with: its base_url_env variable when that is set to an http(s) URL, else base_url. */
+export function environmentBaseUrl(env: { base_url: string; base_url_env?: string }, vars: Record<string, string | undefined> = process.env): string {
+  const override = env.base_url_env ? vars[env.base_url_env]?.trim() : undefined;
+  return override && /^https?:\/\//.test(override) ? override.replace(/\/+$/, '') : env.base_url;
 }
 
 export function environmentType(env: { base_url: string; type?: string }): string {
@@ -82,7 +89,7 @@ export async function registerTarget(m: TargetManifest, query: Query): Promise<v
        VALUES ($1, $2, $3::environment_type, $4, $5::jsonb)
        ON CONFLICT (key) DO UPDATE SET base_url = EXCLUDED.base_url, env_type = EXCLUDED.env_type,
          config = environments.config || EXCLUDED.config, updated_at = now()`,
-      [`${m.key}-${env.name}`, `${m.name} / ${env.name}`, environmentType(env), env.base_url, JSON.stringify({ application_key: m.key })],
+      [`${m.key}-${env.name}`, `${m.name} / ${env.name}`, environmentType(env), environmentBaseUrl(env), JSON.stringify({ application_key: m.key })],
     );
   }
 }

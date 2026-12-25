@@ -4,7 +4,7 @@
   "name": "Sand Bench Enterprise",
   "repo": "smchandrupatla/sand-bench-enterprise",
   "environments": [
-    {"name": "local", "base_url": "http://host.docker.internal:8080"},
+    {"name": "local", "base_url": "http://host.docker.internal:8080", "base_url_env": "SB_LOCAL_WEB_URL"},
     {"name": "render", "base_url": "https://sandbench-web.onrender.com"}
   ],
   "services": {

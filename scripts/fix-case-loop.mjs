@@ -155,18 +155,41 @@ function shipBatch() {
 let inFlight = 0; const active = new Set();
 let coolUntil = 0;
 /** Waits until the local Sand Bench answers its health check (it is rebuilt now and then); gives up after 20 minutes. */
+/**
+ * Sand Bench's API address for this environment, as the engine has it (environments.config.vars.api), so the loop asks the Sand Bench
+ * the cases run against; SB_LOCAL_API_URL overrides it. The old fixed default (127.0.0.1:8787) is not where the local Sand Bench answers
+ * on this machine (28787), so "waiting for Sand Bench" could wait 20 minutes for nothing.
+ */
+function sandBenchApi() {
+  if (process.env.SB_LOCAL_API_URL) return process.env.SB_LOCAL_API_URL.replace(/\/+$/, '');
+  globalThis.sbApi ??= (sql(`select config->'vars'->>'api' from environments where key = '${ENV.replace(/'/g, "''")}'`)[0]?.[0] || 'http://127.0.0.1:8787').replace(/\/+$/, '');
+  return globalThis.sbApi;
+}
 async function waitForSandBench() {
   for (let i = 0; i < 60; i++) {
-    try { if ((await fetch(`${(process.env.SB_LOCAL_API_URL || 'http://127.0.0.1:8787').replace(/\/+$/, '')}/health`)).ok) return; } catch {}
+    try { if ((await fetch(`${sandBenchApi()}/health`, { signal: AbortSignal.timeout(10000) })).ok) return; } catch {}
     await sleep(20000);
   }
+}
+/** True when Sand Bench is slow or unreachable right now: its health answer takes over 2 seconds, fails, or never comes. */
+async function sandBenchSlow() {
+  const t = Date.now();
+  try { const r = await fetch(`${sandBenchApi()}/health`, { signal: AbortSignal.timeout(5000) }); return !r.ok || Date.now() - t > 2000; } catch { return true; }
 }
 /** True when the case's newest result failed because Sand Bench rate-limited the sign-in, within the last 10 minutes. */
 function newestResultSays(key, pattern, minutes) {
   const q = key.replace(/'/g, "''");
   return sql(`select 1 from (select r.message, r.created_at from execution_results r join test_cases c on c.id = r.test_case_id where c.key = '${q}' order by r.created_at desc limit 1) x where x.message ~ '${pattern}' and x.created_at > now() - interval '${minutes} minutes'`).length > 0;
 }
-function rateLimited(key) { return newestResultSays(key, 'rate_limited|CONNECTION_REFUSED|ECONNREFUSED|ERR_EMPTY_RESPONSE' + (key.startsWith('SIT-') ? '|aborted due to timeout|fetch failed|Console did not mount|Timed out after' : ''), 10); }
+/**
+ * True when the case's newest result failed because of Sand Bench, not the case: a refused sign-in or connection always counts; for a
+ * mirrored SIT case a timeout counts only while Sand Bench is actually slow or unreachable. A timeout on a fast Sand Bench is the case's own
+ * failure (a screen element that never appeared), so it is reported as a Sand Bench-side failure, not set aside as the environment.
+ */
+async function rateLimited(key) {
+  if (newestResultSays(key, 'rate_limited|CONNECTION_REFUSED|ECONNREFUSED|ERR_EMPTY_RESPONSE', 10)) return true;
+  return key.startsWith('SIT-') && newestResultSays(key, 'aborted due to timeout|fetch failed|Console did not mount|Timed out after', 10) && await sandBenchSlow();
+}
 /** The newest result's message for a case, trimmed to one line. */
 function latestMessage(key) {
   const q = key.replace(/'/g, "''");
@@ -182,7 +205,7 @@ async function runCase(key) {
     const prev = state.cases[key];
     let r = await handleCase(key);
     // Sand Bench refuses sign-ins when too many arrive from one address in a minute; that says nothing about the case, so wait and retry it.
-    if (!['passed', 'fixed', 'false-positive'].includes(r.outcome) && rateLimited(key)) { r = { outcome: 'rate-limited', note: 'Sand Bench was not reachable or refused the sign-in (rate limit, or a redeploy under way); the case will be retried after a pause', retry: true }; coolUntil = Date.now() + 75000; await waitForSandBench(); }
+    if (!['passed', 'fixed', 'false-positive'].includes(r.outcome) && await rateLimited(key)) { r = { outcome: 'rate-limited', note: 'Sand Bench was not reachable or refused the sign-in (rate limit, or a redeploy under way); the case will be retried after a pause', retry: true }; coolUntil = Date.now() + 75000; await waitForSandBench(); }
     if (!['passed', 'fixed', 'false-positive', 'environment-blocked'].includes(r.outcome) && portalNotDeployed(key)) r = { outcome: 'environment-blocked', note: 'The Sand Bench Aurora portal is not deployed in the local Sand Bench, so the case cannot reach the screen it checks; set aside, not a defect in the case. Start the portal and reopen the case to run it.', retry: false };
     // A case that keeps meeting an unreachable or refusing Sand Bench (for example a desk portal that is not running locally) is set aside
     // after three tries, with the reason, instead of being retried for ever.
