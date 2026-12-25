@@ -29,7 +29,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { raw } from "../lib/pentest/http.ts";
 import { adminToken, defaultTenantId } from "../lib/pentest/provision.ts";
-import { setRequire } from "../lib/authenticatorFixture.ts";
+import { putRequireOff, setRequire } from "../lib/authenticatorFixture.ts";
 import { totpAtStep, totpNow, stepAt } from "../lib/totp.ts";
 
 const tag = `s7${Date.now().toString(36)}`;
@@ -83,7 +83,7 @@ async function withOn<T>(token: string, fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } finally {
-    await setRequire("off").catch(() => undefined);
+    await putRequireOff();
     await removeUsers(token);
   }
 }
@@ -234,7 +234,7 @@ test("requirement Off: sign-up creates the account in one step, as before, with 
     assert.equal(signedIn.status, 200, "with the requirement Off the password alone signs in");
     assert.equal(j(await post("/api/v1/session/signup/invite", { invite })).valid, false, "the invite was consumed");
   } finally {
-    await setRequire("off").catch(() => undefined);
+    await putRequireOff();
     await removeUsers(token);
   }
 });

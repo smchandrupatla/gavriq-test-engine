@@ -32,7 +32,7 @@ import assert from "node:assert/strict";
 import { ENV } from "../lib/env.ts";
 import { raw } from "../lib/pentest/http.ts";
 import { adminToken } from "../lib/pentest/provision.ts";
-import { withAuthenticatorUsers, withRequire, type AuthUser, type AuthUserSpec } from "../lib/authenticatorFixture.ts";
+import { putRequireOff, withAuthenticatorUsers, withRequire, type AuthUser, type AuthUserSpec } from "../lib/authenticatorFixture.ts";
 
 const SETTINGS = "/api/v1/settings/authenticator";
 const synthetic = () => `203.0.113.${1 + Math.floor(Math.random() * 253)}`;
@@ -83,6 +83,8 @@ test("Require switch round trip: On, read back, Off, read back; the public disco
     assert.deepEqual(data(discovery), { require: "on" }, "the sign-in page learns only whether it is required");
   } finally {
     const off = await raw({ method: "PATCH", path: SETTINGS, token: admin, body: j({ require: "off" }) });
+    // A refused first try is retried until the switch is Off (it locks out every worker), and the case still fails.
+    if (off.status !== 200) await putRequireOff();
     assert.equal(off.status, 200, `Require must be restored to Off: ${off.text}`);
   }
   const view = await raw({ method: "GET", path: SETTINGS, token: admin });

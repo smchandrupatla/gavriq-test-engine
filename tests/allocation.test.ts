@@ -23,8 +23,8 @@ test("a worker locks one available execution instead of the whole shortlist", ()
 test("refusals are counted by cause and forgotten after 60 seconds", () => {
   const c = createRefusalCounter();
   c.record("lane", 1_000); c.record("lane", 2_000); c.record("serial_group", 3_000);
-  assert.deepEqual(c.snapshot(4_000), { lane: 2, serial_group: 1, capability: 0, run_worker_cap: 0, capacity: 0 });
-  assert.deepEqual(c.snapshot(62_500), { lane: 0, serial_group: 1, capability: 0, run_worker_cap: 0, capacity: 0 });
+  assert.deepEqual(c.snapshot(4_000), { lane: 2, serial_group: 1, tenant_wide: 0, capability: 0, run_worker_cap: 0, capacity: 0 });
+  assert.deepEqual(c.snapshot(62_500), { lane: 0, serial_group: 1, tenant_wide: 0, capability: 0, run_worker_cap: 0, capacity: 0 });
 });
 
 test("the claim leaves executions whose environment has no free sign-in out of the first candidates", () => {

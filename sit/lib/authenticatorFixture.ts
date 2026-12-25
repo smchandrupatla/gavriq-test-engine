@@ -12,7 +12,9 @@
 // second factor answers with enrolment_required. Switch it on inside the callback with withRequire.
 import { randomBytes } from "node:crypto";
 import { raw } from "./pentest/http.ts";
-import { adminToken, withThrowawayUsers } from "./pentest/provision.ts";
+import { adminToken, forgetAdminToken, withThrowawayUsers } from "./pentest/provision.ts";
+import { ENV } from "./env.ts";
+import { restoreRequireOff } from "./requireOff.ts";
 import { must } from "./must.ts";
 import { totpNow } from "./totp.ts";
 
@@ -119,12 +121,35 @@ export async function setRequire(value: "on" | "off"): Promise<void> {
   if (res.status !== 200) throw new Error(`setting require=${value} failed: ${res.status} ${res.text}`);
 }
 
-/** Runs `fn` with the requirement set to `value`, and puts it back to Off afterwards, even when `fn` throws. */
+/** Puts the switch back to Off, retrying through a refused session, a 429 and the second sign-in step (sit/lib/requireOff.ts). */
+export function putRequireOff(): Promise<void> {
+  return restoreRequireOff({
+    patchOff: async (token) => {
+      const res = await raw({ method: "PATCH", path: "/api/v1/settings/authenticator", token, body: JSON.stringify({ require: "off" }) });
+      return { status: res.status, json: res.json, retryAfterSeconds: Number(res.headers.get("retry-after")) || undefined };
+    },
+    signInAdmin: async (backupCode) => {
+      const body: Record<string, string> = { username: ENV.username, password: ENV.password };
+      if (backupCode !== undefined) body.backupCode = backupCode;
+      const res = await raw({ method: "POST", path: "/api/v1/session/login", body: JSON.stringify(body) });
+      return { status: res.status, json: res.json };
+    },
+    cachedToken: () => adminToken(),
+    dropCachedToken: forgetAdminToken,
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  });
+}
+
+/**
+ * Runs `fn` with the requirement set to `value`, and puts it back to Off afterwards, even when `fn` throws.
+ * The switch is tenant-wide, so the engine runs every case file that uses it alone on its environment
+ * (apps/api/src/tenant-wide-cases.ts); the reset retries until the switch is really Off.
+ */
 export async function withRequire<T>(value: "on" | "off", fn: () => Promise<T>): Promise<T> {
-  await setRequire(value);
   try {
+    await setRequire(value);
     return await fn();
   } finally {
-    await setRequire("off");
+    await putRequireOff();
   }
 }

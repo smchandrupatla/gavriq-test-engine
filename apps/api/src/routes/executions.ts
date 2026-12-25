@@ -12,6 +12,7 @@ import { normaliseClassification } from '../classification.js';
 import { shouldStandAside } from '../claim-spread.js';
 import { PREEMPT_AFTER_SECONDS, PREEMPT_CHECK_EVERY_MS, PREEMPT_FILLER_SQL } from '../filler-priority.js';
 import { LANES_EXHAUSTED_SQL, PUBLIC_READ_SQL, refusals, sitMayOverlapSql } from '../allocation.js';
+import { holdingSql, tenantWideAdmission, tenantWideCaseSql } from '../tenant-wide-cases.js';
 import { dealCases, parallelSlots, shardCountFor } from '../run-planner.js';
 import { AGED_AFTER_MS, AGED_OVERSHOOT, admits, capacityNow, executionWeightSql, weightClassOf } from '../capacity.js';
 import { FIRST_IN_TIER_SQL, PRIORITY_TIER_SQL } from '../priority.js';
@@ -94,6 +95,14 @@ async function serialGroupOf(client: ClaimClient, execution: { test_case_ids?: s
   return rows.length ? 'sit' : null;
 }
 
+/** True when the execution holds a case from a file that switches a tenant-wide setting (tenant-wide-cases.ts). */
+async function holdsTenantWideCase(client: ClaimClient, execution: { test_case_ids?: string[] | null }): Promise<boolean> {
+  const ids = execution.test_case_ids || [];
+  if (!ids.length) return false;
+  const { rows } = await client.query(`SELECT 1 FROM test_cases tc WHERE tc.id = ANY($1::uuid[]) AND ${tenantWideCaseSql('tc')} LIMIT 1`, [ids]);
+  return rows.length > 0;
+}
+
 /** True when this environment's workers each sign in as their own administrator and the operator allowed overlapping SIT (GPW_SIT_PARALLEL=1). */
 async function ownAdministrators(client: ClaimClient, environmentId: string): Promise<boolean> {
   if (process.env.GPW_DEDICATED_LOCAL !== '1' || process.env.GPW_SIT_PARALLEL !== '1') return false;
@@ -142,6 +151,24 @@ async function admitExecution(
   }
   if (!environmentId) return { lane: null, serialGroup: null };
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`claim:${environmentId}`]);
+  // A case file that switches a tenant-wide setting (tenant-wide-cases.ts) runs alone on the environment, and one that has waited
+  // long enough holds new work back so the environment empties for it.
+  const tenantWide = await holdsTenantWideCase(client, execution);
+  const { rows: [onEnv] } = await client.query(
+    `SELECT count(*)::int AS n, COALESCE(bool_or(metadata->>'serial_group' = 'tenant_wide'), false) AS tenant_wide_running,
+            EXISTS (SELECT 1 FROM executions q WHERE q.environment_id = $1 AND q.id <> $2 AND ${holdingSql('q')}) AS other_holding
+       FROM executions WHERE environment_id = $1 AND status IN ('running','preparing')`,
+    [environmentId, (execution as { id?: string }).id ?? null]
+  );
+  if (tenantWideAdmission({ tenantWide, runningOnEnvironment: Number(onEnv?.n || 0), tenantWideRunning: !!onEnv?.tenant_wide_running, otherHolding: !!onEnv?.other_holding }) === 'wait') {
+    refusals.record('tenant_wide');
+    return null;
+  }
+  if (tenantWide) {
+    const lane = await leaseIdentityLane(client, environmentId, workerId, false);
+    if (lane === 'none-free') { refusals.record('lane'); return null; }
+    return { lane, serialGroup: 'tenant_wide' };
+  }
   const serialGroup = await serialGroupOf(client, execution);
   // SIT runs one at a time because its sign-ins as one shared administrator end each other's sessions. A dedicated local worker signs in
   // with its OWN administrator account (gpw-admin-N), so with GPW_SIT_PARALLEL=1 the SIT executions of that environment may overlap.
@@ -779,7 +806,8 @@ export async function executionRoutes(app: FastifyInstance) {
              AND (NOT $7::boolean
                   OR EXISTS (SELECT 1 FROM case_owners o JOIN test_cases tc ON tc.key = o.case_key
                               WHERE o.state IN ('fixing','proving') AND o.worker_id = $6 AND tc.id = ANY(q.test_case_ids)))
-           ORDER BY ${PRIORITY_TIER_SQL('q')}, ${FIRST_IN_TIER_SQL('q')}, (
+           -- A tenant-wide execution that is holding its environment comes first, or the environment would empty for nothing.
+           ORDER BY CASE WHEN ${holdingSql('q')} THEN 0 ELSE 1 END, ${PRIORITY_TIER_SQL('q')}, ${FIRST_IN_TIER_SQL('q')}, (
              SELECT count(*) FROM executions active
              WHERE active.environment_id IS NOT DISTINCT FROM q.environment_id
                AND active.test_suite_id IS NOT DISTINCT FROM q.test_suite_id
