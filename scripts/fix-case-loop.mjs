@@ -79,7 +79,10 @@ async function handleCase(key) {
   // A case that has produced no answer for TIMEOUT_MIN minutes (HEAVY_TIMEOUT_MIN for a heavy run, as the engine weighed it) is let go
   // (and retried later) so one stuck run cannot hold a slot for ever.
   const heavy = sql(`select 1 from executions where metadata->>'run_group' = '${String(runId).replace(/'/g, "''")}' and metadata->>'weight_class' = 'heavy' limit 1`).length > 0;
-  const limitMin = heavy ? HEAVY_TIMEOUT_MIN : TIMEOUT_MIN, deadline = Date.now() + limitMin * 60000;
+  const limitMin = heavy ? HEAVY_TIMEOUT_MIN : TIMEOUT_MIN;
+  // The limit counts from the last sign of progress: each new attempt of the engine's fix loop (a fix being proved needs 3 passes
+  // in a row, case-ownership.ts) starts it again, so a case that keeps moving is not let go.
+  let deadline = Date.now() + limitMin * 60000, lastAttempt = null;
   let doneAt = null;
   for (;;) {
     await sleep(6000);
@@ -98,6 +101,7 @@ async function handleCase(key) {
       }
       continue;
     }
+    if (l.attempt !== lastAttempt) { lastAttempt = l.attempt; deadline = Date.now() + limitMin * 60000; }
     if (l.state === 'running') continue;
     const applied = sql(`select id from fix_proposals where case_key = '${key.replace(/'/g, "''")}' and status = 'applied' and created_at > now() - interval '3 hours'`).map((x) => x[0]);
     if (l.state === 'converged') return applied.length ? { outcome: 'fixed', run: runId, proposals: applied } : { outcome: 'passed', run: runId };

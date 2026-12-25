@@ -544,6 +544,9 @@ export async function uiRoutes(app: FastifyInstance) {
                 (SELECT jsonb_build_object('role', a.role, 'objective', left(a.objective, 140)) FROM gpw_assignments a
                   WHERE a.worker_id=workers.id AND a.finished_at IS NULL AND a.available_at>now()
                   ORDER BY a.available_at DESC LIMIT 1) AS assignment,
+                (SELECT jsonb_build_object('case_key', o.case_key, 'state', o.state, 'passes_in_row', o.passes_in_row) FROM case_owners o
+                  WHERE o.worker_id=workers.id AND o.state IN ('fixing','proving')
+                  ORDER BY o.updated_at DESC LIMIT 1) AS owning,
                 CASE WHEN last_heartbeat IS NULL OR last_heartbeat < now() - interval '60 seconds'
                      THEN 'offline' ELSE status END AS status,
                 last_heartbeat, current_load

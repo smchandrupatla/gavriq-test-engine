@@ -10,6 +10,8 @@
  * proposal, since it has no registration of its own.
  */
 
+import { PASSES_TO_PROVE } from './case-ownership.js';
+
 export type JobKind = 'running' | 'gpw_role' | 'qa_review' | 'fixing' | 'test_review' | 'idle' | 'offline';
 
 /** The order the counts are shown in, with the plain name of each job. */
@@ -29,6 +31,8 @@ export interface WorkerRow {
   status?: string | null;
   reviewing?: number | null;
   assignment?: { role?: string | null; objective?: string | null } | null;
+  /** The case this worker owns (case-ownership.ts): it fixes and proves it, and takes no other case meanwhile. */
+  owning?: { case_key: string; state: string; passes_in_row?: number | null } | null;
 }
 
 export interface ExecutionRow {
@@ -48,9 +52,15 @@ function short(text: string, max = 90): string {
   return t.length > max ? t.slice(0, max - 1) + '…' : t;
 }
 
-/** One engine worker's job: offline, then running cases, then GPW role work, then QA/QC review, else idle. */
+/** One engine worker's job: offline, then the case it owns (fixing or proving it), then running cases, then GPW role work, then QA/QC review, else idle. */
 export function workerJob(w: WorkerRow, executions: ExecutionRow[] = []): Job {
   if (w.status === 'offline') return { kind: 'offline', label: 'Offline' };
+  if (w.owning?.case_key) {
+    const label = w.owning.state === 'proving'
+      ? `Proving ${w.owning.case_key} (${Number(w.owning.passes_in_row || 0)} of ${PASSES_TO_PROVE} passes)`
+      : `Fixing ${w.owning.case_key}`;
+    return { kind: 'fixing', label: short(label) };
+  }
   const e = executions[0];
   if (e) {
     const what = e.current_case_name || e.current_case_key || 'starting its next case';

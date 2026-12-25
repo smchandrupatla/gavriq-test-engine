@@ -703,6 +703,22 @@ export async function executionRoutes(app: FastifyInstance) {
         sinceLastClaimMs: Number(spread[0]?.since_last_claim_ms || 0),
       })) return reply.status(204).send();
 
+      // Case ownership (case-ownership.ts): an owner that stopped reporting, or whose fix loop is no longer running,
+      // gives its case back, so no case waits for ever on a worker that is gone.
+      await query(
+        `UPDATE case_owners o SET state = 'released', updated_at = now(),
+                reason = CASE WHEN l.state IS DISTINCT FROM 'running' THEN 'the fix loop is no longer running' ELSE 'the owner stopped reporting' END
+           FROM case_owners c LEFT JOIN run_fix_loops l ON l.run_id = c.loop_run_id
+          WHERE o.loop_run_id = c.loop_run_id AND o.case_key = c.case_key
+            AND c.state IN ('fixing','proving')
+            AND (l.state IS DISTINCT FROM 'running'
+                 OR NOT EXISTS (SELECT 1 FROM workers w WHERE w.id = c.worker_id AND w.last_heartbeat > now() - interval '3 minutes'))`
+      ).catch(() => undefined);
+      const { rows: owned } = await query(
+        `SELECT 1 FROM case_owners WHERE worker_id = $1 AND state IN ('fixing','proving') LIMIT 1`, [workerId]
+      ).catch(() => ({ rows: [] as any[] }));
+      const ownsCase = owned.length > 0;
+
       const row = await withTransaction(async (client) => {
         // Serialize with /drain. A claim already issued may finish, but a
         // subsequent poll cannot put the worker back into service.
@@ -756,6 +772,13 @@ export async function executionRoutes(app: FastifyInstance) {
              AND (NOT $2::boolean
                   OR COALESCE((q.metadata->>'weight')::int, 1) <= $3::int
                   OR (q.created_at < now() - make_interval(secs => $5::double precision) AND COALESCE((q.metadata->>'weight')::int, 1) <= $4::int))
+             -- A case another worker owns (case-ownership.ts) is run only by its owner.
+             AND NOT EXISTS (SELECT 1 FROM case_owners o JOIN test_cases tc ON tc.key = o.case_key
+                              WHERE o.state IN ('fixing','proving') AND o.worker_id <> $6 AND tc.id = ANY(q.test_case_ids))
+             -- A worker that owns a case takes nothing but that case until it is proved, set aside or released.
+             AND (NOT $7::boolean
+                  OR EXISTS (SELECT 1 FROM case_owners o JOIN test_cases tc ON tc.key = o.case_key
+                              WHERE o.state IN ('fixing','proving') AND o.worker_id = $6 AND tc.id = ANY(q.test_case_ids)))
            ORDER BY ${PRIORITY_TIER_SQL('q')}, ${FIRST_IN_TIER_SQL('q')}, (
              SELECT count(*) FROM executions active
              WHERE active.environment_id IS NOT DISTINCT FROM q.environment_id
@@ -763,7 +786,7 @@ export async function executionRoutes(app: FastifyInstance) {
                AND active.status IN ('preparing','running')
            ), q.created_at
            LIMIT 60`,
-          [workerTakesSit, cap.enabled && capUsed > 0, Math.max(0, cap.budget - capUsed), Math.max(0, Math.floor(cap.budget * AGED_OVERSHOOT - capUsed)), AGED_AFTER_MS / 1000]
+          [workerTakesSit, cap.enabled && capUsed > 0, Math.max(0, cap.budget - capUsed), Math.max(0, Math.floor(cap.budget * AGED_OVERSHOOT - capUsed)), AGED_AFTER_MS / 1000, workerId, ownsCase]
         );
         let picked: any = null;
         let lane: number | null = null;
