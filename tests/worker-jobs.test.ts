@@ -45,3 +45,12 @@ test('long labels are cut to one line', () => {
   const job = workerJob({ status: 'busy' }, [{ current_case_name: 'x'.repeat(300) }]);
   assert.ok(job.label.length <= 90);
 });
+
+test('a worker that owns a case is fixing it, or proving it with its count of passes', () => {
+  assert.deepEqual(workerJob({ status: 'online', owning: { case_key: 'SB-7', state: 'fixing' } }), { kind: 'fixing', label: 'Fixing SB-7' });
+  assert.deepEqual(workerJob({ status: 'online', owning: { case_key: 'SB-7', state: 'proving', passes_in_row: 2 } }), { kind: 'fixing', label: 'Proving SB-7 (2 of 3 passes)' });
+});
+
+test('owning a case wins over running it', () => {
+  assert.equal(workerJob({ status: 'busy', owning: { case_key: 'SB-7', state: 'proving', passes_in_row: 1 } }, [{ key: 'exec-1' }]).label, 'Proving SB-7 (1 of 3 passes)');
+});
