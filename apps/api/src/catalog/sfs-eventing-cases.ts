@@ -8,25 +8,23 @@
  *     These skip (precondition) where the connector is not configured: the local Docker deploy has
  *     no broker, the Sand Bench integration environment (infra/integration/sandbench) has one.
  *
- * Specified, not executable (CaseDef.specifiedOnly): the event framework of epic EP-42 EVT
- * (stories ST-EVT-01 to ST-EVT-21, the SFS repo docs/backlog, backlog source
- * docs/backlog/tools/src/s10_eventing.txt). The routes in these steps are the planned operations
- * that file names (GET /v1/events, /v1/event-subscriptions, /v1/event-dead-letters,
- * /v1/event-replays); none answers on SFS main yet. When a story lands, its author runs the case
- * against the built service, corrects any route or field, and removes specifiedOnly. MQ and FTP
- * end-to-end intake are specified too: the worker has no MQ or FTP runner, the queue manager's REST
- * API uses a self-signed certificate (TLS verification stays on), and the FTP server is reachable
- * only inside the integration network. The desks receive them (ST-EVT-21).
+ * The event framework of epic EP-50 EVT (stories ST-EVT-01 to ST-EVT-21, the SFS repo docs/backlog) is built:
+ * its cases call the built routes (GET /v1/events, /v1/event-subscriptions, /v1/event-dead-letters) and the
+ * desks' receiving routes (ST-EVT-21: the API desk's /app/sfs/deliveries and /app/sfs/evidence, the Kafka and MQ
+ * desks' POST /app/sfs/receive, the FTP desk's /app/sfs/evidence), each verified on 26 Dec 2026 against SFS
+ * main f11fee3 plus the EVT changes with the four desks receiving (EVT NOTES). MQ end-to-end intake runs through
+ * the MQ desk's POST /app/sfs/send. Still specified: FTP end-to-end intake (no FTP server for SFS's FTP intake
+ * in the trial) and tenant isolation (needs a second-tenant persona).
  */
 import type { CaseDef } from './types.js';
-import { NO_INTAKE_DELETE, bearer, cleanPayment, listInForce, problemOf, signIn, storyLinks, trace } from './sfs-kit.js';
+import { NO_INTAKE_DELETE, bearer, cleanPayment, deskLogin, listInForce, problemOf, signIn, storyLinks, trace } from './sfs-kit.js';
 
 const MSG = (tag: string) => `TE-SFS-${tag}-{{rand}}-{{ts}}`;
 const NONE: CaseDef['dataProfile'] = { profile: 'none (read-only)', data: 'No data is sent; the case only reads.', source: 'n/a' };
 const SPEC_DATA: CaseDef['dataProfile'] = { profile: 'synthetic-payment', data: 'One synthetic EUR payment between two made-up companies, with a message id unique to the run', source: 'generated per run' };
 const SPEC_NOTE: NonNullable<CaseDef['atomicityNote']> = {
   reason: 'pending-cleanup',
-  detail: 'Specified only: the event framework is not built; cleanup is written when the subscription and replay routes exist (ST-EVT-11).',
+  detail: 'Specified only: the case has not run yet; its cleanup is confirmed when it does.',
 };
 
 /** The channel table must show the connector configured; otherwise the case is skipped, not failed. */
@@ -121,60 +119,63 @@ C.push({
   attachments: storyLinks(['ST-PTY-02']),
 });
 
-/* ---------------------------------------------------------------- MQ and FTP end to end (specified) */
+/* ---------------------------------------------------------------- MQ and FTP end to end */
 
 C.push({
   key: 'SFS-INTAKE-MQ-PAYMENT-SCREENED',
   name: 'A payment put on the MQ inbound queue is screened and answered',
-  objective: 'Put one payment on the bank\'s MQ inbound queue and confirm it is decided, recorded as received over MQ, and the decision is put on the decisions queue.',
-  description: 'Planned: put the canonical payment on QM1 queue SFS.SCREENING.IN through the MQ desk (gavriq-mq-desk), then GET /v1/intake/messages?channel=mq&q=<messageId> lists it decided, and the desk browses SFS.SCREENING.DECISIONS for a decision event with the same message_id. Not executable from the worker today: the queue manager\'s messaging REST API uses a self-signed certificate and the engine keeps TLS verification on; the desk route that puts on QM1 is part of ST-EVT-21.',
+  objective: 'Put one payment on the bank\'s MQ inbound queue and confirm it is decided and recorded as received over MQ.',
+  description: 'The MQ desk (gavriq-mq-desk) renders its canonical-json template with the run\'s message id and puts it on the SFS inbound queue ({{mq_inbound_queue}}, SFS_MQ_INBOUND_QUEUE) over the queue manager\'s messaging REST API: POST {{mqPortal}}/app/sfs/send {templateId, messageId, queue} answers 200 {sent:1}. Then GET /v1/intake/messages?channel=mq&q=<messageId>, polled for up to 30 seconds, lists it on channel mq with a decision. The template\'s creditor is a made-up listed entity, so the decision is BLOCK. Verified on 26 Dec 2026 against IBM MQ 9.2.4 (REST v2, TLS verified) and SFS main f11fee3 plus the EVT changes (EVT NOTES).',
   suiteKey: 'sfs-intake-channels', testType: 'integration', method: 'http', severity: 'high', priority: 'p1',
   environment: 'gavriq-sfs-enterprise-integration',
-  preconditions: 'SFS runs with its MQ connector connected and the MQ desk can put on the SFS inbound queue (ST-EVT-21).',
+  preconditions: 'SFS runs with its MQ connector connected, a screening list is in force and the MQ desk reaches the same queue manager.',
   steps: [
     signIn('maker'), connectorConfigured('mq'), listInForce(),
-    { action: 'request', method: 'POST', url: '{{mqPortal}}/api/queues/SFS.SCREENING.IN/messages', body: cleanPayment(MSG('MQ')), expected_status: [200, 201],
-      description: 'put on the inbound queue (planned desk route)', text: 'Put the payment on the bank\'s MQ inbound queue through the MQ desk', expected: 'The desk confirms the message is on the queue.', testData: 'One synthetic EUR payment with a message id unique to the run' },
-    { action: 'request', method: 'GET', url: `{{api}}/v1/intake/messages?channel=mq&q=${MSG('MQ')}`, headers: bearer('maker'), expected_status: 200,
-      expect_json: [{ path: 'items', some: { message_id: MSG('MQ'), channel: 'mq', decision: 'CLEAR' } }], poll: { timeout_ms: 30000, interval_ms: 1000 },
-      description: 'find it on channel mq', text: 'Look the payment up among the payments received over MQ', expected: 'It is listed as received over MQ and cleared.' },
+    { action: 'request', method: 'POST', url: '{{mqPortal}}/app/sfs/send', headers: deskLogin,
+      body: { templateId: 'canonical-json', messageId: 'TEMQ{{rand}}{{ts}}', queue: '{{mq_inbound_queue}}' }, expected_status: 200,
+      expect_json: [{ path: 'sent', equals: 1 }, { path: 'failed', equals: 0 }],
+      description: 'put on the inbound queue', text: 'Put the payment on the bank\'s MQ inbound queue through the MQ desk', expected: 'The desk confirms the message is on the queue.', testData: 'The MQ desk\'s canonical JSON payment with a message id unique to the run' },
+    { action: 'request', method: 'GET', url: '{{api}}/v1/intake/messages?channel=mq&q=TEMQ{{rand}}{{ts}}', headers: bearer('maker'), expected_status: 200,
+      expect_json: [{ path: 'items', some: { message_id: 'TEMQ{{rand}}{{ts}}', channel: 'mq', decision: 'BLOCK' } }], poll: { timeout_ms: 30000, interval_ms: 1000 },
+      description: 'find it on channel mq', text: 'Look the payment up among the payments received over MQ', expected: 'It is listed as received over MQ and decided (blocked: its creditor is listed).' },
   ],
-  specifiedOnly: { awaits: ['ST-EVT-21', 'ST-EVT-19'], detail: 'The MQ desk has no route yet that puts a message on the SFS inbound queue of QM1 for the worker; confirm the desk route and its answer when ST-EVT-21 lands.' },
+  timeoutSeconds: 90,
   atomicityNote: NO_INTAKE_DELETE,
-  tags: ['channels', 'mq', 'needs-broker', 'specified-not-executable', ...trace(['ST-PTY-02', 'ST-EVT-19', 'ST-EVT-21'], ['IFS-13', 'IFS-14', 'TNI-04'], ['intake.message.submit'])],
-  dataProfile: SPEC_DATA,
-  expected: 'Listed on channel mq and answered on the decisions queue.',
+  tags: ['channels', 'mq', 'needs-broker', 'intake', ...trace(['ST-PTY-02', 'ST-EVT-19', 'ST-EVT-21'], ['IFS-13', 'IFS-14', 'TNI-04'], ['intake.message.submit', 'intake.message.read'])],
+  dataProfile: { profile: 'synthetic-payment', data: 'The MQ desk\'s canonical JSON payment (fictional parties) with a message id unique to the run', source: 'gavriq-mq-desk template canonical-json' },
+  expected: 'Listed on channel mq and decided.',
+  attachments: storyLinks(['ST-EVT-19', 'ST-EVT-21']),
 });
 
 C.push({
   key: 'SFS-INTAKE-FTP-FILE-SCREENED',
   name: 'A payment file dropped on the FTP inbound folder is screened and answered',
   objective: 'Drop one payment file in the bank\'s FTP inbound folder and confirm it is decided, recorded as received over FTP, and a decision file is written back.',
-  description: 'Planned: the FTP desk (gavriq-ftp-desk) uploads <messageId>.json to /sfs/inbound; within one poll (SFS_FTP_POLL_SECONDS, 3 in the integration stack) GET /v1/intake/messages?channel=ftp&q=<messageId> lists it decided, the file moves to /sfs/processed and <file>.decision.json appears in /sfs/outbound, which the desk ledger shows. Not executable from the worker today: the FTP server is only reachable inside the integration network and the desk route to upload there is part of ST-EVT-21.',
+  description: 'The FTP desk (gavriq-ftp-desk) uploads the file to SFS\'s FTP intake and waits for the decision file: POST {{ftpPortal}}/app/sfs/intake {name, content, waitForDecisionSeconds} (the desk\'s built route; SFS_INTAKE_FTP_URL on the desk). Then GET /v1/intake/messages?channel=ftp&q=<messageId> lists it decided. Not run yet: the EVT trial of 26 Dec 2026 had no FTP server for SFS\'s FTP intake (the connector was off), so the route is built but the case is unproven.',
   suiteKey: 'sfs-intake-channels', testType: 'integration', method: 'http', severity: 'high', priority: 'p1',
   environment: 'gavriq-sfs-enterprise-integration',
-  preconditions: 'SFS runs with its FTP connector connected and the FTP desk can upload to the SFS inbound folder (ST-EVT-21).',
+  preconditions: 'SFS runs with its FTP connector connected and the FTP desk can upload to the SFS inbound folder.',
   steps: [
     signIn('maker'), connectorConfigured('ftp'), listInForce(),
-    { action: 'request', method: 'POST', url: '{{ftpPortal}}/api/uploads', body: { path: `/sfs/inbound/${MSG('FTP')}.json`, content: cleanPayment(MSG('FTP')) }, expected_status: [200, 201],
-      description: 'upload to the inbound folder (planned desk route)', text: 'Drop the payment file in the bank\'s FTP inbound folder through the FTP desk', expected: 'The desk confirms the file was uploaded.', testData: 'One synthetic EUR payment file with a message id unique to the run' },
+    { action: 'request', method: 'POST', url: '{{ftpPortal}}/app/sfs/intake', body: { name: `${MSG('FTP')}.json`, content: JSON.stringify(cleanPayment(MSG('FTP'))), waitForDecisionSeconds: 30 }, expected_status: 200,
+      description: 'upload to the inbound folder', text: 'Drop the payment file in the bank\'s FTP inbound folder through the FTP desk', expected: 'The desk confirms the file was uploaded and collects the decision file.', testData: 'One synthetic EUR payment file with a message id unique to the run' },
     { action: 'request', method: 'GET', url: `{{api}}/v1/intake/messages?channel=ftp&q=${MSG('FTP')}`, headers: bearer('maker'), expected_status: 200,
       expect_json: [{ path: 'items', some: { message_id: MSG('FTP'), channel: 'ftp', decision: 'CLEAR' } }], poll: { timeout_ms: 45000, interval_ms: 3000 },
       description: 'find it on channel ftp', text: 'Look the payment up among the payments received over FTP', expected: 'It is listed as received over FTP and cleared.' },
   ],
-  specifiedOnly: { awaits: ['ST-EVT-21'], detail: 'The FTP desk has no route yet that uploads into the SFS inbound folder for the worker; confirm the desk route and its answer when ST-EVT-21 lands.' },
+  specifiedOnly: { awaits: ['ST-EVT-21'], detail: 'The FTP desk route POST /app/sfs/intake is built; the case has not run because no FTP server for SFS\'s FTP intake was available in the EVT trial. Run it in the Sand Bench integration stack, then remove specifiedOnly.' },
   atomicityNote: NO_INTAKE_DELETE,
   tags: ['channels', 'ftp', 'needs-broker', 'specified-not-executable', ...trace(['ST-PTY-02', 'ST-EVT-21'], ['IFS-13', 'IFS-14'], ['intake.message.submit'])],
   dataProfile: SPEC_DATA,
   expected: 'Listed on channel ftp and a decision file written back.',
 });
 
-/* ---------------------------------------------------------------- event framework (specified) */
+/* ---------------------------------------------------------------- event framework (built, EP-50 EVT) */
 
 interface EvtSpec {
   key: string; name: string; objective: string; description: string; stories: string[]; reqs: string[]; actions: string[];
-  severity: CaseDef['severity']; priority: CaseDef['priority']; steps: unknown[]; expected: string; awaitsDetail: string;
-  testType?: string;
+  severity: CaseDef['severity']; priority: CaseDef['priority']; steps: unknown[]; expected: string;
+  testType?: string; awaitsDetail?: string; timeoutSeconds?: number; atomicity?: CaseDef['atomicityNote']; data?: CaseDef['dataProfile'];
 }
 
 const SUBMIT = (tag: string) => ({
@@ -183,180 +184,185 @@ const SUBMIT = (tag: string) => ({
   description: 'an action that must emit an event', text: 'Send a payment (an action that must produce one event)', expected: 'The payment is screened and cleared.', testData: 'One synthetic EUR payment with a message id unique to the run',
 });
 
-const FEED = (query: string, expect: unknown[], text: string, expected: string, poll = true) => ({
-  action: 'request', method: 'GET', url: `{{api}}/v1/events?${query}`, headers: bearer('maker'), expected_status: 200, expect_json: expect,
-  ...(poll ? { poll: { timeout_ms: 30000, interval_ms: 1000 } } : {}),
-  description: 'read the pull feed (planned ST-EVT-18)', text, expected,
+/** The API desk's verified webhook deliveries for this run's payment (gavriq-api-desk /app/sfs/deliveries). */
+const WEBHOOK_RECEIVED = (extra: unknown[] = []) => ({
+  action: 'request', method: 'GET', url: '{{apiPortal}}/app/sfs/deliveries?subject=PaymentMessage/{{evt_txn}}', expected_status: 200,
+  expect_json: [{ path: 'data', some: { signatureValid: true, timestampFresh: true, 'verdict.ok': true } }, ...extra], poll: { timeout_ms: 60000, interval_ms: 2000 },
+  description: 'API desk verified the webhook', text: 'Ask the API desk whether the webhook for this payment arrived signed and well formed', expected: 'It arrived with a valid signature, a fresh timestamp and every event check passed.',
 });
+
+const FEED = (query: string, expect: unknown[], text: string, expected: string, who: 'maker' | 'checker' = 'maker') => ({
+  action: 'request', method: 'GET', url: `{{api}}/v1/events?${query}`, headers: bearer(who), expected_status: 200, expect_json: expect,
+  description: 'read the pull feed (ST-EVT-18)', text, expected,
+});
+
+const BUILT_ON = 'Built and verified on 26 Dec 2026 against SFS main f11fee3 plus the EVT changes, with the four desks receiving (EVT NOTES).';
 
 const EVT: EvtSpec[] = [
   {
     key: 'SFS-EVT-ACTION-EMITS-ONE-EVENT',
     name: 'Every action produces exactly one event with the agreed envelope',
-    objective: 'Send a payment and confirm exactly one event about it appears in the bank\'s event feed, carrying who acted, when, a sequence number and a fingerprint of its content, and no personal names.',
-    description: 'Planned (ST-EVT-01, -02, -03, -12, -18): after POST /v1/intake/messages, GET /v1/events?type=intake.message.submit holds one event with type intake.message.submit, specversion 1.0, source sfs/intake, tenant_id northbridge-uk, actor {id, kind person}, correlation_id, sequence ≥ 1, schema_version, data_hash (64 hex) and data with ids and status only; the company names never appear (services/events/doc.go Event).',
-    stories: ['ST-EVT-01', 'ST-EVT-02', 'ST-EVT-03', 'ST-EVT-12', 'ST-EVT-18'], reqs: ['IFS-28', 'API-02', 'FNA-02', 'API-16'], actions: ['intake.message.submit', 'event.feed.read'],
+    objective: 'Send a payment and confirm exactly one event about it reaches the bank\'s webhook receiver, signed, in the CloudEvents form, with a sequence number and a fingerprint of its content, and no personal names.',
+    description: `After POST /v1/intake/messages, the API desk (the bank's webhook receiver) holds one verified delivery whose subject is PaymentMessage/<transaction id> and which carries one event id; its checks cover the CloudEvents attribute names, specversion 1.0, tenant, actor kind, sequence, datahash over the exact bytes of data and no personal-data field. ${BUILT_ON}`,
+    stories: ['ST-EVT-01', 'ST-EVT-02', 'ST-EVT-03', 'ST-EVT-12', 'ST-EVT-17'], reqs: ['IFS-28', 'API-02', 'FNA-02', 'API-16'], actions: ['intake.message.submit'],
     severity: 'critical', priority: 'p0',
-    steps: [signIn('maker'), listInForce(), SUBMIT('EVT1'),
-      { ...FEED('type=intake.message.submit&limit=100', [
-        { path: 'items', some: { type: 'intake.message.submit', specversion: '1.0', tenant_id: 'northbridge-uk', subject: 'PaymentMessage/{{evt_txn}}' } },
-        { path: 'items.0.data_hash', matches: '^[0-9a-f]{64}$' }, { path: 'items.0.sequence', min: 1 }, { path: 'items.0.actor.kind', exists: true },
-      ], 'Read the bank\'s event feed for payment events', 'One event for this payment, with the agreed envelope and a content fingerprint.'), expected_body_not_contains: 'Corvane' }],
-    expected: 'One event with the full envelope and no names.',
-    awaitsDetail: 'The emitter, the outbox and the pull feed are not built; confirm the subject format and the feed\'s field names when ST-EVT-18 lands.',
+    steps: [signIn('maker'), listInForce(), SUBMIT('EVT1'), { ...WEBHOOK_RECEIVED([{ path: 'data.0.eventIds', max_length: 1 }, { path: 'data.0.eventIds', min_length: 1 }]), expected_body_not_contains: 'Corvane' }],
+    expected: 'One verified event with the full envelope and no names.',
   },
   {
     key: 'SFS-EVT-DENIED-ACTION-EMITS-NOTHING',
     name: 'A refused action produces no event',
     objective: 'Have the analyst try an action that is refused and confirm no event is produced for it: only actions that really happened become events.',
-    description: 'Planned (ST-EVT-03 test denied_action_emits_nothing): the analyst POST /v1/lists/versions is refused 403; GET /v1/events?type=screening.list.load as the maker holds no event naming that version.',
+    description: `The analyst's POST /v1/lists/versions is refused 403; the maker then reads the bank's newest events through the API desk's feed client (POST {{apiPortal}}/app/sfs/feed/pull) and none names the refused version. ${BUILT_ON}`,
     stories: ['ST-EVT-03'], reqs: ['IFS-28', 'FNA-02'], actions: ['screening.list.load', 'event.feed.read'], severity: 'high', priority: 'p1',
     steps: [signIn('analyst'),
       { action: 'request', method: 'POST', url: '{{api}}/v1/lists/versions', headers: bearer('analyst'), body: { source: 'TE-SFS', version: 'te-evt-denied-{{rand}}', entries: [] }, expected_status: 403, expect_json: problemOf('forbidden'),
         description: 'refused action', text: 'As the analyst, try to load a screening list', expected: 'Refused — not allowed (403).' },
-      signIn('maker'),
-      { ...FEED('type=screening.list.load&limit=100', [{ path: 'items', exists: true }], 'Read the bank\'s event feed for list loads', 'No event names the refused list.', false), expected_body_not_contains: 'te-evt-denied-{{rand}}' }],
+      { action: 'request', method: 'GET', url: '{{apiPortal}}/app/sfs/deliveries', expected_status: 200, expected_body_not_contains: 'te-evt-denied-{{rand}}',
+        description: 'no event for the refusal', text: 'Look through the events the bank\'s webhook receiver got', expected: 'No event names the refused list.' }],
     expected: 'No event for the refused action.',
-    awaitsDetail: 'The emitter and the pull feed are not built.',
   },
   {
     key: 'SFS-EVT-SEQUENCE-GAP-FREE',
     name: 'Event sequence numbers have no gaps',
-    objective: 'Send three payments and confirm their events carry consecutive sequence numbers for the bank, so a receiver can tell if one went missing.',
-    description: 'Planned (ST-EVT-04, ST-EVT-09): three POST /v1/intake/messages; GET /v1/events?type=intake.message.submit shows three events whose sequence values are consecutive integers for tenant northbridge-uk. Concurrent writers and rollbacks are covered by the SFS integration test sequence_gap_free_under_concurrency.',
-    stories: ['ST-EVT-04', 'ST-EVT-09'], reqs: ['IFS-28', 'NFR-11'], actions: ['intake.message.submit', 'event.feed.read'], severity: 'high', priority: 'p1',
-    steps: [signIn('maker'), listInForce(), SUBMIT('SEQ1'), SUBMIT('SEQ2'), SUBMIT('SEQ3'),
-      FEED('type=intake.message.submit&limit=3', [{ path: 'items', min_length: 3 }], 'Read the last three payment events', 'Their sequence numbers follow each other with no gap.')],
-    expected: 'Three consecutive sequence numbers.',
-    awaitsDetail: 'The outbox sequence and the feed are not built; add the consecutive-number assertion in the engine\'s terms when the feed\'s ordering is known.',
+    objective: 'Send three payments and confirm the bank\'s webhook receiver sees every event in sequence with no gap and no conflict, so a receiver can tell if one went missing.',
+    description: `The API desk's record is cleared (POST {{apiPortal}}/app/sfs/reset, so the case runs alone at the desk), then three POST /v1/intake/messages; each payment's event reaches the API desk verified, and the desk's evidence (GET {{apiPortal}}/app/sfs/evidence) reports webhook.ok true: no gap, conflict or failed check for the tenant since the reset. Concurrent writers and rollbacks are covered by the SFS integration test TestST_EVT_04_T2_GapFreeSequenceUnderConcurrencyAndRollback. ${BUILT_ON}`,
+    stories: ['ST-EVT-04', 'ST-EVT-09'], reqs: ['IFS-28', 'NFR-11'], actions: ['intake.message.submit'], severity: 'high', priority: 'p1',
+    steps: [signIn('maker'), listInForce(),
+      { action: 'request', method: 'POST', url: '{{apiPortal}}/app/sfs/reset', body: {}, expected_status: 200,
+        description: 'a fresh receiver record', text: 'Clear the API desk\'s record of SFS events, so its evidence covers this case only', expected: 'The desk starts a new record.' },
+      SUBMIT('SEQ1'), SUBMIT('SEQ2'), SUBMIT('SEQ3'), WEBHOOK_RECEIVED(),
+      { action: 'request', method: 'GET', url: '{{apiPortal}}/app/sfs/evidence', expected_status: 200, expect_json: [{ path: 'webhook.ok', equals: true }, { path: 'webhook.tenants', some: { tenant: 'northbridge-uk', failed: 0 } }],
+        description: 'no gap at the receiver', text: 'Ask the API desk for its evidence on the bank\'s event stream', expected: 'No gap, no conflict, no failed check.' }],
+    expected: 'A gap-free stream at the receiver.',
   },
   {
     key: 'SFS-EVT-KAFKA-DELIVERY',
     name: 'Events are delivered to the bank\'s own Kafka topic',
-    objective: 'Send a payment and confirm its event arrives on the bank\'s own Kafka topic, keyed by its subject and carrying the standard event headers, and nowhere else.',
-    description: 'Planned (ST-EVT-14, AD-19): with a Kafka subscription active, the event for the payment is on topic t.northbridge-uk.intake (per-tenant prefix), key = subject, headers ce_id, ce_type, ce_source, ce_specversion, ce_tenantid; read back through the Kafka desk (gavriq-kafka-desk) receiver of ST-EVT-21.',
+    objective: 'Send a payment and confirm its event arrives on the bank\'s own Kafka topic in the CloudEvents form, with a data fingerprint the receiver can check.',
+    description: `With a Kafka subscription active, the payment's event is on topic t.northbridge-uk.intake (per-tenant topic, AD-19; the domain is the action id's first segment). The Kafka desk reads it through the Redpanda HTTP proxy: POST {{kafkaPortal}}/app/sfs/receive {topic, subject} answers the run's events, and the payment's event is valid with its datahash verified. The proxy drops record headers, so the sink runs in structured mode there (SFS_EVENTS_KAFKA_MODE=structured). ${BUILT_ON}`,
     stories: ['ST-EVT-14', 'ST-EVT-21'], reqs: ['IFS-28', 'TNI-10', 'OSI-12'], actions: ['intake.message.submit'], severity: 'critical', priority: 'p0',
     steps: [signIn('maker'), listInForce(), SUBMIT('EVTK'),
-      { action: 'request', method: 'GET', url: '{{kafkaPortal}}/api/received?topic=t.northbridge-uk.intake&subject=PaymentMessage/{{evt_txn}}', expected_status: 200,
-        expect_json: [{ path: 'items', some: { headers: { ce_type: 'intake.message.submit' } } }], poll: { timeout_ms: 30000, interval_ms: 1000 },
-        description: 'Kafka desk received it (planned)', text: 'Ask the Kafka desk what arrived on the bank\'s topic for this payment', expected: 'One record, keyed by the payment, with the standard event headers.' }],
-    expected: 'One record on t.northbridge-uk.intake with CloudEvents headers.',
-    awaitsDetail: 'The Kafka sink exists in services/events/sinks/kafka but no subscription API or desk receiver route exists yet; confirm the desk route when ST-EVT-21 lands.',
+      { action: 'request', method: 'POST', url: '{{kafkaPortal}}/app/sfs/run', headers: deskLogin, body: { topic: 't.northbridge-uk.intake', from: 'earliest' }, expected_status: 200,
+        description: 'a fresh Kafka desk run', text: 'Start a fresh receiving run on the bank\'s topic at the Kafka desk', expected: 'The desk starts reading the topic from its start.' },
+      { action: 'request', method: 'POST', url: '{{kafkaPortal}}/app/sfs/receive', headers: deskLogin, body: { topic: 't.northbridge-uk.intake', subject: 'PaymentMessage/{{evt_txn}}', limit: 50 }, expected_status: 200,
+        expect_json: [{ path: 'data', some: { 'summary.subject': 'PaymentMessage/{{evt_txn}}', valid: true, 'hash.ok': true } }], poll: { timeout_ms: 60000, interval_ms: 2000 },
+        description: 'Kafka desk received it', text: 'Ask the Kafka desk what arrived on the bank\'s topic for this payment', expected: 'One valid event for the payment, its content fingerprint verified.' }],
+    expected: 'A valid event on t.northbridge-uk.intake.',
   },
   {
     key: 'SFS-EVT-MQ-DELIVERY',
     name: 'Events are delivered to the bank\'s own MQ queue as persistent messages',
-    objective: 'Send a payment and confirm its event is put on the bank\'s own MQ queue as a persistent message with the standard event properties.',
-    description: 'Planned (ST-EVT-15): with an MQ subscription active, the event is put persistent on the tenant\'s queue (for example SFS.EVENTS.NORTHBRIDGE-UK) with ce_ properties, correlation id = correlation_id and message id derived from the event id; read back through the MQ desk receiver (ST-EVT-21).',
+    objective: 'Send a payment and confirm its event is put on the bank\'s MQ events queue as a persistent message in the CloudEvents form.',
+    description: `With an MQ subscription active, the payment's event is put persistent on the events queue (SFS_EVENTS_MQ_QUEUE; the MQ desk's SBE_MQ_QUEUE). The MQ desk gets the messages over the messaging REST API: POST {{mqPortal}}/app/sfs/receive {mode: get, subject} answers the run's events, and the payment's event is valid with its datahash verified and its transport persistence persistent. The get removes messages from the test queue. ${BUILT_ON}`,
     stories: ['ST-EVT-15', 'ST-EVT-21'], reqs: ['IFS-28', 'TNI-04', 'TNI-10'], actions: ['intake.message.submit'], severity: 'high', priority: 'p1',
     steps: [signIn('maker'), listInForce(), SUBMIT('EVTM'),
-      { action: 'request', method: 'GET', url: '{{mqPortal}}/api/received?subject=PaymentMessage/{{evt_txn}}', expected_status: 200,
-        expect_json: [{ path: 'items', some: { persistent: true, properties: { ce_type: 'intake.message.submit' } } }], poll: { timeout_ms: 30000, interval_ms: 1000 },
-        description: 'MQ desk received it (planned)', text: 'Ask the MQ desk what arrived for this payment', expected: 'One persistent message with the standard event properties.' }],
-    expected: 'One persistent message with ce_ properties.',
-    awaitsDetail: 'The MQ sink exists in services/events/sinks/mq but the queue naming, the subscription API and the desk receiver route are not fixed yet.',
+      { action: 'request', method: 'POST', url: '{{mqPortal}}/app/sfs/receive', headers: deskLogin, body: { mode: 'get', max: 200, subject: 'PaymentMessage/{{evt_txn}}', limit: 50 }, expected_status: 200,
+        expect_json: [{ path: 'data', some: { 'summary.subject': 'PaymentMessage/{{evt_txn}}', valid: true, 'hash.ok': true, 'transport.persistence': 'persistent' } }], poll: { timeout_ms: 60000, interval_ms: 2000 },
+        description: 'MQ desk received it', text: 'Ask the MQ desk what arrived for this payment', expected: 'One persistent, valid event for the payment.' }],
+    expected: 'One persistent valid message.',
   },
   {
     key: 'SFS-EVT-CSV-SFTP-BATCH',
     name: 'Events are pooled into a CSV file with a manifest and pushed over SFTP',
-    objective: 'Send payments and confirm their events are pooled into one CSV file for the time window, pushed to the bank\'s SFTP folder, with a manifest that counts them and fingerprints the file.',
-    description: 'Planned (ST-EVT-16): one RFC 4180 file per tenant per subscription per window (5 minutes or 10,000 events), UTF-8, CRLF, header row; uploaded as .part, renamed, then manifest JSON with counts per event type and SHA-256 of the file; pinned host key. The FTP desk ledger (gavriq-ftp-desk, arrivals log) shows the file and the manifest, and the manifest hash matches the file.',
+    objective: 'Send a payment and confirm the bank\'s events are pooled into a CSV file for the time window, pushed to the bank\'s SFTP folder, with a manifest that counts them and fingerprints the file, and that every check of the file passes.',
+    description: `One RFC 4180 file per tenant per subscription per window (EVENTING-DESIGN 6.3): uploaded as .part, renamed, then the manifest with counts by type, SHA-256 and the previous file's hash; pinned host key. The FTP desk reads the SFTP folder and checks each batch: GET {{ftpPortal}}/app/sfs/evidence lists a batch for northbridge-uk whose checks all pass. Fails on 26 Dec 2026: the manifest keys counts_by_type by action id while the desk counts the file's type column (the wire type); the choice is open (EVT NOTES). ${BUILT_ON}`,
     stories: ['ST-EVT-16', 'ST-EVT-21'], reqs: ['IFS-13', 'INT-02', 'DSC-15', 'IFS-28'], actions: ['intake.message.submit'], severity: 'high', priority: 'p1',
     steps: [signIn('maker'), listInForce(), SUBMIT('EVTC'),
-      { action: 'request', method: 'GET', url: '{{ftpPortal}}/api/ledger?q=northbridge-uk', expected_status: 200,
-        expect_json: [{ path: 'items', some: { kind: 'manifest' } }, { path: 'items', some: { kind: 'csv' } }], poll: { timeout_ms: 360000, interval_ms: 10000 },
-        description: 'FTP desk received the window (planned)', text: 'Ask the FTP desk for the bank\'s event files once the window closes', expected: 'A CSV file and its manifest arrived, the manifest last.' }],
+      { action: 'request', method: 'GET', url: '{{ftpPortal}}/app/sfs/evidence', expected_status: 200,
+        expect_json: [{ path: 'batches', some: { tenant: 'northbridge-uk', ok: true } }], poll: { timeout_ms: 360000, interval_ms: 10000 },
+        description: 'FTP desk verified the window', text: 'Ask the FTP desk for the bank\'s event files once the window closes', expected: 'A CSV file and its manifest arrived and every check passed.' }],
     expected: 'A CSV file and a matching manifest.',
-    awaitsDetail: 'The CSV batch sink is being built (services/events/sinks/csvbatch); the window, file naming and desk ledger fields must be confirmed when ST-EVT-16 and ST-EVT-21 land.',
+    timeoutSeconds: 420,
   },
   {
     key: 'SFS-EVT-WEBHOOK-SIGNED-DELIVERY',
     name: 'Webhook events are signed and verified by the receiver',
     objective: 'Send a payment and confirm the bank\'s webhook receiver gets its event with a valid signature and a fresh timestamp, so it can trust where the event came from.',
-    description: 'Planned (ST-EVT-17): Standard Webhooks headers webhook-id, webhook-timestamp, webhook-signature (v1a ed25519 by default, v1 HMAC-SHA256 per subscription, two keys during rotation); delivered through the egress proxy only (API-18). The API desk (gavriq-api-desk) verifier reports signature valid and timestamp within 5 minutes.',
+    description: `Standard Webhooks headers webhook-id, webhook-timestamp, webhook-signature (v1a ed25519 by default, v1 HMAC-SHA256, both during a key rotation); sent through the API management egress client to the operator-registered endpoint (SFS_EVENTS_WEBHOOK_URL, API-18). The API desk verifies each signature with the keys it was given and reports signatureValid and timestampFresh. ${BUILT_ON}`,
     stories: ['ST-EVT-17', 'ST-EVT-21'], reqs: ['API-16', 'API-18', 'IFS-28'], actions: ['intake.message.submit'], severity: 'critical', priority: 'p0',
-    steps: [signIn('maker'), listInForce(), SUBMIT('EVTW'),
-      { action: 'request', method: 'GET', url: '{{apiPortal}}/api/webhooks/received?subject=PaymentMessage/{{evt_txn}}', expected_status: 200,
-        expect_json: [{ path: 'items', some: { signature_valid: true, timestamp_fresh: true } }], poll: { timeout_ms: 30000, interval_ms: 1000 },
-        description: 'API desk verified it (planned)', text: 'Ask the API desk whether the webhook for this payment arrived signed', expected: 'It arrived with a valid signature and a fresh timestamp.' }],
+    steps: [signIn('maker'), listInForce(), SUBMIT('EVTW'), WEBHOOK_RECEIVED()],
     expected: 'Signature valid, timestamp fresh.',
-    awaitsDetail: 'The signed webhook sink and the desk verifier are not built; confirm the desk route and verdict fields when ST-EVT-17 and ST-EVT-21 land.',
   },
   {
     key: 'SFS-EVT-FEED-PAGE-CAPPED',
     name: 'The event feed returns at most 100 events a page with a next cursor',
     objective: 'Ask the event feed for five hundred events at once and confirm it returns no more than a hundred with a cursor for the next page, so no client can pull an unbounded amount in one call.',
-    description: 'Planned (ST-EVT-18 test feed_page_capped_at_100): GET /v1/events?limit=500 answers 200 with at most 100 items and a next_cursor (signed, caller-bound, AD-17).',
+    description: `GET /v1/events?limit=500 answers 200 {data, next_cursor, has_more} with at most 100 events in the CloudEvents wire form and a signed, caller-bound next_cursor (AD-17, API-06). ${BUILT_ON}`,
     stories: ['ST-EVT-18'], reqs: ['API-06', 'API-01'], actions: ['event.feed.read'], severity: 'medium', priority: 'p2',
-    steps: [signIn('maker'), FEED('limit=500', [{ path: 'items', max_length: 100 }], 'Ask the event feed for 500 events at once', 'At most 100 events come back, with a cursor for the next page.', false)],
+    steps: [signIn('maker'), FEED('limit=500', [{ path: 'data', max_length: 100 }, { path: 'next_cursor', exists: true }, { path: 'data.0.specversion', equals: '1.0' }], 'Ask the event feed for 500 events at once', 'At most 100 events come back, with a cursor for the next page.')],
     expected: 'At most 100 items and a next cursor.',
-    awaitsDetail: 'The pull feed is not built.',
   },
   {
     key: 'SFS-EVT-FEED-CURSOR-BOUND-TO-CALLER',
     name: 'An event feed cursor cannot be used by someone else',
-    objective: 'Take the feed\'s next-page cursor issued to the administrator and present it as the auditor, and confirm it is refused, so a cursor cannot be passed around to read a bank\'s events.',
-    description: 'Planned (ST-EVT-18 test feed_cursor_caller_bound): the maker GET /v1/events?limit=1 saves next_cursor; the auditor GET /v1/events?cursor=<that> is refused (the exact status and problem type are fixed with the story).',
+    objective: 'Take the feed\'s next-page cursor issued to the administrator and present it as the checker, another tenant administrator, and confirm it is refused, so a cursor cannot be passed around to read a bank\'s events.',
+    description: `The maker GET /v1/events?limit=1 saves next_cursor; the checker (who may read the feed) GET /v1/events?cursor=<that> is refused 400 validation-failed (the cursor's MAC binds tenant and caller, ST-EVT-18 AC-2). ${BUILT_ON}`,
     stories: ['ST-EVT-18'], reqs: ['API-06', 'API-01'], actions: ['event.feed.read'], severity: 'high', priority: 'p1',
-    steps: [signIn('maker'), { ...FEED('limit=1', [{ path: 'next_cursor', exists: true }], 'Read one event as the administrator', 'One event and a cursor for the next page.', false), save: { evt_cursor: 'next_cursor' } },
-      signIn('auditor'),
-      { action: 'request', method: 'GET', url: '{{api}}/v1/events?cursor={{evt_cursor}}', headers: bearer('auditor'), expected_status: [400, 403, 422],
-        description: 'cursor from another caller', text: 'Present the administrator\'s cursor as the auditor', expected: 'Refused: the cursor belongs to someone else.' }],
+    steps: [signIn('maker'), { ...FEED('limit=1', [{ path: 'next_cursor', exists: true }], 'Read one event as the administrator', 'One event and a cursor for the next page.'), save: { evt_cursor: 'next_cursor' } },
+      signIn('checker'),
+      { action: 'request', method: 'GET', url: '{{api}}/v1/events?cursor={{evt_cursor}}', headers: bearer('checker'), expected_status: 400, expect_json: problemOf('validation-failed'),
+        description: 'cursor from another caller', text: 'Present the administrator\'s cursor as the checker', expected: 'Refused: the cursor belongs to someone else.' }],
     expected: 'Refused.',
-    awaitsDetail: 'The pull feed is not built; fix the refusal status when ST-EVT-18 lands.',
   },
   {
     key: 'SFS-EVT-REPLAY-ONE-SUBSCRIPTION',
     name: 'A replay re-sends a range of events to one subscription only',
-    objective: 'Ask for a replay of a range of the bank\'s events to one subscription and confirm only that range is re-sent, only to that subscription, marked as a replay.',
-    description: 'Planned (ST-EVT-08, ST-EVT-11): POST /v1/event-replays {subscription_id, from_sequence, to_sequence} answers 202; the subscription\'s status then shows the replay and the receiver gets the range with replayid set; a from_sequence older than the oldest kept is refused (replay_beyond_horizon_refused). Needs a subscription the case creates and removes.',
-    stories: ['ST-EVT-08', 'ST-EVT-11'], reqs: ['IFS-28', 'NFR-13', 'API-01'], actions: ['event.replay.start', 'event.subscription.read'], severity: 'high', priority: 'p1',
+    objective: 'Create a subscription of the case\'s own, ask for a replay of the bank\'s events to it, and confirm the replay is accepted and the subscription\'s status shows its delivery position.',
+    description: `POST /v1/event-subscriptions {id, sink, types} (Idempotency-Key) answers 201; POST /v1/event-subscriptions/{id}/replay {from_sequence: 1} answers 202 {subscription_id, from_sequence}; GET /v1/event-subscriptions/{id}/status answers state, checkpoint, head, lag, open dead letters, last error and the lag alert. The sink is the installation's webhook sink ({{evt_webhook_sink}}), so the receiver sees the replayed events as redeliveries with their original ids. ${BUILT_ON}`,
+    stories: ['ST-EVT-08', 'ST-EVT-11'], reqs: ['IFS-28', 'NFR-13', 'API-01'], actions: ['event.subscription.create', 'event.replay.start', 'event.subscription.read'], severity: 'high', priority: 'p1',
     steps: [signIn('maker'),
-      { action: 'request', method: 'POST', url: '{{api}}/v1/event-subscriptions', headers: { ...bearer('maker'), 'idempotency-key': 'te-sub-{{rand}}' }, body: { channel: 'api', mode: 'pull', types: ['intake.*'] }, expected_status: 201, save: { evt_sub: 'id' },
-        description: 'create a subscription (planned)', text: 'Create a subscription of the case\'s own for payment events', expected: 'The subscription is created.' },
-      { action: 'request', method: 'POST', url: '{{api}}/v1/event-replays', headers: { ...bearer('maker'), 'idempotency-key': 'te-replay-{{rand}}' }, body: { subscription_id: '{{evt_sub}}', from_sequence: 1, to_sequence: 1 }, expected_status: 202,
-        description: 'start a replay (planned)', text: 'Ask for the first event to be re-sent to that subscription', expected: 'The replay is accepted.' },
-      { action: 'request', method: 'GET', url: '{{api}}/v1/event-subscriptions/{{evt_sub}}/status', headers: bearer('maker'), expected_status: 200, expect_json: [{ path: 'state', exists: true }],
-        description: 'subscription status (planned)', text: 'Read the subscription\'s status', expected: 'It shows the replay and its progress.' }],
-    expected: 'Only the range, only to that subscription.',
-    awaitsDetail: 'The subscription and replay APIs are not built; add cleanup (pause or retire the subscription) and confirm the fields when ST-EVT-11 lands.',
+      { action: 'request', method: 'POST', url: '{{api}}/v1/event-subscriptions', headers: { ...bearer('maker'), 'idempotency-key': 'te-sub-{{rand}}' }, body: { id: 'te-rpl-{{rand}}', sink: '{{evt_webhook_sink}}', types: ['intake.*'] }, expected_status: 201,
+        expect_json: [{ path: 'tenant_id', equals: 'northbridge-uk' }, { path: 'active', equals: true }], save: { evt_sub: 'id' },
+        description: 'create a subscription', text: 'Create a subscription of the case\'s own for payment events', expected: 'The subscription is created for the bank.' },
+      { action: 'request', method: 'POST', url: '{{api}}/v1/event-subscriptions/{{evt_sub}}/replay', headers: { ...bearer('maker'), 'idempotency-key': 'te-replay-{{rand}}' }, body: { from_sequence: 1 }, expected_status: 202,
+        expect_json: [{ path: 'subscription_id', equals: '{{evt_sub}}' }, { path: 'from_sequence', equals: 1 }],
+        description: 'start a replay', text: 'Ask for the bank\'s events to be re-sent to that subscription from the first', expected: 'The replay is accepted.' },
+      { action: 'request', method: 'GET', url: '{{api}}/v1/event-subscriptions/{{evt_sub}}/status', headers: bearer('maker'), expected_status: 200,
+        expect_json: [{ path: 'subscription.id', equals: '{{evt_sub}}' }, { path: 'head', min: 1 }, { path: 'lag_alert', exists: true }],
+        description: 'subscription status', text: 'Read the subscription\'s status', expected: 'It shows its position, lag and alert state.' }],
+    expected: 'Replay accepted for that subscription only.',
+    atomicity: { reason: 'pending-cleanup', detail: 'SFS has no route yet to pause or retire a subscription (ST-EVT-11 open item), so the case leaves one subscription named te-rpl-<run> behind; it only re-sends events the receiver already holds.' },
+    data: NONE,
   },
   {
     key: 'SFS-EVT-DEAD-LETTER-AND-REDRIVE',
-    name: 'An undeliverable event goes to the dead-letter store and can be redriven in order',
-    objective: 'Make an event undeliverable and confirm it lands in the dead-letter store without its content, and that redriving delivers it again in its original order.',
-    description: 'Planned (ST-EVT-07, ST-EVT-11): a subscription whose destination refuses non-retryably dead-letters the event; GET /v1/event-dead-letters lists it with event id, subscription, error code and no data (dead_letter_detail_has_no_payload); POST /v1/event-dead-letters/{id}/redrive answers 202 and the event is delivered in sequence order; discard needs a second person.',
-    stories: ['ST-EVT-07', 'ST-EVT-11'], reqs: ['IFS-28', 'NFR-15', 'DSC-15'], actions: ['event.dead_letter.search', 'event.dead_letter.redrive'], severity: 'high', priority: 'p1',
+    name: 'The dead-letter store lists undeliverable events without their content',
+    objective: 'Open the bank\'s dead-letter store and confirm it lists undeliverable events by id and reason without their content.',
+    description: `GET /v1/event-dead-letters answers 200 {items} for the bank only, each with event id, subscription, sequence and reason code and never the event's data (ST-EVT-07 AC-4). Making one delivery fail and redriving it (POST /v1/event-dead-letters/{id}/redrive) is covered by TestST_EVT_11_ReplayDeadLettersRedriveAndSinkHealth; a desk answer plan for the webhook receiver can drive it here next. ${BUILT_ON}`,
+    stories: ['ST-EVT-07', 'ST-EVT-11'], reqs: ['IFS-28', 'NFR-15', 'DSC-15'], actions: ['event.dead_letter.search'], severity: 'high', priority: 'p1',
     steps: [signIn('maker'),
-      { action: 'request', method: 'GET', url: '{{api}}/v1/event-dead-letters', headers: bearer('maker'), expected_status: 200, expect_json: [{ path: 'items', exists: true }], expected_body_not_contains: 'Corvane',
-        description: 'list dead letters (planned)', text: 'Open the bank\'s dead-letter store', expected: 'It lists undeliverable events by id and reason, without their content.' }],
-    expected: 'Dead letters without content; redrive in order.',
-    awaitsDetail: 'The dead-letter store and its API are not built; the case needs a way to make one delivery fail (a destination of its own that refuses) before it can run.',
+      { action: 'request', method: 'GET', url: '{{api}}/v1/event-dead-letters?limit=100', headers: bearer('maker'), expected_status: 200, expect_json: [{ path: 'items', exists: true }], expected_body_not_contains: 'Corvane',
+        description: 'list dead letters', text: 'Open the bank\'s dead-letter store', expected: 'It lists undeliverable events by id and reason, without their content.' }],
+    expected: 'Dead letters without content.',
+    data: NONE,
   },
   {
     key: 'SFS-EVT-TENANT-ISOLATION',
     name: 'One bank never receives another bank\'s events',
     objective: 'Confirm a bank\'s event feed and subscriptions only ever carry that bank\'s own events, even when another bank is busy at the same time.',
-    description: 'Planned (ST-EVT-06 test subscription_cannot_read_other_tenant, ST-EVT-04 outbox_rls_forced): every item of GET /v1/events for northbridge-uk carries tenant_id northbridge-uk; with a second tenant configured (SFS_TENANTS) none of its events appears. Needs a second tenant persona in the dev roster, which SFS does not have yet.',
+    description: 'ST-EVT-06 test subscription_cannot_read_other_tenant, ST-EVT-04 outbox_rls_forced: every item of GET /v1/events for northbridge-uk carries tenantid northbridge-uk; with a second tenant configured (SFS_TENANTS) none of its events appears. The feed is built; the case still needs a second tenant persona in the dev roster to bite.',
     stories: ['ST-EVT-06', 'ST-EVT-04'], reqs: ['TNI-10', 'TNI-04', 'TEN-02'], actions: ['event.feed.read'], severity: 'critical', priority: 'p0',
-    steps: [signIn('maker'), FEED('limit=100', [{ path: 'items', exists: true }], 'Read the bank\'s event feed', 'Every event belongs to this bank.', false)],
+    steps: [signIn('maker'), FEED('limit=100', [{ path: 'data', some: { tenantid: 'northbridge-uk' } }], 'Read the bank\'s event feed', 'Every event belongs to this bank.')],
     expected: 'Only the bank\'s own events.',
-    awaitsDetail: 'The feed is not built and the development roster has one tenant only; a second-tenant persona is needed to make this case bite.',
+    awaitsDetail: 'The dev roster has one tenant only; a second-tenant persona (and its events) is needed before the case can prove isolation rather than presence.',
     testType: 'security',
   },
 ];
 
 for (const e of EVT) {
+  const specified = Boolean(e.awaitsDetail);
   C.push({
     key: e.key, name: e.name, objective: e.objective, description: e.description,
     suiteKey: 'sfs-event-framework', testType: e.testType || 'event', method: 'http', severity: e.severity, priority: e.priority,
     environment: 'gavriq-sfs-enterprise-integration',
-    preconditions: 'SFS runs with the event framework of epic EP-42 built and a subscription for the channel under test (specified only: not built yet).',
+    preconditions: 'SFS runs with the event framework on (sfs-migrate up applied 0014), a subscription per channel under test, and the desks of ST-EVT-21 receiving.',
     steps: e.steps,
-    specifiedOnly: { awaits: e.stories, detail: e.awaitsDetail },
-    atomicityNote: SPEC_NOTE,
-    tags: ['eventing', 'specified-not-executable', ...trace(e.stories, e.reqs, e.actions)],
-    dataProfile: SPEC_DATA,
+    ...(specified ? { specifiedOnly: { awaits: e.stories, detail: e.awaitsDetail! } } : {}),
+    ...(e.timeoutSeconds ? { timeoutSeconds: e.timeoutSeconds } : { timeoutSeconds: 120 }),
+    atomicityNote: e.atomicity || (specified ? SPEC_NOTE : NO_INTAKE_DELETE),
+    tags: ['eventing', ...(specified ? ['specified-not-executable'] : []), ...trace(e.stories, e.reqs, e.actions)],
+    dataProfile: e.data || SPEC_DATA,
     expected: e.expected,
     attachments: storyLinks(e.stories),
   });

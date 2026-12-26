@@ -13,6 +13,11 @@
 #
 # Start with:  --profile kafka up -d --build redpanda kafkaportal
 # (the bundled testhub stub and the Kafka console are left out on purpose).
+#
+# Sign-in: the desk requires a login on everything except /health and /ready. Its default account is
+# admin / password (the owner's choice for local test tools, docs/desk-login.md in the desk). Engine cases and
+# scripts call it with HTTP Basic, for example curl -u admin:password http://127.0.0.1:8105/app/status.
+# To use another account, set DESK_ADMIN_USER and DESK_ADMIN_PASSWORD for the desk, and change the callers.
 name: gavriq-kafka-desk
 services:
   kafkaportal:

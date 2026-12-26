@@ -198,6 +198,9 @@ const SFS_COMMON_VARS = {
   engine: 'http://127.0.0.1:8797',
   // The desks (deploy/portals/deploy.mjs); the event framework's receivers (ST-EVT-21) are specified against them.
   apiPortal: 'http://127.0.0.1:18093', kafkaPortal: 'http://127.0.0.1:8105', mqPortal: 'http://127.0.0.1:18092', ftpPortal: 'http://127.0.0.1:18102',
+  // The SFS MQ inbound queue the MQ desk puts test payments on (SFS_MQ_INBOUND_QUEUE), and the webhook sink a
+  // case-owned subscription names (webhook:<SFS_EVENTS_WEBHOOK_NAME>).
+  mq_inbound_queue: 'SFS.SCREENING.IN', evt_webhook_sink: 'webhook:api-desk',
 };
 const SFS_LOCAL_VARS = {
   ...SFS_COMMON_VARS,
