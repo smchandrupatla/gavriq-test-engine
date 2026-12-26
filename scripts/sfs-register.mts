@@ -103,7 +103,7 @@ export async function register(engine: string, reg: Registration, fetcher: Fetch
     if (!r.ok) throw new Error(`POST ${path} ${String(body.key)} answered ${r.status}: ${JSON.stringify(await r.json().catch(() => ({})))}`);
   };
   const keys = (rows: Array<{ key: string }>) => new Set(rows.map((r) => r.key));
-  const added = { application: 0, environments: 0, cases: 0, suites: 0 };
+  const added = { application: 0, environments: 0, cases: 0, suites: 0, memberships: 0 };
 
   if (!keys(await get('/api/v1/applications')).has('sfs')) { await post('/api/v1/applications', reg.application); added.application = 1; }
   const envs = keys(await get('/api/v1/environments'));
@@ -111,8 +111,16 @@ export async function register(engine: string, reg: Registration, fetcher: Fetch
   const cases = keys(await get('/api/v1/test-cases?application_key=sfs&include_archived=1&limit=50000'));
   for (const c of reg.cases) if (!cases.has(c.key as string)) { await post('/api/v1/test-cases', c); added.cases++; }
   // Suites go last: their case_ids resolve against the cases just added.
-  const suites = keys(await get('/api/v1/test-suites?application_key=sfs'));
-  for (const s of reg.suites) if (!suites.has(s.key as string)) { await post('/api/v1/test-suites', s); added.suites++; }
+  // A suite that exists but lacks cases the catalogue has since added gets its membership set (suite rows are the catalogue's own).
+  const suites = new Map((await get('/api/v1/test-suites?application_key=sfs') as Array<{ key: string; id?: string; case_ids?: string[] }>).map((r) => [r.key, r]));
+  for (const s of reg.suites) {
+    const have = suites.get(s.key as string);
+    if (!have) { await post('/api/v1/test-suites', s); added.suites++; continue; }
+    if ((have.case_ids?.length ?? 0) >= (s.case_ids as string[]).length || dryRun) continue;
+    const r = await http(`${base}/api/v1/test-suites/${have.id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ case_ids: s.case_ids }) });
+    if (!r.ok) throw new Error(`PUT suite ${String(s.key)} answered ${r.status}`);
+    added.memberships++;
+  }
   return added;
 }
 

@@ -47,7 +47,7 @@ describe('sfs registration', () => {
       '/api/v1/test-cases': [reg.cases[0]!.key as string],
     });
     const added = await register('http://engine.test/', reg, http);
-    assert.deepEqual(added, { application: 1, environments: 2, cases: reg.cases.length - 1, suites: reg.suites.length });
+    assert.deepEqual(added, { application: 1, environments: 2, cases: reg.cases.length - 1, suites: reg.suites.length, memberships: 0 });
     assert.equal(posts[0]!.path, '/api/v1/applications');
     assert.equal(posts.at(-1)!.path, '/api/v1/test-suites');
     assert.ok(!posts.some((p) => p.key === 'sfs-local' || p.key === reg.cases[0]!.key));
@@ -64,6 +64,24 @@ describe('sfs registration', () => {
     const added = await register('http://engine.test', { ...reg, cases: reg.cases.slice(0, 2), suites: [] }, flaky);
     assert.equal(added.cases, 2);
     assert.equal(posts.length, 2);
+  });
+
+  it('sets the membership of a suite that lacks newer cases', async () => {
+    const reg = buildRegistration();
+    const s0 = reg.suites[0]!;
+    const puts: string[] = [];
+    const http = async (url: string, init?: { method?: string; body?: string }) => {
+      const path = new URL(url).pathname;
+      if (init?.method === 'PUT') { puts.push(path); return { status: 200, ok: true, json: async () => ({}) }; }
+      const data = path === '/api/v1/applications' ? [{ key: 'sfs' }]
+        : path === '/api/v1/environments' ? reg.environments.map((e) => ({ key: e.key }))
+        : path === '/api/v1/test-cases' ? reg.cases.map((c) => ({ key: c.key }))
+        : reg.suites.map((s) => ({ key: s.key, id: 'id-' + s.key, case_ids: s === s0 ? [] : (s.case_ids as string[]) }));
+      return { status: 200, ok: true, json: async () => ({ data }) };
+    };
+    const added = await register('http://engine.test', reg, http);
+    assert.equal(added.memberships, 1);
+    assert.deepEqual(puts, ['/api/v1/test-suites/id-' + s0.key]);
   });
 
   it('a dry run posts nothing', async () => {
