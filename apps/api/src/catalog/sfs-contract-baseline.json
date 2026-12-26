@@ -2,7 +2,7 @@
   "source": {
     "repo": "gavriqlabsglobal/gavriq-sfs-enterprise",
     "ref": "origin/main",
-    "commit": "a0ad1bad5822f545b50995bc4ea83412ca6e5f56"
+    "commit": "e9c4062f2d88641358616411ee27cf8ec3b27b22"
   },
   "operations": [
     {
@@ -122,6 +122,22 @@
       ]
     },
     {
+      "operationId": "getAction",
+      "method": "GET",
+      "path": "/v1/actions/{id}",
+      "security": "user",
+      "action": "action.item.read",
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "searchPolicyBundles",
+      "method": "GET",
+      "path": "/v1/policy-bundles",
+      "security": "user",
+      "action": "policy_bundle.item.search",
+      "allowedPersonas": []
+    },
+    {
       "operationId": "listAuditEvents",
       "method": "GET",
       "path": "/v1/audit/events",
@@ -217,6 +233,19 @@
       "operationId": "releaseKeys",
       "method": "POST",
       "path": "/v1/keys/release",
+      "security": "user",
+      "action": "keyrelease.key.release",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "createKeyRelease",
+      "method": "POST",
+      "path": "/v1/key-releases",
       "security": "user",
       "action": "keyrelease.key.release",
       "allowedPersonas": [
@@ -1146,6 +1175,70 @@
         "admin",
         "checker"
       ]
+    },
+    {
+      "operationId": "listEventSubscriptions",
+      "method": "GET",
+      "path": "/v1/event-subscriptions",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "createEventSubscription",
+      "method": "POST",
+      "path": "/v1/event-subscriptions",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "getEventSubscriptionStatus",
+      "method": "GET",
+      "path": "/v1/event-subscriptions/{id}/status",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "replayEventSubscription",
+      "method": "POST",
+      "path": "/v1/event-subscriptions/{id}/replay",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "listEventSinkHealth",
+      "method": "GET",
+      "path": "/v1/event-sinks/health",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "listEventDeadLetters",
+      "method": "GET",
+      "path": "/v1/event-dead-letters",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "redriveEventDeadLetter",
+      "method": "POST",
+      "path": "/v1/event-dead-letters/{id}/redrive",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "readEventFeed",
+      "method": "GET",
+      "path": "/v1/events",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
     }
   ],
   "personas": [
