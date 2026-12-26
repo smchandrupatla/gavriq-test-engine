@@ -13,6 +13,8 @@ Done:
 - To exercise the registration regression against PostgreSQL, set `TEST_TARGETS_DATABASE_URL` and run `npx tsx --test tests/targets.test.ts`. The database account must be able to create temporary tables and types; the test closes its session without modifying persistent tables. Without this variable, the database regression is skipped.
 - Default app key is now `DEFAULT_APPLICATION_KEY` (env, default `sand-bench`) in `build-status.ts`, `schedule/service.ts`, `import-sit-catalog.ts`; the scheduler options take an app key. `post-build-results.sh` warns when `APPLICATION_KEY` is unset.
 
+- Registered manifests: `targets/sand-bench`, `targets/gavriq-sfs-enterprise` (environments `local` and `integration`, keys `gavriq-sfs-enterprise-local` and `gavriq-sfs-enterprise-integration`; the seed adds their variables and secret references). The engine itself is registered by the seed only.
+
 Still to do:
 1. Load suites/catalog from the manifest.
 2. Remove the remaining literals: `'sand-bench'` literals `seed*.ts`, `schema.sql` seed row, `ops.ts` (`sandbench` tag, `seed-sandbench` route), dashboard `app.js` (`sand-bench`) and the `sandbench_types` metadata name.

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+**Added — GAVRIQ SFS Enterprise is an application under test**
+- SFS (`gavriq-sfs-enterprise`) is registered like Sand Bench and the engine: target manifest `targets/gavriq-sfs-enterprise/target.json`, application and two development environments in the seed (`gavriq-sfs-enterprise-local`, the local Docker deploy; `gavriq-sfs-enterprise-integration`, the Sand Bench integration stack with Kafka, MQ and FTP; every address on 127.0.0.1, no production), a GPW profile in `config/gpw.json` with pinned governing documents, and 54 cases in 8 suites (`apps/api/src/catalog/sfs-*.ts`): health and readiness, sign-in closed behaviour, payment intake over the API and Kafka, the channel table, audit integrity, tenancy isolation and access refusals, each tied to its SFS story and requirement ids (`story:`/`req:` tags). The demo password and the intake key are read by the worker from `SFS_DEV_PASSWORD` and `SFS_INTAKE_API_KEY`. Test: `tests/sfs-catalog.test.ts`.
+- 40 cases are executable and were run through the engine's HTTP runner against a live SFS (35 pass where their environment applies, 1 fails on a known SFS defect, MQ and FTP connector checks skip without those connectors; the 2 browser cases need a worker with a browser). 14 cases, the event framework of epic EP-42 and MQ/FTP end to end, are **specified, not executable**.
+
+**Added — Specified cases are visible but never queued**
+- A catalogue case can carry `specifiedOnly` (the stories it waits for and why). The seed writes it as a draft still to be automated, and the shared runnable predicate (`suspension.ts` `RUNNABLE_SQL`) leaves every `to_be_automated` case out of run-all, suite runs, schedules and direct runs, saying "specified only, not built yet". Without this the cases would sit in the skipped bucket the execution priority runs first.
+
+**Fixed — A short standard rate-limit answer is waited out**
+- A target that answers a burst with an RFC 9457 `rate-limited` problem and a `Retry-After` of at most 5 seconds (SFS limits requests per bank and per person, and the workers share those budgets) is now waited out and retried, at most twice, on any request. A step that expects 429, and any other 429, is unchanged. Test: `tests/http-rate-limit-problem.test.ts`.
+
 **Fixed — A long SIT file run is no longer taken for lost and run twice**
 - A SIT file reports its results only when it ends, and the engine hands an execution with no result for 10 minutes to another worker. The feeder now sends only as many cases of a file as usually take 4 minutes (by each case’s median time), so a file is no longer run by two workers at once.
 
