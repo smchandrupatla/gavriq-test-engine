@@ -31,6 +31,8 @@ import type { PoolClient } from 'pg';
 import { SANDBENCH_TYPES } from './catalog/sandbench-cases.js';
 import { SANDBENCH_ALL_CASES, SANDBENCH_ALL_SUITES } from './catalog/sandbench-catalog.js';
 import { ENGINE_CASES, ENGINE_SUITES, ENGINE_TYPES } from './catalog/engine-cases.js';
+import { SFS_ALL_CASES, SFS_ALL_SUITES, SFS_APP_TYPES } from './catalog/sfs-app-cases.js';
+import { sfsEnvironments } from './catalog/sfs-environments.js';
 import { SFS_CASES, SFS_SUITES, SFS_TYPES } from './catalog/sfs-cases.js';
 import { RECORD_AND_PLAY_TYPE, recordAndPlaySuite } from './catalog/record-and-play-cases.js';
 import type { CaseDef, SuiteDef, TypeMeta } from './catalog/types.js';
@@ -265,7 +267,7 @@ async function upsertApplication(key: string, name: string, description: string,
   return rows[0]!.id as string;
 }
 
-async function upsertEnvironment(key: string, name: string, envType: string, baseUrl: string, vars: Record<string, string>, applications: string[], extraConfig: Record<string, unknown> = {}) {
+async function upsertEnvironment(key: string, name: string, envType: string, baseUrl: string, vars: Record<string, string>, applications: string[], extraConfig: Record<string, unknown> = {}, safety: Record<string, string> = SAFETY) {
   await query(
     // config is merged so keys the seed does not own (e.g. deployment) survive a reseed.
     `INSERT INTO environments (key, name, env_type, base_url, config, safety_policy, status)
@@ -274,7 +276,7 @@ async function upsertEnvironment(key: string, name: string, envType: string, bas
        name = EXCLUDED.name, env_type = EXCLUDED.env_type, base_url = EXCLUDED.base_url,
        config = environments.config || EXCLUDED.config,
        safety_policy = EXCLUDED.safety_policy, status = 'active', updated_at = now()`,
-    [key, name, envType, baseUrl, JSON.stringify({ applications, vars, secret_env: SECRET_ENV, ...extraConfig }), JSON.stringify(SAFETY)]
+    [key, name, envType, baseUrl, JSON.stringify({ applications, vars, secret_env: SECRET_ENV, ...extraConfig }), JSON.stringify(safety)]
   );
   console.log('Environment:', key, '→', baseUrl);
 }
@@ -494,17 +496,25 @@ async function main() {
     console.log(`Seeded ${teCount} Test Engine self-test cases across ${engineSuites.length} ${grouping}.`);
   }
   if (wanted('gavriq-sfs-enterprise')) {
-    const sfsSuites = [...SFS_SUITES, recordAndPlaySuite('gavriq-sfs-enterprise')];
+    // One SFS application: the platform cases and the generated contract, persona, console and Sand Bench catalogue
+    // (catalog/sfs-app-cases.ts). Their case and suite keys are disjoint (tests/sfs-app-catalog.test.ts).
+    const sfsCases = [...SFS_CASES, ...SFS_ALL_CASES];
+    const sfsSuites = [...SFS_SUITES, ...SFS_ALL_SUITES, recordAndPlaySuite('gavriq-sfs-enterprise')];
+    const sfsTypes = [...SFS_TYPES, ...SFS_APP_TYPES.filter((t) => !SFS_TYPES.some((o) => o.key === t.key))];
     const sfsId = await upsertApplication(
       'gavriq-sfs-enterprise', 'GAVRIQ SFS Enterprise',
       'Sanctions and fraud screening platform under test: platform API (intake over API, Kafka, MQ and FTP; audit; tenancy; access), web console, App Assist and the event framework.',
-      [...SFS_TYPES, RECORD_AND_PLAY_TYPE], sfsSuites, SFS_CASES
+      [...sfsTypes, RECORD_AND_PLAY_TYPE], sfsSuites, sfsCases
     );
     const sfsConfig = { application_key: 'gavriq-sfs-enterprise', secret_env: SFS_SECRET_ENV };
     await upsertEnvironment('gavriq-sfs-enterprise-local', 'SFS · local Docker (development)', 'docker', SFS_LOCAL_VARS.api, SFS_LOCAL_VARS, ['gavriq-sfs-enterprise'], sfsConfig);
     await upsertEnvironment('gavriq-sfs-enterprise-integration', 'SFS · Sand Bench integration (Kafka, MQ, FTP; development)', 'integration', SFS_INTEGRATION_VARS.api, SFS_INTEGRATION_VARS, ['gavriq-sfs-enterprise'], sfsConfig);
-    const sfsCount = await seedSuitesAndCases(sfsId, 'gavriq-sfs-enterprise', sfsSuites, SFS_CASES);
-    const specified = SFS_CASES.filter((c) => c.specifiedOnly).length;
+    // sfs-local, sfs-sbe-preprod and sfs-sandbox (catalog/sfs-environments.ts): the only environment that allows writes is the throwaway API.
+    for (const e of sfsEnvironments()) {
+      await upsertEnvironment(e.key, e.name, e.envType, e.baseUrl, e.vars, ['gavriq-sfs-enterprise'], { application_key: 'gavriq-sfs-enterprise', secret_env: e.secretEnv }, e.safety);
+    }
+    const sfsCount = await seedSuitesAndCases(sfsId, 'gavriq-sfs-enterprise', sfsSuites, sfsCases);
+    const specified = sfsCases.filter((c) => c.specifiedOnly).length;
     console.log(`Seeded ${sfsCount} SFS cases (${sfsCount - specified} executable, ${specified} specified only) across ${sfsSuites.length} ${grouping}.`);
   }
   console.log('Catalog definitions seeded. Live execution results are separate; seeding does not verify the application.');

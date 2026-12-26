@@ -1,0 +1,1832 @@
+{
+  "source": {
+    "repo": "gavriqlabsglobal/gavriq-sfs-enterprise",
+    "ref": "origin/main",
+    "commit": "e9c4062f2d88641358616411ee27cf8ec3b27b22"
+  },
+  "operations": [
+    {
+      "operationId": "getHealth",
+      "method": "GET",
+      "path": "/health",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "getReady",
+      "method": "GET",
+      "path": "/ready",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "getV1Health",
+      "method": "GET",
+      "path": "/v1/health",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "getV1Ready",
+      "method": "GET",
+      "path": "/v1/ready",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "listTenants",
+      "method": "GET",
+      "path": "/v1/tenants",
+      "security": "user",
+      "action": "tenant.registry.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "registerTenant",
+      "method": "POST",
+      "path": "/v1/tenants",
+      "security": "user",
+      "action": "tenant.registry.create",
+      "allowedPersonas": [
+        "admin"
+      ]
+    },
+    {
+      "operationId": "getTenant",
+      "method": "GET",
+      "path": "/v1/tenants/{id}",
+      "security": "user",
+      "action": "tenant.registry.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "recordIsolationSuite",
+      "method": "POST",
+      "path": "/v1/tenants/{id}/isolation-suite",
+      "security": "user",
+      "action": "tenant.isolation_suite.record",
+      "allowedPersonas": [
+        "admin"
+      ]
+    },
+    {
+      "operationId": "activateTenant",
+      "method": "POST",
+      "path": "/v1/tenants/{id}/activate",
+      "security": "user",
+      "action": "tenant.registry.activate",
+      "allowedPersonas": [
+        "admin"
+      ]
+    },
+    {
+      "operationId": "evaluateAuthz",
+      "method": "POST",
+      "path": "/v1/authz/evaluate",
+      "security": "user",
+      "action": "authz.policy.evaluate",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "searchActions",
+      "method": "GET",
+      "path": "/v1/actions",
+      "security": "user",
+      "action": "action.item.search",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "getAction",
+      "method": "GET",
+      "path": "/v1/actions/{id}",
+      "security": "user",
+      "action": "action.item.read",
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "searchPolicyBundles",
+      "method": "GET",
+      "path": "/v1/policy-bundles",
+      "security": "user",
+      "action": "policy_bundle.item.search",
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "listAuditEvents",
+      "method": "GET",
+      "path": "/v1/audit/events",
+      "security": "user",
+      "action": "audit.event.read",
+      "allowedPersonas": [
+        "admin",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "appendAuditEvent",
+      "method": "POST",
+      "path": "/v1/audit/events",
+      "security": "user",
+      "action": "audit.event.write",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ]
+    },
+    {
+      "operationId": "verifyAuditChainGet",
+      "method": "GET",
+      "path": "/v1/audit/verify",
+      "security": "user",
+      "action": "audit.chain.verify",
+      "allowedPersonas": [
+        "admin",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "verifyAuditChainPost",
+      "method": "POST",
+      "path": "/v1/audit/verify",
+      "security": "user",
+      "action": "audit.chain.verify",
+      "allowedPersonas": [
+        "admin",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "evaluateDAP",
+      "method": "POST",
+      "path": "/v1/dap/evaluate",
+      "security": "user",
+      "action": "dap.access.evaluate",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "createAPIKey",
+      "method": "POST",
+      "path": "/v1/apikeys",
+      "security": "user",
+      "action": "apimgmt.key.create",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ]
+    },
+    {
+      "operationId": "rotateAPIKey",
+      "method": "POST",
+      "path": "/v1/apikeys/{id}/rotate",
+      "security": "user",
+      "action": "apimgmt.key.rotate",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ]
+    },
+    {
+      "operationId": "revokeAPIKey",
+      "method": "POST",
+      "path": "/v1/apikeys/{id}/revoke",
+      "security": "user",
+      "action": "apimgmt.key.revoke",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ]
+    },
+    {
+      "operationId": "releaseKeys",
+      "method": "POST",
+      "path": "/v1/keys/release",
+      "security": "user",
+      "action": "keyrelease.key.release",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "createKeyRelease",
+      "method": "POST",
+      "path": "/v1/key-releases",
+      "security": "user",
+      "action": "keyrelease.key.release",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "scoreFraud",
+      "method": "POST",
+      "path": "/v1/fraud/score",
+      "security": "user",
+      "action": "fraud.score",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "releaseFraudHold",
+      "method": "POST",
+      "path": "/v1/fraud/holds/{id}/release",
+      "security": "user",
+      "action": "fraud.hold.release",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "verifyPayee",
+      "method": "POST",
+      "path": "/v1/payee/verify",
+      "security": "user",
+      "action": "payee.verify",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "recordPayeeChoice",
+      "method": "POST",
+      "path": "/v1/payee/checks/{id}/choice",
+      "security": "user",
+      "action": "payee.choice.record",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "createFiling",
+      "method": "POST",
+      "path": "/v1/filings",
+      "security": "user",
+      "action": "filings.create",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "requestFilingApproval",
+      "method": "POST",
+      "path": "/v1/filings/{id}/request-approval",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "approveFiling",
+      "method": "POST",
+      "path": "/v1/filings/{id}/approve",
+      "security": "user",
+      "action": "filings.approve",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "submitFiling",
+      "method": "POST",
+      "path": "/v1/filings/{id}/submit",
+      "security": "user",
+      "action": "filings.submit",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "getInsightsSummary",
+      "method": "GET",
+      "path": "/v1/insights/summary",
+      "security": "user",
+      "action": "insights.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "explainAICopilot",
+      "method": "POST",
+      "path": "/v1/ai/copilot/explain",
+      "security": "user",
+      "action": "ai.copilot.explain",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "getRulePacks",
+      "method": "GET",
+      "path": "/v1/rulepacks",
+      "security": "user",
+      "action": "rulepacks.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "adoptRulePack",
+      "method": "POST",
+      "path": "/v1/rulepacks/{id}/adopt",
+      "security": "user",
+      "action": "rulepacks.adopt",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ]
+    },
+    {
+      "operationId": "rollbackRulePack",
+      "method": "POST",
+      "path": "/v1/rulepacks/{id}/rollback",
+      "security": "user",
+      "action": "rulepacks.rollback",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ]
+    },
+    {
+      "operationId": "ingestRail",
+      "method": "POST",
+      "path": "/v1/rails/ingest",
+      "security": "user",
+      "action": "rails.ingest",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "ingestRetentionRecord",
+      "method": "POST",
+      "path": "/v1/retention/records",
+      "security": "user",
+      "action": "retention.record.ingest",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "placeRetentionHold",
+      "method": "POST",
+      "path": "/v1/retention/holds",
+      "security": "user",
+      "action": "retention.hold.place",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "releaseRetentionHold",
+      "method": "POST",
+      "path": "/v1/retention/holds/{id}/release",
+      "security": "user",
+      "action": "retention.hold.release",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "processDSR",
+      "method": "POST",
+      "path": "/v1/retention/dsr",
+      "security": "user",
+      "action": "retention.dsr",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "getMonitoringAlerts",
+      "method": "GET",
+      "path": "/v1/monitoring/alerts",
+      "security": "user",
+      "action": "monitoring.alerts.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "scopeBreach",
+      "method": "POST",
+      "path": "/v1/monitoring/breach-scope",
+      "security": "user",
+      "action": "monitoring.breach.scope",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "listRules",
+      "method": "GET",
+      "path": "/v1/rules",
+      "security": "user",
+      "action": "rule.item.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "createRule",
+      "method": "POST",
+      "path": "/v1/rules",
+      "security": "user",
+      "action": "rules.create",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ]
+    },
+    {
+      "operationId": "retireRule",
+      "method": "POST",
+      "path": "/v1/rules/{id}/retire",
+      "security": "user",
+      "action": "rule.item.retire",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ]
+    },
+    {
+      "operationId": "listRuleVersions",
+      "method": "GET",
+      "path": "/v1/rules/{id}/versions",
+      "security": "user",
+      "action": "rule.version.list",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "replayRule",
+      "method": "POST",
+      "path": "/v1/rules/{id}/replay",
+      "security": "user",
+      "action": "rules.replay",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ]
+    },
+    {
+      "operationId": "promoteRule",
+      "method": "POST",
+      "path": "/v1/rules/{id}/promote",
+      "security": "user",
+      "action": "rules.promote",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ]
+    },
+    {
+      "operationId": "createWebhook",
+      "method": "POST",
+      "path": "/v1/webhooks",
+      "security": "user",
+      "action": "webhooks.create",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ]
+    },
+    {
+      "operationId": "rotateWebhook",
+      "method": "POST",
+      "path": "/v1/webhooks/{id}/rotate",
+      "security": "user",
+      "action": "webhooks.rotate",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ]
+    },
+    {
+      "operationId": "dispatchWebhook",
+      "method": "POST",
+      "path": "/v1/webhooks/{id}/dispatch",
+      "security": "user",
+      "action": "webhooks.dispatch",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ]
+    },
+    {
+      "operationId": "getWebhooksDLQ",
+      "method": "GET",
+      "path": "/v1/webhooks/dlq",
+      "security": "user",
+      "action": "webhooks.dlq.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "provisionAdminUser",
+      "method": "POST",
+      "path": "/v1/admin/users",
+      "security": "user",
+      "action": "admin.user.provision",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ]
+    },
+    {
+      "operationId": "activateBreakGlass",
+      "method": "POST",
+      "path": "/v1/admin/break-glass",
+      "security": "user",
+      "action": "admin.breakglass.activate",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ]
+    },
+    {
+      "operationId": "uploadAttachment",
+      "method": "POST",
+      "path": "/v1/attachments",
+      "security": "user",
+      "action": "attachments.upload",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "scanAttachment",
+      "method": "POST",
+      "path": "/v1/attachments/{id}/scan",
+      "security": "user",
+      "action": "attachments.scan",
+      "allowedPersonas": [
+        "admin"
+      ]
+    },
+    {
+      "operationId": "downloadAttachment",
+      "method": "GET",
+      "path": "/v1/attachments/{id}/download",
+      "security": "user",
+      "action": "attachments.download",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "evaluateReadiness",
+      "method": "POST",
+      "path": "/v1/readiness/evaluate",
+      "security": "user",
+      "action": "readiness.evaluate",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "devLogin",
+      "method": "POST",
+      "path": "/v1/auth/dev-login",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "getAccessProfile",
+      "method": "GET",
+      "path": "/v1/auth/access-profile",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "listDevPersonas",
+      "method": "GET",
+      "path": "/v1/auth/dev-personas",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "screeningOwnership",
+      "method": "POST",
+      "path": "/v1/screening/ownership",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "screeningGeo",
+      "method": "POST",
+      "path": "/v1/screening/geo",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "casesContainment",
+      "method": "POST",
+      "path": "/v1/cases/containment",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "casesReimbursement",
+      "method": "POST",
+      "path": "/v1/cases/reimbursement",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "filingsValidate",
+      "method": "POST",
+      "path": "/v1/filings/validate",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "copilotPolicyCheck",
+      "method": "POST",
+      "path": "/v1/copilot/policy-check",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "railsScreenMT",
+      "method": "POST",
+      "path": "/v1/rails/screen-mt",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "fraudProbingCheck",
+      "method": "POST",
+      "path": "/v1/fraud/probing-check",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "rulesSimulate",
+      "method": "POST",
+      "path": "/v1/rules/simulate",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "insightsExportCSV",
+      "method": "POST",
+      "path": "/v1/insights/export-csv",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "retentionLegalHold",
+      "method": "POST",
+      "path": "/v1/retention/legal-hold",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "workspaceBulkTriage",
+      "method": "POST",
+      "path": "/v1/workspace/bulk-triage",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "mcpGateway",
+      "method": "POST",
+      "path": "/v1/mcp",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "payeeVerifyScheme",
+      "method": "POST",
+      "path": "/v1/payee/verify-scheme",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "efilingDispatch",
+      "method": "POST",
+      "path": "/v1/filings/efiling-dispatch",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "widerWalletRisk",
+      "method": "POST",
+      "path": "/v1/wider/wallet-risk",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "widerMaritimeTrade",
+      "method": "POST",
+      "path": "/v1/wider/maritime-trade",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "widerUboGraph",
+      "method": "POST",
+      "path": "/v1/wider/ubo-graph",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "aiFreeRoute",
+      "method": "POST",
+      "path": "/v1/ai/free-route",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "submitIntakeMessage",
+      "method": "POST",
+      "path": "/v1/intake/messages",
+      "security": "intake",
+      "action": "intake.message.submit",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "operationId": "listIntakeMessages",
+      "method": "GET",
+      "path": "/v1/intake/messages",
+      "security": "user",
+      "action": "intake.message.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "getIntakeMessage",
+      "method": "GET",
+      "path": "/v1/intake/messages/{id}",
+      "security": "user",
+      "action": "intake.message.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "getIntakeStats",
+      "method": "GET",
+      "path": "/v1/intake/stats",
+      "security": "user",
+      "action": "intake.message.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "listIntakeChannels",
+      "method": "GET",
+      "path": "/v1/intake/channels",
+      "security": "user",
+      "action": "intake.message.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "listAlerts",
+      "method": "GET",
+      "path": "/v1/alerts",
+      "security": "user",
+      "action": "alert.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "getAlert",
+      "method": "GET",
+      "path": "/v1/alerts/{id}",
+      "security": "user",
+      "action": "alert.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "escalateAlert",
+      "method": "POST",
+      "path": "/v1/alerts/{id}/escalate",
+      "security": "user",
+      "action": "alert.escalate",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator"
+      ]
+    },
+    {
+      "operationId": "listListVersions",
+      "method": "GET",
+      "path": "/v1/lists/versions",
+      "security": "user",
+      "action": "screening.list.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "getListVersion",
+      "method": "GET",
+      "path": "/v1/lists/versions/{id}",
+      "security": "user",
+      "action": "screening.list.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "listCases",
+      "method": "GET",
+      "path": "/v1/cases",
+      "security": "user",
+      "action": "case.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "getCase",
+      "method": "GET",
+      "path": "/v1/cases/{id}",
+      "security": "user",
+      "action": "case.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "getRule",
+      "method": "GET",
+      "path": "/v1/rules/{id}",
+      "security": "user",
+      "action": "rule.item.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "updateRule",
+      "method": "PATCH",
+      "path": "/v1/rules/{id}",
+      "security": "user",
+      "action": "rule.item.update",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ]
+    },
+    {
+      "operationId": "getAuditEvent",
+      "method": "GET",
+      "path": "/v1/audit/events/{id}",
+      "security": "user",
+      "action": "audit.event.read",
+      "allowedPersonas": [
+        "admin",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "listListVersionEntries",
+      "method": "GET",
+      "path": "/v1/lists/versions/{id}/entries",
+      "security": "user",
+      "action": "screening.list.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "getConsoleModel",
+      "method": "GET",
+      "path": "/v1/console/model",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "getAlertEvidence",
+      "method": "GET",
+      "path": "/v1/alerts/{id}/evidence",
+      "security": "user",
+      "action": "intake.evidence.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "getCaseEvidence",
+      "method": "GET",
+      "path": "/v1/cases/{id}/evidence",
+      "security": "user",
+      "action": "intake.evidence.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "getIntakeRetention",
+      "method": "GET",
+      "path": "/v1/intake/retention",
+      "security": "user",
+      "action": "intake.message.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ]
+    },
+    {
+      "operationId": "sweepIntakeRetention",
+      "method": "POST",
+      "path": "/v1/intake/retention/sweep",
+      "security": "user",
+      "action": "intake.retention.sweep",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ]
+    },
+    {
+      "operationId": "listEventSubscriptions",
+      "method": "GET",
+      "path": "/v1/event-subscriptions",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "createEventSubscription",
+      "method": "POST",
+      "path": "/v1/event-subscriptions",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "getEventSubscriptionStatus",
+      "method": "GET",
+      "path": "/v1/event-subscriptions/{id}/status",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "replayEventSubscription",
+      "method": "POST",
+      "path": "/v1/event-subscriptions/{id}/replay",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "listEventSinkHealth",
+      "method": "GET",
+      "path": "/v1/event-sinks/health",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "listEventDeadLetters",
+      "method": "GET",
+      "path": "/v1/event-dead-letters",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "redriveEventDeadLetter",
+      "method": "POST",
+      "path": "/v1/event-dead-letters/{id}/redrive",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    },
+    {
+      "operationId": "readEventFeed",
+      "method": "GET",
+      "path": "/v1/events",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": []
+    }
+  ],
+  "personas": [
+    {
+      "username": "admin",
+      "roles": [
+        "platform_operator",
+        "tenant_admin",
+        "security_admin",
+        "l1_analyst",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "username": "checker",
+      "roles": [
+        "rule_approver",
+        "tenant_admin",
+        "mlro",
+        "investigator"
+      ]
+    },
+    {
+      "username": "analyst",
+      "roles": [
+        "l1_analyst"
+      ]
+    },
+    {
+      "username": "investigator",
+      "roles": [
+        "investigator"
+      ]
+    },
+    {
+      "username": "mlro",
+      "roles": [
+        "mlro"
+      ]
+    },
+    {
+      "username": "auditor",
+      "roles": [
+        "auditor"
+      ]
+    }
+  ],
+  "screens": [
+    {
+      "n": 1,
+      "file": "s01-sign-in.html",
+      "title": "Sign in",
+      "family": "gates",
+      "pattern": "P6",
+      "native": false,
+      "preview": false,
+      "pageTitle": "Sign in"
+    },
+    {
+      "n": 2,
+      "file": "s02-mfa-step-up.html",
+      "title": "Security key and session states",
+      "family": "gates",
+      "pattern": "P6",
+      "native": false,
+      "preview": false,
+      "pageTitle": "Security key and session states"
+    },
+    {
+      "n": 3,
+      "file": "s03-tenant-chooser.html",
+      "title": "Choose a workspace",
+      "family": "gates",
+      "pattern": "P6",
+      "native": false,
+      "preview": false,
+      "pageTitle": "Choose a workspace"
+    },
+    {
+      "n": 4,
+      "file": "s04-analyst-home.html",
+      "title": "Home",
+      "family": "work",
+      "pattern": "P4",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Home"
+    },
+    {
+      "n": 5,
+      "file": "s05-work-queues.html",
+      "title": "Work queues",
+      "family": "work",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Work queues"
+    },
+    {
+      "n": 6,
+      "file": "s06-alert-triage.html",
+      "title": "Alert triage",
+      "family": "work",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Alerts"
+    },
+    {
+      "n": 7,
+      "file": "s07-alert-detail.html",
+      "title": "Alert",
+      "family": "work",
+      "pattern": "P2",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Alert"
+    },
+    {
+      "n": 8,
+      "file": "s08-screen-detail.html",
+      "title": "Screening detail",
+      "family": "work",
+      "pattern": "P2",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Screening detail"
+    },
+    {
+      "n": 9,
+      "file": "s09-payment-monitor.html",
+      "title": "Payment screening monitor",
+      "family": "work",
+      "pattern": "P4",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Payment monitor"
+    },
+    {
+      "n": 10,
+      "file": "s10-hold-release.html",
+      "title": "Release or block held payment",
+      "family": "work",
+      "pattern": "P3",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Holds"
+    },
+    {
+      "n": 11,
+      "file": "s11-ai-supervision.html",
+      "title": "AI supervision",
+      "family": "work",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "AI supervision"
+    },
+    {
+      "n": 12,
+      "file": "s12-adhoc-check.html",
+      "title": "Ad hoc name check",
+      "family": "work",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Ad hoc name check"
+    },
+    {
+      "n": 13,
+      "file": "s13-case-list.html",
+      "title": "Cases",
+      "family": "investigate",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Cases"
+    },
+    {
+      "n": 14,
+      "file": "s14-case-workspace.html",
+      "title": "Case CS-20931",
+      "family": "investigate",
+      "pattern": "P2",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Case"
+    },
+    {
+      "n": 15,
+      "file": "s15-case-decision.html",
+      "title": "Propose case decision",
+      "family": "investigate",
+      "pattern": "P2",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Case decision"
+    },
+    {
+      "n": 16,
+      "file": "s16-filing-wizard.html",
+      "title": "Filing FIL-3307 draft",
+      "family": "investigate",
+      "pattern": "P3",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Filings"
+    },
+    {
+      "n": 17,
+      "file": "s17-filing-approval.html",
+      "title": "Approve filing FIL-3307",
+      "family": "investigate",
+      "pattern": "P2",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Approve a filing"
+    },
+    {
+      "n": 18,
+      "file": "s18-party-360.html",
+      "title": "Party Ostrova Maritime Holding Co",
+      "family": "investigate",
+      "pattern": "P2",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Parties"
+    },
+    {
+      "n": 19,
+      "file": "s19-onboarding-wizard.html",
+      "title": "Onboarding screening",
+      "family": "investigate",
+      "pattern": "P3",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Onboarding checks"
+    },
+    {
+      "n": 20,
+      "file": "s20-approval-inbox.html",
+      "title": "Approval inbox",
+      "family": "investigate",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Approval inbox"
+    },
+    {
+      "n": 21,
+      "file": "s21-change-request.html",
+      "title": "Change request CR-0422",
+      "family": "investigate",
+      "pattern": "P2",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Change requests"
+    },
+    {
+      "n": 22,
+      "file": "s22-list-sources.html",
+      "title": "List sources and subscriptions",
+      "family": "controls",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Watchlists"
+    },
+    {
+      "n": 23,
+      "file": "s23-list-version-diff.html",
+      "title": "Compare UK list versions",
+      "family": "controls",
+      "pattern": "P7",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Compare list versions"
+    },
+    {
+      "n": 24,
+      "file": "s24-list-promotion-wizard.html",
+      "title": "Promote list version",
+      "family": "controls",
+      "pattern": "P3",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Promote a list version"
+    },
+    {
+      "n": 25,
+      "file": "s25-watchlist-entry-wizard.html",
+      "title": "Add watchlist entry",
+      "family": "controls",
+      "pattern": "P3",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Add a watchlist entry"
+    },
+    {
+      "n": 26,
+      "file": "s26-exemption-wizard.html",
+      "title": "Propose exemption",
+      "family": "controls",
+      "pattern": "P3",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Propose an exemption"
+    },
+    {
+      "n": 27,
+      "file": "s27-rule-packs.html",
+      "title": "Rule packs and adoption",
+      "family": "controls",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Rules and rule packs"
+    },
+    {
+      "n": 28,
+      "file": "s28-rule-editor.html",
+      "title": "Edit rule PAY-VSL-03",
+      "family": "controls",
+      "pattern": "P3",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Edit a rule"
+    },
+    {
+      "n": 29,
+      "file": "s29-queues-routing.html",
+      "title": "Queues and routing",
+      "family": "controls",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Queues and routing"
+    },
+    {
+      "n": 30,
+      "file": "s30-optional-checks.html",
+      "title": "Optional checks",
+      "family": "controls",
+      "pattern": "P5",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Optional checks"
+    },
+    {
+      "n": 31,
+      "file": "s31-model-registry.html",
+      "title": "Model registry",
+      "family": "controls",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Model registry"
+    },
+    {
+      "n": 32,
+      "file": "s32-model-validation.html",
+      "title": "Model validation MV-0031",
+      "family": "controls",
+      "pattern": "P2",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Model validation"
+    },
+    {
+      "n": 33,
+      "file": "s33-tenant-onboarding-wizard.html",
+      "title": "Onboard tenant",
+      "family": "admin",
+      "pattern": "P3",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Tenants and onboarding"
+    },
+    {
+      "n": 34,
+      "file": "s34-users-groups.html",
+      "title": "Users and groups",
+      "family": "admin",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Users and groups"
+    },
+    {
+      "n": 35,
+      "file": "s35-user-detail.html",
+      "title": "User Jonas Feld",
+      "family": "admin",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "User"
+    },
+    {
+      "n": 36,
+      "file": "s36-role-builder.html",
+      "title": "Build role",
+      "family": "admin",
+      "pattern": "P3",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Roles"
+    },
+    {
+      "n": 37,
+      "file": "s37-access-requests.html",
+      "title": "Access requests",
+      "family": "admin",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Access requests"
+    },
+    {
+      "n": 38,
+      "file": "s38-access-review.html",
+      "title": "Access review Q4 2026",
+      "family": "admin",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Access review"
+    },
+    {
+      "n": 39,
+      "file": "s39-break-glass.html",
+      "title": "Break-glass BG-0007",
+      "family": "admin",
+      "pattern": "P2",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Break-glass"
+    },
+    {
+      "n": 40,
+      "file": "s40-api-client-wizard.html",
+      "title": "Register API client",
+      "family": "admin",
+      "pattern": "P3",
+      "native": false,
+      "preview": true,
+      "pageTitle": "API clients"
+    },
+    {
+      "n": 41,
+      "file": "s41-webhooks.html",
+      "title": "Webhooks",
+      "family": "admin",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Webhooks"
+    },
+    {
+      "n": 42,
+      "file": "s42-retention-legal-hold.html",
+      "title": "Retention and legal hold",
+      "family": "assure",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Retention and legal hold"
+    },
+    {
+      "n": 43,
+      "file": "s43-export-wizard.html",
+      "title": "New export",
+      "family": "assure",
+      "pattern": "P3",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Exports"
+    },
+    {
+      "n": 44,
+      "file": "s44-data-request.html",
+      "title": "Data request DR-2026-0147",
+      "family": "assure",
+      "pattern": "P2",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Data requests"
+    },
+    {
+      "n": 45,
+      "file": "s45-data-quality.html",
+      "title": "Data quality",
+      "family": "assure",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Data quality"
+    },
+    {
+      "n": 46,
+      "file": "s46-monitors-breaches.html",
+      "title": "Monitors and breaches",
+      "family": "assure",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Monitors and breaches"
+    },
+    {
+      "n": 47,
+      "file": "s47-insights-dashboard.html",
+      "title": "Insights dashboard",
+      "family": "assure",
+      "pattern": "P4",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Insights dashboard"
+    },
+    {
+      "n": 48,
+      "file": "s48-published-reports.html",
+      "title": "Published reports",
+      "family": "assure",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Published reports"
+    },
+    {
+      "n": 49,
+      "file": "s49-audit-search.html",
+      "title": "Audit trail",
+      "family": "assure",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Audit trail"
+    },
+    {
+      "n": 50,
+      "file": "s50-audit-verifier.html",
+      "title": "Audit integrity verifier",
+      "family": "assure",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Audit integrity verifier"
+    },
+    {
+      "n": 51,
+      "file": "s51-version-compare.html",
+      "title": "Version history RU-0042",
+      "family": "assure",
+      "pattern": "P7",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Version history"
+    },
+    {
+      "n": 52,
+      "file": "s52-attachments.html",
+      "title": "Case CS-2231 notes and attachments",
+      "family": "assure",
+      "pattern": "tab",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Notes and attachments"
+    },
+    {
+      "n": 53,
+      "file": "s53-notifications.html",
+      "title": "Notifications",
+      "family": "assure",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Notifications"
+    },
+    {
+      "n": 54,
+      "file": "s54-screen-states.html",
+      "title": "Screen states reference",
+      "family": "assure",
+      "pattern": "P6",
+      "native": false,
+      "preview": false,
+      "pageTitle": "Screen states reference"
+    }
+  ]
+}
