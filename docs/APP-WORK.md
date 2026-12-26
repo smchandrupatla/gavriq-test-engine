@@ -18,9 +18,11 @@ It is **off for every application** until someone switches it on (below). What i
    nothing else: no shell, no network, no git.
 4. Code, not a model, judges the change in a second clean copy: with only the new test the checks must fail, with the whole
    change they must pass. The writer gets three rounds.
-5. The engine is asked once more, then the change is checked in to `main`. If `main` moved, the change goes on top and is
+5. A second agent, which did not write the change and can only read, looks for what checks miss and must agree
+   (`second_check`). When it does not, its reason goes back to the writer.
+6. The engine is asked once more, then the change is checked in to `main`. If `main` moved, the change goes on top and is
    checked again. Nothing is ever forced and no branch is left behind.
-6. The defect is marked fixed with the commit, and the case proves it: by its next pass, or by a run or deploy started at
+7. The defect is marked fixed with the commit, and the case proves it: by its next pass, or by a run or deploy started at
    once (`after_checkin`). A case that still fails goes back for another attempt, then to a person. Only the engine's own rerun
    marks a defect verified. A Jira issue moves to *In Review*, never to a done status.
 
@@ -48,6 +50,7 @@ One entry per application. Nothing about a particular application is in the code
 | --- | --- |
 | `enabled` | The switch. `false` everywhere as delivered. |
 | `delivery` | `direct`: to `branch` once the checks pass (owner decision, 2026-12-26). `ask`: the finished change waits on the Code work page for an OK. |
+| `second_check` | `true` unless set to `false`: a second agent has to agree. It uses more of the Claude plan. |
 | `repo`, `branch` | The GitHub repository and the branch check-ins go to. |
 | `source`, `tests`, `protected` | Which files may change, which are tests, which are never touched. `*` and `**` work. |
 | `setup`, `checks`, `check_minutes`, `pass_env` | Commands to prepare the copy and to judge a change, their time limit, and the names of the variables they need. |

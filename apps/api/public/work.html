@@ -75,7 +75,7 @@ async function load() {
   try {
     const [apps, items] = await Promise.all([api('/applications'), api('')]);
     $('apps').replaceChildren(...apps.map((a) => row(a.application, el('span', a.ready ? 'On' : a.enabled ? 'On, but held: ' + a.reason : 'Off', a.ready ? 'good' : a.enabled ? 'warn' : 'muted'),
-      a.delivery === 'direct' ? 'Goes to ' + a.branch + ' once the checks pass' : 'Waits for your OK', a.jira ? a.jira.project + (a.jira.label ? ', labelled ' + a.jira.label : ', every open issue') : 'None')));
+      a.delivery === 'direct' ? 'Goes to ' + a.branch + ' once the checks pass' + (a.second_check ? ' and a second agent agrees' : '') : 'Waits for your OK', a.jira ? a.jira.project + (a.jira.label ? ', labelled ' + a.jira.label : ', every open issue') : 'None')));
     $('items').replaceChildren(...(items.length ? items.map((i) => {
       const name = el('button', i.key + ' · ' + i.title, 'link'); name.onclick = () => open(i.id);
       return row(name, el('span', stateOf(i), i.status === 'proved' ? 'good' : ['awaiting_ok', 'needs_person'].includes(i.status) || (i.status === 'queued' && i.sensitive && !i.go_at) ? 'warn' : ''),

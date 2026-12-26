@@ -387,7 +387,7 @@ export async function overview(): Promise<any[]> {
   const out = [];
   for (const [application, policy] of Object.entries(await readWorkPolicies())) {
     const may = await mayWorkOn(application, policy);
-    out.push({ application, enabled: policy.enabled, ready: may.ok, reason: may.ok ? null : may.reason, delivery: policy.delivery, repo: policy.repo,
+    out.push({ application, enabled: policy.enabled, ready: may.ok, reason: may.ok ? null : may.reason, delivery: policy.delivery, second_check: policy.second_check, repo: policy.repo,
       branch: policy.branch, after_checkin: policy.after_checkin, jira: policy.jira ? { project: policy.jira.project, label: policy.jira.label } : null });
   }
   return out;

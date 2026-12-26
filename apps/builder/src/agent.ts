@@ -19,7 +19,7 @@ import { pathToFileURL } from 'node:url';
 import { RunBudget } from '../../jira-worker/src/claude-run.js';
 import { readWorkPolicies } from '../../api/src/app-work.js';
 import { Jira } from './jira.js';
-import { claudeWriter } from './writer.js';
+import { claudeReviewer, claudeWriter } from './writer.js';
 import { handle, type Engine } from './work.js';
 
 const API = (process.env.TEST_ENGINE_API || 'http://127.0.0.1:8797').replace(/\/$/, '');
@@ -59,7 +59,7 @@ export async function readBoards(jira: Jira, to: Engine): Promise<number> {
 async function main(): Promise<void> {
   const once = process.argv.includes('--once');
   const jira = Jira.fromEnvironment();
-  const writer = claudeWriter();
+  const writer = claudeWriter(), reviewer = claudeReviewer();
   const budget = new RunBudget(Math.max(1, Number(process.env.WORK_RUNS_PER_HOUR) || 4));
   let stopping = false, boardsAt = 0;
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => {
@@ -79,7 +79,7 @@ async function main(): Promise<void> {
           budget.note();
           worked = true;
           log(`${claim.item.key} ${claim.item.title}`);
-          const r = await handle(claim, { engine, writer, jira });
+          const r = await handle(claim, { engine, writer, reviewer, jira });
           log(`${claim.item.key} ${r.outcome}${r.commit_sha ? ' ' + r.commit_sha : ''}: ${r.reason.slice(0, 300)}`);
         }
       }

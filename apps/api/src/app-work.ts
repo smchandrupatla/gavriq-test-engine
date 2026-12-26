@@ -20,6 +20,8 @@ export const workPolicy = z.strictObject({
   enabled: z.boolean().default(false),
   /** direct: check in to `branch` once the checks pass (owner decision, 2026-12-26). ask: hold the finished change for a person's OK. */
   delivery: z.enum(['direct', 'ask']).default('direct'),
+  /** A second agent, which did not write the change, reads it and must agree before the check-in. It uses more of the Claude plan. */
+  second_check: z.boolean().default(true),
   repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
   branch: z.string().regex(/^(?!-)[\w./-]{1,100}$/).default('main'),
   /** Files a worker may change, and files that are tests. Tests may be added, never changed. `*` and `**` work. */

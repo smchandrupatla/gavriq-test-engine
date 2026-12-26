@@ -5,11 +5,12 @@
  * changed dependency) can help it pass:
  *   1. the branch's own checks pass before anything is changed;
  *   2. with only the new tests, they fail: the tests do show the problem;
- *   3. with the whole change, they pass.
+ *   3. with the whole change, they pass;
+ *   4. a second agent that did not write it agrees (`second_check`).
  * Then it is committed, put on top of whatever was checked in meanwhile and checked again, and pushed. Never forced.
  */
 import { createHash } from 'node:crypto';
-import { promptFor, type Writer } from './writer.js';
+import { promptFor, reviewPromptFor, type Reviewer, type Writer } from './writer.js';
 import { isTest, refusals, sensitiveFiles } from './guards.js';
 import { clean, Repo, RepoError } from './repo.js';
 import type { Jira } from './jira.js';
@@ -25,7 +26,7 @@ type Outcome = { outcome: 'checked_in' | 'awaiting_ok' | 'needs_person' | 'faile
 const ROUNDS = 3;
 const SIGN = 'Test engine worker';
 
-export async function handle(claim: Claim, d: { engine: Engine; writer: Writer; jira: Jira | null; repo?: Repo; pulseMs?: number }): Promise<Outcome> {
+export async function handle(claim: Claim, d: { engine: Engine; writer: Writer; reviewer?: Reviewer; jira: Jira | null; repo?: Repo; pulseMs?: number }): Promise<Outcome> {
   const { item, policy } = claim;
   const at = `work-items/${item.id}`;
   let lost: Error | null = null;
@@ -43,7 +44,7 @@ export async function handle(claim: Claim, d: { engine: Engine; writer: Writer; 
       await d.jira!.move(boardKey, policy.jira!.in_progress);
       await d.jira!.comment(boardKey, `${SIGN}: ${item.worker_id} started on this (${item.key}).`);
     }
-    result = await build(claim, repo, d.writer, say, () => { if (lost) throw lost; }, (patchSha, sensitive) =>
+    result = await build(claim, repo, d.writer, d.reviewer, say, () => { if (lost) throw lost; }, (patchSha, sensitive) =>
       d.engine.post(`${at}/may-check-in`, { claim_id: item.claim_id, patch_sha: patchSha, sensitive }));
   } catch (err) {
     if (/no longer yours/.test((err as Error).message)) { clearInterval(pulse); await repo.tidy(); throw err; }
@@ -65,7 +66,7 @@ async function unreported(repo: Repo, item: any): Promise<string | null> {
   return sha && sha !== item.commit_sha ? sha : null;
 }
 
-async function build(claim: Claim, repo: Repo, writer: Writer, say: (s: string) => Promise<void>, still: () => void,
+async function build(claim: Claim, repo: Repo, writer: Writer, reviewer: Reviewer | undefined, say: (s: string) => Promise<void>, still: () => void,
   may: (patchSha: string, sensitive: boolean) => Promise<{ ok: boolean; reason?: string }>): Promise<Outcome> {
   const { item, policy } = claim;
   let base = await repo.fetchBase();
@@ -123,6 +124,15 @@ async function build(claim: Claim, repo: Repo, writer: Writer, say: (s: string) 
       if (!feedback) {
         await say('Checking that the new test fails without the change and that everything passes with it.');
         feedback = await proves();
+        if (!feedback && policy.second_check) {
+          if (!reviewer) return { outcome: 'later', reason: 'This application wants a second agent to check every change and this builder has none.' };
+          await say('A second agent is checking the change.');
+          await repo.reset(judge, base);
+          await repo.apply(judge, patch);
+          const second = await reviewer({ dir: judge, prompt: reviewPromptFor(item, patch, summary, claim.guidance) });
+          await say(`The second agent ${second.agree ? 'agrees' : 'does not agree'}: ${second.reason}`);
+          if (!second.agree) feedback = `A second agent does not agree with the change: ${second.reason}`;
+        }
       }
       still();
       if (!feedback) break;
@@ -131,7 +141,7 @@ async function build(claim: Claim, repo: Repo, writer: Writer, say: (s: string) 
   }
 
   const files = changes.map((c) => c.path);
-  const checks = { failed_before: true, passed_after: true, commands: policy.checks.map((c) => c.join(' ')), summary };
+  const checks = { failed_before: true, passed_after: true, commands: policy.checks.map((c) => c.join(' ')), second_check: policy.second_check, summary };
   const hot = sensitiveFiles(changes);
   const patchSha = createHash('sha256').update(patch).digest('hex');
   const allowed = await may(patchSha, hot.length > 0);

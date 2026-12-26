@@ -53,7 +53,7 @@ test('code work', NEEDS_DB, async (t) => {
   }
   const file = process.env.APP_WORK_FILE = join(home, 'app-work.json');
   t.after(() => { delete process.env.APP_WORK_FILE; });
-  const base = { enabled: true, source: ['src/**'], tests: ['tests/**'], checks: [['node', '--test']] };
+  const base = { enabled: true, second_check: false, source: ['src/**'], tests: ['tests/**'], checks: [['node', '--test']] };
   const policies: Record<string, any> = {
     shop: { ...base, repo: 'x/shop', after_checkin: 'rerun', environment: 'shop-env' },
     bank: { ...base, repo: 'x/bank', jira: { project: 'BNK', label: 'engine-worker' } },
