@@ -568,11 +568,13 @@ async function enqueueFixProposals(loop: any, caseKeys: string[], failures: Fail
     const signature = fixSignature(caseKey, failure);
 
     const { rows: priors } = await query(
-      `SELECT id, reason FROM fix_proposals WHERE run_id = $1 AND case_key = $2 AND signature = $3 ORDER BY created_at DESC LIMIT 1`,
+      `SELECT id, reason, attempt FROM fix_proposals WHERE run_id = $1 AND case_key = $2 AND signature = $3 ORDER BY created_at DESC LIMIT 1`,
       [loop.run_id, caseKey, signature]
     );
-    if (priors[0]) {
-      await setParked(loop.run_id, [caseKey], String(priors[0].reason || '').startsWith(NO_FIXER)
+    const verdict = priorVerdict(priors[0], loop.attempt);
+    if (verdict === 'answered') continue;
+    if (verdict) {
+      await setParked(loop.run_id, [caseKey], verdict === 'no_fixer'
         ? `No fixer agent is running to look at ${caseKey}; it stays failing. Start one (npm run start:fixer-agent) and run the case again.`
         : `Fixer did not converge for ${caseKey} (same failure signature twice).`);
       return -1;
@@ -594,6 +596,17 @@ async function enqueueFixProposals(loop: any, caseKeys: string[], failures: Fail
     }
   }
   return created;
+}
+
+/**
+ * What an earlier proposal with the same failure signature means. The proposal made for the attempt about to start
+ * (attempt + 1) was just answered for this same failed run, so the loop goes on to rerun the patched case; only a
+ * proposal from an earlier attempt means the same failure came back after a fix.
+ */
+export function priorVerdict(prior: { reason?: string | null; attempt?: number | null } | undefined, loopAttempt: number): 'answered' | 'no_fixer' | 'same_failure' | null {
+  if (!prior) return null;
+  if (String(prior.reason || '').startsWith(NO_FIXER)) return 'no_fixer';
+  return Number(prior.attempt) > loopAttempt ? 'answered' : 'same_failure';
 }
 
 function fixSignature(caseKey: string, failure?: FailingCase): string {
