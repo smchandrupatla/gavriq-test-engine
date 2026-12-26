@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { allocate, identityFromRecords } from '../scripts/gpw-accounts.mjs';
+import { allocate, identityFromRecords, relane } from '../scripts/gpw-accounts.mjs';
 
 const workers = Array.from({length:40},(_,i)=>'worker-'+i.toString(16).padStart(12,'0'));
 test('scale out and replace workers without changing a retained login',()=>{
@@ -24,4 +24,18 @@ test('a restarted worker gets its saved identity back, and only when both saved 
   assert.equal(identityFromRecords(workers[3],7,null,ad),null);
   assert.equal(identityFromRecords(workers[3],7,op,{password:'x',initial:'first'}),null);
   assert.equal(identityFromRecords(workers[3],7,op,{}),null);
+});
+test('a recreated worker gets the lane its gone predecessor held; the workers that stayed keep theirs',()=>{
+  const roster=allocate(workers.slice(0,20));
+  const replaced=workers.slice(0,20).filter(w=>roster[w]!==5);
+  const fresh='worker-'+'f'.repeat(12);
+  const next=relane([...replaced,fresh],roster);
+  for (const w of replaced) assert.equal(next[w],roster[w]);
+  assert.equal(next[fresh],5);
+  assert.equal(Object.keys(next).length,20,'the gone worker leaves the roster');
+});
+test('relane with no roster gives lanes from 0, and with nothing changed changes nothing',()=>{
+  const fresh=relane(workers.slice(0,3),{});
+  assert.deepEqual(Object.values(fresh).sort(),[0,1,2]);
+  assert.deepEqual(relane(workers.slice(0,3),fresh),fresh);
 });
