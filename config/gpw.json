@@ -139,5 +139,59 @@
     ],
     "history_limit": 12,
     "require_evidence": true
+  },
+  "gavriq-sfs-enterprise": {
+    "root": "../../gavriq-sfs-enterprise",
+    "documents": {
+      "rules": "docs/implementation-charter/01-implementation-charter.md",
+      "playbook": "docs/implementation-charter/02-delivery-playbook.md",
+      "charter": "docs/implementation-charter/README.md",
+      "business": "README.md",
+      "features": "docs/integration/sandbench-sfs/BUSINESS-CASE.md",
+      "quality": "docs/implementation-charter/06-testing-and-quality.md",
+      "regulations": "docs/security/security-privacy-first.md",
+      "delivery": "docs/operations/DEPLOY.md"
+    },
+    "code": [
+      "apps/app-assist/src/api/server.ts",
+      "apps/app-assist/src/api/routes.ts",
+      "web/sfs/assets/sfs-runtime.js",
+      "infra/integration/sandbench/lib/sfs-client.mjs"
+    ],
+    "discover": [
+      "apps/app-assist/src",
+      "web/sfs/assets",
+      "infra/integration/sandbench"
+    ],
+    "checks": {
+      "quality": [
+        "All test data is synthetic or public"
+      ],
+      "regulations": [
+        "appropriate security of the personal data"
+      ]
+    },
+    "guidance": [
+      "SFS screens payments for sanctions and fraud. Use synthetic parties and payments only; never real names, accounts or personal data.",
+      "Sign in only with the dev-only demo personas in the development class; dev sign-in is refused elsewhere. Never put the demo password or the intake key in a case, report or evidence.",
+      "Every case states the SFS story and requirement ids it proves (story: and req: tags). Prove behaviour on the running service; a backlog status is not evidence.",
+      "Keep tests independent: unique message ids per run, no reliance on another case's data. Payments, alerts and cases have no delete route, so never assert on shared counts.",
+      "Respect tenant boundaries and access refusals: a refusal is the expected outcome of a negative case, never a defect to work around. Report cases for unbuilt features as specified, not failing."
+    ],
+    "actions": [
+      "coordinate",
+      "brief",
+      "plan",
+      "run",
+      "review",
+      "schedule",
+      "research",
+      "diagnose",
+      "publish",
+      "propose",
+      "model"
+    ],
+    "history_limit": 12,
+    "require_evidence": true
   }
 }

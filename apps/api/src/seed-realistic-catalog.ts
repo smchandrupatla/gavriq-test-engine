@@ -31,6 +31,7 @@ import type { PoolClient } from 'pg';
 import { SANDBENCH_TYPES } from './catalog/sandbench-cases.js';
 import { SANDBENCH_ALL_CASES, SANDBENCH_ALL_SUITES } from './catalog/sandbench-catalog.js';
 import { ENGINE_CASES, ENGINE_SUITES, ENGINE_TYPES } from './catalog/engine-cases.js';
+import { SFS_CASES, SFS_SUITES, SFS_TYPES } from './catalog/sfs-cases.js';
 import { RECORD_AND_PLAY_TYPE, recordAndPlaySuite } from './catalog/record-and-play-cases.js';
 import type { CaseDef, SuiteDef, TypeMeta } from './catalog/types.js';
 import { screenFields, type AppContext } from './catalog/plain-language.js';
@@ -46,7 +47,9 @@ const SEED_KEEP_EDITED = ([
   'automation_link', 'test_data', 'attachments', 'dependencies',
   'flakiness_notes', 'known_workarounds', 'common_failure_causes',
 ] as EditableColumn[]).map((c) => keepEdited(c))
-  .concat([keepEdited('lifecycle', `'active'`), keepEdited('automation_status', `'automated'`)])
+  // A specified-only case (CaseDef.specifiedOnly) is written as a draft still to be automated; every other case as
+  // active and automated. A person's console edit of either column still wins (keepEdited).
+  .concat([keepEdited('lifecycle'), keepEdited('automation_status')])
   .join(',\n         ');
 
 // Per application: the environment its cases are written for, where cases
@@ -54,6 +57,7 @@ const SEED_KEEP_EDITED = ([
 const APP_CONTEXT: Record<string, AppContext> = {
   'sand-bench': { appKey: 'sand-bench', defaultEnvironment: 'sand-bench-local', team: 'Sand Bench team' },
   'gavriq-test-engine': { appKey: 'gavriq-test-engine', defaultEnvironment: 'engine-local', fixtureEnvironment: 'engine-staging', team: 'Test Engine team' },
+  'gavriq-sfs-enterprise': { appKey: 'gavriq-sfs-enterprise', defaultEnvironment: 'gavriq-sfs-enterprise-local', team: 'SFS team' },
 };
 
 // Demo persona defaults are the DOCUMENTED, fictional dev-only identities from
@@ -182,7 +186,38 @@ const SAFETY = {
   security_scan: 'allowed',
 };
 
-const APPLICATIONS = ['sand-bench', 'gavriq-test-engine'];
+// GAVRIQ SFS Enterprise (targets/gavriq-sfs-enterprise/target.json). Two development environments, no production:
+// SFS dev sign-in (AD-28) answers only in the dev class. Ports are the defaults of infra/deploy/platform-compose.yaml
+// (platform-api 8080, web 8088, App Assist 8787), all on 127.0.0.1; SFS_LOCAL_*_URL move them when another stack on
+// the machine already holds a port (the Sand Bench local stack also uses 8080 and 8787). The demo persona names are
+// SFS's published dev roster (services/platform-api/routes_dev_login.go); the demo password and the intake machine
+// key are never stored: the worker reads them from SFS_DEV_PASSWORD and SFS_INTAKE_API_KEY.
+const SFS_COMMON_VARS = {
+  sfs_maker: 'admin', sfs_checker: 'checker', sfs_analyst: 'analyst', sfs_auditor: 'auditor',
+  sfs_password: '', sfs_intake_key: '',
+  engine: 'http://127.0.0.1:8797',
+  // The desks (deploy/portals/deploy.mjs); the event framework's receivers (ST-EVT-21) are specified against them.
+  apiPortal: 'http://127.0.0.1:18093', kafkaPortal: 'http://127.0.0.1:8105', mqPortal: 'http://127.0.0.1:18092', ftpPortal: 'http://127.0.0.1:18102',
+};
+const SFS_LOCAL_VARS = {
+  ...SFS_COMMON_VARS,
+  api: localUrl('SFS_LOCAL_API_URL', 'http://127.0.0.1:8080'),
+  web: localUrl('SFS_LOCAL_WEB_URL', 'http://127.0.0.1:8088'),
+  appAssist: localUrl('SFS_LOCAL_APP_ASSIST_URL', 'http://127.0.0.1:8787'),
+  // No broker in the local deploy: the Kafka cases skip on their connector precondition before this is used.
+  kafkaRest: '',
+};
+// infra/integration/sandbench (stack.mjs up): the same SFS ports, plus the middleware Sand Bench drives (README there).
+const SFS_INTEGRATION_VARS = {
+  ...SFS_COMMON_VARS,
+  api: localUrl('SFS_INTEGRATION_API_URL', 'http://127.0.0.1:8080'),
+  web: localUrl('SFS_INTEGRATION_WEB_URL', 'http://127.0.0.1:8088'),
+  appAssist: localUrl('SFS_INTEGRATION_APP_ASSIST_URL', 'http://127.0.0.1:8787'),
+  kafkaRest: localUrl('SFS_INTEGRATION_KAFKA_REST_URL', 'http://127.0.0.1:38082'),
+};
+const SFS_SECRET_ENV = { sfs_password: 'SFS_DEV_PASSWORD', sfs_intake_key: 'SFS_INTAKE_API_KEY' };
+
+const APPLICATIONS = ['sand-bench', 'gavriq-test-engine', 'gavriq-sfs-enterprise'];
 const argv = process.argv.slice(2);
 const ONLY_APP = argv.includes('--app') ? argv[argv.indexOf('--app') + 1] : undefined;
 const WITH_SUITES = !argv.includes('--no-suites');
@@ -272,7 +307,7 @@ async function writeSuitesAndCases(client: PoolClient, appId: string, appKey: st
     const { rowCount } = await query(
       `UPDATE test_cases SET lifecycle = 'archived', updated_at = now(), updated_by = 'realistic-catalog-prune'
        WHERE application_id = $1 AND created_by = 'realistic-catalog'
-         AND lifecycle = 'active' AND NOT (key = ANY($2::text[]))`,
+         AND lifecycle IN ('active', 'draft') AND NOT (key = ANY($2::text[]))`,
       [appId, liveKeys]
     );
     if (rowCount) console.log(`[seed] pruned ${rowCount} orphan ${appKey} cases to archived (no longer in catalog)`);
@@ -289,7 +324,7 @@ async function writeSuitesAndCases(client: PoolClient, appId: string, appKey: st
          $1,$2,$3,$4,$5::test_type,'system',
          $6,$7,$8,$9::jsonb,$10,
          $11::jsonb,$12,$13::severity,$14::priority,$15,
-         'automated','active','realistic-catalog','realistic-catalog',$16::jsonb,
+         $32::automation_status,$33::test_lifecycle,'realistic-catalog','realistic-catalog',$16::jsonb,
          $17,$18,$19,$20,$21,$22,
          $23,$24,$25::jsonb,$26::jsonb,
          $27,$28,$29,$30,$31
@@ -347,6 +382,8 @@ async function writeSuitesAndCases(client: PoolClient, appId: string, appKey: st
       // reads this field to let `reads-baseline` / `no-cleanup-endpoint` cases
       // bypass the var-resolution gate.
       ...(c.atomicityNote ? { atomicity_note: c.atomicityNote } : {}),
+      // Specified, not executable: what the case waits for, shown with it (CaseDef.specifiedOnly).
+      ...(c.specifiedOnly ? { specified_only: c.specifiedOnly } : {}),
       data_profile: c.dataProfile,
     };
     // The Test cases screen representation: objective, plain-language steps
@@ -376,6 +413,8 @@ async function writeSuitesAndCases(client: PoolClient, appId: string, appKey: st
         sf.objective, sf.owner, sf.component, sf.environment, sf.estimated_duration, sf.visibility,
         sf.automation_link, sf.test_data, JSON.stringify(sf.attachments), JSON.stringify(sf.dependency_ids),
         sf.flakiness_notes, sf.known_workarounds, sf.common_failure_causes, sf.triage_status, sf.assignee,
+        c.specifiedOnly ? 'to_be_automated' : 'automated',
+        c.specifiedOnly ? 'draft' : 'active',
       ] });
     if (batch.length >= 100) await flushCases();
     n++;
@@ -450,6 +489,20 @@ async function main() {
     await upsertEnvironment('engine-local', 'Test Engine · local Docker (development)', 'docker', HOST_VARS.engine, HOST_VARS, ['gavriq-test-engine'], { secret_env: HOST_SECRET_ENV });
     const teCount = await seedSuitesAndCases(teId, 'gavriq-test-engine', engineSuites, ENGINE_CASES);
     console.log(`Seeded ${teCount} Test Engine self-test cases across ${engineSuites.length} ${grouping}.`);
+  }
+  if (wanted('gavriq-sfs-enterprise')) {
+    const sfsSuites = [...SFS_SUITES, recordAndPlaySuite('gavriq-sfs-enterprise')];
+    const sfsId = await upsertApplication(
+      'gavriq-sfs-enterprise', 'GAVRIQ SFS Enterprise',
+      'Sanctions and fraud screening platform under test: platform API (intake over API, Kafka, MQ and FTP; audit; tenancy; access), web console, App Assist and the event framework.',
+      [...SFS_TYPES, RECORD_AND_PLAY_TYPE], sfsSuites, SFS_CASES
+    );
+    const sfsConfig = { application_key: 'gavriq-sfs-enterprise', secret_env: SFS_SECRET_ENV };
+    await upsertEnvironment('gavriq-sfs-enterprise-local', 'SFS · local Docker (development)', 'docker', SFS_LOCAL_VARS.api, SFS_LOCAL_VARS, ['gavriq-sfs-enterprise'], sfsConfig);
+    await upsertEnvironment('gavriq-sfs-enterprise-integration', 'SFS · Sand Bench integration (Kafka, MQ, FTP; development)', 'integration', SFS_INTEGRATION_VARS.api, SFS_INTEGRATION_VARS, ['gavriq-sfs-enterprise'], sfsConfig);
+    const sfsCount = await seedSuitesAndCases(sfsId, 'gavriq-sfs-enterprise', sfsSuites, SFS_CASES);
+    const specified = SFS_CASES.filter((c) => c.specifiedOnly).length;
+    console.log(`Seeded ${sfsCount} SFS cases (${sfsCount - specified} executable, ${specified} specified only) across ${sfsSuites.length} ${grouping}.`);
   }
   console.log('Catalog definitions seeded. Live execution results are separate; seeding does not verify the application.');
 

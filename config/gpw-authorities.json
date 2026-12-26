@@ -15,5 +15,13 @@
     "quality": "f790d01b1c4b34abedd8ee38b30e00e82bdfa69f5f28c493b45b29c6dfd7f9e7",
     "regulations": "7c597b2e1f4762bce8922ec80eaafdf060902aaf48e9ca93233eb83b7019ba4f",
     "delivery": "0ab64b532314012bb15d1ca54d841f991394ce7aebbe65bb9989547f758f4c45"
+  },
+  "gavriq-sfs-enterprise": {
+    "rules": "2c965024b8f36741786b078de1592977b689fa34c0dbc65df0728d4bf96b7b44",
+    "playbook": "1602082a969c9b0e12f71d88e967ca6d965afd33ae0dd49673b067d4267aaeb4",
+    "charter": "a9a5ae1eb619662314a1799720b78eac1951740c426d0edca57dd93dd8467999",
+    "quality": "f83628d8821f32d08e678fd098aaffe2d33bb9ef9d17cdb5d321b7df7f9d96f2",
+    "regulations": "2893975216c5ad44def946dd00e96a367c68a8d22be99cf45d587d7783fad3de",
+    "delivery": "2259107ad8badbad9686e32dbbe598bb636d6b3e0406e336c22b2fe3ab228876"
   }
 }

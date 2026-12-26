@@ -134,6 +134,22 @@ export interface CaseDef {
    */
   slaExempt?: boolean;
   /**
+   * The case is specified, not executable: it describes behaviour of a feature
+   * the application has not built yet. The seed registers it as a draft that is
+   * still to be automated (lifecycle 'draft', automation_status
+   * 'to_be_automated'), so it is visible on the Test cases screen and to the
+   * workers' coverage views, and no planner queues it (suspension.ts
+   * RUNNABLE_SQL). When the feature lands, the author confirms the steps
+   * against the built application and removes this field; the next reseed then
+   * activates the case.
+   */
+  specifiedOnly?: {
+    /** The stories (or improvements) whose delivery the case waits for, e.g. ['ST-EVT-18']. */
+    awaits: string[];
+    /** One plain sentence: what is not built yet and what must be confirmed before the case runs. */
+    detail: string;
+  };
+  /**
    * Justification when a case intentionally creates the same kind of resource
    * more than once (so the atomic-single-purpose lint lets it through). Without
    * this, the lint requires an HTTP case to POST at most one creation to any

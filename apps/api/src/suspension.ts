@@ -24,11 +24,18 @@
  *
  * Removed (archived / deprecated) cases follow rule 1 too: a person who deletes a
  * case does not expect a suite run to pick it up again.
+ *
+ * Specified cases (automation_status 'to_be_automated': a case written for a
+ * feature the application has not built yet, CaseDef.specifiedOnly in the
+ * catalogue) follow rule 1 as well: they are documentation until the feature
+ * lands, so no planner queues them and running one directly is refused. Without
+ * this they would sit in the "skipped" bucket that the execution priority runs
+ * first, and take worker time on every loop.
  */
 import { query } from './db/client.js';
 
 /** SQL predicate on a `tc` alias: the case may be queued. */
-export const RUNNABLE_SQL = `tc.suspended_at IS NULL AND tc.lifecycle NOT IN ('deprecated','archived')`;
+export const RUNNABLE_SQL = `tc.suspended_at IS NULL AND tc.lifecycle NOT IN ('deprecated','archived') AND tc.automation_status <> 'to_be_automated'`;
 /** SQL predicate on a `tc` alias: the case is not suspended. */
 export const NOT_SUSPENDED_SQL = `tc.suspended_at IS NULL`;
 
@@ -41,7 +48,7 @@ export function suspendedRemark(reason: string | null | undefined): string {
 export interface LeftOut {
   id: string;
   key: string;
-  reason: 'suspended' | 'removed';
+  reason: 'suspended' | 'removed' | 'specified';
   detail: string;
 }
 
@@ -56,7 +63,8 @@ export async function partitionRunnable(ids: string[], db: Db = { query }): Prom
   const unique = [...new Set(ids.filter(Boolean).map(String))];
   if (!unique.length) return { runnable: [], leftOut: [] };
   const { rows } = await db.query(
-    `SELECT id::text AS id, key, suspended_at, suspended_reason, lifecycle::text AS lifecycle
+    `SELECT id::text AS id, key, suspended_at, suspended_reason, lifecycle::text AS lifecycle,
+            automation_status::text AS automation_status
      FROM test_cases WHERE id::text = ANY($1::text[])`,
     [unique]
   );
@@ -67,6 +75,7 @@ export async function partitionRunnable(ids: string[], db: Db = { query }): Prom
     const r = byId.get(id);
     if (r && r.suspended_at) leftOut.push({ id, key: r.key, reason: 'suspended', detail: suspendedRemark(r.suspended_reason) });
     else if (r && (r.lifecycle === 'archived' || r.lifecycle === 'deprecated')) leftOut.push({ id, key: r.key, reason: 'removed', detail: `Left out – the case was removed (${r.lifecycle})` });
+    else if (r && r.automation_status === 'to_be_automated') leftOut.push({ id, key: r.key, reason: 'specified', detail: 'Left out – specified only: the feature it checks is not built yet' });
     else runnable.push(id);
   }
   return { runnable, leftOut };
@@ -76,8 +85,9 @@ export async function partitionRunnable(ids: string[], db: Db = { query }): Prom
 export function leftOutMessage(leftOut: LeftOut[]): string | null {
   if (!leftOut.length) return null;
   const s = leftOut.filter((l) => l.reason === 'suspended').length;
-  const r = leftOut.length - s;
-  const parts = [s ? `${s} suspended` : '', r ? `${r} removed` : ''].filter(Boolean).join(', ');
+  const r = leftOut.filter((l) => l.reason === 'removed').length;
+  const p = leftOut.filter((l) => l.reason === 'specified').length;
+  const parts = [s ? `${s} suspended` : '', r ? `${r} removed` : '', p ? `${p} specified only, not built yet` : ''].filter(Boolean).join(', ');
   return `${leftOut.length} case${leftOut.length === 1 ? ' was' : 's were'} left out (${parts}).`;
 }
 

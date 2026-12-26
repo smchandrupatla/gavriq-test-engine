@@ -16,6 +16,15 @@ Every case must be independently runnable against the canonical seeded target st
 - Cases must not consume records created by another test. Create a case-owned record when one is needed, use a unique run-specific identifier, and clean it up or restore its exact prior state.
 - If a required baseline fixture is absent, the case must report a missing prerequisite/skip; it must not silently borrow the first record returned by a shared collection.
 
+## SFS Target (gavriq-sfs-enterprise)
+
+- The SFS platform API runs in the development class (`PLATFORM_ENV=dev`), so the dev-only demo personas of `services/platform-api/routes_dev_login.go` can sign in; the worker holds the demo password in `SFS_DEV_PASSWORD`. Dev sign-in is refused in every other class, which is why no SFS production environment is registered.
+- Intake cases need one screening list in force for the bank `northbridge-uk` that holds the made-up entity Veltrano Holdings Ltd. The integration environment provisions it (`node infra/integration/sandbench/provision.mjs`, maker `admin`, promoted by `checker`). Each intake case checks this first and is skipped, not failed, without it. `SFS-INTAKE-API-FAILS-CLOSED-WITHOUT-LIST` is the reverse: it runs only on a fresh deploy with no list.
+- The machine-key case needs SFS started with `SFS_INTAKE_API_KEY` (32 characters or more) and `SFS_INTAKE_TENANT=northbridge-uk`, and the worker holding the same key.
+- Payments, alerts and cases have no delete route in SFS. Cases use message ids unique to the run and never assert on shared counts; the retention sweep removes raw records after 7 days. The maker-checker case leaves one loaded, never active, list version under a source unique to the run.
+- Kafka, MQ and FTP cases check the channel table first and skip where the connector is not configured.
+- Specified cases (`specifiedOnly`, tag `specified-not-executable`) are drafts that no planner queues; they become executable when the SFS story they wait for lands and the author confirms the steps.
+
 ## Restoration
 
 - HTTP catalog cases declare teardown in `CaseDef.cleanupSteps`; the worker passes it to the HTTP runner, which attempts every cleanup step after pass, failure, skip, exception, timeout, or cancellation.

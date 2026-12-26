@@ -199,6 +199,11 @@ services:
       # Password of the staging operator pool (pool.op0…): one identity per identity
       # lane, set by deploy/staging/user-pool.mjs. Fictional, staging only.
       SB_STAGING_POOL_PASSWORD: ${SB_STAGING_POOL_PASSWORD:-SandBench-Pool-Stage-01}
+      # GAVRIQ SFS Enterprise (targets/gavriq-sfs-enterprise): the dev-only demo password its dev personas sign in with,
+      # and the intake machine key SFS was started with (SFS_INTAKE_API_KEY in its .env.local). No default: without them
+      # the SFS cases that sign in or use the key fail at sign-in, and nothing is guessed.
+      SFS_DEV_PASSWORD: ${SFS_DEV_PASSWORD:-}
+      SFS_INTAKE_API_KEY: ${SFS_INTAKE_API_KEY:-}
     volumes:
       - type: bind
         source: ./secrets/sb-viewer

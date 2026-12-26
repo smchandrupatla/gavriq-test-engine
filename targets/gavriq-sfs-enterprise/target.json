@@ -1,0 +1,21 @@
+{
+  "$schema": "../target.schema.json",
+  "key": "gavriq-sfs-enterprise",
+  "name": "GAVRIQ SFS Enterprise",
+  "repo": "gavriqlabsglobal/gavriq-sfs-enterprise",
+  "environments": [
+    {"name": "local", "type": "docker", "base_url": "http://host.docker.internal:8080", "base_url_env": "SFS_LOCAL_API_URL"},
+    {"name": "integration", "type": "integration", "base_url": "http://host.docker.internal:8080", "base_url_env": "SFS_INTEGRATION_API_URL"}
+  ],
+  "services": {
+    "api": "http://host.docker.internal:8080",
+    "health": "http://host.docker.internal:8080/health",
+    "ready": "http://host.docker.internal:8080/ready",
+    "web": "http://host.docker.internal:8088",
+    "appAssist": "http://host.docker.internal:8787",
+    "kafkaRest": "http://host.docker.internal:38082"
+  },
+  "suites": {"taxonomy": "manifest", "catalog": "apps/api/src/catalog/sfs-cases.ts"},
+  "auth": {"dev_password_env": "SFS_DEV_PASSWORD", "intake_key_env": "SFS_INTAKE_API_KEY"},
+  "seed": {"enabled": true}
+}

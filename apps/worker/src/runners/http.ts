@@ -285,6 +285,20 @@ function signInThrottleSeconds(step: HttpStep, request: { method: string; url: s
 }
 
 /**
+ * Seconds a step waits because the target answered with a standard rate-limit problem (RFC 9457 problem+json whose type
+ * ends in /rate-limited) and a Retry-After of at most 5 seconds, or 0 when the answer is not that. SFS limits requests per
+ * bank and per person, and every worker shares those budgets, so a short limit is a request to slow down, not a refusal.
+ * A step that expects 429, and any other 429 (another body, a long or missing Retry-After), is left as it answered.
+ */
+export function problemThrottleSeconds(step: HttpStep, res: Response, text: string): number {
+  if (res.status !== 429 || [step.expected_status ?? 200].flat().includes(429)) return 0;
+  if (!/application\/problem\+json/i.test(res.headers.get('content-type') || '')) return 0;
+  if (!/"type"\s*:\s*"[^"]*\/rate-limited"/.test(text)) return 0;
+  const seconds = Number(res.headers.get('retry-after'));
+  return Number.isFinite(seconds) && seconds > 0 && seconds <= 5 ? seconds : 0;
+}
+
+/**
  * Send one step's request. A `reuse_session` sign-in is answered from the shared
  * session when that is still valid; everything else goes on the wire as written.
  */
@@ -299,7 +313,7 @@ async function sendStep(
       ...(step.follow_redirects === false ? { redirect: 'manual' as const } : {}) };
     let { res, text } = await pacedFetch(request.url, init);
     for (let waited = 0; waited < 2; waited++) {
-      const seconds = signInThrottleSeconds(step, request, res, text);
+      const seconds = signInThrottleSeconds(step, request, res, text) || problemThrottleSeconds(step, res, text);
       if (!seconds) break;
       await sleep(seconds * 1000, undefined, { signal }); // ends at once if the case is cancelled or times out
       ({ res, text } = await pacedFetch(request.url, init));
