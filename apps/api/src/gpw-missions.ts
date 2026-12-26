@@ -29,7 +29,7 @@ const stepList=`SELECT id,role,worker_id,dependencies,attempts,brief,blocked_rea
   FROM gpw_assignments WHERE mission_id=$1 ORDER BY created_at,role`;
 function scope(m:any) {
   return {application:m.application,environment:m.environment,scope:{case_keys:m.case_keys},
-    requested_workers:m.requested_workers,trigger_source:'app-assist',reason:'GPW delivery verification'};
+    requested_workers:m.requested_workers,trigger_source:'gpw-task',reason:'GPW delivery verification'};
 }
 async function current(m:any) {
   if (m.env_status!=='active'||!Array.isArray(m.apps)||!m.apps.includes(m.application)) return 'Environment is no longer assigned to this application.';
@@ -119,30 +119,6 @@ export function startCoordinator() {
 
 type Params={Params:{id:string}};
 export async function missionRoutes(app:FastifyInstance) {
-  // App Assistant's overview has fixed URL suffixes. Pin the application in
-  // its server-side base URL and only expose the fields used by the portal.
-  const portal='/api/v1/gpw/portal/:application/api/v1/';
-  app.get<{Params:{application:string}}>(portal+'ui/live',async(req,reply)=>{
-    const name=req.params.application;
-    const ctx=await authorize(name,'brief');
-    if (!ctx.ok) return reply.code(403).send(ctx);
-    const live=await app.inject({method:'GET',url:'/api/v1/ui/live?limit=30&application_key='+encodeURIComponent(name),
-      headers:req.headers.authorization?{authorization:req.headers.authorization}:{}});
-    if (live.statusCode!==200) return reply.code(live.statusCode).send({error:'Live status unavailable.'});
-    const {now,workers,executions}=live.json().data;
-    const pick=(rows:Record<string,unknown>[],keys:string)=>rows.map(row=>Object.fromEntries(keys.split(' ').map(k=>[k,row[k]])));
-    return {data:{now,workers:pick(workers,'id name status current_load max_concurrency last_heartbeat'),
-      executions:pick(executions,'id run_id name status total done passed failed environment_name current_case_key worker_id started_at last_activity_at finished_at')}};
-  });
-  app.get<{Params:{application:string}}>(portal+'fix-proposals',async(req,reply)=>{
-    const name=req.params.application;
-    const ctx=await authorize(name,'brief');
-    if (!ctx.ok) return reply.code(403).send(ctx);
-    const {rows}=await query(`SELECT p.id,p.case_key,p.status,p.classification,p.created_at,p.claimed_at,p.completed_at
-      FROM fix_proposals p JOIN test_cases tc ON tc.key=p.case_key JOIN applications a ON a.id=tc.application_id
-      WHERE a.key=$1 ORDER BY p.created_at DESC LIMIT 50`,[name]);
-    return {data:rows};
-  });
   app.post('/api/v1/gpw/missions',async(req,reply)=>{
     const parsed=request.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({error:'Provide an objective, application, environment and 1–100 distinct case keys.'});

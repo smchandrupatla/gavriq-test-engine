@@ -267,7 +267,7 @@ export async function queueRun(r: RunRequest, actorId?: string | null, mission?:
 
   // Resolve keys from the database before checking the policy, including a
   // schedule firing or a request being replayed after a managed deployment.
-  const governed = r.trigger_source==='app-assist' || r.metadata?.gpw===true;
+  const governed = r.trigger_source==='gpw-task' || r.metadata?.gpw===true;
   let revision:string|undefined;
   if (governed) {
     const decision=await authorize(application.key,r.dry_run?'plan':'run');

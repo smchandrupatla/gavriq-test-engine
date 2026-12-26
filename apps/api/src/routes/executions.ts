@@ -848,7 +848,7 @@ export async function executionRoutes(app: FastifyInstance) {
           // A delegated run needs a worker that also checks for rule changes
           // between cases. Keep standalone third-party runners independent.
           const gpw=declared?.includes('gpw.context');
-          if (!gpw && (candidate.metadata?.gpw_revision || candidate.trigger_source==='app-assist')) continue;
+          if (!gpw && (candidate.metadata?.gpw_revision || candidate.trigger_source==='gpw-task')) continue;
           let weight: number | null = null;
           if (cap.enabled) {
             weight = Number(candidate.metadata?.weight) || null;
@@ -877,8 +877,8 @@ export async function executionRoutes(app: FastifyInstance) {
             const appKey=apps[0]?.key;
             const oneApplication=apps.length===1 && appKey && (!candidate.metadata?.application_key || candidate.metadata.application_key===appKey);
             // No rules were ever agreed for this application, so an ordinary run of it has none to follow and none to check.
-            // Delegated work (App Assist, a delivery) is different: it was promised under the rules, so it still needs them.
-            if (oneApplication && !candidate.metadata?.gpw_revision && candidate.trigger_source!=='app-assist' && !(await isOnboarded(appKey))) {
+            // Delegated work (a GPW task, a delivery) is different: it was promised under the rules, so it still needs them.
+            if (oneApplication && !candidate.metadata?.gpw_revision && candidate.trigger_source!=='gpw-task' && !(await isOnboarded(appKey))) {
               context={application:appKey,unguided:true};
             } else {
             const decision=oneApplication

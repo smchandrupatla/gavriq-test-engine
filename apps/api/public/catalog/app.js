@@ -1772,7 +1772,7 @@ function showGpwPanel(){
     panel.innerHTML='<div class="hp-body"><b>GPW work blocked</b> · '+esc(c.reason)+'</div>';
     return;
   }
-  panel.innerHTML='<div class="card-head"><h3>Application guidance</h3><a class="btn primary" href="/assist/'+encodeURIComponent(c.application)+'/">Manage GPW team</a><details><summary>'+c.sources.length+' sources · '+esc(c.revision.slice(0,12))+'</summary><ul>'+
+  panel.innerHTML='<div class="card-head"><h3>Application guidance</h3><a class="btn primary" href="/team/'+encodeURIComponent(c.application)+'/">Manage GPW team</a><details><summary>'+c.sources.length+' sources · '+esc(c.revision.slice(0,12))+'</summary><ul>'+
     c.sources.map(s=>'<li>'+esc(s.kind)+' · '+esc(s.path)+'</li>').join('')+'</ul></details></div>'+
     '<div class="hp-body"><p class="muted small">Prepare a read-only brief using the application’s rules and code.</p>'+
     '<form class="hp-actions"><select aria-label="Worker role">'+c.roles.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.title)+'</option>').join('')+'</select>'+
@@ -2510,9 +2510,9 @@ function envFormHtml(){
     <div class="form-row"><span class="form-label">Key</span><input type="text" id="envKey" value="${esc(f.key)}" placeholder="render-cloud"${f.id?' disabled':''}></div>
     <div class="form-row"><span class="form-label">Name</span><input type="text" id="envName" value="${esc(f.name)}" placeholder="Render Cloud"></div>
     <div class="form-row"><span class="form-label">Type</span><select id="envType">${ENV_TYPES.map(t=>`<option value="${esc(t)}"${f.env_type===t?' selected':''}>${esc(t)}</option>`).join('')}</select></div>
-    <div class="form-row"><span class="form-label">Web URL</span><input type="text" id="envBaseUrl" value="${esc(f.base_url)}" placeholder="https://sandbench-web.onrender.com/" style="width:min(420px,100%)"></div>
+    <div class="form-row"><span class="form-label">Web URL</span><input type="text" id="envBaseUrl" value="${esc(f.base_url)}" placeholder="https://app.example.com/" style="width:min(420px,100%)"></div>
     <div class="form-row"><span class="form-label">API URL</span><input type="text" id="envApi" value="${esc(f.api)}" placeholder="blank if the API is served from the same host as Web" style="width:min(420px,100%)"></div>
-    <div class="form-row"><span class="form-label">Database (viewer) URL</span><input type="text" id="envDbviewer" value="${esc(f.dbviewer)}" placeholder="e.g. https://sandbench-dbviewer.onrender.com" style="width:min(420px,100%)"></div>
+    <div class="form-row"><span class="form-label">Database (viewer) URL</span><input type="text" id="envDbviewer" value="${esc(f.dbviewer)}" placeholder="e.g. https://dbviewer.example.com" style="width:min(420px,100%)"></div>
     <div class="form-row"><span class="form-label">Testhub URL</span><input type="text" id="envTesthub" value="${esc(f.testhub)}" placeholder="optional — only needed for eventing/MQ cases" style="width:min(420px,100%)"></div>
     <div class="form-row"><span class="form-label">Applications</span><input type="text" id="envApps" value="${esc(f.applications)}" placeholder="sand-bench (comma-separated — blank offers it to every application)" style="width:min(420px,100%)"></div>
     <div class="form-row"><span class="form-label">Sign-in tenant</span><input type="text" id="envTenant" value="${esc(f.tenant)}" placeholder="acme-demo"></div>

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+**Changed — The engine is separate from every application (owner decision, 2026-12-26)**
+- Taken out: the client module and Compose overlay that wired App Assist to the engine (`apps/app-assist/gpw.mjs`, `compose.app-assist.yaml`), the engine routes made for App Assist's overview (`/api/v1/gpw/portal/…`), the readiness check that called App Assist, and the App Assist name on the engine's own delivery page, now at `/team/<application>/`. Runs from a GPW task are marked `gpw-task`.
+- An application is reached only over the addresses of its environment. Test: `tests/isolation.test.ts`.
+
 **Fixed — Workers pick up any runnable case of any application (docs/WORKER-PICKUP.md)**
 - An application with no rule documents on file (`config/gpw.json`) now runs: the claim used to close its runs as blocked before any worker saw them. Runs handed over by App Assist, and an application whose pinned rules changed, are still held for review.
 - A dedicated local worker (`GPW_DEDICATED_LOCAL=1`) that cannot sign in to Sand Bench now holds back only from `sand-bench-local` and takes every other environment's work. The Workers banner names the environment, how much waits and why; before, the workers showed as online and idle with no reason. `scripts/gpw-pool.mjs` puts saved identities back at start, also while work is queued.

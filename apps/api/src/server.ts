@@ -187,7 +187,7 @@ async function main() {
   // Same shell also at /catalog/
   app.get('/catalog', async (_req, reply) => reply.redirect('/catalog/'));
   app.get('/catalog/', async (req, reply) => sendPublic(req, reply, 'catalog/index.html', 'Catalog UI not found'));
-  app.get('/assist/:application/', async (req,reply)=>sendPublic(req,reply,'catalog/team.html'));
+  app.get('/team/:application/', async (req,reply)=>sendPublic(req,reply,'catalog/team.html'));
   app.get('/catalog/*', async (req, reply) => {
     const rel = String((req.params as { '*': string })['*'] || '').replace(/\.\./g, '');
     return sendPublic(req, reply, path.join('catalog', rel));

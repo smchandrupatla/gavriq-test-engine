@@ -26,9 +26,9 @@ test('a worker picks up any runnable case of any application', NEEDS_DB, async (
     await clear();
   });
 
-  await t.test('work handed over by App Assist still needs the rule documents', async () => {
+  await t.test('a GPW task still needs the rule documents', async () => {
     const env = await e.idOf('environments', 'plain-env');
-    const id = await e.queue(env, [await e.idOf('test_cases', 'PLAIN-1')], {}, 'app-assist');
+    const id = await e.queue(env, [await e.idOf('test_cases', 'PLAIN-1')], {}, 'gpw-task');
     assert.equal(await e.claim('w1'), null);
     assert.equal((await e.row(id)).status, 'blocked');
     await clear();

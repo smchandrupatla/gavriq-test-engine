@@ -1,4 +1,4 @@
-/** App Assist delegates scoped runs through the normal planner. GPWs claim
+/** GPW tasks run scoped runs through the normal planner. GPWs claim
  * reviews separately so they can finish even after the runner disconnects. */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -50,7 +50,7 @@ export async function gpwRoutes(app:FastifyInstance) {
     const input = task.safeParse(req.body);
     if (!input.success) return reply.code(400).send({error:'Expected qa.plan or qa.run with application, environment and scope'});
     const {kind,...args} = input.data;
-    const result = await queueRun({...args,dry_run:kind==='qa.plan',trigger_source:'app-assist'},req.actor?.id);
+    const result = await queueRun({...args,dry_run:kind==='qa.plan',trigger_source:'gpw-task'},req.actor?.id);
     if (result.queued) {
       await audit(req,'gpw.run','application',result.queued.application_id,result.queued);
       result.body.data.report_url = '/api/v1/gpw/runs/' + result.queued.run_id;
