@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+**Fixed — Workers pick up any runnable case of any application (docs/WORKER-PICKUP.md)**
+- An application with no rule documents on file (`config/gpw.json`) now runs: the claim used to close its runs as blocked before any worker saw them. Runs handed over by App Assist, and an application whose pinned rules changed, are still held for review.
+- A dedicated local worker (`GPW_DEDICATED_LOCAL=1`) that cannot sign in to Sand Bench now holds back only from `sand-bench-local` and takes every other environment's work. The Workers banner names the environment, how much waits and why; before, the workers showed as online and idle with no reason. `scripts/gpw-pool.mjs` puts saved identities back at start, also while work is queued.
+- The SFS checkout can be mounted for its rules: set `GPW_GAVRIQ_SFS_ENTERPRISE_ROOT` in `.env`. Any application's checkout is found by `GPW_<KEY>_ROOT`.
+- An ordinary run is held to the application's rule documents, not to its code: editing a source file no longer stops the tests that are running.
+- The auto-fix loop ends after three passes in a row (it never counted them, so it reran the case for ever and kept its worker), and gives up on a patch no fixer agent takes within 10 minutes. A larger run that holds cases two workers are fixing can be taken by anyone.
+- The run of a worker that died goes back to the queue instead of being thrown away, also when no worker is left to ask (checked every minute). Every claim has an id: a worker that was given up for lost can no longer report into, or close, the next worker's run. Every running job shows a sign of life every 30 seconds, so a long case is not run twice (KAN-2789).
+- A worker signs up again with an engine that lost its record, and waits for one that is still starting.
+- A case is given to a worker that can run its kind when one is online. Runs with an unknown environment, or one that belongs to another application, are refused instead of running against the worker's default address. A schedule over several applications queues one run for each.
+- A drained worker can be put back (`POST /api/v1/workers/:id/resume`). A redeploy by the auto-fix loop reruns the failing cases, not the whole application.
+- Tests: `tests/worker-pickup.test.ts` and `tests/fix-loop-database.test.ts` (need `GPW_TEST_DATABASE_URL`), `tests/worker-process.test.ts` (the real worker program).
+
 **Added — GAVRIQ SFS Enterprise is an application under test**
 - SFS (`gavriq-sfs-enterprise`) is registered like Sand Bench and the engine: target manifest `targets/gavriq-sfs-enterprise/target.json`, application and two development environments in the seed (`gavriq-sfs-enterprise-local`, the local Docker deploy; `gavriq-sfs-enterprise-integration`, the Sand Bench integration stack with Kafka, MQ and FTP; every address on 127.0.0.1, no production), a GPW profile in `config/gpw.json` with pinned governing documents, and 54 cases in 8 suites (`apps/api/src/catalog/sfs-*.ts`): health and readiness, sign-in closed behaviour, payment intake over the API and Kafka, the channel table, audit integrity, tenancy isolation and access refusals, each tied to its SFS story and requirement ids (`story:`/`req:` tags). The demo password and the intake key are read by the worker from `SFS_DEV_PASSWORD` and `SFS_INTAKE_API_KEY`. Test: `tests/sfs-catalog.test.ts`.
 - 40 cases are executable and were run through the engine's HTTP runner against a live SFS (35 pass where their environment applies, 1 fails on a known SFS defect, MQ and FTP connector checks skip without those connectors; the 2 browser cases need a worker with a browser). 14 cases, the event framework of epic EP-42 and MQ/FTP end to end, are **specified, not executable**.

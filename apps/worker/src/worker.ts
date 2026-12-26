@@ -46,6 +46,7 @@ const CANCEL_POLL_MS = Number(process.env.WORKER_CANCEL_POLL_MS || 5000);
  * The register call publishes this as `max_concurrency` so the console shows what
  * the worker will actually accept.
  */
+const SIGN_OF_LIFE_MS = Number(process.env.WORKER_SIGN_OF_LIFE_MS || 30_000);
 const MAX_CONCURRENCY = Number(process.env.WORKER_MAX_CONCURRENCY || 3);
 /** WORKER_BROWSERS=off: this worker has no browser (the embedded worker on Render's 512 MB plan), so browser cases are skipped, not crashed. */
 const BROWSERS_OFF = browsersOff();
@@ -89,10 +90,17 @@ function headers(): Record<string, string> {
   return h;
 }
 
+/** The claim this worker holds on each execution it is running: sent with every call about it, so the engine can tell its answers from those of a worker the run was taken from. */
+const claims = new Map<string, string>();
+function claimHeader(path: string): Record<string, string> {
+  const claim = claims.get(/^\/api\/v1\/executions\/([^/]+)\//.exec(path)?.[1] ?? '');
+  return claim ? { 'x-execution-claim': claim } : {};
+}
+
 async function api(path: string, opts: RequestInit = {}) {
   const res = await fetch(`${API}${path}`, {
     ...opts,
-    headers: { ...headers(), ...(opts.headers || {}) },
+    headers: { ...headers(), ...claimHeader(path), ...(opts.headers || {}) },
   });
   if (res.status === 204) return null;
   const body = await res.json().catch(() => ({}));
@@ -127,7 +135,8 @@ async function apiDurable(path: string, opts: RequestInit = {}, attempts = 5) {
   throw last;
 }
 
-async function register() {
+/** `resume`: this process is still running its jobs, the engine only lost its record of the worker. */
+async function register(resume = false) {
   await api('/api/v1/workers/register', {
     method: 'POST',
     body: JSON.stringify({
@@ -136,6 +145,7 @@ async function register() {
       capabilities: [...new Set([...CAPABILITIES, 'gpw.context', ...reviewCapabilities])],
       labels: { kind: 'multi', runtime: 'node' },
       max_concurrency: MAX_CONCURRENCY,
+      ...(resume ? { resume: true } : {}),
     }),
   });
   console.log(`[worker ${WORKER_ID}] registered at ${API}`);
@@ -146,6 +156,8 @@ async function heartbeat() {
     await api(`/api/v1/workers/${WORKER_ID}/heartbeat`, { method: 'POST', body: '{}' });
   } catch (err) {
     console.warn('[heartbeat]', (err as Error).message);
+    // The engine does not know this worker (its database was reset or replaced): sign up again, or it would be invisible for ever.
+    if ((err as { status?: number }).status === 404) await register(true).catch((e) => console.warn('[register]', (e as Error).message));
   }
 }
 
@@ -164,14 +176,20 @@ async function fetchTestCase(id: string) {
   return null;
 }
 
+/** null only when the run names no environment. One that cannot be read is an error: its cases must never run against the default address, which belongs to another application. */
 async function fetchEnvironment(id: string | null | undefined) {
   if (!id) return null;
-  try {
-    const res = await api(`/api/v1/environments/${id}`);
-    return res?.data || null;
-  } catch {
-    return null;
+  let last = 'no answer';
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    try {
+      const res = await api(`/api/v1/environments/${id}`);
+      if (res?.data) return res.data;
+    } catch (err) {
+      last = (err as Error).message;
+    }
+    if (attempt < 5) await new Promise((r) => setTimeout(r, 500 * attempt));
   }
+  throw new Error(`Could not read the environment of this run, so nothing was run: ${last.slice(0, 200)}`);
 }
 
 type EngineSettings = {
@@ -594,7 +612,8 @@ async function runJob(execution: any) {
   console.log(`[worker] claimed ${execution.key}`);
   const caseIds: string[] = execution.test_case_ids || [];
   const context=execution.gpw_context;
-  if (!hasGuidance(context) || context.application!==execution.metadata?.application_key) {
+  // An application with no rules on file runs unguided: there is nothing to follow, but it must still be the application of the run.
+  if (!(context?.unguided===true || hasGuidance(context)) || context.application!==execution.metadata?.application_key) {
     await apiDurable('/api/v1/executions/'+execution.id+'/complete',{
       method:'POST',body:JSON.stringify({status:'blocked',metadata:{gpw_blocked:'Missing GPW application context.'}}),
     });
@@ -650,7 +669,7 @@ async function runJob(execution: any) {
     if (cancel.signal.aborted) return false;
     const outcome=await verifyDispatch(async()=>(
       await api('/api/v1/executions/'+execution.id+'/status',{signal:AbortSignal.timeout(15000)})
-    )?.data,context.revision,cancel.signal,required);
+    )?.data,context.revision ?? null,cancel.signal,required);
     if (!cancel.signal.aborted && outcome!=='ready') {
       if (outcome!=='cancelled') policyBlock=outcome.blocked;
       cancel.abort();
@@ -663,6 +682,9 @@ async function runJob(execution: any) {
     polling=true;
     void checkContext(false).finally(()=>{polling=false});
   }, CANCEL_POLL_MS);
+  // Sign of life every 30 seconds for as long as the job runs: a case or a whole test file can take longer than the engine
+  // waits for a result, and it would hand the run to a second worker while this one is still on it.
+  const alive = setInterval(() => { api(`/api/v1/executions/${execution.id}/progress`, { method: 'PATCH', body: JSON.stringify({ touch: true }) }).catch(() => undefined); }, SIGN_OF_LIFE_MS);
   const stopped = async () => {
     if (policyBlock) {
       await apiDurable('/api/v1/executions/'+execution.id+'/complete',{
@@ -740,15 +762,16 @@ async function runJob(execution: any) {
   let gateRemarks: string[] = [];
   const wake = readWakeUp(env);
   if (wake) {
-    if (!await checkContext()) { clearInterval(watch); return stopped(); }
+    if (!await checkContext()) { clearInterval(watch); clearInterval(alive); return stopped(); }
     console.log(`[worker] ${execution.key} wake-up gate: ${wake.targets.map((t) => t.name).join(', ')}`);
     const outcome = await wakeAndCheck(wake, {
       // Sleep in slices so a cancel in the console ends the wait.
       sleep: async (ms) => { for (let left = ms; left > 0 && !cancel.signal.aborted; left -= 1000) await new Promise((r) => setTimeout(r, Math.min(1000, left))); },
     });
-    if (cancel.signal.aborted) { clearInterval(watch); return stopped(); }
+    if (cancel.signal.aborted) { clearInterval(watch); clearInterval(alive); return stopped(); }
     if (!outcome.ok) {
       clearInterval(watch);
+      clearInterval(alive);
       const failure = gateFailure(env?.name || env?.key || baseUrl, wake, outcome);
       console.error(`[worker] ${execution.key} stopped — ${failure.message}`);
       for (const caseId of caseIds) {
@@ -796,8 +819,6 @@ async function runJob(execution: any) {
     for (const id of caseIds) tcs.push(await caseOf(id));
     const runnable = tcs.filter((t) => t && !t.suspended_at);
     if (saved) { console.log(`[worker] ${execution.key} resuming endurance at pass ${saved.passes + 1}`); gateRemarks.push(`Resumed after a restart at pass ${saved.passes + 1}.`); }
-    // Sign of life every 30 seconds, even in the middle of a pass that takes minutes (the reaper's lease is 5 minutes).
-    const alive = setInterval(() => { api(`/api/v1/executions/${execution.id}/progress`, { method: 'PATCH', body: JSON.stringify({ touch: true }) }).catch((err) => { if (String((err as Error).message).includes('not running')) clearInterval(alive); }); }, 30_000);
     const state = await runEndurance(
       { until: Date.parse(e.until), max_passes: e.max_passes, stop_after_failures: e.stop_after_failures, pause_seconds: e.pause_seconds },
       saved,
@@ -831,7 +852,6 @@ async function runJob(execution: any) {
         },
       },
     );
-    clearInterval(alive);
     if (cancel.signal.aborted) return stopped();
     // One closing result per case: the totals of the whole window.
     for (const tc of runnable) {
@@ -966,6 +986,7 @@ async function runJob(execution: any) {
   }
   } finally {
     clearInterval(watch);
+    clearInterval(alive);
   }
 
   await apiDurable(`/api/v1/executions/${execution.id}/complete`, {
@@ -1029,15 +1050,16 @@ async function pollReviews() {
 }
 
 /**
- * A pinned worker (GPW_DEDICATED_LOCAL=1) claims nothing until its own operator and administrator accounts sign in
- * (see identity-gate.ts). Sand Bench's address comes from the sand-bench-local environment's own settings.
+ * A pinned worker (GPW_DEDICATED_LOCAL=1) takes no work for the environment its own accounts belong to until both sign in
+ * (see identity-gate.ts). It takes the work of every other environment meanwhile: those accounts say nothing about them.
  */
+const PINNED_ENVIRONMENT = 'sand-bench-local';
 const identityGate = pinnedHost ? createIdentityGate({
   workerId: WORKER_ID,
   readIdentity: () => { try { return readFileSync('/run/gpw/identity.json', 'utf8'); } catch { return null; } },
   signInBase: async () => {
     const list = await api('/api/v1/environments');
-    const env = (list?.data || list || []).find((e: any) => e?.key === 'sand-bench-local');
+    const env = (list?.data || list || []).find((e: any) => e?.key === PINNED_ENVIRONMENT);
     const base = env?.config?.vars?.api;
     if (!base) throw new Error('the sand-bench-local environment has no api address');
     return reachable(String(base)).replace(/\/$/, '');
@@ -1048,9 +1070,17 @@ const identityGate = pinnedHost ? createIdentityGate({
 let lastGateReason = '';
 
 async function pollLoop() {
-  await register();
+  // The engine may still be starting: keep asking instead of giving up, so a worker started by hand is not lost.
+  for (let attempt = 1; ; attempt++) {
+    try { await register(); break; }
+    catch (err) {
+      const pause = Math.min(30_000, POLL_MS * attempt);
+      console.warn(`[register] the engine at ${API} did not take the registration (${(err as Error).message.slice(0, 120)}); trying again in ${Math.round(pause / 1000)} s`);
+      await new Promise((r) => setTimeout(r, pause));
+    }
+  }
   let wake: (() => void) | undefined;
-  setInterval(heartbeat, 15_000);
+  setInterval(heartbeat, Number(process.env.WORKER_HEARTBEAT_MS || 15_000));
   if (reviewCapabilities.length) { void pollReviews(); void pollAssignments(); }
   for (;;) {
     // When a claim lands, poll again immediately so the worker rapidly fills
@@ -1058,20 +1088,21 @@ async function pollLoop() {
     // claims. Only an empty queue (or an error) backs off for POLL_MS.
     let claimedSomething = false;
     try {
-      const gate = identityGate && inFlight < MAX_CONCURRENCY ? await identityGate.check() : null;
-      if (gate && !gate.ok) {
-        // No valid identity: take no work. Say why once per change, then look again after the gate's retry pause.
-        if (gate.reason !== lastGateReason) console.warn(`[identity] not taking work: ${gate.reason}`);
-        lastGateReason = gate.reason;
-      } else if (inFlight < MAX_CONCURRENCY) {
-        if (lastGateReason) { console.log('[identity] accounts verified; taking work'); lastGateReason = ''; }
+      if (inFlight < MAX_CONCURRENCY) {
+        const gate = identityGate ? await identityGate.check() : null;
+        // No valid identity: hold back from the one environment it is for. Say why once per change; the gate looks again after its retry pause.
+        if (gate && !gate.ok && gate.reason !== lastGateReason) console.warn(`[identity] not taking ${PINNED_ENVIRONMENT} work: ${gate.reason}`);
+        if (gate?.ok && lastGateReason) console.log(`[identity] accounts verified; taking ${PINNED_ENVIRONMENT} work`);
+        lastGateReason = gate && !gate.ok ? gate.reason : '';
         const claimed = await api('/api/v1/executions/claim', {
           method: 'POST',
-          body: JSON.stringify({ worker_id: WORKER_ID, capabilities: [...CAPABILITIES,'gpw.context'] }),
+          body: JSON.stringify({ worker_id: WORKER_ID, capabilities: [...CAPABILITIES,'gpw.context'],
+            ...(gate && !gate.ok ? { hold: { environments: [PINNED_ENVIRONMENT], reason: gate.reason } } : {}) }),
         });
         if (claimed?.data) {
           claimedSomething = true;
           inFlight++;
+          if (claimed.data.claim_id) claims.set(claimed.data.id, claimed.data.claim_id);
           runJob(claimed.data)
             .catch(async (err) => {
               console.warn(`[runJob] ${claimed.data?.key || '?'}`, (err as Error).message);
@@ -1081,7 +1112,7 @@ async function pollLoop() {
                 body: JSON.stringify(failedJobCompletion(err)),
               }).catch(() => undefined);
             })
-            .finally(() => { inFlight--; wake?.(); });
+            .finally(() => { inFlight--; claims.delete(claimed.data.id); wake?.(); });
         }
       }
     } catch (err) {

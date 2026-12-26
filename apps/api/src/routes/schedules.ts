@@ -110,6 +110,7 @@ async function fire(s: any, opts: { requested_by: string; trigger_source: string
       const runRequest = runType === 'deploy_only'
         ? null
         : {
+            planner: 'run',
             application: appKey,
             environment,
             scope,

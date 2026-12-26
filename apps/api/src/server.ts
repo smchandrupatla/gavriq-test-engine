@@ -325,6 +325,8 @@ async function main() {
   startScheduleTicker();
   // Slowly sweep the catalogue and enqueue per-case review work for the host fixer agent.
   startTestImprovementTicker();
+  // Give back the work of workers that are gone even when no worker is left to ask for any (the claim route does it too).
+  setInterval(() => { void reclaimQuietly({ query }); }, 60_000).unref();
   // Capacity governor: keeps the budget of work the machine can carry current and stamps a weight on queued executions (capacity.ts).
   startCapacityLoop(query, 30_000, (msg, extra) => app.log.info(extra ?? {}, msg));
   // Daily Quality Insights per application (insights/daily.ts; INSIGHTS_DAILY=false turns it off).

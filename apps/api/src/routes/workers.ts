@@ -39,14 +39,34 @@ export async function workerRoutes(app: FastifyInstance) {
          ORDER BY waiting DESC LIMIT 1`
     );
     const sitWait = sit[0] && Number(sit[0].waiting) > 0 ? sit[0] : null;
-    const summary = row!.queued > 0 && row!.idle > 0 && sitWait
+    // An environment the free workers cannot sign in to, and runs the engine refused before any worker saw them: both look like
+    // "the workers do not pick it up", so both are said first and in full.
+    const { rows: held } = await query(
+      `SELECT he.key AS environment, min(w.metadata->'hold'->>'reason') AS reason, count(DISTINCT w.id)::int AS workers,
+              (SELECT count(*)::int FROM executions q JOIN environments qe ON qe.id = q.environment_id
+                WHERE q.status = 'queued' AND qe.key = he.key) AS queued
+         FROM workers w CROSS JOIN LATERAL jsonb_array_elements_text(w.metadata->'hold'->'environments') AS he(key)
+        WHERE w.last_heartbeat > now() - interval '60 seconds' AND jsonb_typeof(w.metadata->'hold'->'environments') = 'array'
+        GROUP BY he.key ORDER BY queued DESC, he.key`
+    );
+    const { rows: refused } = await query(
+      `SELECT metadata->>'gpw_blocked' AS reason, count(*)::int AS n FROM executions
+        WHERE status = 'blocked' AND metadata ? 'gpw_blocked' AND finished_at > now() - interval '1 hour'
+        GROUP BY 1 ORDER BY n DESC LIMIT 1`
+    );
+    const waitingHeld = held.find((h) => Number(h.queued) > 0);
+    const summary = waitingHeld
+      ? `${waitingHeld.queued} queued for ${waitingHeld.environment} wait: ${waitingHeld.workers} worker(s) cannot sign in there (${waitingHeld.reason}). They still take work for every other environment.`
+      : refused[0]
+        ? `${refused[0].n} run(s) in the last hour were refused before a worker saw them: ${refused[0].reason}`
+      : row!.queued > 0 && row!.idle > 0 && sitWait
       ? `${row!.idle} idle — ${sitWait.waiting} queued SIT part(s) wait for the one SIT run on the environment to finish (started by ${sitWait.holder}); SIT runs one at a time because its sign-ins end each other's sessions`
       : row!.queued > 0 && row!.idle > 0 && top && top[0] === 'capacity' && top[1] > 0
         ? `${row!.idle} idle on purpose — ${row!.queued} queued; the machine is carrying ${capacity.used} of the ${capacity.budget} units of work it can (${capacity.by_class.light} light, ${capacity.by_class.medium} medium, ${capacity.by_class.heavy} heavy running), so heavier work waits while lighter work still starts`
       : row!.queued > 0 && row!.idle > 0 && top && top[1] > 0
         ? `${row!.idle} idle — ${row!.queued} queued, ${REFUSAL_TEXT[top[0]]}`
         : null;
-    return reply.send({ data: { idle: row!.idle, queued: row!.queued, waiting, summary, capacity } });
+    return reply.send({ data: { idle: row!.idle, queued: row!.queued, waiting, held, refused, summary, capacity } });
   });
 
   // The capacity governor (capacity.ts): the budget in weight units, what is using it, and why it last changed. PUT changes enabled/min/max until the engine restarts; a set budget is a new starting point the governor keeps adjusting.
@@ -85,8 +105,11 @@ export async function workerRoutes(app: FastifyInstance) {
     );
     // A worker registers once, as it starts, and holds no jobs yet: whatever is still assigned to its id was lost with
     // the previous process (KAN-2458), so it goes back to the queue now instead of waiting for the lease.
-    await reclaimQuietly({ query }, { restartedWorkerId: String(b.id) });
-    await query('UPDATE workers SET current_load = 0 WHERE id = $1', [b.id]);
+    // One that says it carries on (`resume`: its row was lost with the database, not its process) keeps its jobs.
+    if (b.resume !== true) {
+      await reclaimQuietly({ query }, { restartedWorkerId: String(b.id) });
+      await query('UPDATE workers SET current_load = 0 WHERE id = $1', [b.id]);
+    }
     return reply.status(201).send({ data: rows[0] });
   });
 
@@ -104,6 +127,13 @@ export async function workerRoutes(app: FastifyInstance) {
       [req.params.id]
     );
     if (!rows[0]) return reply.status(404).send({ error: 'Worker not found' });
+    return reply.send({ data: rows[0] });
+  });
+
+  // Undo a drain: the worker takes work again from its next poll.
+  app.post<{ Params: { id: string } }>('/api/v1/workers/:id/resume', async (req, reply) => {
+    const { rows } = await query(`UPDATE workers SET status = 'online' WHERE id = $1 AND status = 'draining' RETURNING *`, [req.params.id]);
+    if (!rows[0]) return reply.status(409).send({ error: 'That worker is not draining' });
     return reply.send({ data: rows[0] });
   });
 

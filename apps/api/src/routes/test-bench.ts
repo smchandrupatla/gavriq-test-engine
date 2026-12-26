@@ -33,6 +33,7 @@
  * batch it was part of. Status words follow Sand Bench: result pass | fail |
  * blocked, status completed | failed | blocked | queued | running | cancelled.
  */
+import { environmentRefusal } from '../run-guards.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { query, withTransaction } from '../db/client.js';
@@ -142,6 +143,10 @@ export async function queueCaseRun(
   }
 ) {
   const envId = await resolveEnvironmentId(input.environment);
+  // An unknown environment used to be queued with none, and ran against whatever address the worker had by default.
+  if (typeof input.environment === 'string' && input.environment && !envId) {
+    throw Object.assign(new Error(`Unknown environment ${input.environment}`), { statusCode: 400 });
+  }
   const { rows: cases } = await query(
     `SELECT tc.id, tc.key, tc.name, a.key AS app_key, a.id AS app_id FROM test_cases tc JOIN applications a ON a.id = tc.application_id
      WHERE tc.id = ANY($1::uuid[])`,
@@ -153,7 +158,9 @@ export async function queueCaseRun(
   const stamp = humanDateTime(new Date());
   const name = cases.length === 1 ? `${first.name} — ${stamp}` : suite ? `${suite.name} — ${stamp}` : `Run — ${stamp}`;
   const key = `exec-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
-  const envRow = envId ? await query('SELECT key FROM environments WHERE id = $1', [envId]) : { rows: [] as any[] };
+  const envRow = envId ? await query('SELECT key, config FROM environments WHERE id = $1', [envId]) : { rows: [] as any[] };
+  const refusal = envRow.rows[0] ? environmentRefusal(envRow.rows[0] as any, [...new Set(cases.map((c: any) => String(c.app_key)))]) : null;
+  if (refusal) throw Object.assign(new Error(refusal), { statusCode: 409 });
   const applicationVersion = typeof input.applicationVersion === 'string' && input.applicationVersion.trim()
     ? input.applicationVersion.trim()
     : (input.metadata && typeof (input.metadata as any).application_version === 'string'
