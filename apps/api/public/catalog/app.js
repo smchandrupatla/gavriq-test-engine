@@ -901,7 +901,8 @@ function renderSideNav(){
   h+=navSection('defects','Defects',
     navItem('fixes',null,'Fix log',Array.isArray(state.fixProposals)?state.fixProposals.filter(p=>p.status==='pending'||p.status==='claimed').length||null:null)+
     navItem('defect-log',null,'Defect log',Array.isArray(state.defectLog&&state.defectLog.rows)?state.defectLog.rows.length||null:null)+
-    navItem('defect-dashboard',null,'Defect dashboard'),
+    navItem('defect-dashboard',null,'Defect dashboard')+
+    `<a class="nav-item" href="/work">Code work</a>`,
     ['fixes','defect-log','defect-dashboard'].includes(V));
   // Reports: reports, insights and the defect log (defects are the engine's "findings" report).
   h+=navSection('reports','Reports',
@@ -1772,7 +1773,7 @@ function showGpwPanel(){
     panel.innerHTML='<div class="hp-body"><b>GPW work blocked</b> · '+esc(c.reason)+'</div>';
     return;
   }
-  panel.innerHTML='<div class="card-head"><h3>Application guidance</h3><a class="btn primary" href="/assist/'+encodeURIComponent(c.application)+'/">Manage GPW team</a><details><summary>'+c.sources.length+' sources · '+esc(c.revision.slice(0,12))+'</summary><ul>'+
+  panel.innerHTML='<div class="card-head"><h3>Application guidance</h3><a class="btn primary" href="/team/'+encodeURIComponent(c.application)+'/">Manage GPW team</a><details><summary>'+c.sources.length+' sources · '+esc(c.revision.slice(0,12))+'</summary><ul>'+
     c.sources.map(s=>'<li>'+esc(s.kind)+' · '+esc(s.path)+'</li>').join('')+'</ul></details></div>'+
     '<div class="hp-body"><p class="muted small">Prepare a read-only brief using the application’s rules and code.</p>'+
     '<form class="hp-actions"><select aria-label="Worker role">'+c.roles.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.title)+'</option>').join('')+'</select>'+
@@ -1828,7 +1829,7 @@ function renderWorkersView(){
   // Owner decision 2026-12-24: count the workers by the job they are doing (worker-jobs.ts sets w.job / fixer.job).
   const fixers=state.fixers||[];
   const jobs=[...workers.map(w=>w.job||{kind:'idle'}),...fixers.map(f=>f.job||{kind:'fixing'})];
-  const kinds=[['running','Running cases'],['fixing','Fixing a case'],['test_review','Test review'],['qa_review','QA/QC review'],['gpw_role','GPW role work'],['idle','Idle']];
+  const kinds=[['running','Running cases'],['fixing','Fixing a case'],['code_work','Fixing application code'],['test_review','Test review'],['qa_review','QA/QC review'],['gpw_role','GPW role work'],['idle','Idle']];
   const counts=`<div class="job-counts" aria-label="Workers by job">${kinds.map(([k,label])=>{const n=jobs.filter(j=>j.kind===k).length;return `<span class="job-count${k==='idle'||!n?' quiet':''}"><b>${n}</b> ${esc(label)}</span>`;}).join('')}</div>`;
   const fixerCards=fixers.map(f=>`<div class="card worker-card"><div class="card-head"><h3>${esc(f.agent_id||'fix agent')}</h3>${badge('running')}</div><div class="worker-role">${esc(f.job?.label||'Fixing a case')}</div><div class="muted small">fix agent on the host · claimed ${esc(f.claimed_at?ago(f.claimed_at):'unknown')}</div></div>`).join('');
   const fixerSection=fixers.length?`<div class="group-head"><div><h2>Fix agents</h2><span class="muted small">${plural(fixers.length,'agent')} holding a fix or review</span></div></div><div style="display:flex;flex-direction:column;gap:8px">${fixerCards}</div>`:'';
@@ -2510,9 +2511,9 @@ function envFormHtml(){
     <div class="form-row"><span class="form-label">Key</span><input type="text" id="envKey" value="${esc(f.key)}" placeholder="render-cloud"${f.id?' disabled':''}></div>
     <div class="form-row"><span class="form-label">Name</span><input type="text" id="envName" value="${esc(f.name)}" placeholder="Render Cloud"></div>
     <div class="form-row"><span class="form-label">Type</span><select id="envType">${ENV_TYPES.map(t=>`<option value="${esc(t)}"${f.env_type===t?' selected':''}>${esc(t)}</option>`).join('')}</select></div>
-    <div class="form-row"><span class="form-label">Web URL</span><input type="text" id="envBaseUrl" value="${esc(f.base_url)}" placeholder="https://sandbench-web.onrender.com/" style="width:min(420px,100%)"></div>
+    <div class="form-row"><span class="form-label">Web URL</span><input type="text" id="envBaseUrl" value="${esc(f.base_url)}" placeholder="https://app.example.com/" style="width:min(420px,100%)"></div>
     <div class="form-row"><span class="form-label">API URL</span><input type="text" id="envApi" value="${esc(f.api)}" placeholder="blank if the API is served from the same host as Web" style="width:min(420px,100%)"></div>
-    <div class="form-row"><span class="form-label">Database (viewer) URL</span><input type="text" id="envDbviewer" value="${esc(f.dbviewer)}" placeholder="e.g. https://sandbench-dbviewer.onrender.com" style="width:min(420px,100%)"></div>
+    <div class="form-row"><span class="form-label">Database (viewer) URL</span><input type="text" id="envDbviewer" value="${esc(f.dbviewer)}" placeholder="e.g. https://dbviewer.example.com" style="width:min(420px,100%)"></div>
     <div class="form-row"><span class="form-label">Testhub URL</span><input type="text" id="envTesthub" value="${esc(f.testhub)}" placeholder="optional — only needed for eventing/MQ cases" style="width:min(420px,100%)"></div>
     <div class="form-row"><span class="form-label">Applications</span><input type="text" id="envApps" value="${esc(f.applications)}" placeholder="sand-bench (comma-separated — blank offers it to every application)" style="width:min(420px,100%)"></div>
     <div class="form-row"><span class="form-label">Sign-in tenant</span><input type="text" id="envTenant" value="${esc(f.tenant)}" placeholder="acme-demo"></div>

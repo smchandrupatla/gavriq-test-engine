@@ -64,7 +64,9 @@ services:
       # target so a slow case profile has headroom.
       WORKER_SCALE_MAX: ${WORKER_SCALE_MAX:-40}
       AUTO_SCALE_WORKERS: ${AUTO_SCALE_WORKERS:-1}
+      # Where the API finds each application's checkout inside this container (GPW_<KEY>_ROOT, gpw-context.ts). The mounts are below.
       GPW_SAND_BENCH_ROOT: /gpw/sand-bench
+      GPW_GAVRIQ_SFS_ENTERPRISE_ROOT: /gpw/gavriq-sfs-enterprise
       GPW_PUBLIC_URL: ${GPW_PUBLIC_URL:-}
       GPW_DIAGNOSIS: ${GPW_DIAGNOSIS:-off}
       GPW_CONFLUENCE_URL: ${GPW_CONFLUENCE_URL:-}
@@ -115,12 +117,14 @@ services:
       - ${GPW_SAND_BENCH_ROOT:-../sand-bench-enterprise}/apps/app-assist/overview.mjs:/gpw/sand-bench/apps/app-assist/overview.mjs:ro
       - ${GPW_SAND_BENCH_ROOT:-../sand-bench-enterprise}/scripts/gate:/gpw/sand-bench/scripts/gate:ro
       - ${GPW_SAND_BENCH_ROOT:-../sand-bench-enterprise}/scripts/deploy/pre-deploy-checks.mjs:/gpw/sand-bench/scripts/deploy/pre-deploy-checks.mjs:ro
-      # SFS (GPW profile sfs, root /gpw/sfs): the same rule. infra/integration/sandbench holds .env.local, so only its lib.
-      - ${GPW_SFS_ROOT:-../../gavriqlabsglobal/gavriq-sfs-enterprise}/README.md:/gpw/sfs/README.md:ro
-      - ${GPW_SFS_ROOT:-../../gavriqlabsglobal/gavriq-sfs-enterprise}/docs:/gpw/sfs/docs:ro
-      - ${GPW_SFS_ROOT:-../../gavriqlabsglobal/gavriq-sfs-enterprise}/apps/app-assist/src:/gpw/sfs/apps/app-assist/src:ro
-      - ${GPW_SFS_ROOT:-../../gavriqlabsglobal/gavriq-sfs-enterprise}/web/sfs/assets:/gpw/sfs/web/sfs/assets:ro
-      - ${GPW_SFS_ROOT:-../../gavriqlabsglobal/gavriq-sfs-enterprise}/infra/integration/sandbench/lib:/gpw/sfs/infra/integration/sandbench/lib:ro
+      # The same for GAVRIQ SFS Enterprise: the rule documents and code its profile in config/gpw.json names, read-only. Without
+      # GPW_GAVRIQ_SFS_ENTERPRISE_ROOT in .env the mounts are empty placeholders and SFS runs are refused with that reason;
+      # nothing is created beside your checkouts. Its .env.local and .git stay out.
+      - ${GPW_GAVRIQ_SFS_ENTERPRISE_ROOT:-./.tmp/no-checkout/gavriq-sfs-enterprise}/README.md:/gpw/gavriq-sfs-enterprise/README.md:ro
+      - ${GPW_GAVRIQ_SFS_ENTERPRISE_ROOT:-./.tmp/no-checkout/gavriq-sfs-enterprise}/docs:/gpw/gavriq-sfs-enterprise/docs:ro
+      - ${GPW_GAVRIQ_SFS_ENTERPRISE_ROOT:-./.tmp/no-checkout/gavriq-sfs-enterprise}/apps/app-assist/src:/gpw/gavriq-sfs-enterprise/apps/app-assist/src:ro
+      - ${GPW_GAVRIQ_SFS_ENTERPRISE_ROOT:-./.tmp/no-checkout/gavriq-sfs-enterprise}/web/sfs/assets:/gpw/gavriq-sfs-enterprise/web/sfs/assets:ro
+      - ${GPW_GAVRIQ_SFS_ENTERPRISE_ROOT:-./.tmp/no-checkout/gavriq-sfs-enterprise}/infra/integration/sandbench/lib:/gpw/gavriq-sfs-enterprise/infra/integration/sandbench/lib:ro
       # Remote-execution trigger config: file-edit, no restart needed.
       - type: bind
         source: ./config

@@ -26,17 +26,8 @@ export async function readiness(env=process.env,request=fetch) {
   if (context.roles?.length!==6) issues.push('Expected six delivery roles');
   if (!team.environments?.length) issues.push('No active application environment');
   if (online.length<minimum) issues.push('Too few live GPWs');
-  let portal='unchecked';
-  if (env.GPW_APP_ASSIST_URL) {
-    const {engine:overview}=await get('/appassist/overview',new URL(env.GPW_APP_ASSIST_URL));
-    const expected=new URL('/assist/'+name+'/#workers',engine);
-    const connected=overview?.configured&&overview.workersUrl===expected.href&&
-      Number.isInteger(overview.summary?.workersOnline)&&overview.summary.workersOnline>=minimum;
-    portal=connected?'connected':'unavailable';
-    if (!connected) issues.push('Check the App Assistant pool and scoped link');
-  }
   return {ready:!issues.length,application,revision:context.revision,sources:context.sources.length,
-    online:online.length,environments:team.environments.map(e=>e.key),portal,issues};
+    online:online.length,environments:team.environments.map(e=>e.key),issues};
 }
 if (process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url) {
   try {

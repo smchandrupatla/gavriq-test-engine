@@ -26,6 +26,7 @@ import { clampAttempts, fixLoopDefaultMaxAttempts, startFixLoop } from '../run-f
 import { autoFixDefaultOn, resolveAutoFix } from '../auto-fix-default.js';
 import { suspendedRemark } from '../suspension.js';
 import { estimateRun } from '../run-estimate.js';
+import { environmentRefusal } from '../run-guards.js';
 import { isFanOutExecution, isUnclaimed, rollupState } from '../run-rollup.js';
 import { DEFAULT_LANE_CAP, parseRunMode, validateRunMode } from '../run-modes.js';
 
@@ -261,10 +262,12 @@ export async function queueRun(r: RunRequest, actorId?: string | null, mission?:
   if (environment.status !== 'active') {
     return { status: 409, body: { error: `Environment is ${environment.status}`, environment: environment.key } };
   }
+  const foreign = environmentRefusal(environment as any, [application.key]);
+  if (foreign) return { status: 409, body: { error: foreign, code: 'environment_of_another_application' } };
 
   // Resolve keys from the database before checking the policy, including a
   // schedule firing or a request being replayed after a managed deployment.
-  const governed = r.trigger_source==='app-assist' || r.metadata?.gpw===true;
+  const governed = r.trigger_source==='gpw-task' || r.metadata?.gpw===true;
   let revision:string|undefined;
   if (governed) {
     const decision=await authorize(application.key,r.dry_run?'plan':'run');

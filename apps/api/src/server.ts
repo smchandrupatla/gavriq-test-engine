@@ -56,6 +56,8 @@ import { defectLogRoutes } from './routes/defect-log.js';
 import { feedbackLoopTick } from './feedback-loop.js';
 import { deployLoopTick } from './deploy-loop.js';
 import { fixLoopTick } from './run-fix-loop.js';
+import { workItemRoutes } from './routes/work-items.js';
+import { workTick } from './work-items.js';
 import { fixLoopRoutes } from './routes/run-fix-loop.js';
 import { fixProposalRoutes } from './routes/fix-proposals.js';
 import { qualityReviewRoutes } from './routes/quality-reviews.js';
@@ -184,10 +186,13 @@ async function main() {
   // Defect log: review what the engine logged, raise defects by hand, send them to the implementation manager.
   app.get('/defect-log', async (req, reply) => sendPublic(req, reply, 'defect-log.html', 'Defect log not found'));
 
+  // Code work: what the builders fixed, checked in, and what waits for a person (docs/APP-WORK.md).
+  app.get('/work', async (req, reply) => sendPublic(req, reply, 'work.html', 'Code work page not found'));
+
   // Same shell also at /catalog/
   app.get('/catalog', async (_req, reply) => reply.redirect('/catalog/'));
   app.get('/catalog/', async (req, reply) => sendPublic(req, reply, 'catalog/index.html', 'Catalog UI not found'));
-  app.get('/assist/:application/', async (req,reply)=>sendPublic(req,reply,'catalog/team.html'));
+  app.get('/team/:application/', async (req,reply)=>sendPublic(req,reply,'catalog/team.html'));
   app.get('/catalog/*', async (req, reply) => {
     const rel = String((req.params as { '*': string })['*'] || '').replace(/\.\./g, '');
     return sendPublic(req, reply, path.join('catalog', rel));
@@ -224,6 +229,12 @@ async function main() {
           return requirePermission('workers:manage')(req, reply);
         }
         return requirePermission('environments:deploy')(req, reply);
+      }
+      if (pathName.startsWith('/api/v1/work-items')) {
+        if (method === 'GET') return requirePermission('tests:read')(req, reply);
+        // A builder authenticates like a worker (X-Worker-Key) and may do nothing a person decides.
+        const builder = /^\/api\/v1\/work-items\/(claim|offer|[^/]+\/(progress|may-check-in|complete))$/.test(pathName);
+        return requirePermission(builder ? 'workers:manage' : 'tests:approve')(req, reply);
       }
       if (pathName.startsWith('/api/v1/fix-proposals')) {
         if (method === 'GET') return requirePermission('tests:read')(req, reply);
@@ -315,6 +326,7 @@ async function main() {
   await app.register(recordRoutes);
   await app.register(fixLoopRoutes);
   await app.register(fixProposalRoutes);
+  await app.register(workItemRoutes);
   await app.register(qualityReviewRoutes);
   await app.register(catalogSourceRoutes);
   await app.register(webhookRoutes);
@@ -325,6 +337,10 @@ async function main() {
   startScheduleTicker();
   // Slowly sweep the catalogue and enqueue per-case review work for the host fixer agent.
   startTestImprovementTicker();
+  // Give back the work of workers that are gone even when no worker is left to ask for any (the claim route does it too).
+  setInterval(() => { void reclaimQuietly({ query }); }, 60_000).unref();
+  // Code work: give back what a lost builder held, and follow the runs that prove its check-ins (work-items.ts).
+  setInterval(() => { workTick().catch((err) => app.log.warn({ err }, 'code work tick failed')); }, 60_000).unref();
   // Capacity governor: keeps the budget of work the machine can carry current and stamps a weight on queued executions (capacity.ts).
   startCapacityLoop(query, 30_000, (msg, extra) => app.log.info(extra ?? {}, msg));
   // Daily Quality Insights per application (insights/daily.ts; INSIGHTS_DAILY=false turns it off).

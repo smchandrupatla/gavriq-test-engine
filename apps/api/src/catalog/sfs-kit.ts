@@ -55,6 +55,13 @@ export function signIn(who: Persona) {
 
 export const bearer = (who: Persona) => ({ authorization: `Bearer {{${who}_token}}` });
 
+/**
+ * HTTP Basic for the Kafka desk and the MQ desk, which require a login (docs/desk-login.md in each desk). The account
+ * is the desks' published default, admin / password, the owner's choice for these local test tools, so it is not a
+ * secret of the run. A desk started with DESK_ADMIN_USER / DESK_ADMIN_PASSWORD set needs this header changed.
+ */
+export const deskLogin = { authorization: `Basic ${Buffer.from('admin:password').toString('base64')}` };
+
 /** The SFS baseline needs one screening list in force; without one the case is skipped, not failed. */
 export function listInForce(who: Persona = 'maker') {
   return {
@@ -68,11 +75,15 @@ export function listInForce(who: Persona = 'maker') {
   };
 }
 
-/** A canonical synthetic payment between two made-up parties that match no list entry. */
+/**
+ * A canonical synthetic payment between two made-up parties that match no list entry. The creditor account is
+ * unique to the case run ({{rand}}): the provisioned velocity rule RULE-VELOCITY-MULE alerts on five payments an
+ * hour to one creditor account, which a shared account reached after a few cases (L1 trial, 26 Dec 2026).
+ */
 export function cleanPayment(messageId: string, amount = '1250.00') {
   return {
     messageId, debtorName: 'Corvane Textiles Ltd', debtorAccount: 'GB00TEST00000000000001',
-    creditorName: 'Lumora Freight GmbH', creditorAccount: 'DE00TEST0000000000002', amount, currency: 'EUR',
+    creditorName: 'Lumora Freight GmbH', creditorAccount: 'DE00TEST{{rand}}0000002', amount, currency: 'EUR',
   };
 }
 

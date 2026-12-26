@@ -47,7 +47,7 @@ with no comparable pairs is insufficient evidence of classification accuracy.
 
 ## Delivery team
 
-Open **Workers View → Manage GPW team** or follow the workers link from App Assistant.
+Open **Workers View → Manage GPW team**.
 Choose an individual role for a brief, or select the team, describe the objective,
 select an environment and add case keys. The worker count is a request to the run
 planner. Independent assignments use the available pool. One GPW can fill different
@@ -238,48 +238,16 @@ newer claim. A job stops after five attempts. Use **Review missing results** to 
 exhausted reviews or review an older run. Application test verdicts are independent
 of the review, diagnosis and publication statuses.
 
-## App Assist
+## API
 
-For the existing Sand Bench overview, apply the engine-owned Compose overlay from
-the Test Engine checkout. Keep using the overlay when recreating the portal.
-
-```powershell
-docker compose --project-directory ../sand-bench-enterprise -f ../sand-bench-enterprise/docker-compose.yml -f compose.app-assist.yaml up -d --no-deps --no-build app-assist
-```
-
-The overlay defaults to local port 8797. Set `GPW_ENGINE_PORT` to override it.
-The portal reads scoped run, worker and proposal status from the engine. Its workers
-link opens the engine-hosted delivery workspace for Sand Bench. The scoped overview
-adapter only accepts reads. Manage changes using the authenticated review process.
-To disconnect it, recreate the service with the original Compose file alone.
-The programmatic client below uses the engine origin directly, without the read-only
-overview prefix. Assignments and releases use the engine's own access controls.
-
-The server-side adapter in [gpw.mjs](../apps/app-assist/gpw.mjs) accepts the existing
-Sand Bench App Assist `engineSettings` and `engineCall` helpers. Keep the engine token
-on the server. The adapter uses the portal's configured application key, engine URL,
-public URL and token. Here is an example for a portal handler with the adapter imported.
-
-```js
-const gpw = gpwClient(engineSettings(process.env), engineCall);
-const context = await gpw.context();
-if (!context.ready) throw new Error(context.reason);
-const job = await gpw.assign('domain-sme', 'Review payment message definitions');
-const assignment = await gpw.assignment(job.id); // poll until ready, failed or blocked
-const scope = { case_keys: ['TE-SMOKE-HEALTH'] }; // choose keys from the configured application
-const plan = await gpw.plan(environment, scope, 2);
-const run = await gpw.run(environment, scope, 2, 'Release verification');
-if (run.run_id) {
-  const report = await gpw.report(run.run_id);
-  // Refresh until execution and reviews finish. Display report.briefing and report.items.
-}
-```
+The engine is its own application: no application links to its screens, shares its code or signs in to it.
+A pipeline or a script uses the API below with its own key (`TRIGGER_API_KEYS`).
 
 For managed environments the planner can defer execution until deployment completes.
 Use the returned deployment reference until a run ID is assigned. An empty scope
 requests the full automated application catalogue. Unsupported filters are rejected.
 
-| Operation | Endpoint or adapter |
+| Operation | Endpoint |
 | --- | --- |
 | Prepare a role brief | `POST /api/v1/gpw/assignments` with `application`, `role` and `objective`, then `GET /api/v1/gpw/assignments/:id` |
 | Plan or run | `POST /api/v1/gpw/tasks` with `kind` of `qa.plan` or `qa.run`, `application`, `environment`, `scope`, optional `requested_workers` and `reason` |
@@ -287,9 +255,6 @@ requests the full automated application catalogue. Unsupported filters are rejec
 | Backfill missing reviews | `POST /api/v1/gpw/runs/:id/review` |
 | Request an analyst hypothesis | `POST /api/v1/gpw/results/:id/diagnose` |
 | Request a catalogue test patch | `POST /api/v1/gpw/results/:id/propose` hands the exact failure to the existing fixer agent. Inspect the proposed diff in Fixes. The operator chooses whether to apply it. |
-| Verify a fix | `gpw.verify(runId)` queues failed cases on the same environment |
-| Recurring work | `gpw.schedule(name, environment, scope, { cron: '0 2 * * *' })` or an event trigger such as `{ event: 'after_deploy' }` |
-| Operational history | `gpw.live()`, `gpw.insights()` and `gpw.research(7)` use the existing live and Quality Insights services |
 | Publish or retry a report | `POST /api/v1/gpw/results/:id/publish` |
 
 With RBAC enabled, reads require `tests:read`, task requests require `executions:run`,
@@ -320,11 +285,9 @@ Without a configured destination the finding remains available in the engine.
 Use `npm run gpw:ready` to check the live application policy, roles, environment
 assignment and online GPW count. The defaults are `sand-bench` and port 8797.
 Set `TEST_ENGINE_APPLICATION` and `TEST_ENGINE_API` to target another installation.
-The optional portal check verifies the application link and live worker summary.
 
 ```powershell
 $env:GPW_MIN_WORKERS='20'
-$env:GPW_APP_ASSIST_URL='http://127.0.0.1:8103'
 npm run gpw:ready
 ```
 

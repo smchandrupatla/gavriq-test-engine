@@ -44,6 +44,11 @@ export type FixLoopPhase =
   | 'capped';
 
 export const DEFAULT_FIX_LOOP_MAX_ATTEMPTS = 2;
+/** A fix proposal no fixer agent takes within this long is given up on: with no agent running it would wait for ever, and with it the worker that owns the case. */
+export const PATCH_UNCLAIMED_MINUTES = 10;
+/** One an agent took but has not answered for this long is given up on too: the agent is gone. */
+export const PATCH_CLAIMED_MINUTES = 60;
+const NO_FIXER = 'No fixer agent took the proposal';
 const MIN_MAX_ATTEMPTS = 1;
 const MAX_MAX_ATTEMPTS = 20;
 
@@ -224,6 +229,14 @@ async function advance(loop: any): Promise<void> {
   // tracked cases. Hold the rerun until every pending/claimed proposal for
   // this loop has moved to applied / rejected / failed / regressed.
   if (loop.phase === 'awaiting_patch') {
+    await query(
+      `UPDATE fix_proposals SET status = 'failed', completed_at = now(), updated_at = now(),
+              reason = CASE WHEN status = 'pending' THEN $2 || ' within ' || $3::text || ' minutes.'
+                            ELSE 'The fixer agent that took it did not answer within ' || $4::text || ' minutes.' END
+        WHERE run_id = $1 AND ((status = 'pending' AND created_at < now() - make_interval(mins => $3::int))
+                            OR (status = 'claimed' AND COALESCE(updated_at, claimed_at) < now() - make_interval(mins => $4::int)))`,
+      [loop.run_id, NO_FIXER, PATCH_UNCLAIMED_MINUTES, PATCH_CLAIMED_MINUTES]
+    );
     const { rows: open } = await query(
       `SELECT COUNT(*)::int AS n FROM fix_proposals
         WHERE run_id = $1 AND status IN ('pending','claimed')`,
@@ -236,6 +249,21 @@ async function advance(loop: any): Promise<void> {
     loop.phase = 'rerunning';
   }
 
+  // A redeploy was asked for: the attempt's run exists only once the deploy has succeeded, and the deployment knows its id.
+  if (String(loop.current_run_id).startsWith('deploy:')) {
+    const { rows: [dep] } = await query<{ status: string; run_id: string | null; error: string | null }>(
+      `SELECT status, run_id, error FROM deployments WHERE id::text = $1`, [String(loop.current_run_id).slice('deploy:'.length)]);
+    if (dep && ['queued', 'deploying'].includes(dep.status)) return;
+    if (!dep?.run_id) {
+      await setParked(loop.run_id, caseKeys, `The redeploy did not lead to a run: ${(dep?.error || dep?.status || 'the deployment is gone').slice(0, 300)}`);
+      return;
+    }
+    await query(
+      `UPDATE run_fix_loops SET current_run_id = $2, attempt = attempt + 1, passes_in_row = 0, phase = 'waiting_results', reason = 'Deployed; the next attempt is queued.', updated_at = now() WHERE run_id = $1`,
+      [loop.run_id, dep.run_id]);
+    return;
+  }
+
   const { state, failures } = await failuresFor(loop.current_run_id, caseKeys);
   if (state === 'in_flight') {
     await setPhase(loop.run_id, 'waiting_results', `Attempt ${loop.attempt} of ${loop.max_attempts} is running.`);
@@ -243,7 +271,7 @@ async function advance(loop: any): Promise<void> {
   }
 
   const decision = decide(
-    { attempt: loop.attempt, max_attempts: loop.max_attempts, case_keys: caseKeys },
+    { attempt: loop.attempt, max_attempts: loop.max_attempts, case_keys: caseKeys, passes_in_row: Number(loop.passes_in_row || 0) },
     failures,
     state
   );
@@ -291,6 +319,8 @@ async function advance(loop: any): Promise<void> {
     const mode = await fixerMode();
     if (mode !== 'off') {
       const enqueued = await enqueueFixProposals(loop, decision.case_keys, failures);
+      // The loop was parked meanwhile: queueing another attempt would run the case again with nobody watching it.
+      if (enqueued < 0) return;
       if (enqueued > 0) {
         await setPhase(loop.run_id, 'awaiting_patch',
           `Fixer agent is proposing a patch for ${enqueued} case(s). Rerun deferred.`);
@@ -383,7 +413,8 @@ async function startNextAttempt(loop: any, caseKeys: string[], needRedeploy: boo
         mode: 'deploy_and_run',
         reason: `Auto-fix loop retry (attempt ${loop.attempt + 1} of ${loop.max_attempts})`,
         requested_by: loop.requested_by ?? 'auto-fix-loop',
-        run_request: runRequest as unknown as Record<string, unknown>,
+        // `planner` is what makes the deploy replay this request (these cases) instead of the whole application (infra.ts).
+        run_request: { planner: 'run', ...runRequest } as unknown as Record<string, unknown>,
       } as any);
       if (deploy.status >= 400) {
         await setPhase(loop.run_id, 'redeploying', `Deploy request refused: ${JSON.stringify(deploy.body).slice(0, 300)}`);
@@ -521,7 +552,7 @@ export async function fixerMode(): Promise<'off' | 'propose' | 'auto'> {
 
 /**
  * Open one fix_proposal per failing case that lives in a catalog file. Returns
- * the number of proposals created. A case we can't resolve to a catalog file
+ * the number of proposals created, or -1 when it parked the loop instead. A case we can't resolve to a catalog file
  * (not seeded by seed-realistic-catalog) is skipped — the loop falls back to
  * the existing redeploy+rerun path for those.
  *
@@ -537,12 +568,16 @@ async function enqueueFixProposals(loop: any, caseKeys: string[], failures: Fail
     const signature = fixSignature(caseKey, failure);
 
     const { rows: priors } = await query(
-      `SELECT id FROM fix_proposals WHERE run_id = $1 AND case_key = $2 AND signature = $3 LIMIT 1`,
+      `SELECT id, reason, attempt FROM fix_proposals WHERE run_id = $1 AND case_key = $2 AND signature = $3 ORDER BY created_at DESC LIMIT 1`,
       [loop.run_id, caseKey, signature]
     );
-    if (priors[0]) {
-      await setParked(loop.run_id, [caseKey], `Fixer did not converge for ${caseKey} (same failure signature twice).`);
-      return 0;
+    const verdict = priorVerdict(priors[0], loop.attempt);
+    if (verdict === 'answered') continue;
+    if (verdict) {
+      await setParked(loop.run_id, [caseKey], verdict === 'no_fixer'
+        ? `No fixer agent is running to look at ${caseKey}; it stays failing. Start one (npm run start:fixer-agent) and run the case again.`
+        : `Fixer did not converge for ${caseKey} (same failure signature twice).`);
+      return -1;
     }
 
     // The unique partial index on (case_key) WHERE status IN ('pending','claimed')
@@ -561,6 +596,17 @@ async function enqueueFixProposals(loop: any, caseKeys: string[], failures: Fail
     }
   }
   return created;
+}
+
+/**
+ * What an earlier proposal with the same failure signature means. The proposal made for the attempt about to start
+ * (attempt + 1) was just answered for this same failed run, so the loop goes on to rerun the patched case; only a
+ * proposal from an earlier attempt means the same failure came back after a fix.
+ */
+export function priorVerdict(prior: { reason?: string | null; attempt?: number | null } | undefined, loopAttempt: number): 'answered' | 'no_fixer' | 'same_failure' | null {
+  if (!prior) return null;
+  if (String(prior.reason || '').startsWith(NO_FIXER)) return 'no_fixer';
+  return Number(prior.attempt) > loopAttempt ? 'answered' : 'same_failure';
 }
 
 function fixSignature(caseKey: string, failure?: FailingCase): string {

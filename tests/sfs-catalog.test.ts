@@ -30,6 +30,13 @@ const VERIFIED_ROUTES: RegExp[] = [
   /^\{\{api\}\}\/v1\/webhooks\/dlq$/,
   /^\{\{appAssist\}\}\/(health|auth\/sign-in|appassist\/overview|)$/,
   /^\{\{kafkaRest\}\}\/topics\/sfs\.payments\.inbound$/,
+  // The event framework and its receiving desks (ST-EVT-21), each called on a running SFS and desk on 26 Dec 2026 (EVT).
+  /^\{\{api\}\}\/v1\/events(\?.*)?$/,
+  /^\{\{api\}\}\/v1\/event-subscriptions(\/[^/]+\/(status|replay))?$/,
+  /^\{\{api\}\}\/v1\/event-dead-letters(\?.*)?$/,
+  /^\{\{apiPortal\}\}\/app\/sfs\/(deliveries|evidence|reset)(\?.*)?$/,
+  /^\{\{(kafkaPortal|mqPortal)\}\}\/app\/sfs\/(run|receive|send)$/,
+  /^\{\{ftpPortal\}\}\/app\/sfs\/evidence$/,
   /^\{\{web\}\}\/sfs\/(index\.html|screens\/s01-sign-in\.html)$/,
 ];
 
@@ -82,15 +89,15 @@ describe('SFS catalogue', () => {
   });
 
   it('marks unbuilt features as specified, never as executable', () => {
-    assert.ok(specified.length >= 10 && executable.length >= 30, `${executable.length} executable, ${specified.length} specified`);
+    assert.ok(specified.length >= 1 && executable.length >= 50, `${executable.length} executable, ${specified.length} specified`);
     for (const c of specified) {
       assert.ok(c.specifiedOnly!.awaits.length && c.specifiedOnly!.awaits.every((s) => /^ST-[A-Z]{3}-\d{2}$/.test(s)), `${c.key}: awaits no story`);
       assert.ok(c.specifiedOnly!.detail.length > 20, `${c.key}: no detail`);
       assert.ok(c.tags.includes('specified-not-executable'), `${c.key}: not tagged specified`);
     }
     for (const c of executable) assert.ok(!c.tags.includes('specified-not-executable'), `${c.key}: tagged specified but executable`);
-    // Every event framework case is specified until EP-42 lands.
-    for (const c of SFS_CASES.filter((x) => x.suiteKey === 'sfs-event-framework')) assert.ok(c.specifiedOnly, `${c.key}: event framework case marked executable`);
+    // The event framework (EP-50 EVT) is built: its cases are executable except where they say what they await
+    // (tests/sfs-eventing-evt.test.ts).
   });
 
   it('lets executable cases call only routes verified on a running SFS', () => {
@@ -115,6 +122,24 @@ describe('SFS catalogue', () => {
         if (typeof u === 'string') assert.match(u, /^\{\{sfs_(maker|checker|analyst|auditor)\}\}$/, `${c.key}: hard-coded persona ${u}`);
       }
     }
+  });
+
+  it('signs in to the Kafka and MQ desks on every desk call: HTTP Basic with the desks\' default account', () => {
+    // The desks require a login (docs/desk-login.md in each desk); admin / password is their published default,
+    // the owner's choice for local test tools, so it is not a secret of the run.
+    const expected = `Basic ${Buffer.from('admin:password').toString('base64')}`;
+    const calls: string[] = [];
+    const problems: string[] = [];
+    for (const c of SFS_CASES) {
+      stepsOf(c).forEach((s, i) => {
+        const url = String(s.url || '');
+        if (!/^\{\{(kafkaPortal|mqPortal)\}\}/.test(url)) return;
+        calls.push(`${c.key} step ${i + 1}`);
+        if (s.headers?.authorization !== expected) problems.push(`${c.key} step ${i + 1}: ${url}`);
+      });
+    }
+    assert.ok(calls.length >= 3, `only ${calls.length} desk calls found`);
+    assert.deepEqual(problems, []);
   });
 
   it('starts every signed-in case with its own sign-in, so cases run alone and in parallel', () => {

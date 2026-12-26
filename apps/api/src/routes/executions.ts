@@ -1,6 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
-import { authorize, blocked, workerContext } from '../gpw-context.js';
+import { authorize, blocked, isOnboarded, workerContext } from '../gpw-context.js';
+import { claimMismatch, environmentRefusal } from '../run-guards.js';
+import { capabilitySql } from '../worker-capabilities.js';
 import { query, withTransaction } from '../db/client.js';
 import { audit } from '../middleware/rbac.js';
 import { humanDateTime } from '../lib/naming.js';
@@ -513,10 +515,15 @@ export async function executionRoutes(app: FastifyInstance) {
       }
     }
 
-    let environmentId = b.environment_id ?? null;
-    if (typeof environmentId === 'string' && environmentId && !/^[0-9a-f-]{36}$/i.test(environmentId)) {
-      const envRow = await query('SELECT id FROM environments WHERE key = $1', [environmentId]);
-      environmentId = envRow.rows[0]?.id ?? null;
+    // An unknown environment used to be queued with none, and ran against whatever address the worker had by default.
+    let environmentId: string | null = null;
+    if (b.environment_id) {
+      const envRow = await query('SELECT id, key, config FROM environments WHERE id::text = $1 OR key = $1', [String(b.environment_id)]);
+      if (!envRow.rows[0]) return reply.status(400).send({ error: `Unknown environment ${String(b.environment_id)}`, code: 'unknown_environment' });
+      const apps = await query('SELECT DISTINCT a.key FROM test_cases tc JOIN applications a ON a.id = tc.application_id WHERE tc.id = ANY($1::uuid[])', [resolvedIds]);
+      const refusal = environmentRefusal(envRow.rows[0] as any, apps.rows.map((a: any) => String(a.key)));
+      if (refusal) return reply.status(409).send({ error: refusal, code: 'environment_of_another_application' });
+      environmentId = envRow.rows[0].id;
     }
 
     const [caseRows, suiteRow] = await Promise.all([
@@ -597,10 +604,12 @@ export async function executionRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>('/api/v1/executions/:id/status', async (req, reply) => {
     // By id when it is a uuid, else by key, so an index is used (id::text = $1 OR key = $1 read the whole table): every running worker polls this.
     const byId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.params.id);
-    const { rows } = await query(`SELECT id,status,metadata->>'application_key' AS app,metadata->>'gpw_revision' AS revision
+    const { rows } = await query(`SELECT id,status,metadata->>'application_key' AS app,metadata->>'gpw_revision' AS revision,metadata->>'claim_id' AS claim_id
       FROM executions WHERE ${byId ? 'id = $1::uuid' : 'key = $1'}`, [req.params.id]);
     const row=rows[0];
     if (!row) return reply.status(404).send({ error: 'Execution not found' });
+    // Handed to another worker since: the one asking reads "cancelled" and stops.
+    if (claimMismatch(req.headers, row.claim_id)) return {data:{id:row.id,status:'cancelled',reason:'The run was handed to another worker.'}};
     if (row.revision && row.status==='running') {
       const decision=await authorize(row.app,'run',row.revision);
       if (!decision.ok) return {data:{id:row.id,status:'blocked',reason:decision.error}};
@@ -612,6 +621,8 @@ export async function executionRoutes(app: FastifyInstance) {
   // from them, and the time is the execution's sign of life for the reaper (execution-reaper.ts).
   app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/v1/executions/:id/progress', async (req, reply) => {
     const b = req.body || {};
+    const { rows: held } = await query(`SELECT metadata->>'claim_id' AS claim_id FROM executions WHERE id = $1`, [req.params.id]);
+    if (claimMismatch(req.headers, held[0]?.claim_id)) return reply.status(409).send({ error: 'Execution is not running for this worker' });
     // A touch only says the worker is alive (sent every 30 seconds while a long pass runs); counters come with the saves.
     if (b.touch === true) {
       const t = await query(`UPDATE executions SET metadata = metadata || jsonb_build_object('endurance_progress_at', now()) WHERE id = $1 AND status IN ('running','preparing') RETURNING id, status`, [req.params.id]);
@@ -661,7 +672,7 @@ export async function executionRoutes(app: FastifyInstance) {
     }
   );
 
-  app.post<{ Body: { worker_id: string; capabilities?: string[] } }>(
+  app.post<{ Body: { worker_id: string; capabilities?: string[]; hold?: { environments?: unknown; reason?: unknown } } }>(
     '/api/v1/executions/claim',
     async (req, reply) => {
       const workerId = req.body?.worker_id;
@@ -673,24 +684,18 @@ export async function executionRoutes(app: FastifyInstance) {
       const declared = req.body?.capabilities;
       const workerTakesSit = !Array.isArray(declared) || declared.length === 0 || declared.includes('sit');
 
-      // A worker that died mid-job leaves its execution "running" forever
-      // (the live run screen never settles). Workers heartbeat every 15s even
-      // while a case is executing, so three silent minutes means it is gone.
+      // Environments this worker cannot sign in to right now (worker.ts, the identity gate). It takes everything else; the
+      // reason is kept on the worker so the console can say why that environment's work waits.
+      const hold = req.body?.hold;
+      const heldEnvironments = Array.isArray(hold?.environments) ? hold!.environments.map(String).slice(0, 50) : [];
       await query(
-        `UPDATE executions e
-            SET status = 'error', finished_at = now(),
-                metadata = e.metadata || jsonb_build_object(
-                  'abandoned', true,
-                  'abandoned_reason', 'worker ' || COALESCE(e.worker_id, '(none)') || ' stopped reporting before the run completed')
-          WHERE e.status IN ('running','preparing')
-            AND e.started_at < now() - interval '3 minutes'
-            AND NOT EXISTS (
-              SELECT 1 FROM workers w
-               WHERE w.id = e.worker_id AND w.last_heartbeat > now() - interval '3 minutes')`
+        `UPDATE workers SET metadata = CASE WHEN $2::jsonb IS NULL THEN metadata - 'hold' ELSE metadata || jsonb_build_object('hold', $2::jsonb) END
+          WHERE id = $1 AND metadata->'hold' IS DISTINCT FROM $2::jsonb`,
+        [workerId, heldEnvironments.length ? JSON.stringify({ environments: heldEnvironments, reason: String(hold?.reason || '').slice(0, 300) }) : null]
       );
 
-      // A worker that came back under the same id (the embedded one always does) keeps heartbeating, so the check above
-      // never sees it as gone. An execution with no sign of life for the whole lease is requeued (KAN-2458).
+      // A worker that died mid-job leaves its execution "running". One that stopped reporting for 3 minutes is gone, and one
+      // that came back under the same id shows no sign of life on it for the whole lease: both go back to the queue (KAN-2458).
       await reclaimQuietly({ query });
 
       // A demanded run never waits behind a filler run: a filler SIT execution holding the SIT slot is cancelled once a demanded one has waited for it.
@@ -794,14 +799,21 @@ export async function executionRoutes(app: FastifyInstance) {
              AND ($1::boolean OR NOT EXISTS (
                SELECT 1 FROM test_cases tc
                 WHERE tc.id = ANY(q.test_case_ids) AND (tc.script LIKE 'sit/cases/%' OR tc.script LIKE '%.sit.ts%')))
+             AND ${capabilitySql('q', '$8', '$6')}
+             AND (cardinality($9::text[]) = 0
+                  OR EXISTS (SELECT 1 FROM environments he WHERE he.id = q.environment_id AND he.key <> ALL($9::text[])))
              -- Under the capacity governor only executions that fit what is left of the budget (or that have waited long enough to go a little over)
              -- are worth looking at; the rest used to be fetched and refused one by one, for every poll of every idle worker.
              AND (NOT $2::boolean
                   OR COALESCE((q.metadata->>'weight')::int, 1) <= $3::int
                   OR (q.created_at < now() - make_interval(secs => $5::double precision) AND COALESCE((q.metadata->>'weight')::int, 1) <= $4::int))
-             -- A case another worker owns (case-ownership.ts) is run only by its owner.
-             AND NOT EXISTS (SELECT 1 FROM case_owners o JOIN test_cases tc ON tc.key = o.case_key
-                              WHERE o.state IN ('fixing','proving') AND o.worker_id <> $6 AND tc.id = ANY(q.test_case_ids))
+             -- A rerun of a case another worker owns (case-ownership.ts) goes only to its owner. A bigger run that happens to
+             -- hold such a case does not wait for it: with two owners in it nobody could ever take it.
+             AND (NOT EXISTS (SELECT 1 FROM case_owners o JOIN test_cases tc ON tc.key = o.case_key
+                               WHERE o.state IN ('fixing','proving') AND o.worker_id <> $6 AND tc.id = ANY(q.test_case_ids))
+                  OR (cardinality(q.test_case_ids) > 1 AND q.trigger_source <> 'auto-fix-loop')
+                  OR EXISTS (SELECT 1 FROM case_owners o JOIN test_cases tc ON tc.key = o.case_key
+                              WHERE o.state IN ('fixing','proving') AND o.worker_id = $6 AND tc.id = ANY(q.test_case_ids)))
              -- A worker that owns a case takes nothing but that case until it is proved, set aside or released.
              AND (NOT $7::boolean
                   OR EXISTS (SELECT 1 FROM case_owners o JOIN test_cases tc ON tc.key = o.case_key
@@ -814,13 +826,13 @@ export async function executionRoutes(app: FastifyInstance) {
                AND active.status IN ('preparing','running')
            ), q.created_at
            LIMIT 60`,
-          [workerTakesSit, cap.enabled && capUsed > 0, Math.max(0, cap.budget - capUsed), Math.max(0, Math.floor(cap.budget * AGED_OVERSHOOT - capUsed)), AGED_AFTER_MS / 1000, workerId, ownsCase]
+          [workerTakesSit, cap.enabled && capUsed > 0, Math.max(0, cap.budget - capUsed), Math.max(0, Math.floor(cap.budget * AGED_OVERSHOOT - capUsed)), AGED_AFTER_MS / 1000, workerId, ownsCase, Array.isArray(declared) ? declared : [], heldEnvironments]
         );
         let picked: any = null;
         let lane: number | null = null;
         let serialGroup: string | null = null;
         let runnable: string[] = [];
-        let context:ReturnType<typeof workerContext>|undefined;
+        let context:ReturnType<typeof workerContext>|{application:string;unguided:true}|undefined;
         // Lock only the next available row, so concurrent workers can take
         // different jobs from the same shortlist while admission is checked.
         const pending = candidates.map((r: { id: string }) => r.id);
@@ -836,7 +848,7 @@ export async function executionRoutes(app: FastifyInstance) {
           // A delegated run needs a worker that also checks for rule changes
           // between cases. Keep standalone third-party runners independent.
           const gpw=declared?.includes('gpw.context');
-          if (!gpw && (candidate.metadata?.gpw_revision || candidate.trigger_source==='app-assist')) continue;
+          if (!gpw && (candidate.metadata?.gpw_revision || candidate.trigger_source==='gpw-task')) continue;
           let weight: number | null = null;
           if (cap.enabled) {
             weight = Number(candidate.metadata?.weight) || null;
@@ -863,7 +875,13 @@ export async function executionRoutes(app: FastifyInstance) {
               `SELECT DISTINCT a.key FROM unnest($1::uuid[]) ids(id)
                LEFT JOIN test_cases tc ON tc.id=ids.id LEFT JOIN applications a ON a.id=tc.application_id`,[remaining]);
             const appKey=apps[0]?.key;
-            const decision=apps.length===1 && appKey && (!candidate.metadata?.application_key || candidate.metadata.application_key===appKey)
+            const oneApplication=apps.length===1 && appKey && (!candidate.metadata?.application_key || candidate.metadata.application_key===appKey);
+            // No rules were ever agreed for this application, so an ordinary run of it has none to follow and none to check.
+            // Delegated work (a GPW task, a delivery) is different: it was promised under the rules, so it still needs them.
+            if (oneApplication && !candidate.metadata?.gpw_revision && candidate.trigger_source!=='gpw-task' && !(await isOnboarded(appKey))) {
+              context={application:appKey,unguided:true};
+            } else {
+            const decision=oneApplication
               ? await authorize(appKey,'run',candidate.metadata?.gpw_revision)
               : blocked('GPW execution must belong to one known application.');
             if (!decision.ok) {
@@ -871,7 +889,9 @@ export async function executionRoutes(app: FastifyInstance) {
                 metadata=metadata || jsonb_build_object('gpw_blocked',$2::text) WHERE id=$1`,[candidate.id,decision.error]);
               continue;
             }
-            context=workerContext(decision.context);
+            // An ordinary run is held to the rules only (rules_revision): a fix to the application's code must not stop its tests.
+            context=workerContext(candidate.metadata?.gpw_revision ? decision.context : {...decision.context,revision:decision.context.rules_revision});
+            }
           }
           picked = candidate;
           pickedWeight = weight;
@@ -892,6 +912,7 @@ export async function executionRoutes(app: FastifyInstance) {
         // The run records the build it is about to test: the commit registered on the
         // environment (config.deployment) at the moment a worker starts. A build the
         // caller passed in metadata.build (a deploy pipeline knows best) is kept.
+        const claimId = randomUUID();
         const { rows: updated } = await client.query(
           `UPDATE executions e SET status = 'running', worker_id = $2, started_at = now(),
                   metadata = COALESCE((
@@ -904,7 +925,7 @@ export async function executionRoutes(app: FastifyInstance) {
                   || $5::jsonb
                   || CASE WHEN $6::int IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('weight', $6::int, 'weight_class', $7::text) END
            WHERE e.id = $1 RETURNING *`,
-          [picked.id, workerId, lane, serialGroup, JSON.stringify(context?{gpw_revision:context.revision,application_key:context.application}:{}), pickedWeight, pickedWeight === null ? null : weightClassOf(pickedWeight)]
+          [picked.id, workerId, lane, serialGroup, JSON.stringify({claim_id:claimId,...(context?{application_key:context.application}:{}),...(context && 'revision' in context?{gpw_revision:context.revision}:{})}), pickedWeight, pickedWeight === null ? null : weightClassOf(pickedWeight)]
         );
         await client.query(
           `UPDATE workers SET last_heartbeat = now(), status = 'busy', current_load = current_load + 1
@@ -915,6 +936,7 @@ export async function executionRoutes(app: FastifyInstance) {
         // screen shows the skipped ones); the worker is handed only the runnable ones.
         const all: string[] = (updated[0].test_case_ids || []).map(String);
         if (context) updated[0].gpw_context=context;
+        updated[0].claim_id = claimId;
         if (runnable.length === all.length) return updated[0];
         return { ...updated[0], test_case_ids: runnable, skipped_suspended_case_ids: all.filter((id) => !runnable.includes(id)) };
       });
@@ -934,7 +956,7 @@ export async function executionRoutes(app: FastifyInstance) {
       );
       if (!exec.rows[0]) return reply.status(404).send({ error: 'Execution not found' });
       // A cancelled run takes no more results: the worker reads this as "stop".
-      if (exec.rows[0].status === 'cancelled') {
+      if (exec.rows[0].status === 'cancelled' || claimMismatch(req.headers, exec.rows[0].metadata?.claim_id)) {
         return reply.status(409).send({ error: 'Execution was cancelled', code: 'execution_cancelled' });
       }
 
@@ -1003,6 +1025,10 @@ export async function executionRoutes(app: FastifyInstance) {
     '/api/v1/executions/:id/complete',
     async (req, reply) => {
       const status = req.body?.status || 'passed';
+      const { rows: held } = await query(`SELECT metadata->>'claim_id' AS claim_id FROM executions WHERE id::text = $1 OR key = $1`, [req.params.id]);
+      if (claimMismatch(req.headers, held[0]?.claim_id)) {
+        return reply.status(409).send({ error: 'The run was handed to another worker', code: 'execution_cancelled' });
+      }
       const metadataPatch =
         req.body?.metadata && typeof req.body.metadata === 'object' && !Array.isArray(req.body.metadata)
           ? req.body.metadata
