@@ -19,13 +19,11 @@ import { findJargon, narrateStep, screenFields, plainStatus, describePath, type 
 
 const SB_CTX: AppContext = { appKey: 'sand-bench', defaultEnvironment: 'sand-bench-local', team: 'Sand Bench team' };
 const TE_CTX: AppContext = { appKey: 'gavriq-test-engine', defaultEnvironment: 'engine-local', fixtureEnvironment: 'engine-staging', team: 'Test Engine team' };
-const SFS_APP_CTX: AppContext = { appKey: 'sfs', defaultEnvironment: 'sfs-local', team: 'SFS team' };
 const SFS_CTX: AppContext = { appKey: 'gavriq-sfs-enterprise', defaultEnvironment: 'gavriq-sfs-enterprise-local', team: 'SFS team' };
 const APPS: Array<[string, CaseDef[], SuiteDef[], AppContext]> = [
   ['sand-bench', SANDBENCH_CASES, SANDBENCH_SUITES, SB_CTX],
   ['gavriq-test-engine', ENGINE_CASES, ENGINE_SUITES, TE_CTX],
-  ['gavriq-sfs-enterprise', SFS_CASES, SFS_SUITES, SFS_CTX],
-  ['sfs', SFS_ALL_CASES, SFS_ALL_SUITES, SFS_APP_CTX],
+  ['gavriq-sfs-enterprise', [...SFS_CASES, ...SFS_ALL_CASES], [...SFS_SUITES, ...SFS_ALL_SUITES], SFS_CTX],
 ];
 const suiteOf = (suites: SuiteDef[], c: CaseDef) => suites.find((s) => s.key === c.suiteKey);
 

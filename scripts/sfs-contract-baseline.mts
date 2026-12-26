@@ -217,11 +217,14 @@ async function main() {
 
   if (engine) {
     const { SFS_ALL_CASES } = await import('../apps/api/src/catalog/sfs-app-cases.ts');
-    const res = await fetch(`${engine.replace(/\/$/, '')}/api/v1/test-cases?application_key=sfs&include_archived=1&limit=50000`, { signal: AbortSignal.timeout(120_000) });
+    // The application also holds the platform cases of catalog/sfs-cases.ts; specified-only ones are drafts, never active.
+    const { SFS_CASES } = await import('../apps/api/src/catalog/sfs-cases.ts');
+    const catalogue = [...SFS_ALL_CASES, ...SFS_CASES.filter((c) => !c.specifiedOnly)].map((c) => c.key);
+    const res = await fetch(`${engine.replace(/\/$/, '')}/api/v1/test-cases?application_key=gavriq-sfs-enterprise&include_archived=1&limit=50000`, { signal: AbortSignal.timeout(120_000) });
     if (!res.ok) throw new Error(`engine answered ${res.status}`);
     const rows = ((await res.json()) as { data: Array<{ key: string; lifecycle: string }> }).data;
-    const gaps = registrationGaps(SFS_ALL_CASES.map((c) => c.key), rows);
-    console.log(`engine: ${rows.filter((r) => r.lifecycle === 'active').length} active sfs cases, catalogue: ${SFS_ALL_CASES.length}`);
+    const gaps = registrationGaps(catalogue, rows);
+    console.log(`engine: ${rows.filter((r) => r.lifecycle === 'active').length} active SFS cases, catalogue: ${catalogue.length}`);
     problems.push(...gaps);
   }
 

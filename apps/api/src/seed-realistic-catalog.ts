@@ -59,7 +59,6 @@ const SEED_KEEP_EDITED = ([
 const APP_CONTEXT: Record<string, AppContext> = {
   'sand-bench': { appKey: 'sand-bench', defaultEnvironment: 'sand-bench-local', team: 'Sand Bench team' },
   'gavriq-test-engine': { appKey: 'gavriq-test-engine', defaultEnvironment: 'engine-local', fixtureEnvironment: 'engine-staging', team: 'Test Engine team' },
-  sfs: { appKey: 'sfs', defaultEnvironment: 'sfs-local', team: 'SFS team' },
   'gavriq-sfs-enterprise': { appKey: 'gavriq-sfs-enterprise', defaultEnvironment: 'gavriq-sfs-enterprise-local', team: 'SFS team' },
 };
 
@@ -220,7 +219,7 @@ const SFS_INTEGRATION_VARS = {
 };
 const SFS_SECRET_ENV = { sfs_password: 'SFS_DEV_PASSWORD', sfs_intake_key: 'SFS_INTAKE_API_KEY' };
 
-const APPLICATIONS = ['sand-bench', 'gavriq-test-engine', 'gavriq-sfs-enterprise', 'sfs'];
+const APPLICATIONS = ['sand-bench', 'gavriq-test-engine', 'gavriq-sfs-enterprise'];
 const argv = process.argv.slice(2);
 const ONLY_APP = argv.includes('--app') ? argv[argv.indexOf('--app') + 1] : undefined;
 const WITH_SUITES = !argv.includes('--no-suites');
@@ -494,31 +493,26 @@ async function main() {
     console.log(`Seeded ${teCount} Test Engine self-test cases across ${engineSuites.length} ${grouping}.`);
   }
   if (wanted('gavriq-sfs-enterprise')) {
-    const sfsSuites = [...SFS_SUITES, recordAndPlaySuite('gavriq-sfs-enterprise')];
+    // One SFS application: the platform cases and the generated contract, persona, console and Sand Bench catalogue
+    // (catalog/sfs-app-cases.ts). Their case and suite keys are disjoint (tests/sfs-app-catalog.test.ts).
+    const sfsCases = [...SFS_CASES, ...SFS_ALL_CASES];
+    const sfsSuites = [...SFS_SUITES, ...SFS_ALL_SUITES, recordAndPlaySuite('gavriq-sfs-enterprise')];
+    const sfsTypes = [...SFS_TYPES, ...SFS_APP_TYPES.filter((t) => !SFS_TYPES.some((o) => o.key === t.key))];
     const sfsId = await upsertApplication(
       'gavriq-sfs-enterprise', 'GAVRIQ SFS Enterprise',
       'Sanctions and fraud screening platform under test: platform API (intake over API, Kafka, MQ and FTP; audit; tenancy; access), web console, App Assist and the event framework.',
-      [...SFS_TYPES, RECORD_AND_PLAY_TYPE], sfsSuites, SFS_CASES
+      [...sfsTypes, RECORD_AND_PLAY_TYPE], sfsSuites, sfsCases
     );
     const sfsConfig = { application_key: 'gavriq-sfs-enterprise', secret_env: SFS_SECRET_ENV };
     await upsertEnvironment('gavriq-sfs-enterprise-local', 'SFS · local Docker (development)', 'docker', SFS_LOCAL_VARS.api, SFS_LOCAL_VARS, ['gavriq-sfs-enterprise'], sfsConfig);
     await upsertEnvironment('gavriq-sfs-enterprise-integration', 'SFS · Sand Bench integration (Kafka, MQ, FTP; development)', 'integration', SFS_INTEGRATION_VARS.api, SFS_INTEGRATION_VARS, ['gavriq-sfs-enterprise'], sfsConfig);
-    const sfsCount = await seedSuitesAndCases(sfsId, 'gavriq-sfs-enterprise', sfsSuites, SFS_CASES);
-    const specified = SFS_CASES.filter((c) => c.specifiedOnly).length;
-    console.log(`Seeded ${sfsCount} SFS cases (${sfsCount - specified} executable, ${specified} specified only) across ${sfsSuites.length} ${grouping}.`);
-  }
-  if (wanted('sfs')) {
-    const sfsId = await upsertApplication(
-      'sfs', 'SFS Enterprise',
-      'GAVRIQ SFS Enterprise (sanctions and fraud screening): platform API, console, App Assist, and its integration with Sand Bench over REST, Kafka, IBM MQ and FTP.',
-      SFS_APP_TYPES, SFS_ALL_SUITES, SFS_ALL_CASES
-    );
-    // Environments are shared with scripts/sfs-register.mts (catalog/sfs-environments.ts).
+    // sfs-local, sfs-sbe-preprod and sfs-sandbox (catalog/sfs-environments.ts): the only environment that allows writes is the throwaway API.
     for (const e of sfsEnvironments()) {
-      await upsertEnvironment(e.key, e.name, e.envType, e.baseUrl, e.vars, ['sfs'], { application_key: 'sfs', secret_env: e.secretEnv }, e.safety);
+      await upsertEnvironment(e.key, e.name, e.envType, e.baseUrl, e.vars, ['gavriq-sfs-enterprise'], { application_key: 'gavriq-sfs-enterprise', secret_env: e.secretEnv }, e.safety);
     }
-    const sfsCount = await seedSuitesAndCases(sfsId, 'sfs', SFS_ALL_SUITES, SFS_ALL_CASES);
-    console.log(`Seeded ${sfsCount} SFS cases across ${SFS_ALL_SUITES.length} ${grouping}.`);
+    const sfsCount = await seedSuitesAndCases(sfsId, 'gavriq-sfs-enterprise', sfsSuites, sfsCases);
+    const specified = sfsCases.filter((c) => c.specifiedOnly).length;
+    console.log(`Seeded ${sfsCount} SFS cases (${sfsCount - specified} executable, ${specified} specified only) across ${sfsSuites.length} ${grouping}.`);
   }
   console.log('Catalog definitions seeded. Live execution results are separate; seeding does not verify the application.');
 

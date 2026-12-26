@@ -25,7 +25,7 @@ const BASELINE: { source?: { commit?: string }; operations: Op[]; personas: Pers
 
 export const SFS_BASELINE_COMMIT = BASELINE.source?.commit || '';
 
-export const SFS_SMOKE_SUITE: SuiteDef = { key: 'sfs-smoke', name: 'SFS smoke', description: 'The SFS API, console and App Assist answer at the addresses the environment names, and a dev persona can sign in.', typeKey: 'smoke', category: 'qa' };
+export const SFS_SMOKE_SUITE: SuiteDef = { key: 'sfs-platform-smoke', name: 'SFS platform smoke', description: 'The SFS API, console and App Assist answer at the addresses the environment names, and a dev persona can sign in.', typeKey: 'smoke', category: 'qa' };
 export const SFS_CONTRACT_SUITE: SuiteDef = { key: 'sfs-api-contract', name: 'SFS API contract', description: 'One case per operation of the SFS platform API contract: reads answer as documented, writes refuse an unsigned caller and never fail with a server error.', typeKey: 'api', category: 'qa' };
 export const SFS_AUTHZ_SUITE: SuiteDef = { key: 'sfs-authz-matrix', name: 'SFS access by persona', description: 'Every protected read as each of the six dev personas and without signing in: who may read gets an answer, everyone else is refused.', typeKey: 'penTesting', category: 'qc' };
 
