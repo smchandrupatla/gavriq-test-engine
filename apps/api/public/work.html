@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code work — GAVRIQ Test Engine</title>
+<style>
+:root { --bg:#f6f7f9; --fg:#1d232b; --muted:#5b6674; --line:#d9dee5; --card:#fff; --accent:#2457c5; --warn:#b45309; --good:#067647; }
+@media (prefers-color-scheme: dark) { :root { --bg:#101418; --fg:#e8edf3; --muted:#9aa6b4; --line:#2a323c; --card:#171d24; --accent:#7aa2ff; --warn:#f0a040; --good:#5fd39a; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 system-ui, Segoe UI, Roboto, sans-serif; }
+main { max-width:1100px; margin:0 auto; padding:16px; display:grid; gap:16px; }
+h1 { font-size:18px; margin:0; } h2 { font-size:15px; margin:0 0 8px; }
+header { display:flex; gap:16px; align-items:baseline; justify-content:space-between; flex-wrap:wrap; }
+a { color:var(--accent); }
+section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; min-width:0; }
+.scroll { overflow-x:auto; }
+table { width:100%; border-collapse:collapse; }
+th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { color:var(--muted); font-size:12px; }
+.muted { color:var(--muted); } .good { color:var(--good); } .warn { color:var(--warn); }
+button { font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:5px 10px; cursor:pointer; }
+button.link { border:0; background:none; padding:0; color:var(--accent); text-align:left; }
+button:focus-visible, a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+pre { overflow:auto; max-height:420px; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px; font-size:12px; }
+ol { margin:0; padding-left:20px; } li { margin:4px 0; overflow-wrap:anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Code work</h1><a href="/#/workers">Back to the Workers View</a></header>
+  <p id="error" class="warn" role="alert" hidden></p>
+  <section><h2>Applications</h2><div class="scroll"><table><thead><tr><th>Application</th><th>Code work</th><th>A finished fix</th><th>Jira tasks</th></tr></thead><tbody id="apps"></tbody></table></div></section>
+  <section id="one" hidden aria-live="polite"></section>
+  <section><h2>Fixes and tasks</h2><div class="scroll"><table><thead><tr><th>Item</th><th>State</th><th>Check-in</th><th>Updated</th></tr></thead><tbody id="items"></tbody></table></div></section>
+</main>
+<script>
+const STATES = { queued:'Waiting for a worker', working:'Being worked on', awaiting_ok:'Waits for your OK', needs_person:'Needs a person', checked_in:'Checked in', proving:'Checked in, running the case', proved:'Checked in, the case passes', cancelled:'Cancelled' };
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const row = (...cells) => { const r = el('tr'); for (const c of cells) { const d = el('td'); d.append(c instanceof Node ? c : document.createTextNode(c ?? '')); r.append(d); } return r; };
+const when = (t) => t ? new Date(t).toLocaleString() : '';
+async function api(path, options) {
+  const res = await fetch('/api/v1/work-items' + path, options);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || 'The engine answered ' + res.status);
+  return body.data;
+}
+function fail(err) { $('error').hidden = !err; $('error').textContent = err ? err.message : ''; }
+const stateOf = (i) => i.status === 'queued' && i.sensitive && !i.go_at ? 'Security-sensitive: waits for your go' : STATES[i.status] || i.status;
+async function act(item, action) {
+  try {
+    await api('/' + item.id + '/' + action, { method:'POST', headers:{ 'content-type':'application/json' }, body: JSON.stringify({ patch_sha: item.patch_sha }) });
+    await load(); await open(item.id);
+  } catch (err) { fail(err); }
+}
+async function open(id) {
+  try {
+    const i = await api('/' + id), box = $('one');
+    box.replaceChildren(el('h2', i.key + ' · ' + i.title), el('p', stateOf(i) + (i.reason ? ': ' + i.reason : '')));
+    const buttons = el('p');
+    const button = (label, action) => { const b = el('button', label); b.onclick = () => act(i, action); buttons.append(b, ' '); };
+    if (i.status === 'queued' && i.sensitive && !i.go_at) button('Go ahead', 'go');
+    if (i.status === 'awaiting_ok') button('Check in this change', 'approve');
+    if (['needs_person', 'awaiting_ok', 'cancelled'].includes(i.status)) button('Try again from the start', 'retry');
+    if (!['proved', 'cancelled'].includes(i.status)) button('Cancel', 'cancel');
+    box.append(buttons);
+    if (i.patch) box.append(el('pre', i.patch));
+    const list = el('ol');
+    for (const e of i.events) list.append(el('li', when(e.at) + ' · ' + e.by + ' · ' + e.event.replaceAll('_', ' ') + (e.detail ? ': ' + e.detail : '')));
+    box.append(list); box.hidden = false; fail(null);
+  } catch (err) { fail(err); }
+}
+async function load() {
+  try {
+    const [apps, items] = await Promise.all([api('/applications'), api('')]);
+    $('apps').replaceChildren(...apps.map((a) => row(a.application, el('span', a.ready ? 'On' : a.enabled ? 'On, but held: ' + a.reason : 'Off', a.ready ? 'good' : a.enabled ? 'warn' : 'muted'),
+      a.delivery === 'direct' ? 'Goes to ' + a.branch + ' once the checks pass' : 'Waits for your OK', a.jira ? a.jira.project + (a.jira.label ? ', labelled ' + a.jira.label : ', every open issue') : 'None')));
+    $('items').replaceChildren(...(items.length ? items.map((i) => {
+      const name = el('button', i.key + ' · ' + i.title, 'link'); name.onclick = () => open(i.id);
+      return row(name, el('span', stateOf(i), i.status === 'proved' ? 'good' : ['awaiting_ok', 'needs_person'].includes(i.status) || (i.status === 'queued' && i.sensitive && !i.go_at) ? 'warn' : ''),
+        i.commit_sha ? i.commit_sha.slice(0, 12) + ' to ' + i.branch + ', ' + (i.files || []).length + ' file(s), not reviewed by a person' : '', when(i.updated_at));
+    }) : [row('Nothing yet. A failing case appears here once its defect is sent and marked as the application’s fault.')]));
+    fail(null);
+  } catch (err) { fail(err); }
+}
+load(); setInterval(load, 15000);
+</script>
+</body>
+</html>

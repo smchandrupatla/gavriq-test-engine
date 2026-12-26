@@ -901,7 +901,8 @@ function renderSideNav(){
   h+=navSection('defects','Defects',
     navItem('fixes',null,'Fix log',Array.isArray(state.fixProposals)?state.fixProposals.filter(p=>p.status==='pending'||p.status==='claimed').length||null:null)+
     navItem('defect-log',null,'Defect log',Array.isArray(state.defectLog&&state.defectLog.rows)?state.defectLog.rows.length||null:null)+
-    navItem('defect-dashboard',null,'Defect dashboard'),
+    navItem('defect-dashboard',null,'Defect dashboard')+
+    `<a class="nav-item" href="/work">Code work</a>`,
     ['fixes','defect-log','defect-dashboard'].includes(V));
   // Reports: reports, insights and the defect log (defects are the engine's "findings" report).
   h+=navSection('reports','Reports',
@@ -1828,7 +1829,7 @@ function renderWorkersView(){
   // Owner decision 2026-12-24: count the workers by the job they are doing (worker-jobs.ts sets w.job / fixer.job).
   const fixers=state.fixers||[];
   const jobs=[...workers.map(w=>w.job||{kind:'idle'}),...fixers.map(f=>f.job||{kind:'fixing'})];
-  const kinds=[['running','Running cases'],['fixing','Fixing a case'],['test_review','Test review'],['qa_review','QA/QC review'],['gpw_role','GPW role work'],['idle','Idle']];
+  const kinds=[['running','Running cases'],['fixing','Fixing a case'],['code_work','Fixing application code'],['test_review','Test review'],['qa_review','QA/QC review'],['gpw_role','GPW role work'],['idle','Idle']];
   const counts=`<div class="job-counts" aria-label="Workers by job">${kinds.map(([k,label])=>{const n=jobs.filter(j=>j.kind===k).length;return `<span class="job-count${k==='idle'||!n?' quiet':''}"><b>${n}</b> ${esc(label)}</span>`;}).join('')}</div>`;
   const fixerCards=fixers.map(f=>`<div class="card worker-card"><div class="card-head"><h3>${esc(f.agent_id||'fix agent')}</h3>${badge('running')}</div><div class="worker-role">${esc(f.job?.label||'Fixing a case')}</div><div class="muted small">fix agent on the host · claimed ${esc(f.claimed_at?ago(f.claimed_at):'unknown')}</div></div>`).join('');
   const fixerSection=fixers.length?`<div class="group-head"><div><h2>Fix agents</h2><span class="muted small">${plural(fixers.length,'agent')} holding a fix or review</span></div></div><div style="display:flex;flex-direction:column;gap:8px">${fixerCards}</div>`:'';

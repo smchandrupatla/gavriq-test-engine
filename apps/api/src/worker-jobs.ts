@@ -12,12 +12,13 @@
 
 import { PASSES_TO_PROVE } from './case-ownership.js';
 
-export type JobKind = 'running' | 'gpw_role' | 'qa_review' | 'fixing' | 'test_review' | 'idle' | 'offline';
+export type JobKind = 'running' | 'gpw_role' | 'qa_review' | 'fixing' | 'code_work' | 'test_review' | 'idle' | 'offline';
 
 /** The order the counts are shown in, with the plain name of each job. */
 export const JOB_KINDS: Array<{ kind: JobKind; label: string }> = [
   { kind: 'running', label: 'Running cases' },
   { kind: 'fixing', label: 'Fixing a case' },
+  { kind: 'code_work', label: 'Fixing application code' },
   { kind: 'test_review', label: 'Test review' },
   { kind: 'qa_review', label: 'QA/QC review' },
   { kind: 'gpw_role', label: 'GPW role work' },
@@ -85,6 +86,11 @@ export function fixerJob(p: FixClaim): Job {
   return REVIEW_SOURCES.includes(String(p.source || ''))
     ? { kind: 'test_review', label: short(`Reviewing ${key}`) }
     : { kind: 'fixing', label: short(`Fixing ${key}`) };
+}
+
+/** A builder's job from the work item it holds (work-items.ts). */
+export function builderJob(w: { key: string; kind: string; title: string }): Job {
+  return { kind: 'code_work', label: short(`${w.kind === 'jira_task' ? 'Jira task' : 'Code fix'} ${w.key} · ${w.title}`) };
 }
 
 /** How many of the given jobs are of each kind; every kind is present, zero included. */

@@ -1,0 +1,41 @@
+{
+  "sand-bench": {
+    "enabled": false,
+    "delivery": "direct",
+    "repo": "smchandrupatla/sand-bench-enterprise",
+    "branch": "main",
+    "source": ["apps/**", "lib/**"],
+    "tests": ["tests/**"],
+    "protected": ["db/**", "apps/api/src/security/**"],
+    "setup": [["npm", "ci"]],
+    "checks": [["npm", "run", "typecheck"], ["npm", "test"]],
+    "after_checkin": "wait",
+    "jira": { "project": "KAN", "label": "engine-worker", "types": ["Bug", "Task"], "in_progress": "In Progress", "review": "In Review" }
+  },
+  "gavriq-sfs-enterprise": {
+    "enabled": false,
+    "delivery": "direct",
+    "repo": "gavriqlabsglobal/gavriq-sfs-enterprise",
+    "branch": "main",
+    "source": ["services/**", "libs/**", "apps/**", "web/**"],
+    "tests": ["tests/**", "**/*_test.go", "**/*.test.ts", "**/test_*.py"],
+    "protected": ["db/**", "contracts/**", "evidence/**", "tools/**", "services/keymgmt/**", "services/keyrelease/**"],
+    "setup": [["make", "tools"]],
+    "checks": [["make", "verify"]],
+    "after_checkin": "wait",
+    "jira": { "project": "GSFSE", "label": "engine-worker", "types": ["Bug", "Task"], "in_progress": "In Progress", "review": "In Review" }
+  },
+  "gavriq-test-engine": {
+    "enabled": false,
+    "delivery": "direct",
+    "repo": "smchandrupatla/gavriq-test-engine",
+    "branch": "main",
+    "source": ["apps/**", "scripts/**"],
+    "tests": ["tests/**"],
+    "protected": ["config/**", "targets/**", "apps/builder/**", "apps/jira-worker/**", "apps/api/src/app-work.ts", "apps/api/src/work-items.ts", "apps/api/src/gpw-*.ts", "apps/api/src/run-guards.ts", "apps/api/src/middleware/**", "apps/api/src/db/**"],
+    "setup": [["npm", "ci"]],
+    "checks": [["npm", "run", "typecheck"], ["npm", "test"]],
+    "after_checkin": "wait",
+    "jira": { "project": "KAN", "label": "engine-worker-self", "types": ["Bug", "Task"], "in_progress": "In Progress", "review": "In Review" }
+  }
+}

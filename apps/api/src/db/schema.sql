@@ -1266,6 +1266,57 @@ CREATE TABLE IF NOT EXISTS feedback_loops (
   updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Code work (work-items.ts, docs/APP-WORK.md): a failing case whose application is at fault, or a Jira issue, that a
+-- builder fixes in the application's own repository. work_item_events is the record a person reads: every step and check-in.
+CREATE SEQUENCE IF NOT EXISTS work_item_key_seq;
+CREATE TABLE IF NOT EXISTS work_items (
+  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  key              TEXT NOT NULL UNIQUE DEFAULT 'WI-' || lpad(nextval('work_item_key_seq')::text, 6, '0'),
+  kind             TEXT NOT NULL,                        -- code_fix|jira_task
+  application_key  TEXT NOT NULL,
+  source_ref       TEXT NOT NULL,                        -- the defect's key, or the Jira issue's key
+  title            TEXT NOT NULL,
+  detail           JSONB NOT NULL DEFAULT '{}'::jsonb,   -- what the builder is given
+  priority         INT NOT NULL DEFAULT 50,              -- lower first
+  case_key         TEXT,
+  environment_key  TEXT,
+  defect_id        UUID REFERENCES defects(id) ON DELETE SET NULL,
+  status           TEXT NOT NULL DEFAULT 'queued',       -- queued|working|awaiting_ok|needs_person|checked_in|proving|proved|cancelled
+  sensitive        BOOLEAN NOT NULL DEFAULT false,       -- waits for a person's go before a worker starts
+  go_by            TEXT,
+  go_at            TIMESTAMPTZ,
+  attempts         INT NOT NULL DEFAULT 0,
+  not_before       TIMESTAMPTZ,
+  worker_id        TEXT,
+  claim_id         UUID,
+  claimed_at       TIMESTAMPTZ,
+  lease_until      TIMESTAMPTZ,
+  patch            TEXT,                                 -- the finished change, while it waits for an OK
+  patch_sha        TEXT,
+  approved_by      TEXT,
+  approved_at      TIMESTAMPTZ,
+  commit_sha       TEXT,
+  branch           TEXT,
+  files            JSONB NOT NULL DEFAULT '[]'::jsonb,
+  checks           JSONB NOT NULL DEFAULT '{}'::jsonb,
+  checked_in_at    TIMESTAMPTZ,
+  proof_run_id     TEXT,
+  reason           TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS work_items_one_per_source ON work_items (application_key, kind, source_ref);
+CREATE INDEX IF NOT EXISTS work_items_status_idx ON work_items (status, priority, created_at);
+CREATE TABLE IF NOT EXISTS work_item_events (
+  id            BIGSERIAL PRIMARY KEY,
+  work_item_id  UUID NOT NULL REFERENCES work_items(id) ON DELETE CASCADE,
+  at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+  by            TEXT NOT NULL,
+  event         TEXT NOT NULL,                           -- queued|started|step|checked_in|proved|…
+  detail        TEXT
+);
+CREATE INDEX IF NOT EXISTS work_item_events_item_idx ON work_item_events (work_item_id, id);
+
 -- ---------------------------------------------------------------------------
 -- Seed baseline application (Sand Bench)
 -- ---------------------------------------------------------------------------

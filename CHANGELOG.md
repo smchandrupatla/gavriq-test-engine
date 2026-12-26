@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+**Added — Workers that fix application code and take Jira tasks (docs/APP-WORK.md)**
+- A builder (`apps/builder`, `npm run start:builder`) takes a failing case whose application is at fault, or an issue an application's settings let it take, changes the code in its own copy of the repository, and checks in to `main` once a new test fails without the change and every check passes with it. The case then proves the fix; a Jira issue goes to In Review.
+- **Off for every application** until its entry in `config/app-work.json` is switched on. `delivery: "ask"` holds a finished change for an OK. Existing tests, dependency and automation files, rules and secrets are refused by code; security-sensitive work waits for a person; changed rule documents and missing `apply_source` stop it.
+- Every step and check-in is on the new Code work page (`/work`) and in `/api/v1/work-items`; the Workers View counts builders at work. With RBAC on, builders need `workers:manage` and a person's decisions need `tests:approve`.
+- Tests: `tests/builder.test.ts` (throwaway repositories), `tests/work-items.test.ts` (engine routes, database and a stand-in Jira; needs `GPW_TEST_DATABASE_URL`).
+
 **Changed — The engine is separate from every application (owner decision, 2026-12-26)**
 - Taken out: the client module and Compose overlay that wired App Assist to the engine (`apps/app-assist/gpw.mjs`, `compose.app-assist.yaml`), the engine routes made for App Assist's overview (`/api/v1/gpw/portal/…`), the readiness check that called App Assist, and the App Assist name on the engine's own delivery page, now at `/team/<application>/`. Runs from a GPW task are marked `gpw-task`.
 - An application is reached only over the addresses of its environment. Test: `tests/isolation.test.ts`.

@@ -9,7 +9,7 @@ import { authorize, statusOf } from '../gpw-context.js';
 import { roles } from '../../../worker/src/gpw-roles.js';
 import { computeOverviewInsights } from '../overview-insights.js';
 import { sharedRead, type SharedCache } from '../lib/shared-read.js';
-import { fixerJob, workerJob } from '../worker-jobs.js';
+import { fixerJob, builderJob, workerJob } from '../worker-jobs.js';
 
 /**
  * Lean read models for the unified console (apps/api/public/catalog).
@@ -485,7 +485,7 @@ export async function uiRoutes(app: FastifyInstance) {
     const since = parseSince(q.since);
     const envId = await resolveEnvironmentId(q.environment_id);
 
-    const [executions, workers, changed, sig, envDeployment, elsewhere, fixers] = await Promise.all([
+    const [executions, workers, changed, sig, envDeployment, elsewhere, fixers, builders] = await Promise.all([
       query(
         `SELECT e.id, e.key, e.name, e.status, e.trigger_source, e.test_suite_id, e.worker_id,
                 e.metadata->>'run_group' AS run_id,
@@ -611,6 +611,7 @@ export async function uiRoutes(app: FastifyInstance) {
            FROM fix_proposals WHERE status = 'claimed' AND claimed_at > now() - interval '30 minutes'
           ORDER BY agent_id, claimed_at`
       ),
+      query(`SELECT key, kind, title, case_key, worker_id, claimed_at FROM work_items WHERE status = 'working' AND lease_until > now() ORDER BY claimed_at`),
     ]);
 
     // Deploy-failure loop for this app+env (if one is open): the console banners
@@ -628,7 +629,8 @@ export async function uiRoutes(app: FastifyInstance) {
         active_elsewhere: elsewhere.rows,
         // Each worker's job in one line (worker-jobs.ts), so the Workers View can count workers by job.
         workers: workers.rows.map((w: any) => ({ ...w, job: workerJob(w, executions.rows.filter((e: any) => e.worker_id === w.id && ['running', 'preparing'].includes(e.status))) })),
-        fixers: fixers.rows.map((p: any) => ({ agent_id: p.agent_id, case_key: p.case_key, claimed_at: p.claimed_at, job: fixerJob(p) })),
+        fixers: [...fixers.rows.map((p: any) => ({ agent_id: p.agent_id, case_key: p.case_key, claimed_at: p.claimed_at, job: fixerJob(p) })),
+          ...builders.rows.map((b: any) => ({ agent_id: b.worker_id, case_key: b.case_key, claimed_at: b.claimed_at, job: builderJob(b) }))],
         gpw_context: {...statusOf(await authorize(appKey,'brief')),application:appKey,
           roles:Object.entries(roles).map(([id,r])=>({id,title:r.title}))},
         changed: changed.rows,
