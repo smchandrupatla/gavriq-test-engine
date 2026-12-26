@@ -31,6 +31,7 @@ import type { PoolClient } from 'pg';
 import { SANDBENCH_TYPES } from './catalog/sandbench-cases.js';
 import { SANDBENCH_ALL_CASES, SANDBENCH_ALL_SUITES } from './catalog/sandbench-catalog.js';
 import { ENGINE_CASES, ENGINE_SUITES, ENGINE_TYPES } from './catalog/engine-cases.js';
+import { SFS_ALL_CASES, SFS_ALL_SUITES, SFS_TYPES } from './catalog/sfs-cases.js';
 import { RECORD_AND_PLAY_TYPE, recordAndPlaySuite } from './catalog/record-and-play-cases.js';
 import type { CaseDef, SuiteDef, TypeMeta } from './catalog/types.js';
 import { screenFields, type AppContext } from './catalog/plain-language.js';
@@ -54,6 +55,7 @@ const SEED_KEEP_EDITED = ([
 const APP_CONTEXT: Record<string, AppContext> = {
   'sand-bench': { appKey: 'sand-bench', defaultEnvironment: 'sand-bench-local', team: 'Sand Bench team' },
   'gavriq-test-engine': { appKey: 'gavriq-test-engine', defaultEnvironment: 'engine-local', fixtureEnvironment: 'engine-staging', team: 'Test Engine team' },
+  sfs: { appKey: 'sfs', defaultEnvironment: 'sfs-local', team: 'SFS team' },
 };
 
 // Demo persona defaults are the DOCUMENTED, fictional dev-only identities from
@@ -182,7 +184,33 @@ const SAFETY = {
   security_scan: 'allowed',
 };
 
-const APPLICATIONS = ['sand-bench', 'gavriq-test-engine'];
+// SFS (EP-49 GSFSE-1732, S-H1 GSFSE-1740): the standing SFS stack, the Sand Bench + SFS integration stack and a
+// throwaway SFS API. The dev personas' password is the published dev-only default of an SFS started with
+// PLATFORM_ENV=dev (services/platform-api/routes_dev_login.go); a worker with SFS_DEV_PASSWORD set uses that instead.
+// Only sfs-sandbox defines sandbox_api and only sfs-sbe-preprod defines sbe_api, so a case that writes stops at the
+// worker's pre-flight check anywhere else (catalog/sfs-case-kit.ts).
+const SFS_PORTS = {
+  api: localUrl('SFS_LOCAL_API_URL', 'http://127.0.0.1:8080'),
+  web: localUrl('SFS_LOCAL_WEB_URL', 'http://127.0.0.1:8088'),
+  appAssist: localUrl('SFS_LOCAL_APP_ASSIST_URL', 'http://127.0.0.1:8787'),
+};
+const SFS_LOCAL_VARS = { ...SFS_PORTS, sfs_password: 'password' };
+const SFS_PREPROD_VARS = {
+  ...SFS_LOCAL_VARS,
+  // infra/integration/sandbench/README.md: the dedicated Sand Bench of project sbe-sfs-preprod and its demo administrator.
+  sbe_api: localUrl('SBE_SFS_PREPROD_API_URL', 'http://127.0.0.1:38787'),
+  sbe_web: localUrl('SBE_SFS_PREPROD_WEB_URL', 'http://127.0.0.1:38080'),
+  sbe_admin_username: 'admin',
+  sbe_admin_password: 'password',
+};
+const SFS_SANDBOX_VARS = { sandbox_api: localUrl('SFS_SANDBOX_API_URL', 'http://127.0.0.1:18180'), sfs_password: 'password' };
+const SFS_SECRET_ENV = { sfs_password: 'SFS_DEV_PASSWORD', sbe_admin_password: 'SBE_SFS_PREPROD_ADMIN_PASSWORD' };
+// Writes are allowed by policy only on the throwaway API; on the standing stacks the write cases cannot resolve their
+// target in any case. Load, soak and chaos need approval everywhere.
+const SFS_SAFETY = { ...SAFETY, write_api: 'prohibited', load: 'approval_required', soak: 'approval_required', chaos: 'approval_required', security_scan: 'allowed' };
+const SFS_SANDBOX_SAFETY = { ...SFS_SAFETY, write_api: 'allowed' };
+
+const APPLICATIONS = ['sand-bench', 'gavriq-test-engine', 'sfs'];
 const argv = process.argv.slice(2);
 const ONLY_APP = argv.includes('--app') ? argv[argv.indexOf('--app') + 1] : undefined;
 const WITH_SUITES = !argv.includes('--no-suites');
@@ -227,7 +255,7 @@ async function upsertApplication(key: string, name: string, description: string,
   return rows[0]!.id as string;
 }
 
-async function upsertEnvironment(key: string, name: string, envType: string, baseUrl: string, vars: Record<string, string>, applications: string[], extraConfig: Record<string, unknown> = {}) {
+async function upsertEnvironment(key: string, name: string, envType: string, baseUrl: string, vars: Record<string, string>, applications: string[], extraConfig: Record<string, unknown> = {}, safety: Record<string, string> = SAFETY) {
   await query(
     // config is merged so keys the seed does not own (e.g. deployment) survive a reseed.
     `INSERT INTO environments (key, name, env_type, base_url, config, safety_policy, status)
@@ -236,7 +264,7 @@ async function upsertEnvironment(key: string, name: string, envType: string, bas
        name = EXCLUDED.name, env_type = EXCLUDED.env_type, base_url = EXCLUDED.base_url,
        config = environments.config || EXCLUDED.config,
        safety_policy = EXCLUDED.safety_policy, status = 'active', updated_at = now()`,
-    [key, name, envType, baseUrl, JSON.stringify({ applications, vars, secret_env: SECRET_ENV, ...extraConfig }), JSON.stringify(SAFETY)]
+    [key, name, envType, baseUrl, JSON.stringify({ applications, vars, secret_env: SECRET_ENV, ...extraConfig }), JSON.stringify(safety)]
   );
   console.log('Environment:', key, '→', baseUrl);
 }
@@ -450,6 +478,18 @@ async function main() {
     await upsertEnvironment('engine-local', 'Test Engine · local Docker (development)', 'docker', HOST_VARS.engine, HOST_VARS, ['gavriq-test-engine'], { secret_env: HOST_SECRET_ENV });
     const teCount = await seedSuitesAndCases(teId, 'gavriq-test-engine', engineSuites, ENGINE_CASES);
     console.log(`Seeded ${teCount} Test Engine self-test cases across ${engineSuites.length} ${grouping}.`);
+  }
+  if (wanted('sfs')) {
+    const sfsId = await upsertApplication(
+      'sfs', 'SFS Enterprise',
+      'GAVRIQ SFS Enterprise (sanctions and fraud screening): platform API, console, App Assist, and its integration with Sand Bench over REST, Kafka, IBM MQ and FTP.',
+      SFS_TYPES, SFS_ALL_SUITES, SFS_ALL_CASES
+    );
+    await upsertEnvironment('sfs-local', 'SFS · local Docker (gavriq-sfs-platform)', 'docker', SFS_PORTS.web, SFS_LOCAL_VARS, ['sfs'], { application_key: 'sfs', secret_env: SFS_SECRET_ENV }, SFS_SAFETY);
+    await upsertEnvironment('sfs-sbe-preprod', 'SFS + Sand Bench · integration (sbe-sfs-preprod)', 'integration', SFS_PORTS.web, SFS_PREPROD_VARS, ['sfs'], { application_key: 'sfs', secret_env: SFS_SECRET_ENV }, SFS_SAFETY);
+    await upsertEnvironment('sfs-sandbox', 'SFS · throwaway API for write cases', 'docker', SFS_SANDBOX_VARS.sandbox_api, SFS_SANDBOX_VARS, ['sfs'], { application_key: 'sfs', secret_env: SFS_SECRET_ENV }, SFS_SANDBOX_SAFETY);
+    const sfsCount = await seedSuitesAndCases(sfsId, 'sfs', SFS_ALL_SUITES, SFS_ALL_CASES);
+    console.log(`Seeded ${sfsCount} SFS cases across ${SFS_ALL_SUITES.length} ${grouping}.`);
   }
   console.log('Catalog definitions seeded. Live execution results are separate; seeding does not verify the application.');
 
