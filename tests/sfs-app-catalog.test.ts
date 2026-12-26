@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs';
 import { SFS_ALL_CASES, SFS_ALL_SUITES, SFS_VIEWPORTS, sfsWidthPattern } from '../apps/api/src/catalog/sfs-app-cases.ts';
 import { SANDBENCH_ALL_CASES } from '../apps/api/src/catalog/sandbench-catalog.ts';
 import { ENGINE_CASES } from '../apps/api/src/catalog/engine-cases.ts';
+import { SFS_CASES, SFS_SUITES } from '../apps/api/src/catalog/sfs-cases.ts';
 import type { Baseline } from '../scripts/sfs-contract-baseline.mts';
 
 const BASELINE: Baseline = JSON.parse(readFileSync(new URL('../apps/api/src/catalog/sfs-contract-baseline.json', import.meta.url), 'utf8'));
@@ -31,6 +32,13 @@ describe('S-H1 the sfs application (GSFSE-1740)', () => {
     }
     const others = new Set([...SANDBENCH_ALL_CASES, ...ENGINE_CASES].map((c) => c.key));
     assert.deepEqual(SFS_ALL_CASES.filter((c) => others.has(c.key)).map((c) => c.key), []);
+  });
+
+  it('seeds beside the platform cases of gavriq-sfs-enterprise without taking over any of their keys', () => {
+    const theirs = new Set(SFS_CASES.map((c) => c.key));
+    assert.deepEqual(SFS_ALL_CASES.filter((c) => theirs.has(c.key)).map((c) => c.key), []);
+    const theirSuites = new Set(SFS_SUITES.map((x) => x.key));
+    assert.deepEqual(SFS_ALL_SUITES.filter((x) => theirSuites.has(x.key)).map((x) => x.key), []);
   });
 
   it('names a Jira key and one safety class on every case', () => {
