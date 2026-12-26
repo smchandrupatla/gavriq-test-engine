@@ -80,8 +80,17 @@ export function buildRegistration(cases: CaseDef[] = SFS_ALL_CASES, suites: Suit
 type Fetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ status: number; ok: boolean; json(): Promise<any> }>;
 
 /** Adds what the engine lacks, in dependency order. Returns what it added. */
-export async function register(engine: string, reg: Registration, http: Fetch = fetch as unknown as Fetch, dryRun = false) {
+export async function register(engine: string, reg: Registration, fetcher: Fetch = fetch as unknown as Fetch, dryRun = false) {
   const base = engine.replace(/\/+$/, '');
+  // A loaded engine drops connections; a POST that landed before the drop answers 409 on the retry.
+  const http: Fetch = async (url, init) => {
+    for (let attempt = 1; ; attempt++) {
+      try { return await fetcher(url, init); } catch (e) {
+        if (attempt >= 5) throw e;
+        await new Promise((r) => setTimeout(r, 2000 * attempt));
+      }
+    }
+  };
   const get = async (path: string) => {
     const r = await http(base + path);
     if (!r.ok) throw new Error(`GET ${path} answered ${r.status}`);

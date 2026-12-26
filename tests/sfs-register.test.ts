@@ -53,6 +53,19 @@ describe('sfs registration', () => {
     assert.ok(!posts.some((p) => p.key === 'sfs-local' || p.key === reg.cases[0]!.key));
   });
 
+  it('retries a dropped connection', async () => {
+    const { http, posts } = fakeEngine({ '/api/v1/applications': ['sfs'], '/api/v1/environments': ['sfs-local', 'sfs-sbe-preprod', 'sfs-sandbox'] });
+    let dropped = 0;
+    const flaky = async (url: string, init?: { method?: string; body?: string }) => {
+      if (init?.method === 'POST' && !dropped++) throw new TypeError('fetch failed');
+      return http(url, init);
+    };
+    const reg = buildRegistration();
+    const added = await register('http://engine.test', { ...reg, cases: reg.cases.slice(0, 2), suites: [] }, flaky);
+    assert.equal(added.cases, 2);
+    assert.equal(posts.length, 2);
+  });
+
   it('a dry run posts nothing', async () => {
     const { http, posts } = fakeEngine({});
     await register('http://engine.test', buildRegistration(), http, true);
