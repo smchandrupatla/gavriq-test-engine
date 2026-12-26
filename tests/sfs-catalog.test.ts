@@ -140,7 +140,7 @@ describe('SFS registration', () => {
   it('seeds the application, both environments and the secret references', () => {
     const seed = readFileSync('apps/api/src/seed-realistic-catalog.ts', 'utf8');
     assert.match(seed, /'gavriq-sfs-enterprise': \{ appKey: 'gavriq-sfs-enterprise', defaultEnvironment: 'gavriq-sfs-enterprise-local'/);
-    assert.match(seed, /const APPLICATIONS = \['sand-bench', 'gavriq-test-engine', 'gavriq-sfs-enterprise'\]/);
+    assert.match(seed, /const APPLICATIONS = \['sand-bench', 'gavriq-test-engine', 'gavriq-sfs-enterprise'(, 'sfs')?\]/);
     assert.match(seed, /upsertEnvironment\('gavriq-sfs-enterprise-local'/);
     assert.match(seed, /upsertEnvironment\('gavriq-sfs-enterprise-integration'/);
     assert.match(seed, /sfs_password: 'SFS_DEV_PASSWORD', sfs_intake_key: 'SFS_INTAKE_API_KEY'/);

@@ -193,5 +193,59 @@
     ],
     "history_limit": 12,
     "require_evidence": true
+  },
+  "sfs": {
+    "root": "/gpw/sfs",
+    "documents": {
+      "rules": "docs/implementation-charter/01-implementation-charter.md",
+      "playbook": "docs/implementation-charter/02-delivery-playbook.md",
+      "charter": "docs/implementation-charter/README.md",
+      "business": "README.md",
+      "features": "docs/integration/sandbench-sfs/BUSINESS-CASE.md",
+      "quality": "docs/implementation-charter/06-testing-and-quality.md",
+      "regulations": "docs/security/security-privacy-first.md",
+      "delivery": "docs/operations/DEPLOY.md"
+    },
+    "code": [
+      "apps/app-assist/src/api/server.ts",
+      "apps/app-assist/src/api/routes.ts",
+      "web/sfs/assets/sfs-runtime.js",
+      "infra/integration/sandbench/lib/sfs-client.mjs"
+    ],
+    "discover": [
+      "apps/app-assist/src",
+      "web/sfs/assets",
+      "infra/integration/sandbench/lib"
+    ],
+    "checks": {
+      "quality": [
+        "All test data is synthetic or public"
+      ],
+      "regulations": [
+        "appropriate security of the personal data"
+      ]
+    },
+    "guidance": [
+      "SFS screens payments for sanctions and fraud. Use synthetic parties and payments only; never real names, accounts or personal data.",
+      "Sign in only with the dev-only demo personas; never put the demo password, a token or a key in a case, report or evidence.",
+      "Read-only cases run on the standing stacks; a case that writes runs only on the throwaway sfs-sandbox API, and payment sends only on sfs-sbe-preprod.",
+      "Every case names the GSFSE story it proves (jira: tags). Prove behaviour on the running service; a backlog status is not evidence.",
+      "An access refusal is the expected outcome of a negative case, never a defect to work around. A route the running build lacks is reported as not deployed, not as passing."
+    ],
+    "actions": [
+      "coordinate",
+      "brief",
+      "plan",
+      "run",
+      "review",
+      "schedule",
+      "research",
+      "diagnose",
+      "publish",
+      "propose",
+      "model"
+    ],
+    "history_limit": 12,
+    "require_evidence": true
   }
 }

@@ -115,6 +115,12 @@ services:
       - ${GPW_SAND_BENCH_ROOT:-../sand-bench-enterprise}/apps/app-assist/overview.mjs:/gpw/sand-bench/apps/app-assist/overview.mjs:ro
       - ${GPW_SAND_BENCH_ROOT:-../sand-bench-enterprise}/scripts/gate:/gpw/sand-bench/scripts/gate:ro
       - ${GPW_SAND_BENCH_ROOT:-../sand-bench-enterprise}/scripts/deploy/pre-deploy-checks.mjs:/gpw/sand-bench/scripts/deploy/pre-deploy-checks.mjs:ro
+      # SFS (GPW profile sfs, root /gpw/sfs): the same rule. infra/integration/sandbench holds .env.local, so only its lib.
+      - ${GPW_SFS_ROOT:-../../gavriqlabsglobal/gavriq-sfs-enterprise}/README.md:/gpw/sfs/README.md:ro
+      - ${GPW_SFS_ROOT:-../../gavriqlabsglobal/gavriq-sfs-enterprise}/docs:/gpw/sfs/docs:ro
+      - ${GPW_SFS_ROOT:-../../gavriqlabsglobal/gavriq-sfs-enterprise}/apps/app-assist/src:/gpw/sfs/apps/app-assist/src:ro
+      - ${GPW_SFS_ROOT:-../../gavriqlabsglobal/gavriq-sfs-enterprise}/web/sfs/assets:/gpw/sfs/web/sfs/assets:ro
+      - ${GPW_SFS_ROOT:-../../gavriqlabsglobal/gavriq-sfs-enterprise}/infra/integration/sandbench/lib:/gpw/sfs/infra/integration/sandbench/lib:ro
       # Remote-execution trigger config: file-edit, no restart needed.
       - type: bind
         source: ./config
