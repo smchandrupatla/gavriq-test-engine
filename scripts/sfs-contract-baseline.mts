@@ -216,7 +216,7 @@ async function main() {
   }
 
   if (engine) {
-    const { SFS_ALL_CASES } = await import('../apps/api/src/catalog/sfs-cases.ts');
+    const { SFS_ALL_CASES } = await import('../apps/api/src/catalog/sfs-app-cases.ts');
     const res = await fetch(`${engine.replace(/\/$/, '')}/api/v1/test-cases?application_key=sfs&include_archived=1&limit=50000`, { signal: AbortSignal.timeout(120_000) });
     if (!res.ok) throw new Error(`engine answered ${res.status}`);
     const rows = ((await res.json()) as { data: Array<{ key: string; lifecycle: string }> }).data;

@@ -7,7 +7,7 @@
  *   npx tsx scripts/sfs-register.mts --engine http://127.0.0.1:8797 [--dry-run]
  */
 import { pathToFileURL } from 'node:url';
-import { SFS_ALL_CASES, SFS_ALL_SUITES, SFS_TYPES } from '../apps/api/src/catalog/sfs-cases.js';
+import { SFS_ALL_CASES, SFS_ALL_SUITES, SFS_APP_TYPES } from '../apps/api/src/catalog/sfs-app-cases.js';
 import { sfsEnvironments } from '../apps/api/src/catalog/sfs-environments.js';
 import { screenFields } from '../apps/api/src/catalog/plain-language.js';
 import type { CaseDef, SuiteDef } from '../apps/api/src/catalog/types.js';
@@ -35,7 +35,7 @@ export function buildRegistration(cases: CaseDef[] = SFS_ALL_CASES, suites: Suit
       key: 'sfs', name: 'SFS Enterprise', created_by: BY,
       description: 'GAVRIQ SFS Enterprise (sanctions and fraud screening): platform API, console, App Assist, and its integration with Sand Bench over REST, Kafka, IBM MQ and FTP.',
       metadata: {
-        sandbench_types: SFS_TYPES.map((t) => ({
+        sandbench_types: SFS_APP_TYPES.map((t) => ({
           key: t.key, label: t.label, subtitle: t.subtitle, category: t.category,
           suiteCount: suites.filter((s) => s.typeKey === t.key).length, caseCount: perType.get(t.key) || 0,
         })),

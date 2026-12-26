@@ -21,7 +21,7 @@ import { SFS_INTEGRATION_CASES, SFS_INTEGRATION_SUITES } from './sfs-integration
 
 export { SFS_VIEWPORTS, sfsWidthPattern } from './sfs-case-kit.js';
 
-export const SFS_TYPES: TypeMeta[] = [
+export const SFS_APP_TYPES: TypeMeta[] = [
   { key: 'smoke', label: 'Smoke tests', subtitle: 'The SFS API, console and App Assist answer, and a dev persona can sign in.', category: 'qa' },
   { key: 'api', label: 'API contract tests', subtitle: 'One case per operation of the SFS platform API contract.', category: 'qa' },
   { key: 'usecase', label: 'Console journeys', subtitle: 'Each native SFS console page opened by the persona it is for.', category: 'qa' },

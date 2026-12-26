@@ -31,7 +31,7 @@ import type { PoolClient } from 'pg';
 import { SANDBENCH_TYPES } from './catalog/sandbench-cases.js';
 import { SANDBENCH_ALL_CASES, SANDBENCH_ALL_SUITES } from './catalog/sandbench-catalog.js';
 import { ENGINE_CASES, ENGINE_SUITES, ENGINE_TYPES } from './catalog/engine-cases.js';
-import { SFS_ALL_CASES, SFS_ALL_SUITES, SFS_TYPES } from './catalog/sfs-cases.js';
+import { SFS_ALL_CASES, SFS_ALL_SUITES, SFS_APP_TYPES } from './catalog/sfs-app-cases.js';
 import { sfsEnvironments } from './catalog/sfs-environments.js';
 import { RECORD_AND_PLAY_TYPE, recordAndPlaySuite } from './catalog/record-and-play-cases.js';
 import type { CaseDef, SuiteDef, TypeMeta } from './catalog/types.js';
@@ -458,7 +458,7 @@ async function main() {
     const sfsId = await upsertApplication(
       'sfs', 'SFS Enterprise',
       'GAVRIQ SFS Enterprise (sanctions and fraud screening): platform API, console, App Assist, and its integration with Sand Bench over REST, Kafka, IBM MQ and FTP.',
-      SFS_TYPES, SFS_ALL_SUITES, SFS_ALL_CASES
+      SFS_APP_TYPES, SFS_ALL_SUITES, SFS_ALL_CASES
     );
     // Environments are shared with scripts/sfs-register.mts (catalog/sfs-environments.ts).
     for (const e of sfsEnvironments()) {

@@ -15,7 +15,7 @@
     "sbe_api": "http://127.0.0.1:38787",
     "sbe_web": "http://127.0.0.1:38080"
   },
-  "suites": {"taxonomy": "manifest", "catalog": "apps/api/src/catalog/sfs-cases.ts"},
+  "suites": {"taxonomy": "manifest", "catalog": "apps/api/src/catalog/sfs-app-cases.ts"},
   "auth": {"password_env": "SFS_DEV_PASSWORD"},
   "seed": {"enabled": true}
 }

@@ -5,7 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildRegistration, register } from '../scripts/sfs-register.mts';
-import { SFS_ALL_CASES, SFS_ALL_SUITES } from '../apps/api/src/catalog/sfs-cases.ts';
+import { SFS_ALL_CASES, SFS_ALL_SUITES } from '../apps/api/src/catalog/sfs-app-cases.ts';
 
 function fakeEngine(existing: Record<string, string[]>) {
   const posts: Array<{ path: string; key: string }> = [];

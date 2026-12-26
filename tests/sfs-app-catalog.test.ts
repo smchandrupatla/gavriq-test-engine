@@ -8,7 +8,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SFS_ALL_CASES, SFS_ALL_SUITES, SFS_VIEWPORTS, sfsWidthPattern } from '../apps/api/src/catalog/sfs-cases.ts';
+import { SFS_ALL_CASES, SFS_ALL_SUITES, SFS_VIEWPORTS, sfsWidthPattern } from '../apps/api/src/catalog/sfs-app-cases.ts';
 import { SANDBENCH_ALL_CASES } from '../apps/api/src/catalog/sandbench-catalog.ts';
 import { ENGINE_CASES } from '../apps/api/src/catalog/engine-cases.ts';
 import type { Baseline } from '../scripts/sfs-contract-baseline.mts';

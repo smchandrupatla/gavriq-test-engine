@@ -6,7 +6,7 @@
  *   npx tsx scripts/sfs-prerun.mts [--env sfs-local] [--match SFS-SMK | --keys K1,K2] [--out results.json]
  */
 import fs from 'node:fs';
-import { SFS_ALL_CASES } from '../apps/api/src/catalog/sfs-cases.js';
+import { SFS_ALL_CASES } from '../apps/api/src/catalog/sfs-app-cases.js';
 import { sfsEnvironments } from '../apps/api/src/catalog/sfs-environments.js';
 import { runHttp } from '../apps/worker/src/runners/http.js';
 
