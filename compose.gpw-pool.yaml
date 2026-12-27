@@ -13,13 +13,12 @@ services:
   identity-keeper:
     profiles: [workers]
     build:
-      context: .
-      dockerfile: Dockerfile.identity-keeper
+      context: ./scripts
+      dockerfile: ../Dockerfile.identity-keeper
     image: gavriq-test-engine-identity-keeper:local
     restart: unless-stopped
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - ./scripts:/app/scripts:ro
       - ./secrets/gpw:/app/secrets/gpw:ro
     logging:
       options: { max-size: "5m", max-file: "2" }
