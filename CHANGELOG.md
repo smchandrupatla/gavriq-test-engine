@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 **Fixed — The SFS environments that point at the standing stack refuse writes (GSFSE-2133)**
-- `gavriq-sfs-enterprise-local` and `gavriq-sfs-enterprise-integration` are seeded with `write_api: prohibited`, like `sfs-local` and `sfs-sbe-preprod`, so a case that writes is refused at claim there.
+- `gavriq-sfs-enterprise-local` and `gavriq-sfs-enterprise-integration` are seeded with `write_api: prohibited`, like `sfs-local` and `sfs-sbe-preprod`, so a case that writes is refused at claim there. The target manifest (`targets/gavriq-sfs-enterprise/target.json`) gives them the same `write_api: prohibited`, which the engine writes when it first registers them at boot (a new `safety_policy` per manifest environment; an existing environment keeps its own policy), so a fresh database without the seed is read-only too.
 - The 16 platform cases that write now run on `sfs-sandbox` (the throwaway SFS API), which gains the dev persona names and the intake key reference. The 10 channel and event cases that write stay refused: no throwaway environment has the brokers and desks they need. Test: `tests/sfs-catalog.test.ts`.
 
 **Added — Workers that fix application code and take Jira tasks (docs/APP-WORK.md)**

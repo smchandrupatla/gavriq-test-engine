@@ -209,24 +209,31 @@ describe('specified-only cases are never queued', () => {
 describe('GSFSE-2133 the standing SFS environments refuse writes', () => {
   const STANDING = ['gavriq-sfs-enterprise-local', 'gavriq-sfs-enterprise-integration'];
   const stored = (c: (typeof SFS_CASES)[number]) => ({ key: c.key, steps: c.steps, validation_rules: { cleanup_steps: c.cleanupSteps } });
-  // What claimWriteRefusal reads from Postgres, answered in memory: the environment row, then the claimed cases.
-  const fakeDb = (envKey: string, cases: Array<(typeof SFS_CASES)[number]>) => ({
-    query: async (text: string) => ({ rows: /FROM environments/.test(text) ? [{ key: envKey, safety_policy: STANDING_SAFETY }] : cases.map(stored) }),
+  // The policy each source writes for an environment: the seed's own call (its default allows writes), and the target
+  // manifest that registers the environment at every boot when the seed has not run (targets.ts registerTarget).
+  const seed = readFileSync('apps/api/src/seed-realistic-catalog.ts', 'utf8');
+  const manifest = readManifests('targets').find((x) => x.key === 'gavriq-sfs-enterprise')!;
+  const POLICY_FROM: Record<string, (k: string) => object> = {
+    seed: (k) => (seed.match(new RegExp(`upsertEnvironment\\('${k}',[^\\n]*\\);`))?.[0].endsWith(', STANDING_SAFETY);') ? STANDING_SAFETY : { write_api: 'allowed' }),
+    manifest: (k) => manifest.environments.find((e) => `${manifest.key}-${e.name}` === k)?.safety_policy ?? {},
+  };
+  // What claimWriteRefusal reads from Postgres, answered in memory: the environment row as that source wrote it, then the claimed cases.
+  const fakeDb = (envKey: string, policy: object, cases: Array<(typeof SFS_CASES)[number]>) => ({
+    query: async (text: string) => ({ rows: /FROM environments/.test(text) ? [{ key: envKey, safety_policy: policy }] : cases.map(stored) }),
   });
 
   it('seeds both with the write-prohibited policy of the other standing stacks', () => {
-    const seed = readFileSync('apps/api/src/seed-realistic-catalog.ts', 'utf8');
     assert.equal(STANDING_SAFETY.write_api, 'prohibited');
     assert.equal(sfsEnvironments().find((e) => e.key === 'sfs-local')!.safety, STANDING_SAFETY);
     for (const k of STANDING) assert.match(seed, new RegExp(`upsertEnvironment\\('${k}',[^\\n]*, sfsConfig, STANDING_SAFETY\\);`), k);
   });
 
-  it('refuses a writing case at claim on both, and lets a read-only case through', async () => {
+  it('refuses a writing case at claim on both, as the seed or the manifest wrote them, and lets a read-only case through', async () => {
     const writer = SFS_CASES.find((c) => c.key === 'SFS-EVT-KAFKA-DELIVERY')!;
     const reader = executable.find((c) => !writesData(stored(c)))!;
-    for (const k of STANDING) {
-      assert.match((await claimWriteRefusal(fakeDb(k, [writer, reader]), 'env-id', ['a', 'b'])) || '', new RegExp(`${k} prohibits writes.*SFS-EVT-KAFKA-DELIVERY`));
-      assert.equal(await claimWriteRefusal(fakeDb(k, [reader]), 'env-id', ['b']), null, k);
+    for (const [source, policyOf] of Object.entries(POLICY_FROM)) for (const k of STANDING) {
+      assert.match((await claimWriteRefusal(fakeDb(k, policyOf(k), [writer, reader]), 'env-id', ['a', 'b'])) || '', new RegExp(`${k} prohibits writes.*SFS-EVT-KAFKA-DELIVERY`), `${source}: ${k}`);
+      assert.equal(await claimWriteRefusal(fakeDb(k, policyOf(k), [reader]), 'env-id', ['b']), null, `${source}: ${k}`);
     }
   });
 
