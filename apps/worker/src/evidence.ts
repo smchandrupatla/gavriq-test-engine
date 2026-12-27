@@ -25,7 +25,8 @@ export interface EvidenceItem {
   metadata?: Record<string, unknown>;
 }
 
-const SECRET_KEY = /authorization|cookie|passw(or)?d|secret|token|api[-_]?key|x-worker-key|credential/i;
+// "pass" only at the end of a name (worker_pass, pool_pass_3, worker_adminpass): passed, passes, pass_rate and bypass are not secrets.
+const SECRET_KEY = /authorization|cookie|passw(or)?d|(?<!^|by)pass(_?\d+)?$|secret|token|api[-_]?key|x-worker-key|credential/i;
 const MASK = '[REDACTED]';
 
 /**
@@ -42,7 +43,10 @@ export function secretValues(vars: Record<string, string> = {}): string[] {
 export function redactText(text: string, secrets: string[] = []): string {
   let out = text;
   for (const s of secrets) out = out.split(s).join(MASK);
-  return out.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, `$1${MASK}`);
+  return out
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, `$1${MASK}`)
+    // A secret-named field quoted in a message, such as a response body: {"token":"eyJ..."}.
+    .replace(/("([^"\\]{1,60})"\s*:\s*")[^"\\]+/g, (m, head, key) => (SECRET_KEY.test(key) ? head + MASK : m));
 }
 
 /** Deep copy with secret-named keys masked and known secret values scrubbed from strings. */

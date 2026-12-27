@@ -19,7 +19,7 @@ import { createCaseDeadline } from './case-deadline.js';
 import { caseLimitMs } from './case-limit.js';
 import { failedJobCompletion } from './job-failure.js';
 import { closeBrowserPool, sweepStaleBrowserTemp } from './runners/playwright.js';
-import { ensureEvidence, evidencePreflight, publishEvidence, secretValues } from './evidence.js';
+import { ensureEvidence, evidencePreflight, publishEvidence, redactText, secretValues } from './evidence.js';
 import { gateFailure, readWakeUp, wakeAndCheck } from './env-gate.js';
 import { runEndurance, type EndurancePassState } from './endurance.js';
 import { hasGuidance, reviewBatch, type ReviewInput } from './qa-analysis.js';
@@ -728,8 +728,9 @@ async function runJob(execution: any) {
           duration_ms: result.duration_ms,
           started_at: started,
           finished_at: new Date().toISOString(),
-          message: result.message,
-          remarks: [...gateRemarks.splice(0), ...(result.remarks && result.remarks.length ? result.remarks : [result.message])],
+          // Masked like the evidence: a failing step can quote a response with a token in it, or a filled-in password.
+          message: redactText(result.message, secrets),
+          remarks: [...gateRemarks.splice(0), ...(result.remarks && result.remarks.length ? result.remarks : [result.message])].map((r) => redactText(String(r), secrets)),
           classification: result.classification,
           metrics: result.metrics || {},
           evidence,
