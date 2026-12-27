@@ -14,7 +14,7 @@ import { normaliseClassification } from '../classification.js';
 import { shouldStandAside } from '../claim-spread.js';
 import { PREEMPT_AFTER_SECONDS, PREEMPT_CHECK_EVERY_MS, PREEMPT_FILLER_SQL } from '../filler-priority.js';
 import { LANES_EXHAUSTED_SQL, PUBLIC_READ_SQL, refusals, sitMayOverlapSql } from '../allocation.js';
-import { holdingSql, tenantWideAdmission, tenantWideCaseSql } from '../tenant-wide-cases.js';
+import { tenantWideAdmission, tenantWideCaseSql } from '../tenant-wide-cases.js';
 import { dealCases, parallelSlots, shardCountFor } from '../run-planner.js';
 import { AGED_AFTER_MS, AGED_OVERSHOOT, admits, capacityNow, executionWeightSql, weightClassOf } from '../capacity.js';
 import { FIRST_IN_TIER_SQL, PRIORITY_TIER_SQL } from '../priority.js';
@@ -153,16 +153,14 @@ async function admitExecution(
   }
   if (!environmentId) return { lane: null, serialGroup: null };
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`claim:${environmentId}`]);
-  // A case file that switches a tenant-wide setting (tenant-wide-cases.ts) runs alone on the environment, and one that has waited
-  // long enough holds new work back so the environment empties for it.
+  // A case file that switches a tenant-wide setting (tenant-wide-cases.ts) runs alone on the environment.
   const tenantWide = await holdsTenantWideCase(client, execution);
   const { rows: [onEnv] } = await client.query(
-    `SELECT count(*)::int AS n, COALESCE(bool_or(metadata->>'serial_group' = 'tenant_wide'), false) AS tenant_wide_running,
-            EXISTS (SELECT 1 FROM executions q WHERE q.environment_id = $1 AND q.id <> $2 AND ${holdingSql('q')}) AS other_holding
+    `SELECT count(*)::int AS n, COALESCE(bool_or(metadata->>'serial_group' = 'tenant_wide'), false) AS tenant_wide_running
        FROM executions WHERE environment_id = $1 AND status IN ('running','preparing')`,
-    [environmentId, (execution as { id?: string }).id ?? null]
+    [environmentId]
   );
-  if (tenantWideAdmission({ tenantWide, runningOnEnvironment: Number(onEnv?.n || 0), tenantWideRunning: !!onEnv?.tenant_wide_running, otherHolding: !!onEnv?.other_holding }) === 'wait') {
+  if (tenantWideAdmission({ tenantWide, runningOnEnvironment: Number(onEnv?.n || 0), tenantWideRunning: !!onEnv?.tenant_wide_running }) === 'wait') {
     refusals.record('tenant_wide');
     return null;
   }
@@ -818,8 +816,7 @@ export async function executionRoutes(app: FastifyInstance) {
              AND (NOT $7::boolean
                   OR EXISTS (SELECT 1 FROM case_owners o JOIN test_cases tc ON tc.key = o.case_key
                               WHERE o.state IN ('fixing','proving') AND o.worker_id = $6 AND tc.id = ANY(q.test_case_ids)))
-           -- A tenant-wide execution that is holding its environment comes first, or the environment would empty for nothing.
-           ORDER BY CASE WHEN ${holdingSql('q')} THEN 0 ELSE 1 END, ${PRIORITY_TIER_SQL('q')}, ${FIRST_IN_TIER_SQL('q')}, (
+           ORDER BY ${PRIORITY_TIER_SQL('q')}, ${FIRST_IN_TIER_SQL('q')}, (
              SELECT count(*) FROM executions active
              WHERE active.environment_id IS NOT DISTINCT FROM q.environment_id
                AND active.test_suite_id IS NOT DISTINCT FROM q.test_suite_id
