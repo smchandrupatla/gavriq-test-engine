@@ -400,193 +400,15 @@ function recycleDriver() {
   killTree(stale.child.pid);
 }
 
-interface TapSummary {
-  tests: number;
-  pass: number;
-  fail: number;
-  skipped: number;
-  lines: string[];
-  errors: string[];
-}
-
-function parseTap(stdout: string): TapSummary {
-  const count = (name: string) => Number(new RegExp(`^# ${name} (\\d+)`, 'm').exec(stdout)?.[1] ?? 0);
-  const all = stdout.split(/\r?\n/);
-  const lines = all.filter((l) => /^(ok|not ok) /.test(l));
-  // First line of each top-level failure's `error:` field (block scalars put
-  // the text on the following line).
-  const errors: string[] = [];
-  for (let i = 0; i < all.length; i++) {
-    if (!/^not ok /.test(all[i]!)) continue;
-    const name = all[i]!.replace(/^not ok \d+ - /, '');
-    let detail = '';
-    for (let j = i + 1; j < all.length && !/^(ok|not ok) /.test(all[j]!); j++) {
-      const m = /^\s+error: (.*)$/.exec(all[j]!);
-      if (!m) continue;
-      detail = /^[|>]/.test(m[1]!) ? (all[j + 1] || '').trim() : m[1]!.replace(/^['"]|['"]$/g, '');
-      break;
-    }
-    errors.push(detail ? `${name}: ${detail}` : name);
-  }
-  return { tests: count('tests'), pass: count('pass'), fail: count('fail'), skipped: count('skipped'), lines, errors };
-}
-
+/** One case: the group runner with a single test, so process start, timeout, kill and evidence live in one place. */
 export async function runSit(input: SitRunInput): Promise<SitRunResult> {
-  const start = Date.now();
   const parsed = parseScript(input.script || '');
   if (!parsed) {
-    return {
-      status: 'skipped',
-      message: `Not a SIT script path: ${input.script}`,
-      duration_ms: Date.now() - start,
-      classification: 'script_problem',
-    };
+    return { status: 'skipped', message: `Not a SIT script path: ${input.script}`, duration_ms: 0, classification: 'script_problem' };
   }
-
-  const base = sitBaseFor(input.sourceRoot, parsed.fileRel);
-  const abs = path.join(base, parsed.fileRel);
-  if (!existsSync(abs)) {
-    return {
-      status: 'failed',
-      message: `SIT file not found: ${parsed.fileRel}${base !== root ? ' in the suite of the deployed commit' : ''}`,
-      duration_ms: Date.now() - start,
-      classification: 'script_problem',
-    };
-  }
-
-  if (browsersOff() && fileNeedsBrowser(abs)) return noBrowserResult(parsed.fileRel, start);
-
-  const tsxBin = path.join(root, 'node_modules/tsx/dist/cli.mjs');
-  // A whole file or a parameterised name is dozens of tests (one browser
-  // session per page), so it gets a multiple of the single-test budget.
-  const multi = !parsed.testName || /\$\{/.test(parsed.testName);
-  const timeoutSeconds = (input.timeoutSeconds || 120) * (multi ? 4 : 1);
-  const timeoutMs = timeoutSeconds * 1000;
-  const extra = parsed.testName ? ['--test-name-pattern', namePattern(parsed.testName)] : [];
-
-  const args = existsSync(tsxBin)
-    ? [tsxBin, '--test', '--test-reporter=tap', ...extra, abs]
-    : ['--test', '--test-reporter=tap', '--experimental-strip-types', ...extra, abs];
-
-  const env = sitEnv(input);
-  const sharedDriver = usesRawWebDriver(abs);
-  if (sharedDriver) {
-    const url = await seleniumUrl();
-    if (url) env.SIT_SELENIUM_URL = url;
-  }
-  // This run's own folder: whatever the file saves there is this case's evidence.
-  const runDir = sitRunDir();
-  if (runDir) env.SIT_EVIDENCE_DIR = runDir;
-  else if (!env.SIT_EVIDENCE_DIR && process.env.EVIDENCE_DIR) env.SIT_EVIDENCE_DIR = process.env.EVIDENCE_DIR;
-
-  return new Promise((resolve) => {
-    const child = spawn(process.execPath, args, {
-      cwd: base,
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      // Own process group, so a timeout also takes down the browsers and
-      // drivers the case started rather than leaking them into later cases.
-      detached: process.platform !== 'win32',
-    });
-
-    let stdout = '';
-    let stderr = '';
-    let settled = false;
-    const finish = (result: SitRunResult) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      input.signal?.removeEventListener('abort', onAbort);
-      const evidence = listSitArtefacts(runDir)
-        .map((a) => adoptSitArtefact(a, parsed.testName))
-        .filter((e): e is EvidenceItem => !!e);
-      if (runDir) rmSync(runDir, { recursive: true, force: true });
-      resolve({ ...result, output: (stdout || stderr).slice(0, MAX_OUTPUT), ...(evidence.length ? { evidence } : {}) });
-    };
-    const metrics = { file: parsed.fileRel, test_name: parsed.testName || null };
-    /** Stop the case now: its own process tree, and the browsers it left on the shared driver. */
-    const stop = () => {
-      killTree(child.pid);
-      if (sharedDriver) recycleDriver();
-    };
-    const onAbort = () => {
-      stop();
-      finish({ status: 'error', message: 'Run cancelled', duration_ms: Date.now() - start, classification: 'unknown', metrics });
-    };
-    const timer = setTimeout(() => {
-      stop();
-      finish({
-        status: 'failed',
-        message: `SIT timed out after ${timeoutSeconds}s`,
-        duration_ms: Date.now() - start,
-        classification: 'timeout',
-        metrics,
-      });
-    }, timeoutMs);
-    if (input.signal?.aborted) onAbort();
-    else input.signal?.addEventListener('abort', onAbort, { once: true });
-
-    child.stdout.on('data', (c) => { stdout += c; });
-    child.stderr.on('data', (c) => { stderr += c; });
-    child.on('error', (err) => {
-      finish({
-        status: 'error',
-        message: err.message,
-        duration_ms: Date.now() - start,
-        classification: 'environment_problem',
-        metrics,
-      });
-    });
-    child.on('close', (code) => {
-      // A case that died without a clean exit may not have closed its browser session.
-      if (sharedDriver && code !== 0 && !settled) recycleDriver();
-      const tap = parseTap(stdout);
-      const counts = { ...metrics, exit_code: code, tests: tap.tests, passed: tap.pass, failed: tap.fail, skipped: tap.skipped };
-      const duration_ms = Date.now() - start;
-
-      // A filter that matches nothing exits 0 with zero tests: that is a
-      // stale catalogue entry, never a pass.
-      if (code === 0 && tap.tests === 0) {
-        return finish({
-          status: 'failed',
-          message: parsed.testName
-            ? `No test in ${parsed.fileRel} is named "${parsed.testName}" — the case file changed since it was imported`
-            : `${parsed.fileRel} contains no tests`,
-          duration_ms,
-          classification: 'script_problem',
-          metrics: counts,
-        });
-      }
-
-      const ok = code === 0 && tap.fail === 0;
-      if (ok) {
-        const ran = tap.pass + tap.skipped;
-        return finish({
-          status: tap.pass === 0 ? 'skipped' : 'passed',
-          message:
-            tap.lines.length === 1
-              ? tap.lines[0]!.replace(/^ok \d+ - /, '')
-              : `${tap.pass}/${ran} passed${tap.skipped ? `, ${tap.skipped} skipped` : ''}`,
-          duration_ms,
-          metrics: counts,
-        });
-      }
-
-      const loadFailure = /ERR_MODULE_NOT_FOUND|Cannot find (module|package)|SyntaxError/.exec(stdout + stderr);
-      const detail = tap.errors.slice(0, 4).join(' | ');
-      finish({
-        status: 'failed',
-        message: (detail || stderr.trim().slice(0, 400) || `exit ${code}`).slice(0, 900),
-        duration_ms,
-        classification: loadFailure
-          ? 'script_problem'
-          : /fetch failed|ECONNREFUSED|ENOTFOUND|net::ERR/i.test(stdout + stderr)
-            ? 'network_failure'
-            : 'assertion_failure',
-        metrics: counts,
-      });
-    });
-  });
+  const r = (await runSitGroup({ ...input, file: parsed.fileRel, tests: [{ id: 'case', name: parsed.testName }] })).get('case')!;
+  // A cancelled run is never a verdict, whatever the file reported before it was stopped.
+  return input.signal?.aborted ? { ...r, status: 'error', message: 'Run cancelled', classification: 'unknown' } : r;
 }
 
 /** One reported test of a TAP stream, at any nesting depth. */
@@ -702,9 +524,10 @@ export async function runSitGroup(input: SitGroupInput): Promise<Map<string, Sit
   const wholeFile = input.tests.some((t) => !t.name);
   const names = [...new Set(input.tests.map((t) => t.name).filter((n): n is string => !!n))];
   const extra = wholeFile || !names.length ? [] : ['--test-name-pattern', `^(?:${names.map(nameSource).join('|')})$`];
-  // Each test keeps its own budget; a whole file, like a parameterised name, is many tests.
+  // Each test keeps its own budget; a whole file, like a parameterised name, is many tests (four budgets).
   const perTest = input.timeoutSeconds || 120;
-  const timeoutSeconds = Math.min(4 * 3600, perTest * Math.max(wholeFile ? 4 : 1, names.length));
+  const budgets = names.reduce((n, name) => n + (/\$\{/.test(name) ? 4 : 1), 0);
+  const timeoutSeconds = Math.min(4 * 3600, perTest * Math.max(wholeFile ? 4 : 1, budgets));
   const tsxBin = path.join(root, 'node_modules/tsx/dist/cli.mjs');
   const args = existsSync(tsxBin)
     ? [tsxBin, '--test', '--test-reporter=tap', ...extra, abs]
@@ -766,13 +589,19 @@ export async function runSitGroup(input: SitGroupInput): Promise<Map<string, Sit
   const elapsed = Date.now() - start;
   const loadFailure = /ERR_MODULE_NOT_FOUND|Cannot find (module|package)|SyntaxError/.exec(run.stdout + run.stderr);
   const cap = (text: string) => text.slice(0, MAX_OUTPUT);
+  // The file died outside its tests (node reports a late crash as a failing entry carrying the exit code): never a pass.
+  const failing = tests.filter((x) => !x.ok && !x.skipped);
+  const fileCrash = failing.find((x) => /^\s+exitCode: /m.test(x.block));
+  const crashed = run.ended === 'exit' && run.code !== 0 && (!failing.length || !!fileCrash);
 
   for (const t of input.tests) {
     const metrics = { file: input.file, test_name: t.name || null, exit_code: run.code, ran_with: input.tests.length };
     const matched = t.name
       ? tests.filter((x) => new RegExp(namePattern(t.name!)).test(x.name))
       : tests.filter((x) => x.depth === 0);
-    if (!matched.length) {
+    // Stopped by the time limit, a whole file or a parameterised name may not have reported all of its tests.
+    const incomplete = run.ended === 'timeout' && (!t.name || /\$\{/.test(t.name));
+    if (!matched.length || incomplete) {
       if (run.ended === 'cancelled') {
         results.set(t.id, { status: 'error', message: 'Run cancelled', duration_ms: elapsed, classification: 'unknown', metrics });
       } else if (run.ended === 'timeout') {
@@ -810,12 +639,16 @@ export async function runSitGroup(input: SitGroupInput): Promise<Map<string, Sit
     // What a skipped test was waiting for (its `# SKIP` / `# TODO` text) goes into the result, so the screen can say what has to be cleared.
     const why = [...new Set(matched.filter((x) => x.skipped && x.reason).map((x) => x.reason!))].slice(0, 3);
     const counts = { ...metrics, tests: matched.length, passed: ranOk.length, failed: failed.length, skipped: matched.length - ranOk.length - failed.length, ...(why.length ? { skip_reasons: why } : {}) };
-    if (failed.length) {
+    if (failed.length || crashed) {
       results.set(t.id, {
         status: 'failed',
-        message: failed.slice(0, 4).map((x) => (x.error ? `${x.name}: ${x.error}` : x.name)).join(' | ').slice(0, 900),
+        message: (failed.length
+          ? failed.slice(0, 4).map((x) => (x.error ? `${x.name}: ${x.error}` : x.name)).join(' | ')
+          : fileCrash ? `${fileCrash.name}: ${fileCrash.error}` : run.stderr.trim().slice(0, 400) || `exit ${run.code}`).slice(0, 900),
         duration_ms,
-        classification: /fetch failed|ECONNREFUSED|ENOTFOUND|net::ERR/i.test(text) ? 'network_failure' : 'assertion_failure',
+        classification: !failed.length && loadFailure
+          ? 'script_problem'
+          : /fetch failed|ECONNREFUSED|ENOTFOUND|net::ERR/i.test(failed.length ? text : run.stdout + run.stderr) ? 'network_failure' : 'assertion_failure',
         metrics: counts,
         output: cap(text),
       });
@@ -831,6 +664,8 @@ export async function runSitGroup(input: SitGroupInput): Promise<Map<string, Sit
       });
     }
   }
+  // A lone case owns the whole run: its time is the run's and its log the whole stream.
+  if (input.tests.length === 1) for (const r of results.values()) Object.assign(r, { duration_ms: elapsed, output: cap(run.stdout || run.stderr) });
   attachGroupArtefacts(results, input.tests, runDir, marks);
   return results;
 }
@@ -854,7 +689,7 @@ function attachGroupArtefacts(
       const id = owner?.id || fallback;
       const result = id ? results.get(id) : undefined;
       if (!result) continue;
-      const item = adoptSitArtefact(a, owner?.test);
+      const item = adoptSitArtefact(a, owner?.test ?? tests.find((t) => t.id === id)?.name);
       if (item) result.evidence = [...(result.evidence || []), item];
     }
   } finally {
