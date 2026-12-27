@@ -14,6 +14,7 @@ import { workerMayChangePasswordOf, passwordChangeRefusal } from './owned-accoun
 import { chromium, firefox, webkit, type Browser, type Page } from 'playwright';
 import { redact, secretValues, writeEvidence, writeJsonEvidence, type EvidenceItem } from '../evidence.js';
 import { runSandbenchUpload } from './sandbench-upload.js';
+import { substitute } from './http.js';
 
 export interface PlaywrightStep {
   action: string;
@@ -103,10 +104,6 @@ interface RunLog {
 }
 
 const ENGINES = { chromium, firefox, webkit } as const;
-
-function substitute(value: string, vars: Record<string, string>): string {
-  return value.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, name) => vars[name] ?? `{{${name}}}`);
-}
 
 async function captureScreenshot(page: Page, prefix: string): Promise<EvidenceItem | null> {
   try {

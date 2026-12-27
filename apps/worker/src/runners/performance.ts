@@ -3,6 +3,8 @@
  * Concurrent HTTP load without requiring an external k6 binary.
  * Captures latency percentiles, throughput, error rate.
  */
+import { substitute } from './http.js';
+
 export interface PerfRunInput {
   baseUrl: string;
   script?: string;
@@ -150,7 +152,7 @@ export async function runPerformance(input: PerfRunInput): Promise<PerfRunResult
   const method = (input.method || 'GET').toUpperCase();
   const vars: Record<string, string> = { base: input.baseUrl.replace(/\/$/, ''), ...(input.vars || {}) };
   const url = input.url
-    ? input.url.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, name) => vars[name] ?? `{{${name}}}`)
+    ? substitute(input.url, vars)
     : `${vars.base}${path}`;
   const timeout = (input.timeoutSeconds || 10) * 1000;
 

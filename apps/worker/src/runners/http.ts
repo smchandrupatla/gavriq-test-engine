@@ -167,10 +167,11 @@ function getPath(obj: unknown, dotPath: string): unknown {
   return cur;
 }
 
-function substitute(value: string, vars: Record<string, string>): string {
+/** Fills each {{name}} with its test-data value; a name with no value (or a null one) is left as written, so the gap shows. Shared by every runner. */
+export function substitute(value: string, vars: Record<string, string>): string {
   return value.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, name) => {
     const v = vars[name];
-    return v === undefined ? `{{${name}}}` : String(v);
+    return v == null ? `{{${name}}}` : String(v);
   });
 }
 
