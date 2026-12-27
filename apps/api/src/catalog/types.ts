@@ -111,6 +111,8 @@ export interface CaseDef {
   visibility?: Visibility;
   /** The script, file or job that runs this case. Default: the catalog file and case key. */
   automationLink?: string;
+  /** The issue the case traces to (test_cases.linked_issue_url). Set only while nobody has linked another one. */
+  linkedIssueUrl?: string;
   /** The data the whole case uses, in plain words. Default: dataProfile.data. */
   testData?: string;
   /** Linked screenshots, sample data, documents (name + URL). */

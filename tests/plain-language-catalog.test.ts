@@ -12,6 +12,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { SANDBENCH_ALL_CASES as SANDBENCH_CASES, SANDBENCH_ALL_SUITES as SANDBENCH_SUITES } from '../apps/api/src/catalog/sandbench-catalog.js';
 import { ENGINE_CASES, ENGINE_SUITES } from '../apps/api/src/catalog/engine-cases.ts';
+import { SFS_ALL_CASES, SFS_ALL_SUITES } from '../apps/api/src/catalog/sfs-app-cases.ts';
 import { SFS_CASES, SFS_SUITES } from '../apps/api/src/catalog/sfs-cases.ts';
 import { ESTIMATED_DURATIONS, VISIBILITIES, TRIAGE_STATUSES, PRIORITY_LABEL, type CaseDef, type SuiteDef } from '../apps/api/src/catalog/types.ts';
 import { findJargon, narrateStep, screenFields, plainStatus, describePath, type AppContext } from '../apps/api/src/catalog/plain-language.ts';
@@ -22,7 +23,7 @@ const SFS_CTX: AppContext = { appKey: 'gavriq-sfs-enterprise', defaultEnvironmen
 const APPS: Array<[string, CaseDef[], SuiteDef[], AppContext]> = [
   ['sand-bench', SANDBENCH_CASES, SANDBENCH_SUITES, SB_CTX],
   ['gavriq-test-engine', ENGINE_CASES, ENGINE_SUITES, TE_CTX],
-  ['gavriq-sfs-enterprise', SFS_CASES, SFS_SUITES, SFS_CTX],
+  ['gavriq-sfs-enterprise', [...SFS_CASES, ...SFS_ALL_CASES], [...SFS_SUITES, ...SFS_ALL_SUITES], SFS_CTX],
 ];
 const suiteOf = (suites: SuiteDef[], c: CaseDef) => suites.find((s) => s.key === c.suiteKey);
 
