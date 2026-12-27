@@ -69,6 +69,12 @@ function sameSecret(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
+export function hasWorkerKey(req: FastifyRequest): boolean {
+  const key = process.env.WORKER_API_KEY;
+  const provided = req.headers['x-worker-key'];
+  return !!key && typeof provided === 'string' && sameSecret(provided, key);
+}
+
 function resolveApiKey(provided: string | undefined): { id: string; roles: Role[] } | null {
   if (!provided) return null;
   for (const entry of (process.env.TRIGGER_API_KEYS || '').split(',')) {
@@ -96,27 +102,8 @@ export async function verifyBearer(token: string): Promise<{ id: string; roles: 
   }
 }
 
-export function resolveActor(req: FastifyRequest) {
-  const workerKey = process.env.WORKER_API_KEY;
-  const providedKey = req.headers['x-worker-key'] as string | undefined;
-  if (workerKey && providedKey && providedKey === workerKey) {
-    req.actor = { id: 'worker', roles: ['worker', 'automation_agent'] };
-    return;
-  }
-  const allowDevHeaders = process.env.RBAC_ALLOW_DEV_HEADERS === 'true' || process.env.RBAC_ENABLED !== 'true';
-  if (process.env.RBAC_ENABLED === 'true' && process.env.JWT_SECRET && !allowDevHeaders) {
-    req.actor = { id: 'unauthenticated', roles: ['viewer'] };
-    return;
-  }
-  const roleHeader = req.headers['x-actor-roles'] as string | undefined;
-  const id = (req.headers['x-actor-id'] as string) || 'anonymous';
-  req.actor = { id, roles: parseRoles(roleHeader) };
-}
-
 export async function resolveActorAsync(req: FastifyRequest) {
-  const workerKey = process.env.WORKER_API_KEY;
-  const providedKey = req.headers['x-worker-key'] as string | undefined;
-  if (workerKey && providedKey && providedKey === workerKey) {
+  if (hasWorkerKey(req)) {
     req.actor = { id: 'worker', roles: ['worker', 'automation_agent'] };
     return;
   }
@@ -166,6 +153,121 @@ export function requirePermission(permission: string) {
       });
     }
   };
+}
+
+const READS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * The permission a request needs when RBAC is on, from its method and its route pattern (`/api/v1/runs/:runId`,
+ * never the raw URL: the router decodes `%72uns` to `runs`, a rule on the raw URL would not). null = open.
+ * A write no rule names needs a permission no role holds, so only test_admin passes.
+ */
+export function routePermission(method: string, p: string): string | null {
+  const read = READS.has(method);
+  const readOr = (write: string) => (read ? 'tests:read' : write);
+
+  if (p === '/health' || p === '/ready' || p === '/' || p === '/api/v1/meta') return null;
+  // Workers' own calls: the worker key gate guards them (workerKeyGate).
+  if (WORKER_ROUTES.has(`${method} ${p}`)) return null;
+  // Signed with the project's own HMAC secret (routes/webhook.ts); CI posts build results.
+  if (method === 'POST' && (p === '/api/v1/webhooks/git/:projectKey' || p === '/api/v1/build-results')) return null;
+  if ((p === '/api/v1/evidence/upload' || p === '/api/v1/evidence/prune') && method === 'POST') return 'workers:manage';
+  if (p.startsWith('/api/v1/evidence') && read) return null;
+  if (p.startsWith('/api/v1/gpw/')) {
+    if (p.endsWith('/release')) return 'release:decide';
+    if (p === '/api/v1/gpw/claim' || p === '/api/v1/gpw/complete' ||
+        p === '/api/v1/gpw/assignments/claim' || /^\/api\/v1\/gpw\/assignments\/[^/]+\/complete$/.test(p)) {
+      return 'workers:manage';
+    }
+    return readOr('executions:run');
+  }
+  if (p.startsWith('/api/v1/runs')) return readOr('executions:run');
+  if (p.startsWith('/api/v1/deployments') || p.startsWith('/api/v1/deploy-failures')) return readOr('environments:deploy');
+  if (p.startsWith('/api/v1/infra')) {
+    if (read) return 'tests:read';
+    // The infra agent authenticates like a worker (X-Worker-Key).
+    if (/^\/api\/v1\/infra\/(jobs\/claim|jobs\/[^/]+\/(progress|complete)|agents\/heartbeat)$/.test(p)) return 'workers:manage';
+    return 'environments:deploy';
+  }
+  if (p.startsWith('/api/v1/work-items')) {
+    if (read) return 'tests:read';
+    // A builder authenticates like a worker (X-Worker-Key) and may do nothing a person decides.
+    const builder = /^\/api\/v1\/work-items\/(claim|offer|[^/]+\/(progress|may-check-in|complete))$/.test(p);
+    return builder ? 'workers:manage' : 'tests:approve';
+  }
+  if (p.startsWith('/api/v1/fix-proposals')) {
+    if (read) return 'tests:read';
+    if (p === '/api/v1/fix-proposals/claim' || /\/(progress|complete)$/.test(p)) return 'workers:manage';
+    if (/\/(apply|reject)$/.test(p)) return 'tests:approve';
+  }
+  if (p === '/api/v1/ai-proposals/:id/review') return 'tests:approve';
+  // The record agent on the operator's machine reports like a worker; starting and saving a recording writes cases.
+  if (p === '/api/v1/record/agent' || /^\/api\/v1\/record\/sessions\/[^/]+\/(progress|finished)$/.test(p)) return 'workers:manage';
+  if (p.startsWith('/api/v1/record/') && !read) return 'tests:write';
+  // Create/update only — leaves sub-paths like .../run-tests, .../policy untouched.
+  if (
+    (method === 'POST' && (p === '/api/v1/applications' || p === '/api/v1/environments')) ||
+    ((method === 'PATCH' || method === 'PUT') && /^\/api\/v1\/(applications|environments)\/[^/]+$/.test(p))
+  ) {
+    return 'environments:write';
+  }
+  // Engine-wide switches: settings (fixer write mode), capacity, Sand Bench seeding, worker drain.
+  if (!read && (p === '/api/v1/settings' || p === '/api/v1/capacity' || p.startsWith('/api/v1/ops/'))) return 'environments:write';
+  if (!read && /^\/api\/v1\/workers\/[^/]+\/(drain|resume)$/.test(p)) return 'workers:manage';
+  // Deleting run history is not undone.
+  if (method === 'POST' && p === '/api/v1/executions/delete-batch') return 'tests:approve';
+
+  if (read && (p.startsWith('/api/v1/test-cases') || p.startsWith('/api/v1/applications') || p.startsWith('/api/v1/dashboard') || p.startsWith('/api/v1/search') || p.startsWith('/api/v1/test-status') || p.startsWith('/api/v1/build-results') || p.startsWith('/api/v1/workers') || p.startsWith('/api/v1/executions') || p.startsWith('/api/v1/environments') || p.startsWith('/api/v1/suites') || p.startsWith('/api/v1/release-readiness') || p.startsWith('/api/v1/execution-results') || p.startsWith('/api/v1/ui/') || p.startsWith('/api/v1/defect'))) {
+    return 'tests:read';
+  }
+  if (method === 'POST' && (p === '/api/v1/ui/history' || p === '/api/v1/reports')) return 'tests:read';
+  if (p.startsWith('/api/v1/schedule') || p.startsWith('/api/v1/insights')) return readOr('executions:run');
+  if (!read && (p.startsWith('/api/v1/defect') || p.endsWith('/ingest-defects'))) return 'executions:run';
+  // Security scans: the scanner posts with an executions:run token; reading needs tests:read.
+  if (p.startsWith('/api/v1/security')) return readOr('executions:run');
+  if (!read && (p.startsWith('/api/v1/test-suites') || p.startsWith('/api/v1/suites') || p === '/api/v1/plans')) {
+    return /\/(run|run-batch)$/.test(p) ? 'executions:run' : 'tests:write';
+  }
+  if (!read && (p.startsWith('/api/v1/test-cases') || p.startsWith('/api/v1/quality-reviews'))) return 'tests:write';
+  if (p.startsWith('/api/v1/audit')) return 'audit:read';
+  // Starting, cancelling and triaging runs.
+  if (!read && (p.startsWith('/api/v1/executions') || p.startsWith('/api/v1/execution-results') || p.startsWith('/api/v1/cycle-runs') ||
+      p.startsWith('/api/v1/feedback-loop') || p.startsWith('/api/v1/run-fix-loops') || p === '/api/v1/sit-runs' ||
+      p === '/api/v1/applications/:id/run-tests' || p === '/api/v1/environments/:id/policy/check')) {
+    return 'executions:run';
+  }
+  return read ? null : 'unlisted-write';
+}
+
+/** preHandler when RBAC_ENABLED=true. */
+export async function rbacGate(req: FastifyRequest, reply: FastifyReply) {
+  const permission = routePermission(req.method, req.routeOptions.url ?? '');
+  if (permission) return requirePermission(permission)(req, reply);
+}
+
+/** Endpoints only an execution worker calls: claim, report a result, finish, keep alive, register, heartbeat. */
+const WORKER_ROUTES = new Set([
+  'POST /api/v1/executions/claim',
+  'POST /api/v1/executions/:id/results',
+  'POST /api/v1/executions/:id/complete',
+  'PATCH /api/v1/executions/:id/progress',
+  'POST /api/v1/workers/register',
+  'POST /api/v1/workers/:id/heartbeat',
+]);
+
+/** preHandler, RBAC or not: once the engine has WORKER_API_KEY, the worker endpoints need it in X-Worker-Key. */
+export async function workerKeyGate(req: FastifyRequest, reply: FastifyReply) {
+  if (!process.env.WORKER_API_KEY || !WORKER_ROUTES.has(`${req.method} ${req.routeOptions.url}`)) return;
+  if (!hasWorkerKey(req)) return reply.status(401).send({ error: 'X-Worker-Key required' });
+}
+
+const DEFAULT_JWT_SECRETS = new Set(['dev-only-jwt-secret-change-me', 'dev-secret', 'change-me', 'changeme', 'secret']);
+
+/** Why RBAC cannot start with this JWT_SECRET, or null. Without one, dev headers would let anyone name their own roles. */
+export function jwtSecretProblem(secret: string | undefined): string | null {
+  if (!secret?.trim()) return 'RBAC_ENABLED=true needs JWT_SECRET';
+  if (DEFAULT_JWT_SECRETS.has(secret.trim())) return 'RBAC_ENABLED=true needs a JWT_SECRET of its own, not a published default';
+  return null;
 }
 
 export async function audit(
