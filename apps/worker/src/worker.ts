@@ -28,6 +28,7 @@ import { verifyDispatch } from './gpw-dispatch.js';
 import { runOutcome } from './run-outcome.js';
 import { maybeSweepAfterCase } from './sandbench-user-sweep.js';
 import { parseRoutes, reachableFrom } from './loopback.js';
+import { TRY_TIMEOUT_MS, withRetry } from './retry.js';
 
 const API = process.env.TEST_ENGINE_API || 'http://127.0.0.1:8787';
 const pinnedHost = process.env.GPW_DEDICATED_LOCAL === '1' && process.env.HOSTNAME;
@@ -115,27 +116,20 @@ async function api(path: string, opts: RequestInit = {}) {
   return body;
 }
 
+/** Total waiting between tries of one call: about the time an engine restart takes. */
+const RETRY_BUDGET_MS = Number(process.env.WORKER_RETRY_BUDGET_MS || 120_000);
+
 /**
- * For the calls that record a verdict or close a run. A control plane that is
- * busy for a moment (no answer, or a 5xx / 429) is asked again, so a case that
- * ran does not lose its result and an execution is not left "running" for the
+ * For the calls that record a verdict or close a run, and the reads a run cannot
+ * start without. A control plane that is busy or restarting (no answer, a
+ * timeout, a 5xx / 408 / 429) is asked again (retry.ts), so a case that ran
+ * does not lose its result and an execution is not left "running" for the
  * abandoned-run sweep to mark as an error. An answer that says no — a cancelled
  * run, a result the evidence gate refuses — is final and is not repeated.
  */
-async function apiDurable(path: string, opts: RequestInit = {}, attempts = 5) {
+async function apiDurable(path: string, opts: RequestInit = {}) {
   if (path.endsWith('/results')) opts = { ...opts, headers:{ ...opts.headers, 'x-result-delivery':randomUUID() } };
-  let last: unknown;
-  for (let attempt = 1; attempt <= attempts; attempt++) {
-    try {
-      return await api(path, opts);
-    } catch (err) {
-      last = err;
-      const status = (err as { status?: number }).status;
-      if (status !== undefined && status < 500 && status !== 429 && status !== 408) throw err;
-      if (attempt < attempts) await new Promise((r) => setTimeout(r, 1000 * attempt));
-    }
-  }
-  throw last;
+  return withRetry(() => api(path, { ...opts, signal: AbortSignal.timeout(TRY_TIMEOUT_MS) }), RETRY_BUDGET_MS);
 }
 
 /** `resume`: this process is still running its jobs, the engine only lost its record of the worker. */
