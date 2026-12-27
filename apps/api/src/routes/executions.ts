@@ -525,8 +525,9 @@ export async function executionRoutes(app: FastifyInstance) {
     const requested = resolvedIds.length;
     const { runnable, leftOut } = await partitionRunnable(resolvedIds);
     resolvedIds = runnable;
-    if (requested && !resolvedIds.length && !b.test_plan_id) {
-      return reply.status(409).send({ error: `Nothing to run: ${leftOutMessage(leftOut)}`, code: 'nothing_runnable', left_out: leftOut });
+    // An empty suite too: queued with no case, it was reported as passed although nothing was tested.
+    if (!resolvedIds.length && !b.test_plan_id) {
+      return reply.status(409).send({ error: `Nothing to run: ${requested ? leftOutMessage(leftOut) : 'the suite has no test cases'}`, code: 'nothing_runnable', left_out: leftOut });
     }
 
     if (b.environment_id && b.safety_category) {

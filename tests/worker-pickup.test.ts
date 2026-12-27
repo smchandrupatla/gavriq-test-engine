@@ -120,6 +120,11 @@ test('a worker picks up any runnable case of any application', NEEDS_DB, async (
     assert.equal(wrong.status, 409);
     assert.match(wrong.body.error, /bench-only.*bench-app/);
     assert.equal((await e.call('POST', 'runs', { application: 'other-app', environment: 'bench-only' })).status, 409);
+    // Audit finding 16: an empty suite was queued and reported passed with nothing tested.
+    const suite = (await e.query(`INSERT INTO test_suites (application_id, key, name) SELECT application_id, 'EMPTY', 'Empty' FROM test_cases WHERE id = $1 RETURNING id`, [kase])).rows[0]!.id;
+    const empty = await e.call('POST', 'executions', { test_suite_id: suite });
+    assert.equal(empty.status, 409);
+    assert.equal(empty.body.error, 'Nothing to run: the suite has no test cases');
   });
 
   await t.test('work of a worker that died goes back to the queue, and its late answers are refused', async () => {
