@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { authorize, blocked, isOnboarded, workerContext } from '../gpw-context.js';
-import { claimMismatch, environmentRefusal } from '../run-guards.js';
+import { claimMismatch, claimWriteRefusal, environmentRefusal, writeRefusal } from '../run-guards.js';
 import { capabilitySql } from '../worker-capabilities.js';
 import { query, withTransaction } from '../db/client.js';
 import { audit } from '../middleware/rbac.js';
@@ -518,11 +518,14 @@ export async function executionRoutes(app: FastifyInstance) {
     // An unknown environment used to be queued with none, and ran against whatever address the worker had by default.
     let environmentId: string | null = null;
     if (b.environment_id) {
-      const envRow = await query('SELECT id, key, config FROM environments WHERE id::text = $1 OR key = $1', [String(b.environment_id)]);
+      const envRow = await query('SELECT id, key, config, safety_policy FROM environments WHERE id::text = $1 OR key = $1', [String(b.environment_id)]);
       if (!envRow.rows[0]) return reply.status(400).send({ error: `Unknown environment ${String(b.environment_id)}`, code: 'unknown_environment' });
       const apps = await query('SELECT DISTINCT a.key FROM test_cases tc JOIN applications a ON a.id = tc.application_id WHERE tc.id = ANY($1::uuid[])', [resolvedIds]);
       const refusal = environmentRefusal(envRow.rows[0] as any, apps.rows.map((a: any) => String(a.key)));
       if (refusal) return reply.status(409).send({ error: refusal, code: 'environment_of_another_application' });
+      const written = await query('SELECT key, steps, validation_rules FROM test_cases WHERE id = ANY($1::uuid[])', [resolvedIds]);
+      const writes = writeRefusal(envRow.rows[0] as any, written.rows as any[]);
+      if (writes) return reply.status(403).send({ error: writes, code: 'write_prohibited' });
       environmentId = envRow.rows[0].id;
     }
 
@@ -868,6 +871,14 @@ export async function executionRoutes(app: FastifyInstance) {
                WHERE id = $1`,
               [candidate.id]
             );
+            continue;
+          }
+          // Whatever route queued it: a case that writes never runs where the environment prohibits writes. The whole
+          // execution is held back, so nothing of it reaches the environment (the routes that queue runs refuse earlier).
+          const writes = await claimWriteRefusal(client, candidate.environment_id, remaining);
+          if (writes) {
+            await client.query(`UPDATE executions SET status='blocked',finished_at=now(),
+              metadata=metadata || jsonb_build_object('write_prohibited',$2::text) WHERE id=$1`,[candidate.id,writes]);
             continue;
           }
           if (gpw) {

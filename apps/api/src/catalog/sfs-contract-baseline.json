@@ -1,0 +1,4218 @@
+{
+  "source": {
+    "repo": "gavriqlabsglobal/gavriq-sfs-enterprise",
+    "ref": "d865be6",
+    "commit": "d865be675d76f6529c2159a3a47967c65f07969b"
+  },
+  "operations": [
+    {
+      "operationId": "getHealth",
+      "method": "GET",
+      "path": "/health",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "getReady",
+      "method": "GET",
+      "path": "/ready",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "getV1Health",
+      "method": "GET",
+      "path": "/v1/health",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "getV1Ready",
+      "method": "GET",
+      "path": "/v1/ready",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "listTenants",
+      "method": "GET",
+      "path": "/v1/tenants",
+      "security": "user",
+      "action": "tenant.registry.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "registerTenant",
+      "method": "POST",
+      "path": "/v1/tenants",
+      "security": "user",
+      "action": "tenant.registry.create",
+      "allowedPersonas": [
+        "admin"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getTenant",
+      "method": "GET",
+      "path": "/v1/tenants/{id}",
+      "security": "user",
+      "action": "tenant.registry.read",
+      "allowedPersonas": [
+        "admin"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "path",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 404,
+        "auditsec": 404
+      }
+    },
+    {
+      "operationId": "recordIsolationSuite",
+      "method": "POST",
+      "path": "/v1/tenants/{id}/isolation-suite",
+      "security": "user",
+      "action": "tenant.isolation_suite.record",
+      "allowedPersonas": [
+        "admin"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "activateTenant",
+      "method": "POST",
+      "path": "/v1/tenants/{id}/activate",
+      "security": "user",
+      "action": "tenant.registry.activate",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "path",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 404,
+        "auditsec": 404
+      }
+    },
+    {
+      "operationId": "evaluateAuthz",
+      "method": "POST",
+      "path": "/v1/authz/evaluate",
+      "security": "user",
+      "action": "authz.policy.evaluate",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "searchActions",
+      "method": "GET",
+      "path": "/v1/actions",
+      "security": "user",
+      "action": "action.item.search",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getAction",
+      "method": "GET",
+      "path": "/v1/actions/{id}",
+      "security": "user",
+      "action": "action.item.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 404,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "searchPolicyBundles",
+      "method": "GET",
+      "path": "/v1/policy-bundles",
+      "security": "user",
+      "action": "policy_bundle.item.search",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listAuditEvents",
+      "method": "GET",
+      "path": "/v1/audit/events",
+      "security": "user",
+      "action": "audit.event.read",
+      "allowedPersonas": [
+        "admin",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "appendAuditEvent",
+      "method": "POST",
+      "path": "/v1/audit/events",
+      "security": "user",
+      "action": "audit.event.write",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "verifyAuditChainGet",
+      "method": "GET",
+      "path": "/v1/audit/verify",
+      "security": "user",
+      "action": "audit.chain.verify",
+      "allowedPersonas": [
+        "admin",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "verifyAuditChainPost",
+      "method": "POST",
+      "path": "/v1/audit/verify",
+      "security": "user",
+      "action": "audit.chain.verify",
+      "allowedPersonas": [
+        "admin",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "evaluateDAP",
+      "method": "POST",
+      "path": "/v1/dap/evaluate",
+      "security": "user",
+      "action": "dap.access.evaluate",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listAPIKeys",
+      "method": "GET",
+      "path": "/v1/apikeys",
+      "security": "user",
+      "action": "apimgmt.key.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "createAPIKey",
+      "method": "POST",
+      "path": "/v1/apikeys",
+      "security": "user",
+      "action": "apimgmt.key.create",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getAPIKey",
+      "method": "GET",
+      "path": "/v1/apikeys/{id}",
+      "security": "user",
+      "action": "apimgmt.key.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 404,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "rotateAPIKey",
+      "method": "POST",
+      "path": "/v1/apikeys/{id}/rotate",
+      "security": "user",
+      "action": "apimgmt.key.rotate",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "revokeAPIKey",
+      "method": "POST",
+      "path": "/v1/apikeys/{id}/revoke",
+      "security": "user",
+      "action": "apimgmt.key.revoke",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "releaseKeys",
+      "method": "POST",
+      "path": "/v1/keys/release",
+      "security": "user",
+      "action": "keyrelease.key.release",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "searchAgentProposals",
+      "method": "GET",
+      "path": "/v1/agent-proposals",
+      "security": "user",
+      "action": "agent.proposal.search",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "approveAgentProposal",
+      "method": "POST",
+      "path": "/v1/agent-proposals/{id}/approve",
+      "security": "user",
+      "action": "agent.proposal.approve",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "createBreakGlassSession",
+      "method": "POST",
+      "path": "/v1/break-glass-sessions",
+      "security": "user",
+      "action": "break_glass.session.create",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "searchBreakGlassSessions",
+      "method": "GET",
+      "path": "/v1/break-glass-sessions",
+      "security": "user",
+      "action": "break_glass.session.search",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 200,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "readBreakGlassSession",
+      "method": "GET",
+      "path": "/v1/break-glass-sessions/{id}",
+      "security": "user",
+      "action": "break_glass.session.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "record",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 404,
+        "auditsec": 404
+      }
+    },
+    {
+      "operationId": "approveBreakGlassSession",
+      "method": "POST",
+      "path": "/v1/break-glass-sessions/{id}/approve",
+      "security": "user",
+      "action": "break_glass.session.approve",
+      "allowedPersonas": [
+        "admin"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "endBreakGlassSession",
+      "method": "POST",
+      "path": "/v1/break-glass-sessions/{id}/end",
+      "security": "user",
+      "action": "break_glass.session.end",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 404,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "reviewBreakGlassSession",
+      "method": "POST",
+      "path": "/v1/break-glass-sessions/{id}/review",
+      "security": "user",
+      "action": "break_glass.session.review",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 404,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "registerGateKey",
+      "method": "POST",
+      "path": "/v1/gate-keys",
+      "security": "user",
+      "action": "gate.key.register",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "proveAskGate",
+      "method": "POST",
+      "path": "/v1/gate-proofs/ask",
+      "security": "user",
+      "action": "gate.ask.prove",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "proveRevealGate",
+      "method": "POST",
+      "path": "/v1/gate-proofs/reveal",
+      "security": "user",
+      "action": "gate.reveal.prove",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "revealPartyIdentifiers",
+      "method": "POST",
+      "path": "/v1/intake/messages/{id}/reveal",
+      "security": "user",
+      "action": "party.identifier.reveal",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "issueKeyReleaseDecision",
+      "method": "POST",
+      "path": "/v1/key-release-decisions",
+      "security": "user",
+      "action": "keyrelease.decision.issue",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "createKeyRelease",
+      "method": "POST",
+      "path": "/v1/key-releases",
+      "security": "user",
+      "action": "keyrelease.key.release",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "scoreFraud",
+      "method": "POST",
+      "path": "/v1/fraud/score",
+      "security": "user",
+      "action": "fraud.score",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "releaseFraudHold",
+      "method": "POST",
+      "path": "/v1/fraud/holds/{id}/release",
+      "security": "user",
+      "action": "fraud.hold.release",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "verifyPayee",
+      "method": "POST",
+      "path": "/v1/payee/verify",
+      "security": "user",
+      "action": "payee.verify",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "recordPayeeChoice",
+      "method": "POST",
+      "path": "/v1/payee/checks/{id}/choice",
+      "security": "user",
+      "action": "payee.choice.record",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listFilings",
+      "method": "GET",
+      "path": "/v1/filings",
+      "security": "user",
+      "action": "filing.item.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "createFiling",
+      "method": "POST",
+      "path": "/v1/filings",
+      "security": "user",
+      "action": "filings.create",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "requestFilingApproval",
+      "method": "POST",
+      "path": "/v1/filings/{id}/request-approval",
+      "security": "user",
+      "action": "filings.request-approval",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "approveFiling",
+      "method": "POST",
+      "path": "/v1/filings/{id}/approve",
+      "security": "user",
+      "action": "filings.approve",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "submitFiling",
+      "method": "POST",
+      "path": "/v1/filings/{id}/submit",
+      "security": "user",
+      "action": "filings.submit",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getInsightsSummary",
+      "method": "GET",
+      "path": "/v1/insights/summary",
+      "security": "user",
+      "action": "insights.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "explainAICopilot",
+      "method": "POST",
+      "path": "/v1/ai/copilot/explain",
+      "security": "user",
+      "action": "ai.copilot.explain",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getRulePacks",
+      "method": "GET",
+      "path": "/v1/rulepacks",
+      "security": "user",
+      "action": "rulepacks.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "adoptRulePack",
+      "method": "POST",
+      "path": "/v1/rulepacks/{id}/adopt",
+      "security": "user",
+      "action": "rulepacks.adopt",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "rollbackRulePack",
+      "method": "POST",
+      "path": "/v1/rulepacks/{id}/rollback",
+      "security": "user",
+      "action": "rulepacks.rollback",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "ingestRail",
+      "method": "POST",
+      "path": "/v1/rails/ingest",
+      "security": "user",
+      "action": "rails.ingest",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "ingestRetentionRecord",
+      "method": "POST",
+      "path": "/v1/retention/records",
+      "security": "user",
+      "action": "retention.record.ingest",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listRetentionHolds",
+      "method": "GET",
+      "path": "/v1/retention/holds",
+      "security": "user",
+      "action": "retention.hold.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro",
+        "auditor",
+        "auditsec"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 200,
+        "auditsec": 200
+      }
+    },
+    {
+      "operationId": "placeRetentionHold",
+      "method": "POST",
+      "path": "/v1/retention/holds",
+      "security": "user",
+      "action": "retention.hold.place",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro",
+        "auditsec"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 200
+      }
+    },
+    {
+      "operationId": "getFiling",
+      "method": "GET",
+      "path": "/v1/filings/{id}",
+      "security": "user",
+      "action": "filing.item.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "record",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 404,
+        "auditsec": 404
+      }
+    },
+    {
+      "operationId": "getRetentionHold",
+      "method": "GET",
+      "path": "/v1/retention/holds/{id}",
+      "security": "user",
+      "action": "retention.hold.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro",
+        "auditor",
+        "auditsec"
+      ],
+      "authorize": "record",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 404,
+        "auditsec": 404
+      }
+    },
+    {
+      "operationId": "releaseRetentionHold",
+      "method": "POST",
+      "path": "/v1/retention/holds/{id}/release",
+      "security": "user",
+      "action": "retention.hold.release",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "processDSR",
+      "method": "POST",
+      "path": "/v1/retention/dsr",
+      "security": "user",
+      "action": "retention.dsr",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getMonitoringAlerts",
+      "method": "GET",
+      "path": "/v1/monitoring/alerts",
+      "security": "user",
+      "action": "monitoring.alerts.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "scopeBreach",
+      "method": "POST",
+      "path": "/v1/monitoring/breach-scope",
+      "security": "user",
+      "action": "monitoring.breach.scope",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listRules",
+      "method": "GET",
+      "path": "/v1/rules",
+      "security": "user",
+      "action": "rule.item.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "createRule",
+      "method": "POST",
+      "path": "/v1/rules",
+      "security": "user",
+      "action": "rules.create",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "retireRule",
+      "method": "POST",
+      "path": "/v1/rules/{id}/retire",
+      "security": "user",
+      "action": "rule.item.retire",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listRuleVersions",
+      "method": "GET",
+      "path": "/v1/rules/{id}/versions",
+      "security": "user",
+      "action": "rule.version.list",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 404,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "replayRule",
+      "method": "POST",
+      "path": "/v1/rules/{id}/replay",
+      "security": "user",
+      "action": "rules.replay",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "promoteRule",
+      "method": "POST",
+      "path": "/v1/rules/{id}/promote",
+      "security": "user",
+      "action": "rules.promote",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listWebhooks",
+      "method": "GET",
+      "path": "/v1/webhooks",
+      "security": "user",
+      "action": "webhooks.subscription.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "createWebhook",
+      "method": "POST",
+      "path": "/v1/webhooks",
+      "security": "user",
+      "action": "webhooks.create",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "rotateWebhook",
+      "method": "POST",
+      "path": "/v1/webhooks/{id}/rotate",
+      "security": "user",
+      "action": "webhooks.rotate",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "dispatchWebhook",
+      "method": "POST",
+      "path": "/v1/webhooks/{id}/dispatch",
+      "security": "user",
+      "action": "webhooks.dispatch",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getWebhooksDLQ",
+      "method": "GET",
+      "path": "/v1/webhooks/dlq",
+      "security": "user",
+      "action": "webhooks.dlq.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listAdminUsers",
+      "method": "GET",
+      "path": "/v1/admin/users",
+      "security": "user",
+      "action": "admin.user.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "provisionAdminUser",
+      "method": "POST",
+      "path": "/v1/admin/users",
+      "security": "user",
+      "action": "admin.user.provision",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "activateBreakGlass",
+      "method": "POST",
+      "path": "/v1/admin/break-glass",
+      "security": "user",
+      "action": "admin.breakglass.activate",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "uploadAttachment",
+      "method": "POST",
+      "path": "/v1/attachments",
+      "security": "user",
+      "action": "attachments.upload",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "scanAttachment",
+      "method": "POST",
+      "path": "/v1/attachments/{id}/scan",
+      "security": "user",
+      "action": "attachments.scan",
+      "allowedPersonas": [
+        "admin"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "downloadAttachment",
+      "method": "GET",
+      "path": "/v1/attachments/{id}/download",
+      "security": "user",
+      "action": "attachments.download",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "record",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 404,
+        "auditsec": 404
+      }
+    },
+    {
+      "operationId": "evaluateReadiness",
+      "method": "POST",
+      "path": "/v1/readiness/evaluate",
+      "security": "user",
+      "action": "readiness.evaluate",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "devLogin",
+      "method": "POST",
+      "path": "/v1/auth/dev-login",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "getAccessProfile",
+      "method": "GET",
+      "path": "/v1/auth/access-profile",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "listDevPersonas",
+      "method": "GET",
+      "path": "/v1/auth/dev-personas",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "signInStart",
+      "method": "GET",
+      "path": "/v1/auth/sign-in",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "signInCallback",
+      "method": "GET",
+      "path": "/v1/auth/callback",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "readAuthSession",
+      "method": "GET",
+      "path": "/v1/auth/session",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "signOut",
+      "method": "POST",
+      "path": "/v1/auth/sign-out",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "pushAuthorizationRequest",
+      "method": "POST",
+      "path": "/oauth2/par",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "authorize",
+      "method": "GET",
+      "path": "/oauth2/authorize",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "issueToken",
+      "method": "POST",
+      "path": "/oauth2/token",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "revokeToken",
+      "method": "POST",
+      "path": "/oauth2/revoke",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "readAuthorizationServerKeys",
+      "method": "GET",
+      "path": "/oauth2/jwks",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "readOpenIDConfiguration",
+      "method": "GET",
+      "path": "/oauth2/.well-known/openid-configuration",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "readAuthorizationServerMetadata",
+      "method": "GET",
+      "path": "/oauth2/.well-known/oauth-authorization-server",
+      "security": "public",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "listSessions",
+      "method": "GET",
+      "path": "/v1/sessions",
+      "security": "user",
+      "action": "session.item.list",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "own",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "revokeSession",
+      "method": "POST",
+      "path": "/v1/sessions/{id}/revoke",
+      "security": "user",
+      "action": "session.item.revoke",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "own",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "screeningOwnership",
+      "method": "POST",
+      "path": "/v1/screening/ownership",
+      "security": "user",
+      "action": "screening.ownership.evaluate",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "filingsValidate",
+      "method": "POST",
+      "path": "/v1/filings/validate",
+      "security": "user",
+      "action": "filing.payload.validate",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "railsScreenMT",
+      "method": "POST",
+      "path": "/v1/rails/screen-mt",
+      "security": "user",
+      "action": "rail.translation.check",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "rulesSimulate",
+      "method": "POST",
+      "path": "/v1/rules/simulate",
+      "security": "user",
+      "action": "rule.draft.simulate",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "efilingDispatch",
+      "method": "POST",
+      "path": "/v1/filings/efiling-dispatch",
+      "security": "user",
+      "action": "filing.submission.dispatch",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "submitIntakeMessage",
+      "method": "POST",
+      "path": "/v1/intake/messages",
+      "security": "intake",
+      "action": "intake.message.submit",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listIntakeMessages",
+      "method": "GET",
+      "path": "/v1/intake/messages",
+      "security": "user",
+      "action": "intake.message.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getIntakeMessage",
+      "method": "GET",
+      "path": "/v1/intake/messages/{id}",
+      "security": "user",
+      "action": "intake.message.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "record",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 404,
+        "auditsec": 404
+      }
+    },
+    {
+      "operationId": "getIntakeStats",
+      "method": "GET",
+      "path": "/v1/intake/stats",
+      "security": "user",
+      "action": "intake.message.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listIntakeChannels",
+      "method": "GET",
+      "path": "/v1/intake/channels",
+      "security": "user",
+      "action": "intake.message.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listAlerts",
+      "method": "GET",
+      "path": "/v1/alerts",
+      "security": "user",
+      "action": "alert.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getAlert",
+      "method": "GET",
+      "path": "/v1/alerts/{id}",
+      "security": "user",
+      "action": "alert.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "record",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 404,
+        "auditsec": 404
+      }
+    },
+    {
+      "operationId": "bulkTriageAlerts",
+      "method": "POST",
+      "path": "/v1/alerts/bulk",
+      "security": "user",
+      "action": "alert.bulk.triage",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "escalateAlert",
+      "method": "POST",
+      "path": "/v1/alerts/{id}/escalate",
+      "security": "user",
+      "action": "alert.escalate",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listListVersions",
+      "method": "GET",
+      "path": "/v1/lists/versions",
+      "security": "user",
+      "action": "screening.list.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "loadListVersion",
+      "method": "POST",
+      "path": "/v1/lists/versions",
+      "security": "user",
+      "action": "screening.list.load",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getListVersion",
+      "method": "GET",
+      "path": "/v1/lists/versions/{id}",
+      "security": "user",
+      "action": "screening.list.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "record",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 404,
+        "auditsec": 404
+      }
+    },
+    {
+      "operationId": "listCases",
+      "method": "GET",
+      "path": "/v1/cases",
+      "security": "user",
+      "action": "case.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getCase",
+      "method": "GET",
+      "path": "/v1/cases/{id}",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "getRule",
+      "method": "GET",
+      "path": "/v1/rules/{id}",
+      "security": "user",
+      "action": "rule.item.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 404,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "updateRule",
+      "method": "PATCH",
+      "path": "/v1/rules/{id}",
+      "security": "user",
+      "action": "rule.item.update",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getAuditEvent",
+      "method": "GET",
+      "path": "/v1/audit/events/{id}",
+      "security": "user",
+      "action": "audit.event.read",
+      "allowedPersonas": [
+        "admin",
+        "auditor"
+      ],
+      "authorize": "record",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 404,
+        "auditsec": 404
+      }
+    },
+    {
+      "operationId": "listListVersionEntries",
+      "method": "GET",
+      "path": "/v1/lists/versions/{id}/entries",
+      "security": "user",
+      "action": "screening.list.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 404,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getConsoleModel",
+      "method": "GET",
+      "path": "/v1/console/model",
+      "security": "user",
+      "action": null,
+      "allowedPersonas": [],
+      "authorize": null,
+      "resourceTenant": "none",
+      "personaStatus": {}
+    },
+    {
+      "operationId": "getAlertEvidence",
+      "method": "GET",
+      "path": "/v1/alerts/{id}/evidence",
+      "security": "user",
+      "action": "intake.evidence.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "record",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 404,
+        "auditsec": 404
+      }
+    },
+    {
+      "operationId": "getCaseEvidence",
+      "method": "GET",
+      "path": "/v1/cases/{id}/evidence",
+      "security": "user",
+      "action": "intake.evidence.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "record",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 404,
+        "auditsec": 404
+      }
+    },
+    {
+      "operationId": "getIntakeRetention",
+      "method": "GET",
+      "path": "/v1/intake/retention",
+      "security": "user",
+      "action": "intake.message.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "sweepIntakeRetention",
+      "method": "POST",
+      "path": "/v1/intake/retention/sweep",
+      "security": "user",
+      "action": "intake.retention.sweep",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listEventSubscriptions",
+      "method": "GET",
+      "path": "/v1/event-subscriptions",
+      "security": "user",
+      "action": "event.subscription.list",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "createEventSubscription",
+      "method": "POST",
+      "path": "/v1/event-subscriptions",
+      "security": "user",
+      "action": "event.subscription.create",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getEventSubscriptionStatus",
+      "method": "GET",
+      "path": "/v1/event-subscriptions/{id}/status",
+      "security": "user",
+      "action": "event.subscription.read",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "replayEventSubscription",
+      "method": "POST",
+      "path": "/v1/event-subscriptions/{id}/replay",
+      "security": "user",
+      "action": "event.subscription.replay",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listEventSinkHealth",
+      "method": "GET",
+      "path": "/v1/event-sinks/health",
+      "security": "user",
+      "action": "event.sink.read",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listEventDeadLetters",
+      "method": "GET",
+      "path": "/v1/event-dead-letters",
+      "security": "user",
+      "action": "event.deadletter.list",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "redriveEventDeadLetter",
+      "method": "POST",
+      "path": "/v1/event-dead-letters/{id}/redrive",
+      "security": "user",
+      "action": "event.deadletter.redrive",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "readEventFeed",
+      "method": "GET",
+      "path": "/v1/events",
+      "security": "user",
+      "action": "event.feed.read",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "createTenantRole",
+      "method": "POST",
+      "path": "/v1/tenants/{id}/roles",
+      "security": "user",
+      "action": "role.item.create",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "searchTenantRoles",
+      "method": "GET",
+      "path": "/v1/tenants/{id}/roles",
+      "security": "user",
+      "action": "role.item.search",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "createRoleAssignment",
+      "method": "POST",
+      "path": "/v1/tenants/{id}/role-assignments",
+      "security": "user",
+      "action": "role.assignment.create",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "searchRoleAssignments",
+      "method": "GET",
+      "path": "/v1/tenants/{id}/role-assignments",
+      "security": "user",
+      "action": "role.assignment.search",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "revokeRoleAssignment",
+      "method": "POST",
+      "path": "/v1/tenants/{id}/role-assignments/{assignment}/revoke",
+      "security": "user",
+      "action": "role.assignment.revoke",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "searchApprovals",
+      "method": "GET",
+      "path": "/v1/approvals",
+      "security": "user",
+      "action": "approval.item.search",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "approveApproval",
+      "method": "POST",
+      "path": "/v1/approvals/{id}/approve",
+      "security": "user",
+      "action": "approval.item.approve",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "rejectApproval",
+      "method": "POST",
+      "path": "/v1/approvals/{id}/reject",
+      "security": "user",
+      "action": "approval.item.reject",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "cancelApproval",
+      "method": "POST",
+      "path": "/v1/approvals/{id}/cancel",
+      "security": "user",
+      "action": "approval.item.cancel",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "createElevation",
+      "method": "POST",
+      "path": "/v1/elevations",
+      "security": "user",
+      "action": "elevation.item.create",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditsec"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 200,
+        "investigator": 200,
+        "mlro": 200,
+        "auditor": 403,
+        "auditsec": 200
+      }
+    },
+    {
+      "operationId": "approveElevation",
+      "method": "POST",
+      "path": "/v1/elevations/{id}/approve",
+      "security": "user",
+      "action": "elevation.item.approve",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "mlro",
+        "auditsec"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 404,
+        "auditor": 403,
+        "auditsec": 404
+      }
+    },
+    {
+      "operationId": "activateElevation",
+      "method": "POST",
+      "path": "/v1/elevations/{id}/activate",
+      "security": "user",
+      "action": "elevation.item.activate",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditsec"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 403,
+        "auditsec": 404
+      }
+    },
+    {
+      "operationId": "endElevation",
+      "method": "POST",
+      "path": "/v1/elevations/{id}/end",
+      "security": "user",
+      "action": "elevation.item.end",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "analyst",
+        "investigator",
+        "mlro",
+        "auditsec"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 404,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 403,
+        "auditsec": 404
+      }
+    },
+    {
+      "operationId": "scimCreateUser",
+      "method": "POST",
+      "path": "/v1/scim/v2/Users",
+      "security": "user",
+      "action": "scim.user.create",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "scimGetUser",
+      "method": "GET",
+      "path": "/v1/scim/v2/Users/{id}",
+      "security": "user",
+      "action": "scim.user.read",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "scimPatchUser",
+      "method": "PATCH",
+      "path": "/v1/scim/v2/Users/{id}",
+      "security": "user",
+      "action": "scim.user.update",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "scimDeleteUser",
+      "method": "DELETE",
+      "path": "/v1/scim/v2/Users/{id}",
+      "security": "user",
+      "action": "scim.user.deactivate",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "scimCreateGroup",
+      "method": "POST",
+      "path": "/v1/scim/v2/Groups",
+      "security": "user",
+      "action": "scim.group.create",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "scimPatchGroup",
+      "method": "PATCH",
+      "path": "/v1/scim/v2/Groups/{id}",
+      "security": "user",
+      "action": "scim.group.update",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "proposeGroupRoleMapping",
+      "method": "POST",
+      "path": "/v1/groups/{id}/role-mappings",
+      "security": "user",
+      "action": "group.role_mapping.create",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "approveGroupRoleMapping",
+      "method": "POST",
+      "path": "/v1/groups/{id}/role-mappings/{mapping}/approve",
+      "security": "user",
+      "action": "group.role_mapping.approve",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "createStamp",
+      "method": "POST",
+      "path": "/v1/stamps",
+      "security": "user",
+      "action": "stamp.item.create",
+      "allowedPersonas": [
+        "admin"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "searchStamps",
+      "method": "GET",
+      "path": "/v1/stamps",
+      "security": "user",
+      "action": "stamp.item.search",
+      "allowedPersonas": [
+        "admin"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "decideCase",
+      "method": "POST",
+      "path": "/v1/cases/{id}/decision",
+      "security": "user",
+      "action": "case.decision",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "reopenCase",
+      "method": "POST",
+      "path": "/v1/cases/{id}/reopen",
+      "security": "user",
+      "action": "case.item.reopen",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "investigator",
+        "mlro"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 404,
+        "mlro": 404,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "verifyCaseAudit",
+      "method": "GET",
+      "path": "/v1/cases/{id}/audit/verify",
+      "security": "user",
+      "action": "audit.chain.verify",
+      "allowedPersonas": [
+        "admin",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 404,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "promoteListVersion",
+      "method": "POST",
+      "path": "/v1/lists/versions/{id}/promote",
+      "security": "user",
+      "action": "screening.list.promote",
+      "allowedPersonas": [],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 403,
+        "checker": 403,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getAdminUser",
+      "method": "GET",
+      "path": "/v1/admin/users/{id}",
+      "security": "user",
+      "action": "admin.user.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 404,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listAdminGroups",
+      "method": "GET",
+      "path": "/v1/admin/groups",
+      "security": "user",
+      "action": "admin.group.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getAdminGroup",
+      "method": "GET",
+      "path": "/v1/admin/groups/{id}",
+      "security": "user",
+      "action": "admin.group.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 404,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listAdminRoles",
+      "method": "GET",
+      "path": "/v1/admin/roles",
+      "security": "user",
+      "action": "admin.role.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 200,
+        "checker": 200,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 200,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getAdminRole",
+      "method": "GET",
+      "path": "/v1/admin/roles/{id}",
+      "security": "user",
+      "action": "admin.role.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 404,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "getWebhook",
+      "method": "GET",
+      "path": "/v1/webhooks/{id}",
+      "security": "user",
+      "action": "webhooks.subscription.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 404,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "redeliverWebhookDelivery",
+      "method": "POST",
+      "path": "/v1/webhooks/deliveries/{id}/redeliver",
+      "security": "user",
+      "action": "webhooks.delivery.redeliver",
+      "allowedPersonas": [
+        "admin",
+        "checker"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 403,
+        "auditsec": 403
+      }
+    },
+    {
+      "operationId": "listWebhookDeliveries",
+      "method": "GET",
+      "path": "/v1/webhooks/{id}/deliveries",
+      "security": "user",
+      "action": "webhooks.subscription.read",
+      "allowedPersonas": [
+        "admin",
+        "checker",
+        "auditor"
+      ],
+      "authorize": "plain",
+      "resourceTenant": "none",
+      "personaStatus": {
+        "admin": 404,
+        "checker": 404,
+        "analyst": 403,
+        "investigator": 403,
+        "mlro": 403,
+        "auditor": 404,
+        "auditsec": 403
+      }
+    }
+  ],
+  "personas": [
+    {
+      "username": "admin",
+      "roles": [
+        "platform_operator",
+        "tenant_admin",
+        "security_admin",
+        "l1_analyst",
+        "investigator",
+        "mlro"
+      ]
+    },
+    {
+      "username": "checker",
+      "roles": [
+        "rule_approver",
+        "tenant_admin",
+        "mlro",
+        "investigator"
+      ]
+    },
+    {
+      "username": "analyst",
+      "roles": [
+        "l1_analyst"
+      ]
+    },
+    {
+      "username": "investigator",
+      "roles": [
+        "investigator"
+      ]
+    },
+    {
+      "username": "mlro",
+      "roles": [
+        "mlro"
+      ]
+    },
+    {
+      "username": "auditor",
+      "roles": [
+        "auditor"
+      ]
+    },
+    {
+      "username": "auditsec",
+      "roles": [
+        "audit_security_officer"
+      ]
+    }
+  ],
+  "screens": [
+    {
+      "n": 1,
+      "file": "s01-sign-in.html",
+      "title": "Sign in",
+      "family": "gates",
+      "pattern": "P6",
+      "native": false,
+      "preview": false,
+      "pageTitle": "Sign in"
+    },
+    {
+      "n": 2,
+      "file": "s02-mfa-step-up.html",
+      "title": "Security key and session states",
+      "family": "gates",
+      "pattern": "P6",
+      "native": false,
+      "preview": false,
+      "pageTitle": "Security key and session states"
+    },
+    {
+      "n": 3,
+      "file": "s03-tenant-chooser.html",
+      "title": "Choose a workspace",
+      "family": "gates",
+      "pattern": "P6",
+      "native": false,
+      "preview": false,
+      "pageTitle": "Choose a workspace"
+    },
+    {
+      "n": 4,
+      "file": "s04-analyst-home.html",
+      "title": "Home",
+      "family": "work",
+      "pattern": "P4",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Home"
+    },
+    {
+      "n": 5,
+      "file": "s05-work-queues.html",
+      "title": "Work queues",
+      "family": "work",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Work queues"
+    },
+    {
+      "n": 6,
+      "file": "s06-alert-triage.html",
+      "title": "Alert triage",
+      "family": "work",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Alerts"
+    },
+    {
+      "n": 7,
+      "file": "s07-alert-detail.html",
+      "title": "Alert",
+      "family": "work",
+      "pattern": "P2",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Alert"
+    },
+    {
+      "n": 8,
+      "file": "s08-screen-detail.html",
+      "title": "Screening detail",
+      "family": "work",
+      "pattern": "P2",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Screening detail"
+    },
+    {
+      "n": 9,
+      "file": "s09-payment-monitor.html",
+      "title": "Payment screening monitor",
+      "family": "work",
+      "pattern": "P4",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Payment monitor"
+    },
+    {
+      "n": 10,
+      "file": "s10-hold-release.html",
+      "title": "Release or block held payment",
+      "family": "work",
+      "pattern": "P3",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Holds"
+    },
+    {
+      "n": 11,
+      "file": "s11-ai-supervision.html",
+      "title": "AI supervision",
+      "family": "work",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "AI supervision"
+    },
+    {
+      "n": 12,
+      "file": "s12-adhoc-check.html",
+      "title": "Ad hoc name check",
+      "family": "work",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Ad hoc name check"
+    },
+    {
+      "n": 13,
+      "file": "s13-case-list.html",
+      "title": "Cases",
+      "family": "investigate",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Cases"
+    },
+    {
+      "n": 14,
+      "file": "s14-case-workspace.html",
+      "title": "Case CS-20931",
+      "family": "investigate",
+      "pattern": "P2",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Case"
+    },
+    {
+      "n": 15,
+      "file": "s15-case-decision.html",
+      "title": "Propose case decision",
+      "family": "investigate",
+      "pattern": "P2",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Case decision"
+    },
+    {
+      "n": 16,
+      "file": "s16-filing-wizard.html",
+      "title": "Filing FIL-3307 draft",
+      "family": "investigate",
+      "pattern": "P3",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Filings"
+    },
+    {
+      "n": 17,
+      "file": "s17-filing-approval.html",
+      "title": "Approve filing FIL-3307",
+      "family": "investigate",
+      "pattern": "P2",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Approve a filing"
+    },
+    {
+      "n": 18,
+      "file": "s18-party-360.html",
+      "title": "Party Ostrova Maritime Holding Co",
+      "family": "investigate",
+      "pattern": "P2",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Parties"
+    },
+    {
+      "n": 19,
+      "file": "s19-onboarding-wizard.html",
+      "title": "Onboarding screening",
+      "family": "investigate",
+      "pattern": "P3",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Onboarding checks"
+    },
+    {
+      "n": 20,
+      "file": "s20-approval-inbox.html",
+      "title": "Approval inbox",
+      "family": "investigate",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Approval inbox"
+    },
+    {
+      "n": 21,
+      "file": "s21-change-request.html",
+      "title": "Change request CR-0422",
+      "family": "investigate",
+      "pattern": "P2",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Change requests"
+    },
+    {
+      "n": 22,
+      "file": "s22-list-sources.html",
+      "title": "List sources and subscriptions",
+      "family": "controls",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Watchlists"
+    },
+    {
+      "n": 23,
+      "file": "s23-list-version-diff.html",
+      "title": "Compare UK list versions",
+      "family": "controls",
+      "pattern": "P7",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Compare list versions"
+    },
+    {
+      "n": 24,
+      "file": "s24-list-promotion-wizard.html",
+      "title": "Promote list version",
+      "family": "controls",
+      "pattern": "P3",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Promote a list version"
+    },
+    {
+      "n": 25,
+      "file": "s25-watchlist-entry-wizard.html",
+      "title": "Add watchlist entry",
+      "family": "controls",
+      "pattern": "P3",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Add a watchlist entry"
+    },
+    {
+      "n": 26,
+      "file": "s26-exemption-wizard.html",
+      "title": "Propose exemption",
+      "family": "controls",
+      "pattern": "P3",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Propose an exemption"
+    },
+    {
+      "n": 27,
+      "file": "s27-rule-packs.html",
+      "title": "Rule packs and adoption",
+      "family": "controls",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Rules and rule packs"
+    },
+    {
+      "n": 28,
+      "file": "s28-rule-editor.html",
+      "title": "Edit rule PAY-VSL-03",
+      "family": "controls",
+      "pattern": "P3",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Edit a rule"
+    },
+    {
+      "n": 29,
+      "file": "s29-queues-routing.html",
+      "title": "Queues and routing",
+      "family": "controls",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Queues and routing"
+    },
+    {
+      "n": 30,
+      "file": "s30-optional-checks.html",
+      "title": "Optional checks",
+      "family": "controls",
+      "pattern": "P5",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Optional checks"
+    },
+    {
+      "n": 31,
+      "file": "s31-model-registry.html",
+      "title": "Model registry",
+      "family": "controls",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Model registry"
+    },
+    {
+      "n": 32,
+      "file": "s32-model-validation.html",
+      "title": "Model validation MV-0031",
+      "family": "controls",
+      "pattern": "P2",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Model validation"
+    },
+    {
+      "n": 33,
+      "file": "s33-tenant-onboarding-wizard.html",
+      "title": "Onboard tenant",
+      "family": "admin",
+      "pattern": "P3",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Tenants and onboarding"
+    },
+    {
+      "n": 34,
+      "file": "s34-users-groups.html",
+      "title": "Users and groups",
+      "family": "admin",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Users and groups"
+    },
+    {
+      "n": 35,
+      "file": "s35-user-detail.html",
+      "title": "User Jonas Feld",
+      "family": "admin",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "User"
+    },
+    {
+      "n": 36,
+      "file": "s36-role-builder.html",
+      "title": "Build role",
+      "family": "admin",
+      "pattern": "P3",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Roles"
+    },
+    {
+      "n": 37,
+      "file": "s37-access-requests.html",
+      "title": "Access requests",
+      "family": "admin",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Access requests"
+    },
+    {
+      "n": 38,
+      "file": "s38-access-review.html",
+      "title": "Access review Q4 2026",
+      "family": "admin",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Access review"
+    },
+    {
+      "n": 39,
+      "file": "s39-break-glass.html",
+      "title": "Break-glass BG-0007",
+      "family": "admin",
+      "pattern": "P2",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Break-glass"
+    },
+    {
+      "n": 40,
+      "file": "s40-api-client-wizard.html",
+      "title": "Register API client",
+      "family": "admin",
+      "pattern": "P3",
+      "native": false,
+      "preview": true,
+      "pageTitle": "API clients"
+    },
+    {
+      "n": 41,
+      "file": "s41-webhooks.html",
+      "title": "Webhooks",
+      "family": "admin",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Webhooks"
+    },
+    {
+      "n": 42,
+      "file": "s42-retention-legal-hold.html",
+      "title": "Retention and legal hold",
+      "family": "assure",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Retention and legal hold"
+    },
+    {
+      "n": 43,
+      "file": "s43-export-wizard.html",
+      "title": "New export",
+      "family": "assure",
+      "pattern": "P3",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Exports"
+    },
+    {
+      "n": 44,
+      "file": "s44-data-request.html",
+      "title": "Data request DR-2026-0147",
+      "family": "assure",
+      "pattern": "P2",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Data requests"
+    },
+    {
+      "n": 45,
+      "file": "s45-data-quality.html",
+      "title": "Data quality",
+      "family": "assure",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Data quality"
+    },
+    {
+      "n": 46,
+      "file": "s46-monitors-breaches.html",
+      "title": "Monitors and breaches",
+      "family": "assure",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Monitors and breaches"
+    },
+    {
+      "n": 47,
+      "file": "s47-insights-dashboard.html",
+      "title": "Insights dashboard",
+      "family": "assure",
+      "pattern": "P4",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Insights dashboard"
+    },
+    {
+      "n": 48,
+      "file": "s48-published-reports.html",
+      "title": "Published reports",
+      "family": "assure",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Published reports"
+    },
+    {
+      "n": 49,
+      "file": "s49-audit-search.html",
+      "title": "Audit trail",
+      "family": "assure",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Audit trail"
+    },
+    {
+      "n": 50,
+      "file": "s50-audit-verifier.html",
+      "title": "Audit integrity verifier",
+      "family": "assure",
+      "pattern": "P1",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Audit integrity verifier"
+    },
+    {
+      "n": 51,
+      "file": "s51-version-compare.html",
+      "title": "Version history RU-0042",
+      "family": "assure",
+      "pattern": "P7",
+      "native": true,
+      "preview": false,
+      "pageTitle": "Version history"
+    },
+    {
+      "n": 52,
+      "file": "s52-attachments.html",
+      "title": "Case CS-2231 notes and attachments",
+      "family": "assure",
+      "pattern": "tab",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Notes and attachments"
+    },
+    {
+      "n": 53,
+      "file": "s53-notifications.html",
+      "title": "Notifications",
+      "family": "assure",
+      "pattern": "P1",
+      "native": false,
+      "preview": true,
+      "pageTitle": "Notifications"
+    },
+    {
+      "n": 54,
+      "file": "s54-screen-states.html",
+      "title": "Screen states reference",
+      "family": "assure",
+      "pattern": "P6",
+      "native": false,
+      "preview": false,
+      "pageTitle": "Screen states reference"
+    }
+  ]
+}
