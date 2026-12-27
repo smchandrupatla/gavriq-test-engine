@@ -422,3 +422,24 @@ export function makeEngine(base: string, fetchFn: typeof fetch = fetch, opts: En
 
   return { homeOf, environments, queueRun, waitRun, clearTriage };
 }
+
+/**
+ * Whether the engine has room for the worker to take a new issue, from `GET /api/v1/workers/allocation` (`data.idle`:
+ * workers alive and not running anything; `data.queued`: executions waiting). Null when idle >= `minIdle` and
+ * queued <= `maxQueued`; otherwise why not, in words. Never throws: an engine that cannot be asked has no room.
+ */
+export async function engineBusy(base: string, fetchFn: typeof fetch, minIdle: number, maxQueued: number): Promise<string | null> {
+  let data: { idle?: unknown; queued?: unknown } | undefined;
+  try {
+    const res = await fetchFn(`${base.replace(/\/+$/, '')}/api/v1/workers/allocation`, { signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) return `the engine's worker allocation answered HTTP ${res.status}`;
+    data = ((await readJson(res)) as { data?: typeof data } | undefined)?.data;
+  } catch (e) {
+    return `the engine's worker allocation could not be read: ${e instanceof Error ? e.message : String(e)}`;
+  }
+  const { idle, queued } = data ?? {};
+  if (typeof idle !== 'number' || typeof queued !== 'number') return "the engine's worker allocation holds no idle and queued counts";
+  if (idle < minIdle) return `the engine has ${idle} idle worker${idle === 1 ? '' : 's'}, fewer than ${minIdle}`;
+  if (queued > maxQueued) return `the engine has ${queued} runs queued, more than ${maxQueued}`;
+  return null;
+}

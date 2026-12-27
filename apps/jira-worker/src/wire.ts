@@ -27,7 +27,7 @@ import { resolveClaudeBin } from '../../fixer-agent/src/claude-bin.js';
 import { CircuitBreaker, RunBudget, defaultSpawn, makeRunner, parseStageResult, type Runner, type SpawnLike, type StageName } from './claude-run.js';
 import type { KnownDefects, WorkerDeps } from './cycle.js';
 import { EnvironmentFault, deployExec, makeDeployExec, makeDeployer, type DeployExec } from './deploy.js';
-import { makeEngine } from './engine.js';
+import { engineBusy, makeEngine } from './engine.js';
 import { casesWaitingOn, removeIssue } from './known-defects.js';
 import type { Candidate, ImpStatus } from './pick.js';
 import { readBackPrompt } from './prompts.js';
@@ -866,7 +866,10 @@ export interface WireConfig {
   paths: WorkerPaths;
   engineBase: string;
   dryRun: boolean;
-  storiesAuto: boolean;
+  /** A new issue is taken only while the engine has at least this many idle workers... */
+  minIdleWorkers: number;
+  /** ...and at most this many runs queued. */
+  maxQueued: number;
   runCeiling: number;
   proofGapMin: number;
   mergeWaitMin: number;
@@ -1100,7 +1103,7 @@ export function buildDeps(config: WireConfig, io: WorkerIo): Built {
     mask: makeMask(config.secrets),
     mergeWaitMin: config.mergeWaitMin,
     waitMs,
-    storiesAuto: config.storiesAuto,
+    engineBusy: () => engineBusy(engineBase, io.fetch, config.minIdleWorkers, config.maxQueued),
     ...(config.me ? { me: config.me } : {}),
     runWaitMin,
     mergePollMs: config.mergePollMs ?? 5 * MIN,
