@@ -14,8 +14,9 @@
  * keeps taking the service down cannot loop for ever. Results of the lost attempt are discarded because the whole
  * execution runs again.
  *
- * The reaper runs once at API boot, every minute (server.ts), on every claim request, and when a worker registers (a freshly started worker holds
- * no jobs, so anything still assigned to its id is lost at once and does not wait for the lease).
+ * The reaper runs once at API boot, every 15 seconds with the claim's housekeeping (routes/executions.ts claimHousekeeping, started in
+ * server.ts), and when a worker registers (a freshly started worker holds no jobs, so anything still assigned to its id is lost at once
+ * and does not wait for the lease).
  */
 
 export const DEFAULT_LEASE_SECONDS = 600;

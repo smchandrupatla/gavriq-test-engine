@@ -767,11 +767,13 @@ export async function executionRoutes(app: FastifyInstance) {
         // Capacity governor (capacity.ts): one claim at a time decides against the weight already running, so two workers cannot both take the last room.
         const cap = capacityNow();
         let capUsed = 0;
+        // One claim decides at a time, with the capacity governor on or off. Claims that waited here queued up (18 at a time, for half a
+        // minute) and each held its own worker's row, so that worker could not even send its heartbeat: a claim that finds another one
+        // deciding steps aside and the worker asks again on its next poll. Taken first, it also fixes the lock order: below, a claim takes
+        // run:<group> and claim:<environment> locks candidate after candidate, and two claims doing that at once could deadlock.
+        const { rows: got } = await client.query("SELECT pg_try_advisory_xact_lock(hashtext('capacity')) AS ok");
+        if (!got[0]?.ok) return null;
         if (cap.enabled) {
-          // Claims that waited here queued up (18 at a time, for half a minute) and each held its own worker's row, so that worker could not
-          // even send its heartbeat. A claim that finds another one deciding steps aside; the worker asks again on its next poll.
-          const { rows: got } = await client.query("SELECT pg_try_advisory_xact_lock(hashtext('capacity')) AS ok");
-          if (!got[0]?.ok) return null;
           const { rows: u } = await client.query(`SELECT COALESCE(sum(${executionWeightSql('e')}), 0)::int AS used FROM executions e WHERE e.status IN ('running','preparing')`);
           capUsed = Number(u[0]?.used || 0);
           // Even an execution that has waited long is not let through past the overshoot: nothing can start, so skip the shortlist.
