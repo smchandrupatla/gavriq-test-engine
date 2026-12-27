@@ -44,3 +44,15 @@ export function writeRefusal(environment: { key: string; safety_policy?: any }, 
   const writers = cases.filter(writesData).map((c) => c.key);
   return writers.length ? `Environment ${environment.key} prohibits writes (write_api: prohibited); these cases write: ${writers.slice(0, 20).join(', ')}${writers.length > 20 ? ` and ${writers.length - 20} more` : ''}.` : null;
 }
+
+/**
+ * The same refusal where a worker claims an execution, so it holds whatever route queued it (a run, a schedule, a
+ * defect rerun, an application run, SIT). Null when the environment allows writes or none of the cases writes.
+ */
+export async function claimWriteRefusal(db: { query: (text: string, params?: unknown[]) => Promise<{ rows: any[] }> }, environmentId: string | null | undefined, caseIds: string[]): Promise<string | null> {
+  if (!environmentId || !caseIds.length) return null;
+  const { rows: env } = await db.query('SELECT key, safety_policy FROM environments WHERE id = $1', [environmentId]);
+  if (!env[0] || (env[0].safety_policy || {}).write_api !== 'prohibited') return null;
+  const { rows } = await db.query('SELECT key, steps, validation_rules FROM test_cases WHERE id = ANY($1::uuid[])', [caseIds]);
+  return writeRefusal(env[0], rows);
+}

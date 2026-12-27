@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { authorize, blocked, isOnboarded, workerContext } from '../gpw-context.js';
-import { claimMismatch, environmentRefusal, writeRefusal } from '../run-guards.js';
+import { claimMismatch, claimWriteRefusal, environmentRefusal, writeRefusal } from '../run-guards.js';
 import { capabilitySql } from '../worker-capabilities.js';
 import { query, withTransaction } from '../db/client.js';
 import { audit } from '../middleware/rbac.js';
@@ -871,6 +871,14 @@ export async function executionRoutes(app: FastifyInstance) {
                WHERE id = $1`,
               [candidate.id]
             );
+            continue;
+          }
+          // Whatever route queued it: a case that writes never runs where the environment prohibits writes. The whole
+          // execution is held back, so nothing of it reaches the environment (the routes that queue runs refuse earlier).
+          const writes = await claimWriteRefusal(client, candidate.environment_id, remaining);
+          if (writes) {
+            await client.query(`UPDATE executions SET status='blocked',finished_at=now(),
+              metadata=metadata || jsonb_build_object('write_prohibited',$2::text) WHERE id=$1`,[candidate.id,writes]);
             continue;
           }
           if (gpw) {
