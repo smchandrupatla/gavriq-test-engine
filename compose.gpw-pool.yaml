@@ -8,6 +8,21 @@ services:
       GPW_SIT_PARALLEL: ${GPW_SIT_PARALLEL:-0}
       AUTO_SCALE_WORKERS: "0"
       DB_CONNECT_TIMEOUT_MS: "15000"
+  # Puts a restarted or recreated worker's identity back within 30 s; without it the worker takes no work. It needs the
+  # Docker socket (it writes into the workers' memory-only /run/gpw) and reads the saved accounts; it signs in to nothing.
+  identity-keeper:
+    profiles: [workers]
+    build:
+      context: .
+      dockerfile: Dockerfile.identity-keeper
+    image: gavriq-test-engine-identity-keeper:local
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./scripts:/app/scripts:ro
+      - ./secrets/gpw:/app/secrets/gpw:ro
+    logging:
+      options: { max-size: "5m", max-file: "2" }
   test-engine-worker:
     environment:
       GPW_DEDICATED_LOCAL: "1"
