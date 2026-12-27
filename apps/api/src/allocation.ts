@@ -37,6 +37,25 @@ export function createRefusalCounter(): RefusalCounter {
 /** The one counter the claim route writes and the allocation endpoint reads. */
 export const refusals = createRefusalCounter();
 
+let timedOut = 0;
+let lastTimeoutLog = 0;
+/**
+ * The claim transaction's error handler: a claim that waited too long for a lock (lock_timeout, 55P03) or a statement
+ * (statement_timeout, 57014) answers "no work" (null) and the worker asks again; logged at most once a minute, not once per
+ * worker. Anything else is thrown on.
+ */
+export function claimTimedOut(err: unknown, log: (line: string) => void = console.warn, now = Date.now()): null {
+  const code = (err as { code?: unknown } | null)?.code;
+  if (code !== '55P03' && code !== '57014') throw err;
+  timedOut++;
+  if (now - lastTimeoutLog >= WINDOW_MS) {
+    log(`[claim] ${timedOut} claim(s) gave up waiting for a lock or a slow statement and got no work: ${(err as Error).message}`);
+    lastTimeoutLog = now;
+    timedOut = 0;
+  }
+  return null;
+}
+
 // Resolve this from the catalogue, never an assertion supplied by a caller.
 // A single literal public read has no operator session to reserve.
 export const PUBLIC_READ_SQL = `(

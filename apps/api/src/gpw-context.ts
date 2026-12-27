@@ -161,13 +161,32 @@ export async function authorize(application:string,action:Action,revision?:strin
     })();
     pending.set(key,next);
   }
-  const result=await next;
+  return permits(await next,application,action,revision);
+}
+
+/** The checks authorize() makes on what it read: the revision a task was planned under, and the action. No file is read. */
+export function permits(result:Decision,application:string,action:Action,revision?:string|null):Decision {
   if (!result.ok) return result;
   const ctx=result.context;
   if (revision!==undefined && revision!==ctx.revision && !(action==='run' && revision===ctx.rules_revision)) return blocked('Application guidance or code changed. Refresh the GPW assessment.');
   if (!ctx.actions.includes(action)) return blocked('GPW '+action+' is not authorized for '+application+'.');
   if (['diagnose','propose'].includes(action) && !ctx.actions.includes('model')) return blocked('Model access is disabled for '+application+'.');
   return result;
+}
+
+let runRead:{at:number;file:string;decisions:Promise<Map<string,Decision>|null>}|undefined;
+/** Every profiled application's 'run' decision (null: the profile file cannot be read), read before a claim's transaction so
+ * no file is read while it holds the claim lock. shortcut: claims within 5 s share one read; a rule change in that gap is
+ * still caught by the status poll (GET /api/v1/executions/:id/status) while the run goes. */
+export function runDecisions():Promise<Map<string,Decision>|null> {
+  const file=resolve(process.env.GPW_PROFILE_FILE || defaultFile);
+  if (!runRead || runRead.file!==file || Date.now()-runRead.at>5000) runRead={at:Date.now(),file,decisions:(async()=>{
+    let apps:string[];
+    try { apps=Object.keys(JSON.parse(await readFile(file,'utf8'))); }
+    catch { return null; }
+    return new Map(await Promise.all(apps.map(async a=>[a,await authorize(a,'run')] as const)));
+  })()};
+  return runRead.decisions;
 }
 
 /** Local QA workers get the governing source locations and current supporting

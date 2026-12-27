@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { dirname,join } from 'node:path';
-import { authorize, modelGuidance, statusOf, workerContext } from '../apps/api/src/gpw-context.js';
+import { authorize, modelGuidance, permits, runDecisions, statusOf, workerContext } from '../apps/api/src/gpw-context.js';
 import { assignmentSources } from '../apps/api/src/gpw-assignments.js';
 import { prepareAssignment, roles, type Role } from '../apps/worker/src/gpw-roles.js';
 import { reviewBatch } from '../apps/worker/src/qa-analysis.js';
@@ -29,6 +29,20 @@ test('Pinned authorities stop conflicting rules while product knowledge refreshe
     assert.equal(rejected.ok,false);
     if (!rejected.ok) assert.match(rejected.error,/rules authority/);
   }
+});
+
+// Audit finding 4: the claim reads every application's run decision before its transaction, and only checks it inside.
+test('the claim reads run decisions before its transaction: one per profiled application, null when the profile is unreadable',async t=>{
+  process.env.GPW_PROFILE_FILE=join(dirname(process.cwd()),'no-such-gpw-profile.json');
+  assert.equal(await runDecisions(),null);
+  gpwFixture(t);
+  const decisions=await runDecisions();
+  assert.deepEqual([...decisions!.keys()],['gpw']);
+  const run=decisions!.get('gpw')!;
+  assert.ok(run.ok);
+  assert.ok(permits(run,'gpw','run',run.context.rules_revision).ok,'a run planned under the current rules goes ahead');
+  assert.equal(permits(run,'gpw','run','stale').ok,false,'a run planned under older rules is blocked');
+  assert.equal(permits(run,'gpw','apply').ok,false);
 });
 
 test('unknown applications, missing sources, path escapes and changed standing rules fail closed',async t=>{

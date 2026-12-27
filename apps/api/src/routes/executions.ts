@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
-import { authorize, blocked, isOnboarded, workerContext } from '../gpw-context.js';
+import { authorize, blocked, permits, runDecisions, workerContext } from '../gpw-context.js';
 import { claimMismatch, environmentRefusal } from '../run-guards.js';
 import { capabilitySql } from '../worker-capabilities.js';
 import { query, withTransaction } from '../db/client.js';
@@ -13,7 +13,7 @@ import { RUNNABLE_SQL, leftOutMessage, partitionRunnable, skipSuspendedAtClaim, 
 import { normaliseClassification } from '../classification.js';
 import { shouldStandAside } from '../claim-spread.js';
 import { PREEMPT_AFTER_SECONDS, PREEMPT_CHECK_EVERY_MS, PREEMPT_FILLER_SQL } from '../filler-priority.js';
-import { LANES_EXHAUSTED_SQL, PUBLIC_READ_SQL, refusals, sitMayOverlapSql } from '../allocation.js';
+import { LANES_EXHAUSTED_SQL, PUBLIC_READ_SQL, claimTimedOut, refusals, sitMayOverlapSql } from '../allocation.js';
 import { tenantWideAdmission, tenantWideCaseSql } from '../tenant-wide-cases.js';
 import { dealCases, parallelSlots, shardCountFor } from '../run-planner.js';
 import { AGED_AFTER_MS, AGED_OVERSHOOT, admits, capacityNow, executionWeightSql, weightClassOf } from '../capacity.js';
@@ -748,8 +748,12 @@ export async function executionRoutes(app: FastifyInstance) {
         `SELECT 1 FROM case_owners WHERE worker_id = $1 AND state IN ('fixing','proving') LIMIT 1`, [workerId]
       ).catch(() => ({ rows: [] as any[] }));
       const ownsCase = owned.length > 0;
+      // Application guidance is read from disk here, before the claim transaction: no file is read while it holds the claim lock.
+      const gpwDecisions = declared?.includes('gpw.context') ? await runDecisions() : null;
 
       const row = await withTransaction(async (client) => {
+        // A claim stuck behind another one's lock gives up after 5 s (claimTimedOut answers "no work") instead of piling up.
+        await client.query("SET LOCAL lock_timeout = '5s'");
         // Serialize with /drain. A claim already issued may finish, but a
         // subsequent poll cannot put the worker back into service.
         const worker = await client.query('SELECT status FROM workers WHERE id=$1 FOR NO KEY UPDATE', [workerId]);
@@ -875,11 +879,12 @@ export async function executionRoutes(app: FastifyInstance) {
             const oneApplication=apps.length===1 && appKey && (!candidate.metadata?.application_key || candidate.metadata.application_key===appKey);
             // No rules were ever agreed for this application, so an ordinary run of it has none to follow and none to check.
             // Delegated work (a GPW task, a delivery) is different: it was promised under the rules, so it still needs them.
-            if (oneApplication && !candidate.metadata?.gpw_revision && candidate.trigger_source!=='gpw-task' && !(await isOnboarded(appKey))) {
+            if (oneApplication && !candidate.metadata?.gpw_revision && candidate.trigger_source!=='gpw-task' && gpwDecisions?.has(appKey)===false) {
               context={application:appKey,unguided:true};
             } else {
+            // gpwDecisions null: the profile file could not be read, so every application is refused as authorize() would.
             const decision=oneApplication
-              ? await authorize(appKey,'run',candidate.metadata?.gpw_revision)
+              ? permits(gpwDecisions?.get(appKey) ?? blocked((gpwDecisions ? 'No GPW repository profile for ' : 'Cannot read the GPW repository profile for ')+appKey+'.'),appKey,'run',candidate.metadata?.gpw_revision)
               : blocked('GPW execution must belong to one known application.');
             if (!decision.ok) {
               await client.query(`UPDATE executions SET status='blocked',finished_at=now(),
@@ -936,7 +941,7 @@ export async function executionRoutes(app: FastifyInstance) {
         updated[0].claim_id = claimId;
         if (runnable.length === all.length) return updated[0];
         return { ...updated[0], test_case_ids: runnable, skipped_suspended_case_ids: all.filter((id) => !runnable.includes(id)) };
-      });
+      }).catch((err) => claimTimedOut(err));
 
       if (!row) return reply.status(204).send();
       return reply.send({ data: row });
