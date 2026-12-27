@@ -130,6 +130,7 @@ test('a worker picks up any runnable case of any application', NEEDS_DB, async (
     assert.equal(first?.id, id);
     await e.query(`UPDATE executions SET started_at = now() - interval '5 minutes' WHERE id = $1`, [id]);
     await e.query(`UPDATE workers SET last_heartbeat = now() - interval '5 minutes' WHERE id = 'w1'`);
+    await (await import('../apps/api/src/routes/executions.js')).claimHousekeeping(); // the reaper's 15-second turn
     const second = await e.claim('w2');
     assert.equal(second?.id, id, 'requeued and handed to the next worker, not thrown away');
     assert.equal(second.metadata.attempts, 1);

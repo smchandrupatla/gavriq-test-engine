@@ -12,7 +12,7 @@ import { reclaimQuietly } from '../execution-reaper.js';
 import { RUNNABLE_SQL, leftOutMessage, partitionRunnable, skipSuspendedAtClaim, suspendedRemark } from '../suspension.js';
 import { normaliseClassification } from '../classification.js';
 import { shouldStandAside } from '../claim-spread.js';
-import { PREEMPT_AFTER_SECONDS, PREEMPT_CHECK_EVERY_MS, PREEMPT_FILLER_SQL } from '../filler-priority.js';
+import { PREEMPT_AFTER_SECONDS, PREEMPT_FILLER_SQL } from '../filler-priority.js';
 import { LANES_EXHAUSTED_SQL, PUBLIC_READ_SQL, claimTimedOut, refusals, sitMayOverlapSql } from '../allocation.js';
 import { tenantWideAdmission, tenantWideCaseSql } from '../tenant-wide-cases.js';
 import { dealCases, parallelSlots, shardCountFor } from '../run-planner.js';
@@ -46,7 +46,6 @@ function runName(caseNames: string[], suiteName: string | null, at: Date): strin
  * environment's claim lock, so two workers claiming at once cannot be handed the
  * same lane.
  */
-let lastPreemptCheck = 0;
 type ClaimClient = { query: (text: string, params?: unknown[]) => Promise<{ rows: any[] }> };
 
 async function leaseIdentityLane(client: ClaimClient, environmentId: string, workerId: string, publicRead: boolean): Promise<number | null | 'none-free'> {
@@ -183,6 +182,40 @@ async function admitExecution(
   const lane = await leaseIdentityLane(client, environmentId, workerId, !serialGroup && execution.public_read === true);
   if (lane === 'none-free') { refusals.record('lane'); return null; }
   return { lane, serialGroup };
+}
+
+/** How often the claim's housekeeping runs (server.ts): once per engine process, not on every poll of every worker. */
+export const CLAIM_HOUSEKEEPING_MS = 15_000;
+
+/** The claim's housekeeping. Each step stands alone: one that fails does not stop the others or the claims. */
+export async function claimHousekeeping(): Promise<void> {
+  // A worker that died mid-job leaves its execution "running". One that stopped reporting for 3 minutes is gone, and one
+  // that came back under the same id shows no sign of life on it for the whole lease: both go back to the queue (KAN-2458).
+  await reclaimQuietly({ query });
+
+  // A demanded run never waits behind a filler run: a filler SIT execution holding the SIT slot is cancelled once a demanded one has waited for it.
+  await query(PREEMPT_FILLER_SQL, [PREEMPT_AFTER_SECONDS]).catch(() => undefined);
+
+  // A same-case or endurance execution nobody could take within 2 minutes is not left to wait for ever: the run goes
+  // ahead on the workers it got, and the run reports "ran on N of M workers".
+  await query(
+    `UPDATE executions SET status = 'cancelled', finished_at = now(),
+            metadata = metadata || jsonb_build_object('unclaimed_reason', 'no worker free to take it')
+      WHERE status = 'queued' AND metadata ? 'fan_out' AND created_at < now() - interval '2 minutes'
+        AND metadata->>'last_reclaimed_at' IS NULL`
+  ).catch(() => undefined);
+
+  // Case ownership (case-ownership.ts): an owner that stopped reporting, or whose fix loop is no longer running,
+  // gives its case back, so no case waits for ever on a worker that is gone.
+  await query(
+    `UPDATE case_owners o SET state = 'released', updated_at = now(),
+            reason = CASE WHEN l.state IS DISTINCT FROM 'running' THEN 'the fix loop is no longer running' ELSE 'the owner stopped reporting' END
+       FROM case_owners c LEFT JOIN run_fix_loops l ON l.run_id = c.loop_run_id
+      WHERE o.loop_run_id = c.loop_run_id AND o.case_key = c.case_key
+        AND c.state IN ('fixing','proving')
+        AND (l.state IS DISTINCT FROM 'running'
+             OR NOT EXISTS (SELECT 1 FROM workers w WHERE w.id = c.worker_id AND w.last_heartbeat > now() - interval '3 minutes'))`
+  ).catch(() => undefined);
 }
 
 export interface RunAllOutcome {
@@ -692,24 +725,7 @@ export async function executionRoutes(app: FastifyInstance) {
         [workerId, heldEnvironments.length ? JSON.stringify({ environments: heldEnvironments, reason: String(hold?.reason || '').slice(0, 300) }) : null]
       );
 
-      // A worker that died mid-job leaves its execution "running". One that stopped reporting for 3 minutes is gone, and one
-      // that came back under the same id shows no sign of life on it for the whole lease: both go back to the queue (KAN-2458).
-      await reclaimQuietly({ query });
-
-      // A demanded run never waits behind a filler run: a filler SIT execution holding the SIT slot is cancelled once a demanded one has waited for it.
-      if (Date.now() - lastPreemptCheck > PREEMPT_CHECK_EVERY_MS) {
-        lastPreemptCheck = Date.now();
-        await query(PREEMPT_FILLER_SQL, [PREEMPT_AFTER_SECONDS]).catch(() => undefined);
-      }
-
-      // A same-case or endurance execution nobody could take within 2 minutes is not left to wait for ever: the run goes
-      // ahead on the workers it got, and the run reports "ran on N of M workers".
-      await query(
-        `UPDATE executions SET status = 'cancelled', finished_at = now(),
-                metadata = metadata || jsonb_build_object('unclaimed_reason', 'no worker free to take it')
-          WHERE status = 'queued' AND metadata ? 'fan_out' AND created_at < now() - interval '2 minutes'
-            AND metadata->>'last_reclaimed_at' IS NULL`
-      ).catch(() => undefined);
+      // The reaper, the filler preemption, the fan-out timeout and the case-owner release run on a timer (claimHousekeeping).
 
       // Work-spreading: a worker that is already busy lets an idle one take the next part of the queue first,
       // so a run split into parts lands on every worker instead of piling onto whichever polled first.
@@ -733,17 +749,6 @@ export async function executionRoutes(app: FastifyInstance) {
         sinceLastClaimMs: Number(spread[0]?.since_last_claim_ms || 0),
       })) return reply.status(204).send();
 
-      // Case ownership (case-ownership.ts): an owner that stopped reporting, or whose fix loop is no longer running,
-      // gives its case back, so no case waits for ever on a worker that is gone.
-      await query(
-        `UPDATE case_owners o SET state = 'released', updated_at = now(),
-                reason = CASE WHEN l.state IS DISTINCT FROM 'running' THEN 'the fix loop is no longer running' ELSE 'the owner stopped reporting' END
-           FROM case_owners c LEFT JOIN run_fix_loops l ON l.run_id = c.loop_run_id
-          WHERE o.loop_run_id = c.loop_run_id AND o.case_key = c.case_key
-            AND c.state IN ('fixing','proving')
-            AND (l.state IS DISTINCT FROM 'running'
-                 OR NOT EXISTS (SELECT 1 FROM workers w WHERE w.id = c.worker_id AND w.last_heartbeat > now() - interval '3 minutes'))`
-      ).catch(() => undefined);
       const { rows: owned } = await query(
         `SELECT 1 FROM case_owners WHERE worker_id = $1 AND state IN ('fixing','proving') LIMIT 1`, [workerId]
       ).catch(() => ({ rows: [] as any[] }));
@@ -786,8 +791,23 @@ export async function executionRoutes(app: FastifyInstance) {
         // SIT executions that cannot start (another one is running on their
         // environment) are left out here already, so a long line of them at the
         // head of the queue does not hide the executions behind it that can.
+        // Only the head of each line (same tier, environment and suite, in queue order) is looked at, not every queued row:
+        // the filters below cost a few lookups per row, and the queue can hold thousands. Running work is counted once.
         const { rows: candidates } = await client.query(
-          `SELECT q.id FROM executions q
+          `WITH active AS (
+             SELECT environment_id, test_suite_id, count(*) AS n FROM executions
+              WHERE status IN ('preparing','running') GROUP BY environment_id, test_suite_id
+           ), head AS (
+             SELECT id FROM (
+               SELECT h.id, row_number() OVER (
+                        PARTITION BY ${PRIORITY_TIER_SQL('h')}, ${FIRST_IN_TIER_SQL('h')}, h.environment_id, h.test_suite_id
+                        ORDER BY h.created_at) AS rn
+                 FROM executions h WHERE h.status = 'queued') ranked
+              WHERE rn <= 300
+           )
+           SELECT q.id FROM executions q
+             JOIN head ON head.id = q.id
+             LEFT JOIN active a ON a.environment_id IS NOT DISTINCT FROM q.environment_id AND a.test_suite_id IS NOT DISTINCT FROM q.test_suite_id
            WHERE q.status = 'queued'
              AND NOT (
                EXISTS (SELECT 1 FROM executions r
@@ -820,12 +840,7 @@ export async function executionRoutes(app: FastifyInstance) {
              AND (NOT $7::boolean
                   OR EXISTS (SELECT 1 FROM case_owners o JOIN test_cases tc ON tc.key = o.case_key
                               WHERE o.state IN ('fixing','proving') AND o.worker_id = $6 AND tc.id = ANY(q.test_case_ids)))
-           ORDER BY ${PRIORITY_TIER_SQL('q')}, ${FIRST_IN_TIER_SQL('q')}, (
-             SELECT count(*) FROM executions active
-             WHERE active.environment_id IS NOT DISTINCT FROM q.environment_id
-               AND active.test_suite_id IS NOT DISTINCT FROM q.test_suite_id
-               AND active.status IN ('preparing','running')
-           ), q.created_at
+           ORDER BY ${PRIORITY_TIER_SQL('q')}, ${FIRST_IN_TIER_SQL('q')}, COALESCE(a.n, 0), q.created_at
            LIMIT 60`,
           [workerTakesSit, cap.enabled && capUsed > 0, Math.max(0, cap.budget - capUsed), Math.max(0, Math.floor(cap.budget * AGED_OVERSHOOT - capUsed)), AGED_AFTER_MS / 1000, workerId, ownsCase, Array.isArray(declared) ? declared : [], heldEnvironments]
         );

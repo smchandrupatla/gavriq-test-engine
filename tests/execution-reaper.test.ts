@@ -257,10 +257,16 @@ test("decideReclaim and attemptsOf read the counter defensively", () => {
   assert.deepEqual(decideReclaim({ ...row, status: "cancelled" }, 600), { action: "keep" });
 });
 
-test("the reaper runs at API boot, on every claim and when a worker registers", () => {
-  assert.match(readFileSync("apps/api/src/server.ts", "utf8"), /await reclaimQuietly\(\{ query \}\);[\s\S]*registerTargets/);
+test("the reaper runs at API boot, every 15 seconds with the claim's housekeeping, and when a worker registers", () => {
+  const server = readFileSync("apps/api/src/server.ts", "utf8");
+  assert.match(server, /await reclaimQuietly\(\{ query \}\);[\s\S]*registerTargets/);
+  assert.match(server, /setInterval\(\(\) => \{ void claimHousekeeping\(\); \}, CLAIM_HOUSEKEEPING_MS\)/);
   const claim = readFileSync("apps/api/src/routes/executions.ts", "utf8");
-  assert.match(claim, /reclaimQuietly\(\{ query \}\);[\s\S]*?const row = await withTransaction/);
+  assert.match(claim, /export const CLAIM_HOUSEKEEPING_MS = 15_000;/);
+  assert.match(claim, /export async function claimHousekeeping\(\): Promise<void> \{\s+\/\/[^\n]*\n[^\n]*\n\s+await reclaimQuietly\(\{ query \}\);/);
+  // Audit finding 12: not on every poll of every worker.
+  const route = claim.slice(claim.indexOf("'/api/v1/executions/claim'"), claim.indexOf("const row = await withTransaction"));
+  assert.doesNotMatch(route, /await reclaimQuietly|PREEMPT_FILLER_SQL|no worker free to take it|UPDATE case_owners/);
   assert.match(readFileSync("apps/api/src/routes/workers.ts", "utf8"), /reclaimQuietly\(\{ query \}, \{ restartedWorkerId: String\(b\.id\) \}\)/);
 });
 
