@@ -25,6 +25,7 @@
 import { tagSource, type CaseDef, type SuiteDef, type TypeMeta } from './types.js';
 import { SFS_PLATFORM_CASES } from './sfs-platform-cases.js';
 import { SFS_EVENTING_CASES } from './sfs-eventing-cases.js';
+import { writesData } from '../run-guards.js';
 
 export const SFS_TYPES: TypeMeta[] = [
   { key: 'smoke', label: 'Smoke tests', subtitle: 'The screening service, its console and App Assist answer after a deploy.', category: 'qa' },
@@ -45,7 +46,12 @@ export const SFS_SUITES: SuiteDef[] = [
   { key: 'sfs-tenancy', name: 'SFS tenancy isolation', description: 'Another bank\'s records, registration and cases are invisible; a caller-supplied bank is ignored.', typeKey: 'penTesting', category: 'qc' },
 ];
 
+// The standing stacks refuse writes (GSFSE-2133), so a platform case that writes runs on the throwaway SFS API instead.
+const onSandbox = (c: CaseDef): CaseDef =>
+  c.environment || !writesData({ steps: c.steps, validation_rules: { cleanup_steps: c.cleanupSteps } }) ? c
+    : { ...JSON.parse(JSON.stringify(c).replaceAll('{{api}}', '{{sandbox_api}}')), environment: 'sfs-sandbox' };
+
 export const SFS_CASES: CaseDef[] = [
-  ...tagSource('sfs-platform-cases.ts', SFS_PLATFORM_CASES),
+  ...tagSource('sfs-platform-cases.ts', SFS_PLATFORM_CASES.map(onSandbox)),
   ...tagSource('sfs-eventing-cases.ts', SFS_EVENTING_CASES),
 ];

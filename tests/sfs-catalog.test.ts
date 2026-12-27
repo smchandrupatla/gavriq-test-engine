@@ -10,6 +10,8 @@ import { SFS_CASES, SFS_SUITES, SFS_TYPES } from '../apps/api/src/catalog/sfs-ca
 import { TYPE_TO_ENUM } from '../apps/api/src/catalog/types.ts';
 import { readManifests } from '../apps/api/src/targets.ts';
 import { RUNNABLE_SQL, leftOutMessage } from '../apps/api/src/suspension.ts';
+import { STANDING_SAFETY, sfsEnvironments } from '../apps/api/src/catalog/sfs-environments.ts';
+import { claimWriteRefusal, writesData } from '../apps/api/src/run-guards.ts';
 
 const TEST_TYPES = ['unit', 'component', 'service', 'api', 'ui', 'integration', 'system', 'e2e', 'regression', 'smoke', 'sanity', 'acceptance', 'contract', 'database', 'workflow', 'event', 'batch', 'scheduler', 'file', 'performance', 'security', 'resilience', 'deployment', 'selenium-baseline', 'other'];
 type Step = Record<string, any>;
@@ -19,21 +21,21 @@ const specified = SFS_CASES.filter((c) => c.specifiedOnly);
 
 /** The SFS routes the executable cases may use: each one was called on a running SFS (sfs-kit.ts). */
 const VERIFIED_ROUTES: RegExp[] = [
-  /^\{\{api\}\}\/(health|ready)$/,
-  /^\{\{api\}\}\/v1\/te-no-such-route$/,
-  /^\{\{api\}\}\/v1\/auth\/(me|dev-login|access-profile)$/,
-  /^\{\{api\}\}\/v1\/intake\/(messages|channels)(\?.*)?$/,
-  /^\{\{api\}\}\/v1\/lists\/versions(\/[^/?]+\/promote\?source=.+)?$/,
-  /^\{\{api\}\}\/v1\/audit\/(events|verify)(\?.*)?$/,
-  /^\{\{api\}\}\/v1\/cases\/[^/]+(\/audit\/verify)?$/,
-  /^\{\{api\}\}\/v1\/tenants(\/[^/]+)?$/,
-  /^\{\{api\}\}\/v1\/webhooks\/dlq$/,
+  /^\{\{(?:sandbox_)?api\}\}\/(health|ready)$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/te-no-such-route$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/auth\/(me|dev-login|access-profile)$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/intake\/(messages|channels)(\?.*)?$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/lists\/versions(\/[^/?]+\/promote\?source=.+)?$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/audit\/(events|verify)(\?.*)?$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/cases\/[^/]+(\/audit\/verify)?$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/tenants(\/[^/]+)?$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/webhooks\/dlq$/,
   /^\{\{appAssist\}\}\/(health|auth\/sign-in|appassist\/overview|)$/,
   /^\{\{kafkaRest\}\}\/topics\/sfs\.payments\.inbound$/,
   // The event framework and its receiving desks (ST-EVT-21), each called on a running SFS and desk on 26 Dec 2026 (EVT).
-  /^\{\{api\}\}\/v1\/events(\?.*)?$/,
-  /^\{\{api\}\}\/v1\/event-subscriptions(\/[^/]+\/(status|replay))?$/,
-  /^\{\{api\}\}\/v1\/event-dead-letters(\?.*)?$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/events(\?.*)?$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/event-subscriptions(\/[^/]+\/(status|replay))?$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/event-dead-letters(\?.*)?$/,
   /^\{\{apiPortal\}\}\/app\/sfs\/(deliveries|evidence|reset)(\?.*)?$/,
   /^\{\{(kafkaPortal|mqPortal)\}\}\/app\/sfs\/(run|receive|send)$/,
   /^\{\{ftpPortal\}\}\/app\/sfs\/evidence$/,
@@ -201,5 +203,58 @@ describe('specified-only cases are never queued', () => {
     assert.match(seed, /c\.specifiedOnly \? 'to_be_automated' : 'automated'/);
     assert.match(seed, /c\.specifiedOnly \? 'draft' : 'active'/);
     assert.match(seed, /\$32::automation_status,\$33::test_lifecycle/);
+  });
+});
+
+describe('GSFSE-2133 the standing SFS environments refuse writes', () => {
+  const STANDING = ['gavriq-sfs-enterprise-local', 'gavriq-sfs-enterprise-integration'];
+  const stored = (c: (typeof SFS_CASES)[number]) => ({ key: c.key, steps: c.steps, validation_rules: { cleanup_steps: c.cleanupSteps } });
+  // The policy each source writes for an environment: the seed's own call (its default allows writes), and the target
+  // manifest that registers the environment at every boot when the seed has not run (targets.ts registerTarget).
+  const seed = readFileSync('apps/api/src/seed-realistic-catalog.ts', 'utf8');
+  const manifest = readManifests('targets').find((x) => x.key === 'gavriq-sfs-enterprise')!;
+  const POLICY_FROM: Record<string, (k: string) => object> = {
+    seed: (k) => (seed.match(new RegExp(`upsertEnvironment\\('${k}',[^\\n]*\\);`))?.[0].endsWith(', STANDING_SAFETY);') ? STANDING_SAFETY : { write_api: 'allowed' }),
+    manifest: (k) => manifest.environments.find((e) => `${manifest.key}-${e.name}` === k)?.safety_policy ?? {},
+  };
+  // What claimWriteRefusal reads from Postgres, answered in memory: the environment row as that source wrote it, then the claimed cases.
+  const fakeDb = (envKey: string, policy: object, cases: Array<(typeof SFS_CASES)[number]>) => ({
+    query: async (text: string) => ({ rows: /FROM environments/.test(text) ? [{ key: envKey, safety_policy: policy }] : cases.map(stored) }),
+  });
+
+  it('seeds both with the write-prohibited policy of the other standing stacks', () => {
+    assert.equal(STANDING_SAFETY.write_api, 'prohibited');
+    assert.equal(sfsEnvironments().find((e) => e.key === 'sfs-local')!.safety, STANDING_SAFETY);
+    for (const k of STANDING) assert.match(seed, new RegExp(`upsertEnvironment\\('${k}',[^\\n]*, sfsConfig, STANDING_SAFETY\\);`), k);
+  });
+
+  it('refuses a writing case at claim on both, as the seed or the manifest wrote them, and lets a read-only case through', async () => {
+    const writer = SFS_CASES.find((c) => c.key === 'SFS-EVT-KAFKA-DELIVERY')!;
+    const reader = executable.find((c) => !writesData(stored(c)))!;
+    for (const [source, policyOf] of Object.entries(POLICY_FROM)) for (const k of STANDING) {
+      assert.match((await claimWriteRefusal(fakeDb(k, policyOf(k), [writer, reader]), 'env-id', ['a', 'b'])) || '', new RegExp(`${k} prohibits writes.*SFS-EVT-KAFKA-DELIVERY`), `${source}: ${k}`);
+      assert.equal(await claimWriteRefusal(fakeDb(k, policyOf(k), [reader]), 'env-id', ['b']), null, `${source}: ${k}`);
+    }
+  });
+
+  it('runs every platform case that writes on the throwaway SFS API, calling only it', () => {
+    const sandbox = sfsEnvironments().find((e) => e.key === 'sfs-sandbox')!;
+    const moved = SFS_CASES.filter((c) => c.sourceFile === 'sfs-platform-cases.ts' && writesData(stored(c)));
+    assert.equal(moved.length, 16);
+    for (const c of moved) {
+      assert.equal(c.environment, 'sfs-sandbox', c.key);
+      assert.ok(!JSON.stringify(c).includes('{{api}}'), `${c.key} still calls the standing stack`);
+      for (const v of new Set([...JSON.stringify(c).matchAll(/\{\{(sandbox_api|sfs_(?:maker|checker|analyst|auditor|password|intake_key))\}\}/g)].map((m) => m[1]!))) assert.ok(v in sandbox.vars, `${c.key}: sfs-sandbox has no ${v}`);
+    }
+    assert.equal(sandbox.secretEnv.sfs_intake_key, 'SFS_INTAKE_API_KEY');
+  });
+
+  it('leaves the channel and event cases refused: no throwaway environment has the brokers and desks', () => {
+    const left = SFS_CASES.filter((c) => !c.specifiedOnly && writesData(stored(c)) && STANDING.includes(c.environment || 'gavriq-sfs-enterprise-local'));
+    assert.deepEqual(left.map((c) => c.key), [
+      'SFS-INTAKE-KAFKA-PAYMENT-SCREENED', 'SFS-INTAKE-MQ-PAYMENT-SCREENED', 'SFS-EVT-ACTION-EMITS-ONE-EVENT', 'SFS-EVT-DENIED-ACTION-EMITS-NOTHING',
+      'SFS-EVT-SEQUENCE-GAP-FREE', 'SFS-EVT-KAFKA-DELIVERY', 'SFS-EVT-MQ-DELIVERY', 'SFS-EVT-CSV-SFTP-BATCH', 'SFS-EVT-WEBHOOK-SIGNED-DELIVERY',
+      'SFS-EVT-REPLAY-ONE-SUBSCRIPTION',
+    ]);
   });
 });
