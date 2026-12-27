@@ -21,6 +21,7 @@ import { findCaseSource } from './catalog-source.js';
 import { enqueueQualityReview, enqueueStabilityReview, flakyCandidates, qualityCandidates, stabilityReport } from '../quality-review.js';
 import { GOOD_ENOUGH, THIN, gateRewrite } from '../catalog/quality-score.js';
 import { gateStability } from '../catalog/stability.js';
+import { withFileLock } from '../catalog/file-edit.js';
 import { REPO_ROOT, spawnReseed, withinCatalog } from './fix-proposals.js';
 
 const num = (v: unknown, d: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Number.isFinite(Number(v)) && v !== undefined && v !== '' ? Number(v) : d));
@@ -96,12 +97,14 @@ export async function qualityReviewRoutes(app: FastifyInstance) {
     const abs = resolve(REPO_ROOT, String(p.source_file || ''));
     const cur = findCaseSource(p.case_key);
     if (!p.before_source || !cur || !withinCatalog(abs) || !existsSync(abs)) return reply.status(409).send({ error: 'The case source cannot be located' });
-    const file = readFileSync(abs, 'utf8');
-    if (cur.text !== p.before_source) {
-      if (!file.includes(cur.text)) return reply.status(409).send({ error: 'The case text in the file does not match what the engine indexed' });
+    const stale = cur.text !== p.before_source && await withFileLock(abs, async () => {
+      const file = readFileSync(abs, 'utf8');
+      if (!file.includes(cur.text)) return true;
       writeFileSync(abs, file.replace(cur.text, () => String(p.before_source)), 'utf8');
       spawnReseed();
-    }
+      return false;
+    });
+    if (stale) return reply.status(409).send({ error: 'The case text in the file does not match what the engine indexed' });
     await query(`UPDATE fix_proposals SET status = 'rejected', reason = $2, completed_at = now(), updated_at = now() WHERE id = $1`, [p.id, reason]);
     await audit(req, 'fix.reverted', 'fix_proposal', p.id, { case_key: p.case_key, reason });
     return reply.send({ data: { id: p.id, status: 'rejected', reverted: true } });
