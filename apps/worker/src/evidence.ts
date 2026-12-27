@@ -237,8 +237,6 @@ export async function publishEvidence(items: EvidenceItem[], ctx: PublishContext
           size_bytes: body.data.size_bytes,
           metadata: { ...(item.metadata || {}), sha256: body.data.sha256 },
         });
-        // The engine holds the record now; the local copy was only scratch.
-        rmSync(local, { force: true });
         lastError = '';
         break;
       } catch (err) {
@@ -247,6 +245,8 @@ export async function publishEvidence(items: EvidenceItem[], ctx: PublishContext
       }
     }
     if (lastError) console.warn(`[evidence] upload of ${name} failed after ${UPLOAD_ATTEMPTS} attempt(s): ${lastError} — dropped`);
+    // The local copy was only scratch: the engine holds it now, or it was dropped. Kept, it would fill the worker's /tmp.
+    rmSync(local, { force: true });
   }
   return published;
 }
