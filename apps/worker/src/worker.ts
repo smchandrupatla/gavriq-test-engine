@@ -29,6 +29,7 @@ import { runOutcome } from './run-outcome.js';
 import { maybeSweepAfterCase } from './sandbench-user-sweep.js';
 import { parseRoutes, reachableFrom } from './loopback.js';
 import { TRY_TIMEOUT_MS, withRetry } from './retry.js';
+import { ADMIN_POOL_SIZE, POOL_SIZE, hashSlot } from '../../api/src/catalog/user-pool.js';
 
 const API = process.env.TEST_ENGINE_API || 'http://127.0.0.1:8787';
 const pinnedHost = process.env.GPW_DEDICATED_LOCAL === '1' && process.env.HOSTNAME;
@@ -253,15 +254,6 @@ type RunnerResult = {
  * N distinct identities, so Sand Bench's one-session-per-user rule does not
  * invalidate another worker's login mid-run.
  */
-const POOL_SIZE = 8;
-const ADMIN_POOL_SIZE = 2;
-function workerPoolSlot(workerId: string, mod: number): number {
-  // Same hashSlot as apps/api/src/catalog/user-pool.ts — kept in sync here
-  // so the catalog's pickUserForWorker and the runner's buildVars agree.
-  let h = 0;
-  for (let i = 0; i < workerId.length; i++) h = ((h << 5) - h + workerId.charCodeAt(i)) | 0;
-  return Math.abs(h) % mod;
-}
 function buildVars(env: any): Record<string, string> {
   const vars: Record<string, string> = {};
   const cfg = env?.config || {};
@@ -273,8 +265,8 @@ function buildVars(env: any): Record<string, string> {
   // Pin this worker to a pool slot and expose it to cases. If the matching
   // pool_user_<slot> / pool_pass_<slot> vars are present on this env, mirror
   // them under the generic worker_user / worker_pass keys.
-  const uSlot = workerPoolSlot(WORKER_ID, POOL_SIZE);
-  const aSlot = workerPoolSlot(`${WORKER_ID}:admin`, ADMIN_POOL_SIZE);
+  const uSlot = hashSlot(WORKER_ID, POOL_SIZE);
+  const aSlot = hashSlot(`${WORKER_ID}:admin`, ADMIN_POOL_SIZE);
   vars.worker_id = WORKER_ID;
   vars.worker_slot = String(uSlot);
   vars.worker_admin_slot = String(aSlot);
