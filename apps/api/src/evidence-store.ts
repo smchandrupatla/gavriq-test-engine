@@ -94,6 +94,26 @@ export function evidenceUrl(storageKey: string | null | undefined): string | nul
   return storageKey ? `/api/v1/evidence/file?key=${encodeURIComponent(storageKey)}` : null;
 }
 
+export const PRUNE_BATCH = 500;
+
+/**
+ * Deletes the blobs whose keys `pick` selects, PRUNE_BATCH at a time, until a batch comes back short. One DELETE over
+ * the whole 3 GB table ran for 34 seconds and held up the workers' claims; small batches each finish quickly.
+ */
+async function deleteBlobsInBatches(pick: string, params: unknown[]): Promise<{ files: number; bytes: number }> {
+  let files = 0;
+  let bytes = 0;
+  for (;;) {
+    const { rows } = await query(
+      `DELETE FROM evidence_blobs WHERE storage_key IN (${pick} LIMIT ${PRUNE_BATCH}) RETURNING size_bytes`,
+      params
+    );
+    files += rows.length;
+    bytes += rows.reduce((n, r) => n + Number(r.size_bytes || 0), 0);
+    if (rows.length < PRUNE_BATCH) return { files, bytes };
+  }
+}
+
 export interface PruneResult {
   older_than_days: number;
   rows: number;
@@ -112,23 +132,24 @@ export async function pruneEvidence(days: number): Promise<PruneResult> {
   if (!(days > 0)) return result;
   const d = Math.floor(days);
 
-  const blobs = await query(
-    `DELETE FROM evidence_blobs
-      WHERE storage_key IN (SELECT storage_key FROM evidence WHERE created_at < now() - ($1::int * interval '1 day'))
-      RETURNING size_bytes`,
+  const blobs = await deleteBlobsInBatches(
+    `SELECT b.storage_key FROM evidence_blobs b
+      WHERE EXISTS (SELECT 1 FROM evidence v WHERE v.storage_key = b.storage_key AND v.created_at < now() - ($1::int * interval '1 day'))`,
     [d]
   );
-  result.files = blobs.rowCount ?? 0;
-  result.bytes = blobs.rows.reduce((n, r) => n + Number(r.size_bytes || 0), 0);
+  result.files = blobs.files;
+  result.bytes = blobs.bytes;
 
   const gone = await query(`DELETE FROM evidence WHERE created_at < now() - ($1::int * interval '1 day')`, [d]);
   result.rows = gone.rowCount ?? 0;
 
-  const probes = await query(
-    `DELETE FROM evidence_blobs WHERE storage_key LIKE 'evidence/_probe/%' AND created_at < now() - ($1::int * interval '1 day')`,
+  // The created_at condition can use idx_evidence_blobs_created; "_" is a LIKE wildcard, hence the backslash.
+  const probes = await deleteBlobsInBatches(
+    `SELECT storage_key FROM evidence_blobs
+      WHERE created_at < now() - ($1::int * interval '1 day') AND storage_key LIKE 'evidence/\\_probe/%'`,
     [d]
   );
-  result.probe_files = probes.rowCount ?? 0;
+  result.probe_files = probes.files;
   return result;
 }
 
@@ -139,16 +160,14 @@ export async function pruneEvidence(days: number): Promise<PruneResult> {
  * A short grace keeps an upload racing the delete of its run out of the sweep.
  */
 export async function pruneOrphanBlobs(graceMinutes = 10): Promise<{ files: number; bytes: number }> {
-  const { rows, rowCount } = await query(
-    `DELETE FROM evidence_blobs b
-      WHERE b.storage_key ~ '^evidence/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/'
-        AND b.created_at < now() - make_interval(mins => $1)
+  return deleteBlobsInBatches(
+    `SELECT b.storage_key FROM evidence_blobs b
+      WHERE b.created_at < now() - make_interval(mins => $1)
+        AND b.storage_key ~ '^evidence/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/'
         AND NOT EXISTS (SELECT 1 FROM executions e WHERE e.id::text = split_part(b.storage_key, '/', 2))
-        AND NOT EXISTS (SELECT 1 FROM evidence v WHERE v.storage_key = b.storage_key)
-      RETURNING size_bytes`,
+        AND NOT EXISTS (SELECT 1 FROM evidence v WHERE v.storage_key = b.storage_key)`,
     [Math.max(0, Math.floor(graceMinutes))]
   );
-  return { files: rowCount ?? 0, bytes: rows.reduce((n, r) => n + Number(r.size_bytes || 0), 0) };
 }
 
 /**
