@@ -990,7 +990,7 @@ export async function executionRoutes(app: FastifyInstance) {
         // requeued or closed between this check and the insert. The worker reads the 409 as "stop" (code execution_cancelled).
         const { rows: [held] } = await db.query(
           `SELECT status, metadata->>'claim_id' AS claim_id FROM executions WHERE id = $1 FOR SHARE`, [exec.rows[0]!.id]);
-        const refusal = notHeld(req.headers, held);
+        const refusal = held ? notHeld(req.headers, held) : 'Execution not found';
         if (refusal) return { refusal };
         const { rows } = await db.query(
           `INSERT INTO execution_results (
