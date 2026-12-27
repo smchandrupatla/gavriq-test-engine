@@ -8,7 +8,8 @@
  * (WORKER_ID=render-embedded), so its fresh heartbeat hid the loss.
  *
  * An execution is *stale* when its last sign of life is older than the lease: the later of when it started and when its
- * latest result was recorded. A stale execution goes back to 'queued' (same created_at, so the queue order is kept) with
+ * latest result was recorded, and its worker has not sent a heartbeat for a minute (a case can run longer than the
+ * lease while its worker is alive). A stale execution goes back to 'queued' (same created_at, so the queue order is kept) with
  * `metadata.attempts` incremented; the third loss marks it 'failed' with a plain reason instead, so one execution that
  * keeps taking the service down cannot loop for ever. Results of the lost attempt are discarded because the whole
  * execution runs again.
@@ -53,10 +54,14 @@ export interface InFlightExecution {
   idle_seconds: number;
   /** Its worker has not reported for WORKER_GONE_SECONDS (or no longer exists). */
   worker_gone?: boolean;
+  /** Its worker reported within WORKER_ALIVE_SECONDS, so it is still running the execution, however long the case takes. */
+  worker_alive?: boolean;
 }
 
 /** Workers report every 15 seconds, also in the middle of a case, so three silent minutes mean the worker is gone. */
 export const WORKER_GONE_SECONDS = 180;
+/** A worker that reported within this many seconds is alive: its executions are never reclaimed on the lease. */
+export const WORKER_ALIVE_SECONDS = 60;
 
 export type ReclaimDecision = { action: 'keep' } | { action: 'requeue'; attempts: number } | { action: 'fail'; attempts: number };
 
@@ -69,6 +74,7 @@ export function attemptsOf(metadata: Record<string, unknown> | null | undefined)
 /** What to do with one running or preparing execution. `leaseSecs` null means "lost for certain, ignore the lease". */
 export function decideReclaim(row: InFlightExecution, leaseSecs: number | null): ReclaimDecision {
   if (row.status !== 'running' && row.status !== 'preparing') return { action: 'keep' };
+  if (leaseSecs !== null && row.worker_alive) return { action: 'keep' };
   const lease = leaseSecs !== null && row.worker_gone ? Math.min(leaseSecs, WORKER_GONE_SECONDS) : leaseSecs;
   if (lease !== null && !(row.idle_seconds > lease)) return { action: 'keep' };
   const attempts = attemptsOf(row.metadata) + 1;
@@ -113,7 +119,9 @@ export async function reclaimStaleExecutions(db: ReaperDb, opts: ReclaimOptions 
               (e.metadata->>'endurance_progress_at')::timestamptz
             )))::float8 AS idle_seconds,
             NOT EXISTS (SELECT 1 FROM workers w WHERE w.id = e.worker_id
-                         AND w.last_heartbeat > now() - make_interval(secs => ${WORKER_GONE_SECONDS})) AS worker_gone
+                         AND w.last_heartbeat > now() - make_interval(secs => ${WORKER_GONE_SECONDS})) AS worker_gone,
+            EXISTS (SELECT 1 FROM workers w WHERE w.id = e.worker_id
+                     AND w.last_heartbeat > now() - make_interval(secs => ${WORKER_ALIVE_SECONDS})) AS worker_alive
        FROM executions e
       WHERE e.status IN ('running','preparing')${scope}`,
     params
@@ -125,17 +133,22 @@ export async function reclaimStaleExecutions(db: ReaperDb, opts: ReclaimOptions 
     if (decision.action === 'keep') continue;
 
     // Guarded on the status and start time we read, so an execution that was claimed, completed or cancelled in the
-    // meantime is left alone.
+    // meantime is left alone. The lost attempt's results go in the same statement, so none survive a requeue.
     const guard = [row.id, row.status, row.started_marker];
     const { rows: changed } = decision.action === 'requeue'
       ? await db.query(
-          `UPDATE executions
-              SET status = 'queued', worker_id = NULL, started_at = NULL, finished_at = NULL,
-                  metadata = (metadata - 'identity_lane' - 'serial_group' - 'claim_id')
-                             || jsonb_build_object('attempts', $4::int, 'last_reclaimed_at', now(),
-                                                   'last_reclaim_reason', $5::text)
-            WHERE id = $1 AND status = $2::execution_status AND started_at IS NOT DISTINCT FROM $3::timestamptz
-            RETURNING id`,
+          `WITH requeued AS (
+             UPDATE executions
+                SET status = 'queued', worker_id = NULL, started_at = NULL, finished_at = NULL,
+                    metadata = (metadata - 'identity_lane' - 'serial_group' - 'claim_id')
+                               || jsonb_build_object('attempts', $4::int, 'last_reclaimed_at', now(),
+                                                     'last_reclaim_reason', $5::text)
+              WHERE id = $1 AND status = $2::execution_status AND started_at IS NOT DISTINCT FROM $3::timestamptz
+              RETURNING id
+           ), dropped AS (
+             DELETE FROM execution_results r USING requeued WHERE r.execution_id = requeued.id
+           )
+           SELECT id FROM requeued`,
           [...guard, decision.attempts, `worker ${row.worker_id ?? '(none)'} lost; attempt ${decision.attempts} of ${MAX_ATTEMPTS} failed`]
         )
       : await db.query(
@@ -148,9 +161,6 @@ export async function reclaimStaleExecutions(db: ReaperDb, opts: ReclaimOptions 
         );
     if (!changed[0]) continue;
 
-    if (decision.action === 'requeue') {
-      await db.query('DELETE FROM execution_results WHERE execution_id = $1', [row.id]);
-    }
     const outcome: ReclaimOutcome = {
       id: row.id, key: row.key, action: decision.action === 'requeue' ? 'requeued' : 'failed',
       attempts: decision.attempts, workerId: row.worker_id,
