@@ -38,7 +38,7 @@ test('retention deletes probes only under the literal evidence/_probe/ folder, i
   const probes = sql.filter((s) => s.includes('_probe'));
   assert.equal(probes.length, 2);
   for (const s of probes) assert.ok(s.includes(String.raw`LIKE 'evidence/\_probe/%'`), s);
-  assert.match(probes[0], /created_at < now\(\)/);
+  assert.match(probes[0] ?? '', /created_at < now\(\)/);
 });
 
 test('the schema indexes evidence_blobs by created_at', () => {
