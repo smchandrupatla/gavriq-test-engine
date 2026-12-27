@@ -161,16 +161,11 @@ async function heartbeat() {
 async function fetchTestCase(id: string) {
   // Retried: an engine that is busy answers late or not at all, and a case that could not be
   // read must never be run as something else (see runJob: a missing case is an error).
-  for (let attempt = 1; attempt <= 5; attempt++) {
-    try {
-      const res = await api(`/api/v1/test-cases/${id}`);
-      if (res?.data) return res.data;
-    } catch {
-      /* try again */
-    }
-    await new Promise((r) => setTimeout(r, 1000 * attempt));
+  try {
+    return (await apiDurable(`/api/v1/test-cases/${id}`))?.data ?? null;
+  } catch {
+    return null;
   }
-  return null;
 }
 
 /** null only when the run names no environment. One that cannot be read is an error: its cases must never run against the default address, which belongs to another application. */
