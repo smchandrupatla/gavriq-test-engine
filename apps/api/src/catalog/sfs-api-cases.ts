@@ -8,15 +8,18 @@
  *                                 whose roles hold the action gets an answer, every other persona is refused
  *   SFS-AUTHZ-<OP>-NOAUTH       the same read without signing in is refused as unauthenticated
  *
- * Who may call an operation comes from the SFS grant table (services/authz DefaultCatalogue) read into the baseline,
- * never from what a deployment answered.
+ * What each persona gets comes from SFS's own policy decision (services/authz and its Cedar bundle, run by the baseline
+ * script) and how the handler authorizes, read into the baseline, never from what a deployment answered.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { tagSource, type CaseDef, type SuiteDef } from './types.js';
 import { BEARER, JIRA, PERSONA_LABEL, READS_BASELINE, READ_ONLY_DATA, READ_POLL, SANDBOX_DATA, caseDefaults, devLogin, tagsFor } from './sfs-case-kit.js';
 
-interface Op { operationId: string; method: string; path: string; security: 'public' | 'intake' | 'user'; action: string | null; allowedPersonas: string[] }
+interface Op {
+  operationId: string; method: string; path: string; security: 'public' | 'intake' | 'user'; action: string | null; allowedPersonas: string[];
+  authorize: 'plain' | 'record' | null; resourceTenant: 'none' | 'own' | 'path'; personaStatus: Record<string, number>;
+}
 interface Persona { username: string; roles: string[] }
 const BASELINE_FILE = fileURLToPath(new URL('./sfs-contract-baseline.json', import.meta.url));
 const BASELINE: { source?: { commit?: string }; operations: Op[]; personas: Persona[] } = existsSync(BASELINE_FILE)
@@ -36,7 +39,7 @@ const AUDITED_READS = new Set(['getInsightsSummary']); // reading it writes an a
 const upper = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]+/g, '-');
 const probePath = (p: string) => p.replace(/\{[^}]+\}/g, NO_ID);
 const hasId = (p: string) => p.includes('{');
-/** The persona a read is made as: the administrator when it may, otherwise the first persona the grant table allows. */
+/** The persona a read is made as: the administrator when it may, otherwise the first persona SFS's policy allows. */
 const readerFor = (o: Op) => (!o.action || o.allowedPersonas.includes('admin') ? 'admin' : o.allowedPersonas[0] || 'admin');
 const words = (id: string) => id.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/\bV1\b/, 'version one').toLowerCase();
 
@@ -157,16 +160,21 @@ function contractCase(o: Op): CaseDef {
 function personaCase(o: Op, p: Persona): CaseDef {
   const key = `SFS-AUTHZ-${upper(o.operationId)}-${upper(p.username)}`;
   const allowed = o.allowedPersonas.includes(p.username);
-  const want = allowed ? (hasId(o.path) ? 404 : 200) : 403;
+  const want = o.personaStatus[p.username]!;
   const label = words(o.operationId);
   const who = PERSONA_LABEL[p.username] || p.username;
+  // Why a refusal answers what it does: SFS hides a refused record read as not found, and the cross-tenant rule refuses
+  // a reference to another tenant even to a persona whose roles hold the action.
+  const why = allowed ? (hasId(o.path) ? ` (allowed, and the reference ${NO_ID} does not exist)` : '')
+    : o.authorize === 'record' && want === 404 ? ' (refused, and SFS answers a refused record read as not found so the reference gives nothing away)'
+      : o.resourceTenant === 'path' ? ` (refused: the reference ${NO_ID} names another tenant, and only a platform operator acts across tenants)` : '';
   return caseDefaults({
     key, suiteKey: SFS_AUTHZ_SUITE.key, testType: 'security', method: 'http', timeoutSeconds: 60,
     name: `SFS ${label} as ${p.username}: ${allowed ? 'allowed' : 'refused'}`,
     objective: allowed
       ? `Confirm ${who} may ${label}, because their roles hold the permission, so the work they are given is not blocked.`
       : `Confirm ${who} is refused when they ${label}, because none of their roles holds the permission, so data stays with the people allowed to see it.`,
-    description: `${o.method} ${o.path} (${o.operationId}, action ${o.action}) as dev persona ${p.username} (roles ${p.roles.join(', ')}). The action is granted to ${o.allowedPersonas.join(', ') || 'none of the personas'}; expect ${want}${allowed && hasId(o.path) ? ` (allowed, and the reference ${NO_ID} does not exist)` : ''}.`,
+    description: `${o.method} ${o.path} (${o.operationId}, action ${o.action}) as dev persona ${p.username} (roles ${p.roles.join(', ')}). SFS's policy allows ${o.allowedPersonas.join(', ') || 'none of the personas'} for this request; expect ${want}${why}.`,
     severity: allowed ? 'medium' : 'high', priority: allowed ? 'p2' : 'p1',
     preconditions: `The SFS API runs with the dev environment setting so the dev persona ${p.username} exists.`,
     steps: [devLogin(p.username), { action: 'request', method: 'GET', url: `{{api}}${probePath(o.path)}`, headers: BEARER, expected_status: want, poll: READ_POLL, description: `${o.method} ${o.path} as ${p.username}` }],

@@ -11,19 +11,27 @@
  *                     shared or dirty SFS checkout is never read from its working tree.
  *
  * It reads, from the SFS repository at that ref:
- *   contracts/platform-api.openapi.json       every operation (method, path, operationId, public or not)
- *   services/platform-api/*.go                which handler serves each route and which action it authorizes
- *   services/authz/authz.go                   the roles each action is granted to (DefaultCatalogue)
- *   services/platform-api/routes_dev_login.go the dev personas and their roles
+ *   contracts/platform-api.openapi.json       every operation (method, path, operationId, public or not, x-gavriq-action)
+ *   services/platform-api/*.go                which handler serves each route, the action it authorizes, whether a
+ *                                             refusal is hidden as 404 (authorizeRecord) and whether the resource is
+ *                                             the tenant named by the path
+ *   services/platform-api/routes_dev_login.go the dev personas, their roles and their tenant
  *   web/sfs-src/registry.mjs                  the 54 screens (file, title, pattern, native or design preview)
- * and writes apps/api/src/catalog/sfs-contract-baseline.json. catalog/sfs-api-cases.ts builds one contract case per
+ * and asks SFS's own policy decision for every persona and protected action: it exports services/ at the ref and runs
+ * services/authz (DefaultCatalogue, the Cedar bundle generated from it, the SoD rules and the cross-tenant forbid)
+ * through a small Go program, the evaluator the dev API is built with (platform-api NewAuthzEvaluator, env dev). Every
+ * grant source counts that way, authz.go and each catalogue_*.go alike. Needs Go on PATH (or SFS_GO) and the services
+ * module's dependencies (GOMODCACHE or network).
+ *
+ * It writes apps/api/src/catalog/sfs-contract-baseline.json. catalog/sfs-api-cases.ts builds one contract case per
  * operation and one persona case per protected read; catalog/sfs-gui-cases.ts builds the screen cases.
  *
- * Who may call an operation comes from the code's own grant table, never from what a deployment answered: a
- * deployment that answers otherwise fails its case.
+ * Who may call an operation comes from the code's own policy, never from what a deployment answered: a deployment
+ * that answers otherwise fails its case.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -36,10 +44,21 @@ export interface Operation {
   security: 'public' | 'intake' | 'user';
   /** The action the handler authorizes, or null when it authorizes none (public probes, sign-in). */
   action: string | null;
-  /** Dev personas whose roles hold the action (empty when the action is unknown or granted to none of them). */
+  /** Dev personas SFS's policy allows for this request (empty when the action is unknown or granted to none of them). */
   allowedPersonas: string[];
+  /** How the handler authorizes: plain (a refusal is 403) or record (authorizeRecord: a refusal is hidden as 404). */
+  authorize: 'plain' | 'record' | null;
+  /** The resource tenant the handler passes: none, the caller's own, or the tenant named by the path. */
+  resourceTenant: 'none' | 'own' | 'path';
+  /** The status each persona gets for a read of a reference that does not exist: what its persona case expects. */
+  personaStatus: Record<string, number>;
 }
 export interface Persona { username: string; roles: string[] }
+/** One policy question: may each persona perform action, with the resource in another tenant or not. */
+export interface DecisionCheck { action: string; other_tenant: boolean }
+export interface Decision { allowed: boolean; status: number; slug: string }
+/** Answers, per check, one decision per persona in order. */
+export type Decide = (tenant: string, personas: Persona[], checks: DecisionCheck[]) => Decision[][];
 export interface Screen {
   n: number; file: string; title: string; family: string; pattern: string; native: boolean; preview: boolean;
   /** The built page's tab title without the product suffix (web/sfs/screens/<file>), null when the page is not built. */
@@ -54,16 +73,17 @@ export interface Baseline {
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
 
-export function parseOperations(openapiText: string): Array<Omit<Operation, 'action' | 'allowedPersonas'>> {
+type ParsedOperation = Pick<Operation, 'operationId' | 'method' | 'path' | 'security'> & { declaredAction: string | null };
+export function parseOperations(openapiText: string): ParsedOperation[] {
   const spec = JSON.parse(openapiText) as { paths: Record<string, Record<string, any>> };
-  const out: Array<Omit<Operation, 'action' | 'allowedPersonas'>> = [];
+  const out: ParsedOperation[] = [];
   for (const [p, ops] of Object.entries(spec.paths || {})) {
     for (const [m, op] of Object.entries(ops)) {
       if (!METHODS.includes(m)) continue;
       const sec = op.security as Array<Record<string, unknown>> | undefined;
       const security = Array.isArray(sec) && sec.length === 0 ? 'public'
         : Array.isArray(sec) && sec.some((s) => 'intakeKey' in s) ? 'intake' : 'user';
-      out.push({ operationId: String(op.operationId), method: m.toUpperCase() as Method, path: p, security });
+      out.push({ operationId: String(op.operationId), method: m.toUpperCase() as Method, path: p, security, declaredAction: op['x-gavriq-action'] || null });
     }
   }
   return out;
@@ -76,30 +96,31 @@ export function parseRoutes(goText: string): Map<string, string> {
   return out;
 }
 
-/** handler name → the first action it authorizes. */
-export function parseHandlerActions(goText: string): Map<string, string> {
-  const out = new Map<string, string>();
-  const funcs = goText.split(/\nfunc /);
-  for (const body of funcs) {
+export interface HandlerAuth { action: string; authorize: 'plain' | 'record'; resourceTenant: 'none' | 'own' | 'path' }
+
+/**
+ * handler name → the first action it authorizes with a literal name, how (authorize or authorizeRecord) and which
+ * resource tenant it passes. shortcut: only the first literal call counts and any resource tenant other than "" or
+ * the caller's is taken to be the path's; read the handler when a case disagrees.
+ */
+export function parseHandlerActions(goText: string): Map<string, HandlerAuth> {
+  const out = new Map<string, HandlerAuth>();
+  for (const body of goText.split(/\nfunc /)) {
     const name = body.match(/^\(s \*Server\) (\w+)\(/)?.[1];
     if (!name) continue;
-    const action = body.match(/\.authorize\w*\([^"\n]*"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"/)?.[1];
-    if (action) out.set(name, action);
+    const m = body.match(/s\.(authorize|authorizeRecord|authorizeAs)\(\s*w,\s*r,\s*\w+,\s*"([a-z][a-z0-9_]*(?:\.[a-z0-9_-]+)+)"([^)]*)\)/);
+    if (!m) continue;
+    const rest = m[3]!.split(',').map((a) => a.trim()).filter(Boolean);
+    const record = m[1] === 'authorizeRecord' || (m[1] === 'authorizeAs' && rest[2] === 'true');
+    const tenantArg = m[1] === 'authorizeRecord' ? '""' : rest[0] ?? '""';
+    out.set(name, { action: m[2]!, authorize: record ? 'record' : 'plain', resourceTenant: tenantArg === '""' ? 'none' : /\.Tenant$/.test(tenantArg) ? 'own' : 'path' });
   }
   return out;
 }
 
-/** action → roles, from the DefaultCatalogue entries of services/authz/authz.go. */
-export function parseActionRoles(goText: string): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  const heads = [...goText.matchAll(/"([a-z][a-z0-9_.]+)":\s*\{\s*\n\s*Name:\s*"([^"]+)"/g)];
-  heads.forEach((h, i) => {
-    const end = i + 1 < heads.length ? heads[i + 1]!.index! : goText.length;
-    const block = goText.slice(h.index!, end);
-    const roles = block.match(/\bRoles:\s*\[\]string\{([^}]*)\}/)?.[1];
-    if (roles !== undefined) out.set(h[1]!, [...roles.matchAll(/"([^"]+)"/g)].map((r) => r[1]!));
-  });
-  return out;
+/** The tenant every dev persona signs in to (const devTenant). */
+export function parseDevTenant(goText: string): string {
+  return goText.match(/const devTenant\s*=\s*"([^"]+)"/)?.[1] || '';
 }
 
 export function parsePersonas(goText: string): Persona[] {
@@ -112,22 +133,39 @@ export function parseScreens(registryText: string): Screen[] {
   const nativeBlock = registryText.slice(registryText.indexOf('const NATIVE'));
   const native = new Map<number, boolean>();
   for (const m of nativeBlock.matchAll(/\n\s{2}(\d+):\s*\{([^\n]*)/g)) native.set(Number(m[1]), /preview:\s*true/.test(m[2]!));
-  return [...registryText.matchAll(/\{ n: (\d+), file: '([^']+)', title: "([^"]*)", family: '(\w+)', pattern: '(\w+)' \}/g)]
+  return [...registryText.matchAll(/\{ n: (\d+), file: '([^']+)', title: "([^"]*)", family: '(\w+)', pattern: '(\w+)'[^}\n]*\}/g)]
     .map((m) => ({ n: Number(m[1]), file: m[2]!, title: m[3]!, family: m[4]!, pattern: m[5]!, native: native.has(Number(m[1])) && !native.get(Number(m[1])), preview: native.get(Number(m[1])) === true }));
 }
 
-export function buildBaseline(src: { openapi: string; goSources: string[]; authz: string; personas: string; registry: string; builtPages?: Record<string, string | null>; source: Baseline['source'] }): Baseline {
+export function buildBaseline(src: { openapi: string; goSources: string[]; personas: string; registry: string; builtPages?: Record<string, string | null>; source: Baseline['source']; decide: Decide }): Baseline {
   const go = src.goSources.join('\n');
   const routes = parseRoutes(go);
-  const handlerActions = parseHandlerActions(go);
-  const roles = parseActionRoles(src.authz);
+  const handlerAuth = parseHandlerActions(go);
   const personas = parsePersonas(src.personas);
-  const operations = parseOperations(src.openapi).map((o) => {
+  const tenant = parseDevTenant(src.personas);
+  const parsed = parseOperations(src.openapi).map(({ declaredAction, ...o }) => {
+    if (o.security === 'public') return { ...o, auth: null };
     const handler = routes.get(`${o.method} ${o.path}`);
-    const action = o.security === 'public' ? null : (handler && handlerActions.get(handler)) || null;
-    const granted = action ? roles.get(action) || [] : [];
-    const allowedPersonas = personas.filter((p) => p.roles.some((r) => granted.includes(r))).map((p) => p.username);
-    return { ...o, action, allowedPersonas };
+    // A handler that names its action wins; otherwise the contract's x-gavriq-action (event admin routes, handlers
+    // that take the action as a parameter), authorized plainly in the caller's tenant (routes_events.go eventsGuard).
+    const auth: HandlerAuth | null = (handler && handlerAuth.get(handler)) || (declaredAction ? { action: declaredAction, authorize: 'plain', resourceTenant: 'none' } : null);
+    return { ...o, auth };
+  });
+  const checks = parsed.filter((o) => o.auth).map((o) => ({ action: o.auth!.action, other_tenant: o.auth!.resourceTenant === 'path' }));
+  const answers = checks.length ? src.decide(tenant, personas, checks) : [];
+  let i = 0;
+  const operations: Operation[] = parsed.map(({ auth, ...o }) => {
+    if (!auth) return { ...o, action: null, allowedPersonas: [], authorize: null, resourceTenant: 'none', personaStatus: {} };
+    const row = answers[i++]!;
+    const personaStatus: Record<string, number> = {};
+    personas.forEach((p, j) => {
+      const d = row[j]!;
+      // Allowed: the probe's reference does not exist (404) or the list answers (200). Refused: authorizeRecord hides a
+      // policy refusal as not found (server.go authorizeAs hideForbidden); otherwise SFS's own status.
+      personaStatus[p.username] = d.allowed ? (o.path.includes('{') ? 404 : 200)
+        : auth.authorize === 'record' && (d.slug || 'forbidden') === 'forbidden' ? 404 : d.status;
+    });
+    return { ...o, action: auth.action, allowedPersonas: personas.filter((_, j) => row[j]!.allowed).map((p) => p.username), authorize: auth.authorize, resourceTenant: auth.resourceTenant, personaStatus };
   });
   const screens = parseScreens(src.registry).map((sc) => {
     if (!src.builtPages) return sc;
@@ -183,11 +221,83 @@ function readSources(repo: string, ref: string) {
   return {
     openapi: show('contracts/platform-api.openapi.json'),
     goSources: goFiles.map(show),
-    authz: show('services/authz/authz.go'),
     personas: show('services/platform-api/routes_dev_login.go'),
     registry: show('web/sfs-src/registry.mjs'),
     builtPages: Object.fromEntries(git('ls-tree', '--name-only', ref, 'web/sfs/screens/').split('\n').filter((f) => /\/s\d\d-[^/]+\.html$/.test(f)).map((f) => [path.posix.basename(f), show(f)])),
     source: { repo: 'gavriqlabsglobal/gavriq-sfs-enterprise', ref, commit: git('rev-parse', ref).trim() },
+    decide: goDecide(repo, ref),
+  };
+}
+
+/** The policy program run against the exported services module: one Pipeline decision per persona and check. */
+const ORACLE_GO = `package main
+
+import (
+	"encoding/json"
+	"os"
+
+	"github.com/gavriqlabsglobal/gavriq-sfs-enterprise/services/authz"
+)
+
+type persona struct {
+	Username string   \`json:"username"\`
+	Roles    []string \`json:"roles"\`
+}
+type check struct {
+	Action      string \`json:"action"\`
+	OtherTenant bool   \`json:"other_tenant"\`
+}
+type out struct {
+	Allowed bool   \`json:"allowed"\`
+	Status  int    \`json:"status"\`
+	Slug    string \`json:"slug"\`
+}
+
+func main() {
+	var q struct {
+		Tenant   string    \`json:"tenant"\`
+		Personas []persona \`json:"personas"\`
+		Checks   []check   \`json:"checks"\`
+	}
+	if err := json.NewDecoder(os.Stdin).Decode(&q); err != nil {
+		panic(err)
+	}
+	// The dev API's evaluator (platform-api NewAuthzEvaluator for env dev): no paper role matrix.
+	pl := authz.Pipeline{Evaluator: authz.NewEvaluator(authz.DefaultCatalogue(), authz.DefaultSoDRules()), Audit: func(authz.TraceRecord) error { return nil }}
+	res := make([][]out, len(q.Checks))
+	for i, c := range q.Checks {
+		rt := ""
+		if c.OtherTenant {
+			rt = "te-other-tenant"
+		}
+		for _, p := range q.Personas {
+			r := pl.Run(authz.PipelineRequest{EdgeOK: true, TokenOK: true, SessionOK: true, Action: c.Action, Channel: "api",
+				Principal: &authz.Principal{ID: "te-" + p.Username, Type: "person", Tenant: q.Tenant, Roles: p.Roles, StepUpVerified: true},
+				Resource:  authz.ResourceAttrs{Tenant: rt}, DeviceCompliant: true})
+			res[i] = append(res[i], out{r.Allowed, r.HTTPStatus, r.ProblemSlug})
+		}
+	}
+	_ = json.NewEncoder(os.Stdout).Encode(res)
+}
+`;
+
+function goDecide(repo: string, ref: string): Decide {
+  return (tenant, personas, checks) => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'sfs-authz-'));
+    try {
+      const tar = execFileSync('git', ['-C', repo, 'archive', '--format=tar', ref, 'services'], { maxBuffer: 512 << 20 });
+      execFileSync('tar', ['-x', '-f', '-', '-C', dir], { input: tar, maxBuffer: 64 << 20 });
+      const services = path.join(dir, 'services');
+      mkdirSync(path.join(services, 'cmd', 'te-authz-oracle'), { recursive: true });
+      writeFileSync(path.join(services, 'cmd', 'te-authz-oracle', 'main.go'), ORACLE_GO);
+      const outText = execFileSync(process.env.SFS_GO || 'go', ['run', './cmd/te-authz-oracle'], {
+        cwd: services, input: JSON.stringify({ tenant, personas, checks }), encoding: 'utf8', maxBuffer: 64 << 20,
+        env: { ...process.env, CGO_ENABLED: '0', GOFLAGS: '-mod=mod', GOTOOLCHAIN: process.env.GOTOOLCHAIN || 'local' }, timeout: 900_000,
+      });
+      return JSON.parse(outText) as Decision[][];
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   };
 }
 

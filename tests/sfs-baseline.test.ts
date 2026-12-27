@@ -5,8 +5,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseOperations, parseRoutes, parseHandlerActions, parseActionRoles, parsePersonas, parseScreens,
-  buildBaseline, diffBaseline, registrationGaps,
+  parseOperations, parseRoutes, parseHandlerActions, parseDevTenant, parsePersonas, parseScreens,
+  buildBaseline, diffBaseline, registrationGaps, type Decide,
 } from '../scripts/sfs-contract-baseline.mts';
 
 const OPENAPI = JSON.stringify({
@@ -16,6 +16,9 @@ const OPENAPI = JSON.stringify({
     '/v1/alerts/{id}': { get: { operationId: 'getAlert', responses: { 200: {} } }, parameters: [] },
     '/v1/alerts/{id}/escalate': { post: { operationId: 'escalateAlert', responses: { 201: {} } } },
     '/v1/intake/messages': { post: { operationId: 'submitIntakeMessage', security: [{ userDpop: [] }, { intakeKey: [] }], responses: { 200: {} } } },
+    '/v1/audit/events/{id}': { get: { operationId: 'getAuditEvent', responses: { 200: {} } } },
+    '/v1/tenants/{id}': { get: { operationId: 'getTenant', responses: { 200: {} } } },
+    '/v1/event-subscriptions': { get: { operationId: 'listEventSubscriptions', 'x-gavriq-action': 'event.subscription.list', responses: { 200: {} } } },
   },
 });
 
@@ -24,6 +27,24 @@ func (s *Server) routes(mux *http.ServeMux) {
 	s.handle("GET /v1/alerts", s.handleListAlerts)
 	s.handle("GET /v1/alerts/{id}", s.handleGetAlert)
 	mux.HandleFunc("POST /v1/alerts/{id}/escalate", s.handleEscalateAlert)
+	s.handle("GET /v1/audit/events/{id}", s.handleGetAuditEvent)
+	s.handle("GET /v1/tenants/{id}", s.handleGetTenant)
+	for _, pattern := range events.AdminRoutes {
+		s.handle(pattern, s.audited(admin))
+	}
+}
+
+func (s *Server) handleGetAuditEvent(w http.ResponseWriter, r *http.Request) {
+	if !s.authorizeRecord(w, r, p, "audit.event.read") {
+		return
+	}
+}
+
+func (s *Server) handleGetTenant(w http.ResponseWriter, r *http.Request) {
+	targetID := r.PathValue("id")
+	if !s.authorize(w, r, p, "tenant.registry.read", targetID, "") {
+		return
+	}
 }
 
 func (s *Server) handleListAlerts(w http.ResponseWriter, r *http.Request) {
@@ -44,18 +65,9 @@ func (s *Server) handleEscalateAlert(w http.ResponseWriter, r *http.Request) {
 }
 `;
 
-const AUTHZ = `
-		"alert.read": {
-			Name: "alert.read", Product: "platform", Group: "cases", Entity: "Alert", Kind: "read", Tier: "T1",
-			Roles:      []string{"l1_analyst", "investigator", "auditor"},
-		},
-		"alert.escalate": {
-			Name: "alert.escalate", Product: "platform",
-			Roles:      []string{"l1_analyst"},
-		},
-`;
-
 const PERSONAS = `
+const devTenant = "northbridge-uk"
+
 var devPersonas = []devPersona{
 	{
 		username: "admin",
@@ -73,7 +85,7 @@ var devPersonas = []devPersona{
 `;
 
 const REGISTRY = `export const SCREENS = [
-  { n: 1, file: 's01-sign-in.html', title: "Sign in", family: 'gates', pattern: 'P6' },
+  { n: 1, file: 's01-sign-in.html', title: "Sign in", family: 'gates', pattern: 'P6', source: 'gate', status: 'rejigged' },
   { n: 6, file: 's06-alert-triage.html', title: "Alert triage", family: 'work', pattern: 'P1' },
 ];
 const NATIVE = {
@@ -84,6 +96,23 @@ const NATIVE = {
   29: { preview: true, title: 'Queues and routing', initialRequests: [] },
 };`;
 
+// Stands in for SFS's evaluator (the Go program the script runs): grants by role, and the cross-tenant forbid answering
+// 404 not-found unless the persona is a platform operator (services/authz authz.go, cedar.go forbid:cross-tenant).
+const GRANTS: Record<string, string[]> = {
+  'alert.read': ['l1_analyst', 'investigator', 'auditor'], 'alert.escalate': ['l1_analyst'],
+  'audit.event.read': ['platform_operator'], 'tenant.registry.read': ['platform_operator', 'l1_analyst'], 'event.subscription.list': ['tenant_admin'],
+};
+const asked: Array<{ tenant: string; checks: unknown }> = [];
+const decide: Decide = (tenant, personas, checks) => {
+  asked.push({ tenant, checks });
+  return checks.map((c) => personas.map((p) => {
+    if (!p.roles.some((r) => (GRANTS[c.action] || []).includes(r))) return { allowed: false, status: 403, slug: 'forbidden' };
+    if (c.other_tenant && !p.roles.includes('platform_operator')) return { allowed: false, status: 404, slug: 'not-found' };
+    return { allowed: true, status: 0, slug: '' };
+  }));
+};
+const SRC = { openapi: OPENAPI, goSources: [GO], personas: PERSONAS, registry: REGISTRY, source: { ref: 'origin/main', commit: 'abc' }, decide };
+
 describe('S-H2 SFS contract baseline parsers (GSFSE-1761)', () => {
   it('reads every operation with its method, path and whether it is public', () => {
     const ops = parseOperations(OPENAPI);
@@ -93,7 +122,11 @@ describe('S-H2 SFS contract baseline parsers (GSFSE-1761)', () => {
       'GET /v1/alerts/{id} getAlert user',
       'POST /v1/alerts/{id}/escalate escalateAlert user',
       'POST /v1/intake/messages submitIntakeMessage intake',
+      'GET /v1/audit/events/{id} getAuditEvent user',
+      'GET /v1/tenants/{id} getTenant user',
+      'GET /v1/event-subscriptions listEventSubscriptions user',
     ]);
+    assert.equal(ops.find((o) => o.operationId === 'listEventSubscriptions')!.declaredAction, 'event.subscription.list');
   });
 
   it('maps a route to its handler and the handler to the action it authorizes', () => {
@@ -101,12 +134,14 @@ describe('S-H2 SFS contract baseline parsers (GSFSE-1761)', () => {
     assert.equal(routes.get('GET /v1/alerts/{id}'), 'handleGetAlert');
     assert.equal(routes.get('POST /v1/alerts/{id}/escalate'), 'handleEscalateAlert');
     const actions = parseHandlerActions(GO);
-    assert.equal(actions.get('handleListAlerts'), 'alert.read');
-    assert.equal(actions.get('handleEscalateAlert'), 'alert.escalate');
+    assert.deepEqual(actions.get('handleListAlerts'), { action: 'alert.read', authorize: 'plain', resourceTenant: 'none' });
+    assert.equal(actions.get('handleEscalateAlert')!.action, 'alert.escalate');
+    assert.deepEqual(actions.get('handleGetAuditEvent'), { action: 'audit.event.read', authorize: 'record', resourceTenant: 'none' });
+    assert.deepEqual(actions.get('handleGetTenant'), { action: 'tenant.registry.read', authorize: 'plain', resourceTenant: 'path' });
   });
 
-  it('reads the roles each action is granted to and the roles of each dev persona', () => {
-    assert.deepEqual(parseActionRoles(AUTHZ).get('alert.read'), ['l1_analyst', 'investigator', 'auditor']);
+  it('reads the dev personas, their roles and their tenant', () => {
+    assert.equal(parseDevTenant(PERSONAS), 'northbridge-uk');
     assert.deepEqual(parsePersonas(PERSONAS), [
       { username: 'admin', roles: ['platform_operator', 'tenant_admin'] },
       { username: 'analyst', roles: ['l1_analyst'] },
@@ -115,22 +150,49 @@ describe('S-H2 SFS contract baseline parsers (GSFSE-1761)', () => {
 
   it('reads the screen registry with which pages are native and which are design previews', () => {
     assert.deepEqual(parseScreens(REGISTRY), [
-      { n: 1, file: 's01-sign-in.html', title: 'Sign in', family: 'gates', pattern: 'P6', native: false, preview: false },
+      { n: 1, file: 's01-sign-in.html', title: 'Sign in', family: 'gates', pattern: 'P6', native: false, preview: false }, // extra fields ignored
       { n: 6, file: 's06-alert-triage.html', title: 'Alert triage', family: 'work', pattern: 'P1', native: true, preview: false },
     ]);
   });
 
-  it('decides per persona whether it may call each operation from the action roles', () => {
-    const b = buildBaseline({ openapi: OPENAPI, goSources: [GO], authz: AUTHZ, personas: PERSONAS, registry: REGISTRY, source: { ref: 'origin/main', commit: 'abc' } });
+  it('asks the policy about every protected operation, in the personas\' tenant, with the path tenant as another tenant', () => {
+    asked.length = 0;
+    const b = buildBaseline(SRC);
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0]!.tenant, 'northbridge-uk');
     const get = b.operations.find((o) => o.operationId === 'getAlert')!;
     assert.equal(get.action, 'alert.read');
     assert.deepEqual(get.allowedPersonas, ['analyst']);
-    assert.equal(b.operations.find((o) => o.operationId === 'getHealth')!.action, null);
+    assert.deepEqual(get.personaStatus, { admin: 403, analyst: 404 });
+    assert.deepEqual(b.operations.find((o) => o.operationId === 'listAlerts')!.personaStatus, { admin: 403, analyst: 200 });
+    const health = b.operations.find((o) => o.operationId === 'getHealth')!;
+    assert.equal(health.action, null);
+    assert.deepEqual(health.personaStatus, {});
+  });
+
+  it('expects 404 for a refused record read, because authorizeRecord hides the refusal', () => {
+    const o = buildBaseline(SRC).operations.find((x) => x.operationId === 'getAuditEvent')!;
+    assert.equal(o.authorize, 'record');
+    assert.deepEqual(o.allowedPersonas, ['admin']);
+    assert.deepEqual(o.personaStatus, { admin: 404, analyst: 404 });
+  });
+
+  it('expects the cross-tenant answer for a persona whose roles hold the action but who is no platform operator', () => {
+    const o = buildBaseline(SRC).operations.find((x) => x.operationId === 'getTenant')!;
+    assert.equal(o.resourceTenant, 'path');
+    assert.deepEqual(o.allowedPersonas, ['admin']);
+    assert.deepEqual(o.personaStatus, { admin: 404, analyst: 404 });
+  });
+
+  it('takes the contract\'s x-gavriq-action when no handler names one (event admin routes)', () => {
+    const o = buildBaseline(SRC).operations.find((x) => x.operationId === 'listEventSubscriptions')!;
+    assert.equal(o.action, 'event.subscription.list');
+    assert.deepEqual(o.personaStatus, { admin: 200, analyst: 403 });
   });
 });
 
 describe('S-H2 drift check (GSFSE-1761)', () => {
-  const base = () => buildBaseline({ openapi: OPENAPI, goSources: [GO], authz: AUTHZ, personas: PERSONAS, registry: REGISTRY, source: { ref: 'origin/main', commit: 'abc' } });
+  const base = () => buildBaseline(SRC);
 
   it('reports nothing when the sources did not move, whatever commit they were read from', () => {
     const a = base();

@@ -1,5 +1,5 @@
 /**
- * Application `sfs`: GAVRIQ SFS Enterprise (sanctions and fraud screening) as an application under test
+ * The generated SFS catalogue of application `gavriq-sfs-enterprise`: GAVRIQ SFS Enterprise (sanctions and fraud screening) as an application under test
  * (EP-49 GSFSE-1732; S-H1 GSFSE-1740, S-H2 GSFSE-1761, S-H3 GSFSE-1791). The same strategy as `sand-bench`:
  * typed CaseDef catalogues, seeded by seed-realistic-catalog.ts, run by the http and playwright workers.
  *
@@ -10,9 +10,9 @@
  * The cases are generated from sfs-contract-baseline.json; refresh it with
  * `npx tsx scripts/sfs-contract-baseline.mts --sfs-repo <dir> --write` and check for drift with `--check`.
  *
- * Environments (seed-realistic-catalog.ts): sfs-local (the standing gavriq-sfs-platform stack), sfs-sbe-preprod
- * (the Sand Bench and SFS integration stack) and sfs-sandbox (a throwaway SFS API, the only target of cases that
- * write). Case safety classes and target variables: sfs-case-kit.ts.
+ * Environments (sfs-environments.ts): sfs-local and sfs-sbe-preprod (standing stacks, reads only), sfs-sandbox (a
+ * throwaway SFS API for the contract writes) and sfs-int-sandbox (a throwaway SFS and Sand Bench pair for the payment
+ * sends). Case safety classes and target variables: sfs-case-kit.ts.
  */
 import type { CaseDef, SuiteDef, TypeMeta } from './types.js';
 import { SFS_API_CASES, SFS_API_SUITES } from './sfs-api-cases.js';

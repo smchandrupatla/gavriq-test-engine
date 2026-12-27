@@ -1,21 +1,22 @@
 /**
- * Shared pieces of the SFS catalogue (application `sfs`, EP-49 GSFSE-1732).
+ * Shared pieces of the SFS catalogue (application `gavriq-sfs-enterprise`, EP-49 GSFSE-1732).
  *
  * Targets come from the selected environment's config.vars:
  *   {{api}}          SFS platform API            sfs-local: 127.0.0.1:8080
  *   {{web}}          SFS console                 sfs-local: 127.0.0.1:8088 (pages under /sfs/screens/)
  *   {{appAssist}}    SFS App Assist              sfs-local: 127.0.0.1:8787
- *   {{sandbox_api}}  a throwaway SFS API         only on sfs-sandbox: every case that writes calls this and nothing else,
- *                                                so on a standing stack it stops at the worker's pre-flight check
- *                                                (unresolved variable) before anything is sent
- *   {{sbe_api}}      Sand Bench API              only on sfs-sbe-preprod: the cases that send payments
- *   {{sfs_password}} the published dev-only password of the six SFS dev personas (PLATFORM_ENV=dev only;
- *                    a worker with SFS_DEV_PASSWORD set uses that instead)
+ *   {{sandbox_api}}  a throwaway SFS API         only on sfs-sandbox: the contract write cases
+ *   {{int_sfs_api}}  a throwaway SFS API         only on sfs-int-sandbox (a throwaway pair started for the run):
+ *   {{int_sbe_api}}  a throwaway Sand Bench API  the cases that send payments from Sand Bench into SFS
+ * A write case calls only these, so on a standing stack it stops at the worker's pre-flight check (unresolved
+ * variable) before anything is sent; the engine also refuses it there (write_api: prohibited, run-guards.ts).
+ *   {{sfs_password}} the dev personas' password (PLATFORM_ENV=dev only), never stored: the worker reads it from
+ *                    SFS_DEV_PASSWORD (environment config.secret_env)
  *
  * Every case carries exactly one safety class tag:
  *   read-only       reads only (GET), plus the dev sign-in; safe on every standing stack
- *   sandbox-only    writes; calls only {{sandbox_api}}
- *   sends-payments  sends payments from Sand Bench into SFS; written for sfs-sbe-preprod only
+ *   sandbox-only    writes; calls only a throwaway target ({{sandbox_api}}, or {{int_sfs_api}} and {{int_sbe_api}}).
+ *                   The cases that send payments also carry sends-payments.
  */
 import type { CaseDef, DataProfile } from './types.js';
 
@@ -33,7 +34,7 @@ export const JIRA = {
   a11y: 'GSFSE-1919', // S-D11 accessibility and visual evidence
 } as const;
 
-export type Safety = 'read-only' | 'sandbox-only' | 'sends-payments';
+export type Safety = 'read-only' | 'sandbox-only';
 export const tagsFor = (jira: string, safety: Safety, ...more: string[]) => ['sfs', `jira:${jira}`, `jira:${JIRA.epic}`, safety, ...more];
 
 export const PERSONA_LABEL: Record<string, string> = {
@@ -75,8 +76,14 @@ export const SFS_TRIAGE = {
 
 export const READS_BASELINE = { reason: 'reads-baseline' as const, detail: 'Reads what the SFS installation already holds; creates and changes nothing.' };
 
+/** The Jira page of the story a case traces to: its first jira:GSFSE tag (tagsFor puts the story before the epic). */
+export function jiraUrl(tags: string[]): string | undefined {
+  const key = tags.find((t) => /^jira:GSFSE-\d+$/.test(t))?.slice(5);
+  return key ? `https://gavriqlabsglobal.atlassian.net/browse/${key}` : undefined;
+}
+
 export function caseDefaults(c: Omit<CaseDef, 'owner' | 'flakinessNotes' | 'knownWorkarounds' | 'commonFailureCauses'> & Partial<CaseDef>): CaseDef {
-  return { owner: 'SFS QA team', ...SFS_TRIAGE, ...c };
+  return { owner: 'SFS QA team', ...SFS_TRIAGE, linkedIssueUrl: jiraUrl(c.tags), ...c };
 }
 
 /** The viewport matrix of the GUI plan (2026-12-25 master plan, Global Constraints). */

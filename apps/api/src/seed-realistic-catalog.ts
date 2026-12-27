@@ -332,7 +332,7 @@ async function writeSuitesAndCases(client: PoolClient, appId: string, appKey: st
          $32::automation_status,$33::test_lifecycle,'realistic-catalog','realistic-catalog',$16::jsonb,
          $17,$18,$19,$20,$21,$22,
          $23,$24,$25::jsonb,$26::jsonb,
-         $27,$28,$29,$30,$31
+         $27,$28,$29,$30,$31,$34
        )`;
   async function flushCases() {
     if (!batch.length) return;
@@ -344,7 +344,7 @@ async function writeSuitesAndCases(client: PoolClient, appId: string, appKey: st
          automation_status, lifecycle, author_id, created_by, environment_requirements,
          objective, owner_id, component, environment, estimated_duration, visibility,
          automation_link, test_data, attachments, dependencies,
-         flakiness_notes, known_workarounds, common_failure_causes, triage_status, assignee
+         flakiness_notes, known_workarounds, common_failure_causes, triage_status, assignee, linked_issue_url
        ) VALUES ${batch.map((item, index) => valueRow.replace(/\$(\d+)/g, (_, n) => `$${index * item.params.length + Number(n)}`)).join(",")}
        ON CONFLICT (key) DO UPDATE SET
          application_id = EXCLUDED.application_id,
@@ -355,6 +355,8 @@ async function writeSuitesAndCases(client: PoolClient, appId: string, appKey: st
          -- triage is operator state: the catalog only sets it while nobody has touched it
          triage_status = CASE WHEN test_cases.triage_status = 'None' THEN EXCLUDED.triage_status ELSE test_cases.triage_status END,
          assignee = COALESCE(test_cases.assignee, EXCLUDED.assignee),
+         -- the issue a person linked stays linked; the catalogue only fills an empty one
+         linked_issue_url = COALESCE(test_cases.linked_issue_url, EXCLUDED.linked_issue_url),
          updated_at = now(), updated_by = 'realistic-catalog'
        RETURNING id, key, lifecycle::text AS lifecycle`,
       batch.flatMap(item => item.params)
@@ -420,6 +422,7 @@ async function writeSuitesAndCases(client: PoolClient, appId: string, appKey: st
         sf.flakiness_notes, sf.known_workarounds, sf.common_failure_causes, sf.triage_status, sf.assignee,
         c.specifiedOnly ? 'to_be_automated' : 'automated',
         c.specifiedOnly ? 'draft' : 'active',
+        c.linkedIssueUrl ?? null,
       ] });
     if (batch.length >= 100) await flushCases();
     n++;
@@ -509,7 +512,7 @@ async function main() {
     const sfsConfig = { application_key: 'gavriq-sfs-enterprise', secret_env: SFS_SECRET_ENV };
     await upsertEnvironment('gavriq-sfs-enterprise-local', 'SFS · local Docker (development)', 'docker', SFS_LOCAL_VARS.api, SFS_LOCAL_VARS, ['gavriq-sfs-enterprise'], sfsConfig);
     await upsertEnvironment('gavriq-sfs-enterprise-integration', 'SFS · Sand Bench integration (Kafka, MQ, FTP; development)', 'integration', SFS_INTEGRATION_VARS.api, SFS_INTEGRATION_VARS, ['gavriq-sfs-enterprise'], sfsConfig);
-    // sfs-local, sfs-sbe-preprod and sfs-sandbox (catalog/sfs-environments.ts): the only environment that allows writes is the throwaway API.
+    // sfs-local, sfs-sbe-preprod, sfs-sandbox and sfs-int-sandbox (catalog/sfs-environments.ts): only the two throwaway ones allow writes.
     for (const e of sfsEnvironments()) {
       await upsertEnvironment(e.key, e.name, e.envType, e.baseUrl, e.vars, ['gavriq-sfs-enterprise'], { application_key: 'gavriq-sfs-enterprise', secret_env: e.secretEnv }, e.safety);
     }
