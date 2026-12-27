@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { authorize, blocked, permits, runDecisions, workerContext } from '../gpw-context.js';
-import { claimMismatch, environmentRefusal } from '../run-guards.js';
+import { claimMismatch, environmentRefusal, notHeld } from '../run-guards.js';
 import { capabilitySql } from '../worker-capabilities.js';
 import { query, withTransaction } from '../db/client.js';
 import { audit } from '../middleware/rbac.js';
@@ -957,10 +957,6 @@ export async function executionRoutes(app: FastifyInstance) {
         [req.params.id]
       );
       if (!exec.rows[0]) return reply.status(404).send({ error: 'Execution not found' });
-      // A cancelled run takes no more results: the worker reads this as "stop".
-      if (exec.rows[0].status === 'cancelled' || claimMismatch(req.headers, exec.rows[0].metadata?.claim_id)) {
-        return reply.status(409).send({ error: 'Execution was cancelled', code: 'execution_cancelled' });
-      }
 
       // Remarks: what happened in plain words, one line per step then the outcome
       // (the worker sends them; an older worker's message is split into lines).
@@ -972,6 +968,12 @@ export async function executionRoutes(app: FastifyInstance) {
         return reply.code(400).send({error:'Invalid result delivery ID'});
       }
       const saved = await withTransaction(async (db) => {
+        // Only the worker running the execution may write into it, checked under a share lock so the run cannot be
+        // requeued or closed between this check and the insert. The worker reads the 409 as "stop" (code execution_cancelled).
+        const { rows: [held] } = await db.query(
+          `SELECT status, metadata->>'claim_id' AS claim_id FROM executions WHERE id = $1 FOR SHARE`, [exec.rows[0]!.id]);
+        const refusal = notHeld(req.headers, held);
+        if (refusal) return { refusal };
         const { rows } = await db.query(
           `INSERT INTO execution_results (
              execution_id, test_case_id, status, verdict, duration_ms,
@@ -1007,6 +1009,7 @@ export async function executionRoutes(app: FastifyInstance) {
         await db.query('INSERT INTO gpw_reviews (result_id) VALUES ($1)', [rows[0]!.id]);
         return {row:rows[0]!,duplicate:false};
       });
+      if ('refusal' in saved) return reply.status(409).send({ error: saved.refusal, code: 'execution_cancelled' });
       if (saved.duplicate) return reply.send({data:saved.row});
 
       // Rolling fail-rate guard: if the group's recent window is more than
@@ -1027,25 +1030,29 @@ export async function executionRoutes(app: FastifyInstance) {
     '/api/v1/executions/:id/complete',
     async (req, reply) => {
       const status = req.body?.status || 'passed';
-      const { rows: held } = await query(`SELECT metadata->>'claim_id' AS claim_id FROM executions WHERE id::text = $1 OR key = $1`, [req.params.id]);
-      if (claimMismatch(req.headers, held[0]?.claim_id)) {
-        return reply.status(409).send({ error: 'The run was handed to another worker', code: 'execution_cancelled' });
-      }
       const metadataPatch =
         req.body?.metadata && typeof req.body.metadata === 'object' && !Array.isArray(req.body.metadata)
           ? req.body.metadata
           : null;
-      // "Cancelled" is final: a worker finishing up (or an older worker that never
-      // noticed the cancel) must not turn the run back into passed/failed.
-      const { rows } = await query(
-        `UPDATE executions SET
-           status = CASE WHEN status = 'cancelled' THEN status ELSE $2::execution_status END,
-           finished_at = CASE WHEN status = 'cancelled' THEN COALESCE(finished_at, now()) ELSE now() END,
-           metadata = metadata || COALESCE($3::jsonb, '{}'::jsonb)
-         WHERE id::text = $1 OR key = $1 RETURNING *`,
-        [req.params.id, status, metadataPatch ? JSON.stringify(metadataPatch) : null]
+      const claim = req.headers['x-execution-claim'];
+      // Only the worker running the execution closes it, in the same statement as the check (notHeld() says why not).
+      let { rows } = await query(
+        `UPDATE executions SET status = $2::execution_status, finished_at = now(),
+                metadata = metadata || COALESCE($3::jsonb, '{}'::jsonb)
+          WHERE (id::text = $1 OR key = $1) AND status IN ('running','preparing')
+            AND ($4::text IS NULL OR metadata->>'claim_id' IS NOT DISTINCT FROM $4)
+          RETURNING *`,
+        [req.params.id, status, metadataPatch ? JSON.stringify(metadataPatch) : null, typeof claim === 'string' && claim !== '' ? claim : null]
       );
-      if (!rows[0]) return reply.status(404).send({ error: 'Execution not found' });
+      if (!rows[0]) {
+        ({ rows } = await query(`SELECT * FROM executions WHERE id::text = $1 OR key = $1`, [req.params.id]));
+        if (!rows[0]) return reply.status(404).send({ error: 'Execution not found' });
+        // A finished run stays as it is: a retried completion (or one after a cancel, which is final) answers 200 with it.
+        // A run that went back to the queue or on to another worker refuses the worker that lost it.
+        if (rows[0].status === 'queued' || claimMismatch(req.headers, rows[0].metadata?.claim_id)) {
+          return reply.status(409).send({ error: notHeld(req.headers, { status: rows[0].status, claim_id: rows[0].metadata?.claim_id }), code: 'execution_cancelled' });
+        }
+      }
       if (rows[0].worker_id) {
         await query(
           `UPDATE workers SET current_load = GREATEST(current_load - 1, 0),

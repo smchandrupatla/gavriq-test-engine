@@ -214,8 +214,9 @@ export function registerEvidenceGate(app: FastifyInstance) {
       if (mode === 'enforce' && claimed !== 'cancelled' && claimed !== 'blocked') {
         b.status = criteria.met ? 'passed' : 'failed';
       }
+      // A finished run keeps its exit criteria: the completion route refuses or ignores a late one.
       await query(
-        `UPDATE executions SET metadata = metadata || $2::jsonb WHERE id = $1`,
+        `UPDATE executions SET metadata = metadata || $2::jsonb WHERE id = $1 AND status IN ('running','preparing')`,
         [id, JSON.stringify({ exit_criteria: { ...criteria, claimed_status: claimed } })]
       );
       req.body = b;

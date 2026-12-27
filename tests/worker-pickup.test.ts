@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gpwFixture } from './helpers/gpw-fixture.js';
 import { engine, NEEDS_DB } from './helpers/engine-db.js';
+import { notHeld } from '../apps/api/src/run-guards.js';
 
 test('a worker picks up any runnable case of any application', NEEDS_DB, async (t) => {
   const fixture = gpwFixture(t); // one onboarded application, "gpw", with pinned rules
@@ -141,6 +142,9 @@ test('a worker picks up any runnable case of any application', NEEDS_DB, async (
     assert.equal((await e.row(id)).status, 'running');
     assert.equal((await e.call('POST', `executions/${id}/results`, result, mine)).status, 201);
     assert.equal((await e.call('POST', `executions/${id}/complete`, { status: 'passed' }, mine)).status, 200);
+    // Finished: a late result is refused and a repeated completion changes nothing (audit finding 6).
+    assert.equal((await e.call('POST', `executions/${id}/results`, { ...result, status: 'failed' }, mine)).status, 409);
+    assert.equal((await e.call('POST', `executions/${id}/complete`, { status: 'failed' }, mine)).body.data.status, 'passed');
     await clear();
   });
 
@@ -159,4 +163,15 @@ test('a worker picks up any runnable case of any application', NEEDS_DB, async (
     await e.call('POST', 'workers/w2/drain', {});
     assert.equal((await e.call('POST', 'workers/w2/resume', {})).body.data.status, 'online');
   });
+});
+
+// Audit finding 6: a worker that lost its run (requeued, closed by the reaper, cancelled) could still write results into it.
+test('only the worker running an execution may post a result into it', () => {
+  const mine = { 'x-execution-claim': 'c1' };
+  assert.equal(notHeld(mine, { status: 'running', claim_id: 'c1' }), null);
+  assert.equal(notHeld({}, { status: 'preparing', claim_id: 'c1' }), null, 'an older worker that sends no claim is taken while the run is live');
+  assert.match(notHeld(mine, { status: 'running', claim_id: 'c2' })!, /handed to another worker/);
+  assert.match(notHeld(mine, { status: 'queued', claim_id: null })!, /queued, not running/);
+  assert.match(notHeld({}, { status: 'failed', claim_id: 'c1' })!, /failed, not running/);
+  assert.equal(notHeld(mine, { status: 'cancelled', claim_id: 'c1' }), 'Execution was cancelled');
 });
