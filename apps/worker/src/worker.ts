@@ -298,13 +298,19 @@ function executionVars(env: any, lane: unknown) {
   return dedicatedVars(vars,WORKER_ID,lane,account);
 }
 
+/**
+ * The user sweep the last case started. It signs the shared administrator out at its end, which ends that account's
+ * every session, so the next case waits for it (`await sweep`) instead of being signed out partway through.
+ */
+let sweep: Promise<unknown> | null = null;
+
 async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?: boolean, signal?: AbortSignal, lane?: unknown): Promise<RunnerResult> {
   try {
     return await executeCaseOnce(tc, baseUrl, env, headlessOverride, signal, lane);
   } finally {
     // Deactivates the throwaway users cases leave behind (timed-out ones included), at most
-    // once per half hour per worker, in the background: see sandbench-user-sweep.ts.
-    try { void maybeSweepAfterCase(env?.key, executionVars(env, lane)); } catch { /* no account: nothing to sweep with */ }
+    // once per half hour per worker, while this case's result is recorded: see sandbench-user-sweep.ts.
+    try { sweep = maybeSweepAfterCase(env?.key, executionVars(env, lane)) ?? sweep; } catch { /* no account: nothing to sweep with */ }
   }
 }
 
@@ -820,6 +826,7 @@ async function runJob(execution: any) {
           const passNo = (lastPassNo += 1);
           const out: { caseKey: string; status: 'passed' | 'failed' | 'skipped'; ms: number; message: string }[] = [];
           for (const tc of runnable) {
+            await sweep;
             if (!await checkContext()) break;
             const started = new Date().toISOString();
             const deadline = createCaseDeadline(caseLimitMs(settings, tc), { parent: cancel.signal });
@@ -895,6 +902,7 @@ async function runJob(execution: any) {
         if (o && o.file === sit.file) group.push({ id: otherId, tc: other, name: o.name });
       }
       if (group.length > 1) {
+        await sweep;
         const started = new Date().toISOString();
         // Each case keeps its own time limit; together they are the file's.
         const limitMs = Math.min(4 * 3_600_000, group.reduce((n, g) => n + caseLimitMs(settings, g.tc), 0));
@@ -939,6 +947,7 @@ async function runJob(execution: any) {
     }
 
     done.add(caseId);
+    await sweep;
     if (!await checkContext()) return stopped();
     const started = new Date().toISOString();
     const testType = tc?.test_type || 'other';
