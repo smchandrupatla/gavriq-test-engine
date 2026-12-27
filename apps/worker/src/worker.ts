@@ -172,14 +172,11 @@ async function fetchTestCase(id: string) {
 async function fetchEnvironment(id: string | null | undefined) {
   if (!id) return null;
   let last = 'no answer';
-  for (let attempt = 1; attempt <= 5; attempt++) {
-    try {
-      const res = await api(`/api/v1/environments/${id}`);
-      if (res?.data) return res.data;
-    } catch (err) {
-      last = (err as Error).message;
-    }
-    if (attempt < 5) await new Promise((r) => setTimeout(r, 500 * attempt));
+  try {
+    const res = await apiDurable(`/api/v1/environments/${id}`);
+    if (res?.data) return res.data;
+  } catch (err) {
+    last = (err as Error).message;
   }
   throw new Error(`Could not read the environment of this run, so nothing was run: ${last.slice(0, 200)}`);
 }
@@ -198,7 +195,7 @@ const DEFAULT_FAILURE_LIMIT = 20;
 
 async function fetchSettings(): Promise<EngineSettings> {
   try {
-    const res = await api('/api/v1/settings');
+    const res = await apiDurable('/api/v1/settings');
     return res?.data || {};
   } catch (err) {
     console.warn('[worker] could not load settings, using defaults (24h timeout, 20 consecutive failures):', (err as Error).message);
