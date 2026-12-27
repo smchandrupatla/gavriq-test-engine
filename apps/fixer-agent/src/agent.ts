@@ -34,7 +34,7 @@ import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveClaudeBin } from './claude-bin.js';
+import { killTree, resolveClaudeBin } from './claude-bin.js';
 import { checkCaseLiteral } from '../../api/src/catalog/literal-check.js';
 import { buildQualityPrompt, buildStabilityPrompt, type ClaimPayload } from './prompts/quality.js';
 import { extractLiteral } from './output.js';
@@ -160,7 +160,7 @@ async function runClaude(prompt: string): Promise<string> {
     let out = '';
     let err = '';
     const timer = setTimeout(() => {
-      try { child.kill('SIGKILL'); } catch {}
+      try { killTree(child.pid, () => child.kill('SIGKILL')); } catch {}
       reject(new Error(`claude CLI timed out after ${CLAUDE_TIMEOUT_MS}ms`));
     }, CLAUDE_TIMEOUT_MS);
     child.stdout!.on('data', (d) => (out += String(d)));
