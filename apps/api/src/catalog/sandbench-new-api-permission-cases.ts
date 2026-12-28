@@ -80,9 +80,10 @@ const ADMIN_LOGIN: Step = {
 const ADMIN_BEARER = { authorization: 'Bearer {{adminToken}}' };
 
 /** A request with no sign-in at all: the application must ask for one (401) and show nothing. */
-function notSignedIn(method: Method, path: string, text: string): Step {
+function notSignedIn(method: Method, path: string, text: string, body?: unknown): Step {
   return {
     action: 'request', method, url: `{{api}}${path}`,
+    ...(body !== undefined ? { body } : {}),
     expected_status: 401,
     expect_json: [
       { path: 'error.code', equals: 'unauthorized' },
@@ -176,6 +177,10 @@ const NO_SUCH_USER = `${TENANT}/users/no-such-user-{{rand}}`;
 const PROBE_NAME = 'TE permission probe {{rand}}';
 /** A connection that never exists, so nothing can be sent to a saved system. */
 const NO_SUCH_CONNECTION = '/api/v1/external-systems/no-such-connection-{{rand}}';
+/** Never accepted as settings, so a lost guard answers 422 instead of saving defaults over the real ones. */
+const REJECTED_SETTINGS = { value: { testhubBase: 'not-a-url' } };
+/** Every stored integration setting; the PATCH replaces them all. */
+const INTEGRATION_FIELDS = ['testhubBase', 'appBase', 'inboundPath', 'testhubSendPath', 'testhubToAppPath', 'systemsPath'];
 /** 513 characters: one more than a screen event field may carry (modules/guiEventInput.ts, fieldChars 512). */
 const LABEL_513 = 'x'.repeat(513);
 /** 201 characters: one more than a screen event name may have (modules/guiEventInput.ts, codeChars 200). */
@@ -833,16 +838,16 @@ const C: CaseDef[] = [
     objective:
       'Sign in as an ordinary operator and try to change the integration settings, which hold the addresses the application sends to. Confirm the attempt is refused, so only an administrator can decide where the application sends its traffic.',
     description:
-      'Notes: KAN-1976. As the lane operator, PATCH /api/v1/settings/integration {value:{}} answers 403 forbidden "Missing permission admin:tenant". The value names no address.',
+      'Notes: KAN-1976. As the lane operator, PATCH /api/v1/settings/integration {value:{testhubBase:"not-a-url"}} answers 403 forbidden "Missing permission admin:tenant". The value is always rejected as an address, so a lost permission check answers 422 and saves nothing.',
     suiteKey: 'sb-new-api-permission', testType: 'security', method: 'http', severity: 'critical', priority: 'p0',
     preconditions: 'The application is running; an ordinary operator can sign in.',
     steps: [
       OPERATOR_LOGIN,
-      operatorRefused('PATCH', '/api/v1/settings/integration', NO_REASON, 'Try to change the integration settings as the operator', { value: {} }),
+      operatorRefused('PATCH', '/api/v1/settings/integration', NO_REASON, 'Try to change the integration settings as the operator', REJECTED_SETTINGS),
     ],
     timeoutSeconds: 30,
     tags: ['security', 'sand-bench', 'api', 'access-control', 'configuration', 'auth-required', 'negative', 'owasp-api5', 'kan-1976'],
-    dataProfile: REFUSED_WRITES,
+    dataProfile: { ...REFUSED_WRITES, data: 'One change naming an address that is not a web address, so nothing could be saved even by mistake.' },
     expected: 'The operator is refused as not allowed.',
     owner: 'Quality control team',
     component: 'Connections',
@@ -855,7 +860,7 @@ const C: CaseDef[] = [
     objective:
       'Without signing in, try to test a connection, send through it, send the test message, check the message streaming service, change the integration settings and list the delivery channels. Confirm each one asks for a sign-in, so a stranger can neither make the application contact other systems nor learn where it sends.',
     description:
-      'Notes: KAN-1976. No session: POST /api/v1/external-systems/<made-up>/probe, /send, /dummy, POST /api/v1/external-systems/kafka/connectivity-check, PATCH /api/v1/settings/integration and GET /api/v1/channel-targets each answer 401 unauthorized "Authentication required". GET /api/v1/integration is deliberately not checked: it is open in sandbox classifications and with the inbound key.',
+      'Notes: KAN-1976. No session: POST /api/v1/external-systems/<made-up>/probe, /send, /dummy, POST /api/v1/external-systems/kafka/connectivity-check, PATCH /api/v1/settings/integration (with the always-rejected testhubBase "not-a-url", so a lost sign-in check saves nothing) and GET /api/v1/channel-targets each answer 401 unauthorized "Authentication required". GET /api/v1/integration is deliberately not checked: it is open in sandbox classifications and with the inbound key.',
     suiteKey: 'sb-new-api-permission', testType: 'security', method: 'http', severity: 'critical', priority: 'p0',
     preconditions: 'The application is running.',
     steps: [
@@ -863,7 +868,7 @@ const C: CaseDef[] = [
       notSignedIn('POST', `${NO_SUCH_CONNECTION}/send`, 'Try to send a message through a connection without signing in'),
       notSignedIn('POST', `${NO_SUCH_CONNECTION}/dummy`, 'Try to send the built-in test message without signing in'),
       notSignedIn('POST', '/api/v1/external-systems/kafka/connectivity-check', 'Try to check the message streaming service (Kafka) without signing in'),
-      notSignedIn('PATCH', '/api/v1/settings/integration', 'Try to change the integration settings without signing in'),
+      notSignedIn('PATCH', '/api/v1/settings/integration', 'Try to change the integration settings without signing in', REJECTED_SETTINGS),
       notSignedIn('GET', '/api/v1/channel-targets', 'Ask for the list of delivery channels without signing in'),
     ],
     timeoutSeconds: 30,
@@ -879,9 +884,9 @@ const C: CaseDef[] = [
     key: 'SB-FN-PERM-INTEGRATION-METADATA-ADDRESS-REFUSED',
     name: "Even the administrator cannot point the application at a cloud server's private information address",
     objective:
-      'As the administrator, try to save three forms of the private address that cloud servers use to hand out their own secrets. Confirm each is turned away and the stored address is unchanged, so the application cannot be turned into a way of reading those secrets.',
+      'As the administrator, try to save three forms of the private address that cloud servers use to hand out their own secrets. Confirm each is turned away and the stored settings are unchanged, so the application cannot be turned into a way of reading those secrets.',
     description:
-      'Notes: KAN-1976. GET /api/v1/integration as the administrator notes testhubBase. PATCH /api/v1/settings/integration with testhubBase http://169.254.169.254, http://metadata.google.internal and http://169.254.169.254.nip.io/ each answer 422. GET /api/v1/integration afterwards shows the noted testhubBase. Cleanup saves the noted address again, so a missing check does not leave a blocked address stored.',
+      'Notes: KAN-1976. GET /api/v1/integration as the administrator notes testhubBase, appBase, inboundPath, testhubSendPath, testhubToAppPath and systemsPath. PATCH /api/v1/settings/integration with testhubBase http://169.254.169.254, http://metadata.google.internal and http://169.254.169.254.nip.io/ each answer 422. GET /api/v1/integration afterwards shows all six noted values. Cleanup saves all six again (the PATCH replaces the stored settings), so nothing is left changed.',
     suiteKey: 'sb-new-api-permission', testType: 'security', method: 'http', severity: 'critical', priority: 'p0',
     preconditions: 'The application is running; the administrator can sign in.',
     steps: [
@@ -889,11 +894,11 @@ const C: CaseDef[] = [
       {
         action: 'request', method: 'GET', url: '{{api}}/api/v1/integration', headers: ADMIN_BEARER,
         expected_status: 200,
-        expect_json: [{ path: 'testhubBase', exists: true }],
-        save: { integrationBase: 'testhubBase' },
-        description: 'GET /api/v1/integration as the administrator: note testhubBase',
-        text: 'Note the address currently stored for the test hub, as the administrator',
-        expected: 'The application answers (200) with the stored address.',
+        expect_json: INTEGRATION_FIELDS.map((path) => ({ path, exists: true })),
+        save: Object.fromEntries(INTEGRATION_FIELDS.map((f) => [f, f])),
+        description: `GET /api/v1/integration as the administrator: note ${INTEGRATION_FIELDS.join(', ')}`,
+        text: 'Note all the integration settings currently stored, as the administrator',
+        expected: 'The application answers (200) with the six stored settings.',
       },
       ...['http://169.254.169.254', 'http://metadata.google.internal', 'http://169.254.169.254.nip.io/'].map((base) => ({
         action: 'request', method: 'PATCH', url: '{{api}}/api/v1/settings/integration', headers: ADMIN_BEARER,
@@ -907,25 +912,26 @@ const C: CaseDef[] = [
       {
         action: 'request', method: 'GET', url: '{{api}}/api/v1/integration', headers: ADMIN_BEARER,
         expected_status: 200,
-        expect_json: [{ path: 'testhubBase', equals: '{{integrationBase}}' }],
-        description: 'GET /api/v1/integration: testhubBase is unchanged',
-        text: 'Read the stored address again',
-        expected: 'It is the same address as at the start.',
+        expect_json: INTEGRATION_FIELDS.map((f) => ({ path: f, equals: `{{${f}}}` })),
+        description: 'GET /api/v1/integration: all six settings are unchanged',
+        text: 'Read the stored settings again',
+        expected: 'All six are the same as at the start.',
       },
     ],
     cleanupSteps: [
       {
         action: 'request', method: 'PATCH', url: '{{api}}/api/v1/settings/integration', headers: ADMIN_BEARER,
-        body: { value: { testhubBase: '{{integrationBase}}' } },
-        skip_if_missing: ['integrationBase'], expected_status: 200,
-        description: 'save the noted testhubBase again',
-        text: 'Save the address noted at the start again', expected: 'The address is as it was before the test.',
+        // The PATCH replaces the stored settings, so every field goes back, or the omitted ones fall to defaults.
+        body: { value: Object.fromEntries(INTEGRATION_FIELDS.map((f) => [f, `{{${f}}}`])) },
+        skip_if_missing: [...INTEGRATION_FIELDS], expected_status: 200,
+        description: 'save all six noted integration settings again',
+        text: 'Save all the settings noted at the start again', expected: 'The settings are as they were before the test.',
       },
     ],
     timeoutSeconds: 30,
     tags: ['security', 'sand-bench', 'api', 'validation', 'configuration', 'auth-required', 'negative', 'owasp-api7', 'kan-1976'],
     dataProfile: BAD_INPUT,
-    expected: 'All three addresses are rejected and the stored address is unchanged.',
+    expected: 'All three addresses are rejected and the stored settings are unchanged.',
     owner: 'Quality control team',
     component: 'Connections',
     estimatedDuration: 'Under 1m',
