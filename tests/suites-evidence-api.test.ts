@@ -100,11 +100,19 @@ describe('suites, run links, definitions and audit', () => {
     if (!available || !suiteId) return t.skip('engine not reachable');
     const envs = await api('/api/v1/environments');
     const queued = await api('/api/v1/executions', json('POST', {
-      test_suite_id: suiteId, test_case_ids: [caseA], environment_id: envs.body.data.find((e:{key:string})=>e.key==='engine-local')?.id, trigger_source: 'api',
+      test_suite_id: suiteId, test_case_ids: [caseA], environment_id: envs.body.data.find((e:{key:string})=>e.key==='engine-local')?.id,
+      // Claimed ahead of other queued runs (priority.ts FIRST_IN_TIER_SQL), so the claim below gets this one.
+      trigger_source: 'fix-case-loop',
     }));
     assert.equal(queued.status, 202);
     const exec = queued.body.data;
-    const dir = mkdtempSync(join(tmpdir(), 'suite-http-'));
+    // Results are accepted only for a running execution, so claim it first. On a busy engine the claim may hand out
+    // someone else's run; the results below would then be refused.
+    const worker = `suite-test-worker-${Date.now()}`;
+    await api('/api/v1/workers/register', json('POST', { id: worker, name: 'Suite test worker', capabilities: ['http', 'api'] }));
+    const claimed = await api('/api/v1/executions/claim', json('POST', { worker_id: worker }));
+    assert.equal(claimed.body.data?.id, exec.id, 'the test claimed its own run (is the queue empty?)');
+    const dir= mkdtempSync(join(tmpdir(), 'suite-http-'));
     process.env.EVIDENCE_DIR = dir;
     t.after(() => rmSync(dir, { recursive:true, force:true }));
     const { runHttp } = await import('../apps/worker/src/runners/http.js');
