@@ -40,7 +40,9 @@ describe('suites, run links, definitions and audit', () => {
     if (!available) return;
     const cases = await api('/api/v1/test-cases?application_key=gavriq-test-engine&limit=200');
     const rows = cases.body.data as Array<{ id: string; key: string }>;
-    const health = rows.find(r => r.key === 'TE-SMOKE-HEALTH');
+    // Asked for by key: the application has more cases than one page holds.
+    const found = await api('/api/v1/test-cases?application_key=gavriq-test-engine&q=TE-SMOKE-HEALTH');
+    const health = (found.body.data as typeof rows).find(r => r.key === 'TE-SMOKE-HEALTH');
     assert.ok(health && rows.length >= 2, 'engine has its HTTP health case and a second case');
     caseA = health.id;
     caseB = rows.find(r => r.id !== caseA)!.id;
