@@ -17,7 +17,7 @@ import { testCaseRoutes } from './routes/test-cases.js';
 import { testBenchRoutes } from './routes/test-bench.js';
 import { caseEvidenceRoutes } from './routes/case-evidence.js';
 import { environmentRoutes } from './routes/environments.js';
-import { executionRoutes } from './routes/executions.js';
+import { CLAIM_HOUSEKEEPING_MS, claimHousekeeping, executionRoutes } from './routes/executions.js';
 import { workerRoutes } from './routes/workers.js';
 import { gpwRoutes } from './routes/gpw.js';
 import { issueRoutes } from './gpw-issues.js';
@@ -257,8 +257,8 @@ async function main() {
   startScheduleTicker();
   // Slowly sweep the catalogue and enqueue per-case review work for the host fixer agent.
   startTestImprovementTicker();
-  // Give back the work of workers that are gone even when no worker is left to ask for any (the claim route does it too).
-  setInterval(() => { void reclaimQuietly({ query }); }, 60_000).unref();
+  // The claim's housekeeping (reaper, filler preemption, fan-out timeout, case-owner release), here and not on every poll.
+  setInterval(() => { void claimHousekeeping(); }, CLAIM_HOUSEKEEPING_MS).unref();
   // Code work: give back what a lost builder held, and follow the runs that prove its check-ins (work-items.ts).
   setInterval(() => { workTick().catch((err) => app.log.warn({ err }, 'code work tick failed')); }, 60_000).unref();
   // Capacity governor: keeps the budget of work the machine can carry current and stamps a weight on queued executions (capacity.ts).

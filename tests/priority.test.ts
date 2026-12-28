@@ -27,7 +27,11 @@ test("the SQL tier is the same answer as the code, read from the execution's met
 
 test("the claim takes the lowest tier first, before the suite spread and the queue order", () => {
   const claim = src("apps/api/src/routes/executions.ts");
-  assert.match(claim, /ORDER BY \$\{PRIORITY_TIER_SQL\('q'\)\}, \$\{FIRST_IN_TIER_SQL\('q'\)\}, \(/);
+  assert.match(claim, /ORDER BY \$\{PRIORITY_TIER_SQL\('q'\)\}, \$\{FIRST_IN_TIER_SQL\('q'\)\}, COALESCE\(a\.n, 0\), q\.created_at/);
+  // Audit finding 12: only the head of each line (tier, environment, suite) is filtered, and running work is counted once.
+  assert.match(claim, /PARTITION BY \$\{PRIORITY_TIER_SQL\('h'\)\}, \$\{FIRST_IN_TIER_SQL\('h'\)\}, h\.environment_id, h\.test_suite_id\s+ORDER BY h\.created_at\) AS rn[\s\S]{0,120}WHERE rn <= 300/);
+  assert.match(claim, /GROUP BY environment_id, test_suite_id/);
+  assert.doesNotMatch(claim, /SELECT count\(\*\) FROM executions active/, "no count per queued row");
   assert.match(claim, /import \{ FIRST_IN_TIER_SQL, PRIORITY_TIER_SQL \} from '\.\.\/priority\.js'/);
 });
 

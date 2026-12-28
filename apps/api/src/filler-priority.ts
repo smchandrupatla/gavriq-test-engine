@@ -9,8 +9,6 @@
 export const FILLER_PATTERN = '^keep-busy';
 /** How long a demanded SIT execution waits for the SIT slot before a filler holding it is cancelled. */
 export const PREEMPT_AFTER_SECONDS = 20;
-/** The preemption check runs at most this often, however many workers poll. */
-export const PREEMPT_CHECK_EVERY_MS = 5_000;
 
 /** True when a run was started only to keep workers busy. */
 export function isFillerSource(source: string | null | undefined): boolean {

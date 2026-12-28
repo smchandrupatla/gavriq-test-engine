@@ -2,6 +2,7 @@ import pg from 'pg';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { poolTimeoutOptions } from './pool.ts';
 
 const { Pool } = pg;
 
@@ -24,6 +25,8 @@ export const pool = new Pool({
   connectionString: databaseUrl,
   max: Number(process.env.DB_POOL_MAX || 10),
   connectionTimeoutMillis: Number(process.env.DB_CONNECT_TIMEOUT_MS || 5000),
+  // A stuck statement or a transaction left open (the claim holds a machine-wide lock in one) ends instead of hanging every worker.
+  ...poolTimeoutOptions(),
   // Set search_path atomically in the connection startup packet (libpq's PGOPTIONS
   // equivalent). A pool.on('connect') follow-up query races the caller's first query
   // on the same freshly handed-out connection — pg currently serializes that silently
@@ -111,7 +114,14 @@ export async function migrate() {
   }
   await waitForDatabase();
   await ensureSchema();
-  await pool.query(sql);
+  // The schema may build an index on a big table: no statement limit for it, on a connection discarded afterwards.
+  const ddl = await pool.connect();
+  try {
+    await ddl.query('SET statement_timeout = 0');
+    await ddl.query(sql);
+  } finally {
+    ddl.release(true);
+  }
   try {
     await pool.query(
       `ALTER TYPE ${quoteIdent(PG_SCHEMA)}.failure_classification ADD VALUE IF NOT EXISTS 'target_unreachable'`

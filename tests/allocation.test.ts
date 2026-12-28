@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { LANES_EXHAUSTED_SQL, createRefusalCounter } from "../apps/api/src/allocation.ts";
+import { LANES_EXHAUSTED_SQL, claimTimedOut, createRefusalCounter } from "../apps/api/src/allocation.ts";
 import { PUBLIC_READ_SQL } from "../apps/api/src/allocation.ts";
 
 test("only server-verified single anonymous GETs can proceed without an identity", () => {
@@ -18,6 +18,23 @@ test("a worker locks one available execution instead of the whole shortlist", ()
   const src = readFileSync("apps/api/src/routes/executions.ts", "utf8");
   assert.match(src, /LIMIT 1 FOR UPDATE OF q SKIP LOCKED/);
   assert.doesNotMatch(src, /FOR UPDATE OF q SKIP LOCKED\s+LIMIT 60/);
+});
+
+// Audit finding 4: one stuck claim held the claim lock with no time limit and every worker got "no work" until a restart.
+test("a claim that waits too long for a lock gets no work, logged once a minute; other errors still fail the claim", () => {
+  const src = readFileSync("apps/api/src/routes/executions.ts", "utf8");
+  const claim = src.slice(src.indexOf("const row = await withTransaction"), src.indexOf(".catch((err) => claimTimedOut(err))"));
+  assert.match(claim, /^const row = await withTransaction\(async \(client\) => \{\s+\/\/[^\n]*\n\s+await client\.query\("SET LOCAL lock_timeout = '5s'"\)/);
+  assert.doesNotMatch(claim, /await (authorize|isOnboarded)\(|readFile/, "no file is read while the claim holds its lock");
+  const lines: string[] = [];
+  const lockTimeout = Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" });
+  assert.equal(claimTimedOut(lockTimeout, (l) => lines.push(l), 1_000_000), null);
+  assert.equal(claimTimedOut(Object.assign(new Error("slow"), { code: "57014" }), (l) => lines.push(l), 1_010_000), null);
+  assert.equal(lines.length, 1, "twenty workers hitting it at once make one line, not twenty");
+  claimTimedOut(lockTimeout, (l) => lines.push(l), 1_061_000);
+  assert.match(lines[1]!, /2 claim\(s\) gave up/);
+  const broken = Object.assign(new Error("relation missing"), { code: "42P01" });
+  assert.throws(() => claimTimedOut(broken, () => {}), /relation missing/);
 });
 
 test("refusals are counted by cause and forgotten after 60 seconds", () => {

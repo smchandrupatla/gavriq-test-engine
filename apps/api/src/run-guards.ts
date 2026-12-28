@@ -24,6 +24,17 @@ export function claimMismatch(headers: Record<string, unknown>, claimId: string 
   return typeof mine === 'string' && mine !== '' && mine !== claimId;
 }
 
+/**
+ * Why a worker's result for this execution is refused (409), or null when it is taken: the execution must still be
+ * running (or preparing) and, when the worker says which claim it holds, still be that claim. A run put back in the queue,
+ * closed by the reaper or cancelled cannot be written into by the worker that lost it.
+ */
+export function notHeld(headers: Record<string, unknown>, execution: { status: string; claim_id?: string | null }): string | null {
+  if (execution.status === 'cancelled') return 'Execution was cancelled';
+  if (execution.status !== 'running' && execution.status !== 'preparing') return `Execution is ${execution.status}, not running`;
+  return claimMismatch(headers, execution.claim_id) ? 'The run was handed to another worker' : null;
+}
+
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 // A sign-in changes nothing the case is about, so it is not a write: dev-login, session/login, auth/login, token.
 const SIGN_IN = /\/(dev-login|login|sign-?in|token)(\?|$)/i;

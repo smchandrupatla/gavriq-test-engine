@@ -21,6 +21,7 @@ function fakePool(now = 1_000_000_000) {
   const results: { execution_id: string; created_at: number }[] = [];
   const audit: any[] = [];
   const statements: string[] = [];
+  const alive = new Set<string>(); // workers that sent a heartbeat in the last minute
   const db: ReaperDb = {
     async query(text, params = []) {
       statements.push(text.replace(/\s+/g, " ").trim());
@@ -31,11 +32,11 @@ function fakePool(now = 1_000_000_000) {
           .map((e) => {
             const last = Math.max(e.started_at ?? e.created_at, ...results.filter((r) => r.execution_id === e.id).map((r) => r.created_at), 0);
             return { id: e.id, key: e.key, status: e.status, worker_id: e.worker_id, started_marker: e.started_at === null ? null : String(e.started_at),
-                     metadata: e.metadata, idle_seconds: (now - last) / 1000 };
+                     metadata: e.metadata, idle_seconds: (now - last) / 1000, worker_alive: alive.has(e.worker_id ?? "") };
           });
         return { rows };
       }
-      if (/^\s*UPDATE executions/.test(text)) {
+      if (/^\s*(WITH requeued AS \(\s*)?UPDATE executions/.test(text)) {
         const [id, status, marker, attempts, note] = params as [string, string, string | null, number, string];
         const e = executions.find((x) => x.id === id);
         const sameStart = e && (marker === null ? e.started_at === null : String(e.started_at) === marker);
@@ -44,14 +45,11 @@ function fakePool(now = 1_000_000_000) {
           const { identity_lane, serial_group, ...rest } = e.metadata as any;
           Object.assign(e, { status: "queued", worker_id: null, started_at: null, finished_at: null,
             metadata: { ...rest, attempts, last_reclaimed_at: now, last_reclaim_reason: note } });
+          if (/DELETE FROM execution_results/.test(text)) for (let i = results.length - 1; i >= 0; i--) if (results[i]!.execution_id === id) results.splice(i, 1);
         } else {
           Object.assign(e, { status: "failed", finished_at: now, metadata: { ...e.metadata, attempts, abandoned: true, abandoned_reason: note } });
         }
         return { rows: [{ id }] };
-      }
-      if (/^\s*DELETE FROM execution_results/.test(text)) {
-        for (let i = results.length - 1; i >= 0; i--) if (results[i]!.execution_id === params[0]) results.splice(i, 1);
-        return { rows: [] };
       }
       if (/^\s*INSERT INTO audit_events/.test(text)) {
         audit.push({ action: params[0], resource_id: params[1], details: JSON.parse(String(params[2])) });
@@ -66,7 +64,7 @@ function fakePool(now = 1_000_000_000) {
     executions.push(row);
     return row;
   };
-  return { db, executions, results, audit, statements, add, now };
+  return { db, executions, results, audit, statements, add, now, alive };
 }
 
 const quiet = { log: () => {} };
@@ -153,7 +151,7 @@ test("executions that are queued, passed, failed, cancelled, error or timed out 
   const out = await reclaimStaleExecutions(f.db, { leaseSeconds: 1, ...quiet });
   assert.deepEqual(out, []);
   assert.equal(JSON.stringify(rows), before);
-  assert.ok(f.statements.every((s) => !/^UPDATE|^DELETE/.test(s)), "no write was issued");
+  assert.ok(f.statements.every((s) => !/UPDATE|DELETE/.test(s)), "no write was issued");
 });
 
 test("the queue order is kept: a reclaimed execution keeps its created_at, so it is claimed before later arrivals", async () => {
@@ -195,6 +193,25 @@ test("every reclaim is logged with the reason and written to the audit log", asy
   assert.deepEqual(f.audit.map((a) => [a.action, a.resource_id]), [["execution.requeued", "x"], ["execution.failed", "y"]]);
   assert.equal(f.audit[0].details.attempts, 1);
   assert.equal(f.audit[0].details.lease_seconds, 600);
+});
+
+// Audit finding 3: a case longer than the lease was requeued (and its results deleted) while its worker was still running it.
+test("a long case whose worker sent a heartbeat in the last minute is never reclaimed on the lease", async () => {
+  const f = fakePool();
+  const long = f.add("long", "running", { worker_id: "w-alive", started_at: f.now - 3_600_000 });
+  f.results.push({ execution_id: "long", created_at: f.now - 3_000_000 });
+  f.alive.add("w-alive");
+  const silent = f.add("silent", "running", { worker_id: "w-silent", started_at: f.now - 3_600_000 });
+  const out = await reclaimStaleExecutions(f.db, { leaseSeconds: 600, ...quiet });
+  assert.deepEqual(out.map((o) => o.key), ["EX-silent"]);
+  assert.equal(long.status, "running");
+  assert.equal(f.results.length, 1, "the live case keeps its results");
+  assert.equal(silent.status, "queued");
+  // A worker that has just registered is alive too, yet what its previous process held is lost.
+  await reclaimStaleExecutions(f.db, { restartedWorkerId: "w-alive", ...quiet });
+  assert.equal(long.status, "queued");
+  assert.equal(f.results.length, 0, "the requeue deletes the lost attempt's results in the same statement");
+  assert.ok(f.statements.every((s) => !/^DELETE/.test(s)), "no separate delete");
 });
 
 test("an execution claimed again between the read and the write is not clobbered", async () => {
@@ -240,10 +257,16 @@ test("decideReclaim and attemptsOf read the counter defensively", () => {
   assert.deepEqual(decideReclaim({ ...row, status: "cancelled" }, 600), { action: "keep" });
 });
 
-test("the reaper runs at API boot, on every claim and when a worker registers", () => {
-  assert.match(readFileSync("apps/api/src/server.ts", "utf8"), /await reclaimQuietly\(\{ query \}\);[\s\S]*registerTargets/);
+test("the reaper runs at API boot, every 15 seconds with the claim's housekeeping, and when a worker registers", () => {
+  const server = readFileSync("apps/api/src/server.ts", "utf8");
+  assert.match(server, /await reclaimQuietly\(\{ query \}\);[\s\S]*registerTargets/);
+  assert.match(server, /setInterval\(\(\) => \{ void claimHousekeeping\(\); \}, CLAIM_HOUSEKEEPING_MS\)/);
   const claim = readFileSync("apps/api/src/routes/executions.ts", "utf8");
-  assert.match(claim, /reclaimQuietly\(\{ query \}\);[\s\S]*?const row = await withTransaction/);
+  assert.match(claim, /export const CLAIM_HOUSEKEEPING_MS = 15_000;/);
+  assert.match(claim, /export async function claimHousekeeping\(\): Promise<void> \{\s+\/\/[^\n]*\n[^\n]*\n\s+await reclaimQuietly\(\{ query \}\);/);
+  // Audit finding 12: not on every poll of every worker.
+  const route = claim.slice(claim.indexOf("'/api/v1/executions/claim'"), claim.indexOf("const row = await withTransaction"));
+  assert.doesNotMatch(route, /await reclaimQuietly|PREEMPT_FILLER_SQL|no worker free to take it|UPDATE case_owners/);
   assert.match(readFileSync("apps/api/src/routes/workers.ts", "utf8"), /reclaimQuietly\(\{ query \}, \{ restartedWorkerId: String\(b\.id\) \}\)/);
 });
 

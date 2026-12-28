@@ -160,7 +160,7 @@ describe('e2e api flow', () => {
     assert.ok(report.body.data.executive_summary);
   });
 
-  it('completes an execution addressed by its key', async (t) => {
+  it('finds an execution by its key, and refuses to complete one no worker holds', async (t) => {
     if (!available) {
       t.skip('API not reachable');
       return;
@@ -180,9 +180,10 @@ describe('e2e api flow', () => {
       method: 'POST',
       body: JSON.stringify({ status: 'passed' }),
     });
-    assert.equal(done.status, 200, JSON.stringify(done.body));
-    assert.equal(done.body.data.id, queued.body.data.id);
-    assert.equal(done.body.data.status, 'passed');
+    // 409, not 404: the key found the run; a queued run has no worker, so it cannot be completed.
+    assert.equal(done.status, 409, JSON.stringify(done.body));
+    assert.equal(done.body.code, 'execution_cancelled');
+    assert.match(done.body.error, /queued/);
   });
 
   it('serves application detail, run-tests, and failures by key', async (t) => {

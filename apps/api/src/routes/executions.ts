@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
-import { authorize, blocked, isOnboarded, workerContext } from '../gpw-context.js';
-import { claimMismatch, claimWriteRefusal, environmentRefusal, writeRefusal } from '../run-guards.js';
+import { authorize, blocked, permits, runDecisions, workerContext } from '../gpw-context.js';
+import { claimMismatch, claimWriteRefusal, environmentRefusal, notHeld, writeRefusal } from '../run-guards.js';
 import { capabilitySql } from '../worker-capabilities.js';
 import { query, withTransaction } from '../db/client.js';
 import { audit } from '../middleware/rbac.js';
@@ -12,9 +12,9 @@ import { reclaimQuietly } from '../execution-reaper.js';
 import { RUNNABLE_SQL, leftOutMessage, partitionRunnable, skipSuspendedAtClaim, suspendedRemark } from '../suspension.js';
 import { normaliseClassification } from '../classification.js';
 import { shouldStandAside } from '../claim-spread.js';
-import { PREEMPT_AFTER_SECONDS, PREEMPT_CHECK_EVERY_MS, PREEMPT_FILLER_SQL } from '../filler-priority.js';
-import { LANES_EXHAUSTED_SQL, PUBLIC_READ_SQL, refusals, sitMayOverlapSql } from '../allocation.js';
-import { holdingSql, tenantWideAdmission, tenantWideCaseSql } from '../tenant-wide-cases.js';
+import { PREEMPT_AFTER_SECONDS, PREEMPT_FILLER_SQL } from '../filler-priority.js';
+import { LANES_EXHAUSTED_SQL, PUBLIC_READ_SQL, claimTimedOut, refusals, sitMayOverlapSql } from '../allocation.js';
+import { tenantWideAdmission, tenantWideCaseSql } from '../tenant-wide-cases.js';
 import { dealCases, parallelSlots, shardCountFor } from '../run-planner.js';
 import { AGED_AFTER_MS, AGED_OVERSHOOT, admits, capacityNow, executionWeightSql, weightClassOf } from '../capacity.js';
 import { FIRST_IN_TIER_SQL, PRIORITY_TIER_SQL } from '../priority.js';
@@ -46,7 +46,6 @@ function runName(caseNames: string[], suiteName: string | null, at: Date): strin
  * environment's claim lock, so two workers claiming at once cannot be handed the
  * same lane.
  */
-let lastPreemptCheck = 0;
 type ClaimClient = { query: (text: string, params?: unknown[]) => Promise<{ rows: any[] }> };
 
 async function leaseIdentityLane(client: ClaimClient, environmentId: string, workerId: string, publicRead: boolean): Promise<number | null | 'none-free'> {
@@ -153,16 +152,14 @@ async function admitExecution(
   }
   if (!environmentId) return { lane: null, serialGroup: null };
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`claim:${environmentId}`]);
-  // A case file that switches a tenant-wide setting (tenant-wide-cases.ts) runs alone on the environment, and one that has waited
-  // long enough holds new work back so the environment empties for it.
+  // A case file that switches a tenant-wide setting (tenant-wide-cases.ts) runs alone on the environment.
   const tenantWide = await holdsTenantWideCase(client, execution);
   const { rows: [onEnv] } = await client.query(
-    `SELECT count(*)::int AS n, COALESCE(bool_or(metadata->>'serial_group' = 'tenant_wide'), false) AS tenant_wide_running,
-            EXISTS (SELECT 1 FROM executions q WHERE q.environment_id = $1 AND q.id <> $2 AND ${holdingSql('q')}) AS other_holding
+    `SELECT count(*)::int AS n, COALESCE(bool_or(metadata->>'serial_group' = 'tenant_wide'), false) AS tenant_wide_running
        FROM executions WHERE environment_id = $1 AND status IN ('running','preparing')`,
-    [environmentId, (execution as { id?: string }).id ?? null]
+    [environmentId]
   );
-  if (tenantWideAdmission({ tenantWide, runningOnEnvironment: Number(onEnv?.n || 0), tenantWideRunning: !!onEnv?.tenant_wide_running, otherHolding: !!onEnv?.other_holding }) === 'wait') {
+  if (tenantWideAdmission({ tenantWide, runningOnEnvironment: Number(onEnv?.n || 0), tenantWideRunning: !!onEnv?.tenant_wide_running }) === 'wait') {
     refusals.record('tenant_wide');
     return null;
   }
@@ -185,6 +182,40 @@ async function admitExecution(
   const lane = await leaseIdentityLane(client, environmentId, workerId, !serialGroup && execution.public_read === true);
   if (lane === 'none-free') { refusals.record('lane'); return null; }
   return { lane, serialGroup };
+}
+
+/** How often the claim's housekeeping runs (server.ts): once per engine process, not on every poll of every worker. */
+export const CLAIM_HOUSEKEEPING_MS = 15_000;
+
+/** The claim's housekeeping. Each step stands alone: one that fails does not stop the others or the claims. */
+export async function claimHousekeeping(): Promise<void> {
+  // A worker that died mid-job leaves its execution "running". One that stopped reporting for 3 minutes is gone, and one
+  // that came back under the same id shows no sign of life on it for the whole lease: both go back to the queue (KAN-2458).
+  await reclaimQuietly({ query });
+
+  // A demanded run never waits behind a filler run: a filler SIT execution holding the SIT slot is cancelled once a demanded one has waited for it.
+  await query(PREEMPT_FILLER_SQL, [PREEMPT_AFTER_SECONDS]).catch(() => undefined);
+
+  // A same-case or endurance execution nobody could take within 2 minutes is not left to wait for ever: the run goes
+  // ahead on the workers it got, and the run reports "ran on N of M workers".
+  await query(
+    `UPDATE executions SET status = 'cancelled', finished_at = now(),
+            metadata = metadata || jsonb_build_object('unclaimed_reason', 'no worker free to take it')
+      WHERE status = 'queued' AND metadata ? 'fan_out' AND created_at < now() - interval '2 minutes'
+        AND metadata->>'last_reclaimed_at' IS NULL`
+  ).catch(() => undefined);
+
+  // Case ownership (case-ownership.ts): an owner that stopped reporting, or whose fix loop is no longer running,
+  // gives its case back, so no case waits for ever on a worker that is gone.
+  await query(
+    `UPDATE case_owners o SET state = 'released', updated_at = now(),
+            reason = CASE WHEN l.state IS DISTINCT FROM 'running' THEN 'the fix loop is no longer running' ELSE 'the owner stopped reporting' END
+       FROM case_owners c LEFT JOIN run_fix_loops l ON l.run_id = c.loop_run_id
+      WHERE o.loop_run_id = c.loop_run_id AND o.case_key = c.case_key
+        AND c.state IN ('fixing','proving')
+        AND (l.state IS DISTINCT FROM 'running'
+             OR NOT EXISTS (SELECT 1 FROM workers w WHERE w.id = c.worker_id AND w.last_heartbeat > now() - interval '3 minutes'))`
+  ).catch(() => undefined);
 }
 
 export interface RunAllOutcome {
@@ -494,8 +525,9 @@ export async function executionRoutes(app: FastifyInstance) {
     const requested = resolvedIds.length;
     const { runnable, leftOut } = await partitionRunnable(resolvedIds);
     resolvedIds = runnable;
-    if (requested && !resolvedIds.length && !b.test_plan_id) {
-      return reply.status(409).send({ error: `Nothing to run: ${leftOutMessage(leftOut)}`, code: 'nothing_runnable', left_out: leftOut });
+    // An empty suite too: queued with no case, it was reported as passed although nothing was tested.
+    if (!resolvedIds.length && !b.test_plan_id) {
+      return reply.status(409).send({ error: `Nothing to run: ${requested ? leftOutMessage(leftOut) : 'the suite has no test cases'}`, code: 'nothing_runnable', left_out: leftOut });
     }
 
     if (b.environment_id && b.safety_category) {
@@ -697,24 +729,7 @@ export async function executionRoutes(app: FastifyInstance) {
         [workerId, heldEnvironments.length ? JSON.stringify({ environments: heldEnvironments, reason: String(hold?.reason || '').slice(0, 300) }) : null]
       );
 
-      // A worker that died mid-job leaves its execution "running". One that stopped reporting for 3 minutes is gone, and one
-      // that came back under the same id shows no sign of life on it for the whole lease: both go back to the queue (KAN-2458).
-      await reclaimQuietly({ query });
-
-      // A demanded run never waits behind a filler run: a filler SIT execution holding the SIT slot is cancelled once a demanded one has waited for it.
-      if (Date.now() - lastPreemptCheck > PREEMPT_CHECK_EVERY_MS) {
-        lastPreemptCheck = Date.now();
-        await query(PREEMPT_FILLER_SQL, [PREEMPT_AFTER_SECONDS]).catch(() => undefined);
-      }
-
-      // A same-case or endurance execution nobody could take within 2 minutes is not left to wait for ever: the run goes
-      // ahead on the workers it got, and the run reports "ran on N of M workers".
-      await query(
-        `UPDATE executions SET status = 'cancelled', finished_at = now(),
-                metadata = metadata || jsonb_build_object('unclaimed_reason', 'no worker free to take it')
-          WHERE status = 'queued' AND metadata ? 'fan_out' AND created_at < now() - interval '2 minutes'
-            AND metadata->>'last_reclaimed_at' IS NULL`
-      ).catch(() => undefined);
+      // The reaper, the filler preemption, the fan-out timeout and the case-owner release run on a timer (claimHousekeeping).
 
       // Work-spreading: a worker that is already busy lets an idle one take the next part of the queue first,
       // so a run split into parts lands on every worker instead of piling onto whichever polled first.
@@ -738,23 +753,16 @@ export async function executionRoutes(app: FastifyInstance) {
         sinceLastClaimMs: Number(spread[0]?.since_last_claim_ms || 0),
       })) return reply.status(204).send();
 
-      // Case ownership (case-ownership.ts): an owner that stopped reporting, or whose fix loop is no longer running,
-      // gives its case back, so no case waits for ever on a worker that is gone.
-      await query(
-        `UPDATE case_owners o SET state = 'released', updated_at = now(),
-                reason = CASE WHEN l.state IS DISTINCT FROM 'running' THEN 'the fix loop is no longer running' ELSE 'the owner stopped reporting' END
-           FROM case_owners c LEFT JOIN run_fix_loops l ON l.run_id = c.loop_run_id
-          WHERE o.loop_run_id = c.loop_run_id AND o.case_key = c.case_key
-            AND c.state IN ('fixing','proving')
-            AND (l.state IS DISTINCT FROM 'running'
-                 OR NOT EXISTS (SELECT 1 FROM workers w WHERE w.id = c.worker_id AND w.last_heartbeat > now() - interval '3 minutes'))`
-      ).catch(() => undefined);
       const { rows: owned } = await query(
         `SELECT 1 FROM case_owners WHERE worker_id = $1 AND state IN ('fixing','proving') LIMIT 1`, [workerId]
       ).catch(() => ({ rows: [] as any[] }));
       const ownsCase = owned.length > 0;
+      // Application guidance is read from disk here, before the claim transaction: no file is read while it holds the claim lock.
+      const gpwDecisions = declared?.includes('gpw.context') ? await runDecisions() : null;
 
       const row = await withTransaction(async (client) => {
+        // A claim stuck behind another one's lock gives up after 5 s (claimTimedOut answers "no work") instead of piling up.
+        await client.query("SET LOCAL lock_timeout = '5s'");
         // Serialize with /drain. A claim already issued may finish, but a
         // subsequent poll cannot put the worker back into service.
         const worker = await client.query('SELECT status FROM workers WHERE id=$1 FOR NO KEY UPDATE', [workerId]);
@@ -762,11 +770,13 @@ export async function executionRoutes(app: FastifyInstance) {
         // Capacity governor (capacity.ts): one claim at a time decides against the weight already running, so two workers cannot both take the last room.
         const cap = capacityNow();
         let capUsed = 0;
+        // One claim decides at a time, with the capacity governor on or off. Claims that waited here queued up (18 at a time, for half a
+        // minute) and each held its own worker's row, so that worker could not even send its heartbeat: a claim that finds another one
+        // deciding steps aside and the worker asks again on its next poll. Taken first, it also fixes the lock order: below, a claim takes
+        // run:<group> and claim:<environment> locks candidate after candidate, and two claims doing that at once could deadlock.
+        const { rows: got } = await client.query("SELECT pg_try_advisory_xact_lock(hashtext('capacity')) AS ok");
+        if (!got[0]?.ok) return null;
         if (cap.enabled) {
-          // Claims that waited here queued up (18 at a time, for half a minute) and each held its own worker's row, so that worker could not
-          // even send its heartbeat. A claim that finds another one deciding steps aside; the worker asks again on its next poll.
-          const { rows: got } = await client.query("SELECT pg_try_advisory_xact_lock(hashtext('capacity')) AS ok");
-          if (!got[0]?.ok) return null;
           const { rows: u } = await client.query(`SELECT COALESCE(sum(${executionWeightSql('e')}), 0)::int AS used FROM executions e WHERE e.status IN ('running','preparing')`);
           capUsed = Number(u[0]?.used || 0);
           // Even an execution that has waited long is not let through past the overshoot: nothing can start, so skip the shortlist.
@@ -787,8 +797,23 @@ export async function executionRoutes(app: FastifyInstance) {
         // SIT executions that cannot start (another one is running on their
         // environment) are left out here already, so a long line of them at the
         // head of the queue does not hide the executions behind it that can.
+        // Only the head of each line (same tier, environment and suite, in queue order) is looked at, not every queued row:
+        // the filters below cost a few lookups per row, and the queue can hold thousands. Running work is counted once.
         const { rows: candidates } = await client.query(
-          `SELECT q.id FROM executions q
+          `WITH active AS (
+             SELECT environment_id, test_suite_id, count(*) AS n FROM executions
+              WHERE status IN ('preparing','running') GROUP BY environment_id, test_suite_id
+           ), head AS (
+             SELECT id FROM (
+               SELECT h.id, row_number() OVER (
+                        PARTITION BY ${PRIORITY_TIER_SQL('h')}, ${FIRST_IN_TIER_SQL('h')}, h.environment_id, h.test_suite_id
+                        ORDER BY h.created_at) AS rn
+                 FROM executions h WHERE h.status = 'queued') ranked
+              WHERE rn <= 300
+           )
+           SELECT q.id FROM executions q
+             JOIN head ON head.id = q.id
+             LEFT JOIN active a ON a.environment_id IS NOT DISTINCT FROM q.environment_id AND a.test_suite_id IS NOT DISTINCT FROM q.test_suite_id
            WHERE q.status = 'queued'
              AND NOT (
                EXISTS (SELECT 1 FROM executions r
@@ -821,13 +846,7 @@ export async function executionRoutes(app: FastifyInstance) {
              AND (NOT $7::boolean
                   OR EXISTS (SELECT 1 FROM case_owners o JOIN test_cases tc ON tc.key = o.case_key
                               WHERE o.state IN ('fixing','proving') AND o.worker_id = $6 AND tc.id = ANY(q.test_case_ids)))
-           -- A tenant-wide execution that is holding its environment comes first, or the environment would empty for nothing.
-           ORDER BY CASE WHEN ${holdingSql('q')} THEN 0 ELSE 1 END, ${PRIORITY_TIER_SQL('q')}, ${FIRST_IN_TIER_SQL('q')}, (
-             SELECT count(*) FROM executions active
-             WHERE active.environment_id IS NOT DISTINCT FROM q.environment_id
-               AND active.test_suite_id IS NOT DISTINCT FROM q.test_suite_id
-               AND active.status IN ('preparing','running')
-           ), q.created_at
+           ORDER BY ${PRIORITY_TIER_SQL('q')}, ${FIRST_IN_TIER_SQL('q')}, COALESCE(a.n, 0), q.created_at
            LIMIT 60`,
           [workerTakesSit, cap.enabled && capUsed > 0, Math.max(0, cap.budget - capUsed), Math.max(0, Math.floor(cap.budget * AGED_OVERSHOOT - capUsed)), AGED_AFTER_MS / 1000, workerId, ownsCase, Array.isArray(declared) ? declared : [], heldEnvironments]
         );
@@ -889,11 +908,12 @@ export async function executionRoutes(app: FastifyInstance) {
             const oneApplication=apps.length===1 && appKey && (!candidate.metadata?.application_key || candidate.metadata.application_key===appKey);
             // No rules were ever agreed for this application, so an ordinary run of it has none to follow and none to check.
             // Delegated work (a GPW task, a delivery) is different: it was promised under the rules, so it still needs them.
-            if (oneApplication && !candidate.metadata?.gpw_revision && candidate.trigger_source!=='gpw-task' && !(await isOnboarded(appKey))) {
+            if (oneApplication && !candidate.metadata?.gpw_revision && candidate.trigger_source!=='gpw-task' && gpwDecisions?.has(appKey)===false) {
               context={application:appKey,unguided:true};
             } else {
+            // gpwDecisions null: the profile file could not be read, so every application is refused as authorize() would.
             const decision=oneApplication
-              ? await authorize(appKey,'run',candidate.metadata?.gpw_revision)
+              ? permits(gpwDecisions?.get(appKey) ?? blocked((gpwDecisions ? 'No GPW repository profile for ' : 'Cannot read the GPW repository profile for ')+appKey+'.'),appKey,'run',candidate.metadata?.gpw_revision)
               : blocked('GPW execution must belong to one known application.');
             if (!decision.ok) {
               await client.query(`UPDATE executions SET status='blocked',finished_at=now(),
@@ -950,7 +970,7 @@ export async function executionRoutes(app: FastifyInstance) {
         updated[0].claim_id = claimId;
         if (runnable.length === all.length) return updated[0];
         return { ...updated[0], test_case_ids: runnable, skipped_suspended_case_ids: all.filter((id) => !runnable.includes(id)) };
-      });
+      }).catch((err) => claimTimedOut(err));
 
       if (!row) return reply.status(204).send();
       return reply.send({ data: row });
@@ -966,10 +986,6 @@ export async function executionRoutes(app: FastifyInstance) {
         [req.params.id]
       );
       if (!exec.rows[0]) return reply.status(404).send({ error: 'Execution not found' });
-      // A cancelled run takes no more results: the worker reads this as "stop".
-      if (exec.rows[0].status === 'cancelled' || claimMismatch(req.headers, exec.rows[0].metadata?.claim_id)) {
-        return reply.status(409).send({ error: 'Execution was cancelled', code: 'execution_cancelled' });
-      }
 
       // Remarks: what happened in plain words, one line per step then the outcome
       // (the worker sends them; an older worker's message is split into lines).
@@ -981,6 +997,12 @@ export async function executionRoutes(app: FastifyInstance) {
         return reply.code(400).send({error:'Invalid result delivery ID'});
       }
       const saved = await withTransaction(async (db) => {
+        // Only the worker running the execution may write into it, checked under a share lock so the run cannot be
+        // requeued or closed between this check and the insert. The worker reads the 409 as "stop" (code execution_cancelled).
+        const { rows: [held] } = await db.query(
+          `SELECT status, metadata->>'claim_id' AS claim_id FROM executions WHERE id = $1 FOR SHARE`, [exec.rows[0]!.id]);
+        const refusal = held ? notHeld(req.headers, held) : 'Execution not found';
+        if (refusal) return { refusal };
         const { rows } = await db.query(
           `INSERT INTO execution_results (
              execution_id, test_case_id, status, verdict, duration_ms,
@@ -1016,6 +1038,7 @@ export async function executionRoutes(app: FastifyInstance) {
         await db.query('INSERT INTO gpw_reviews (result_id) VALUES ($1)', [rows[0]!.id]);
         return {row:rows[0]!,duplicate:false};
       });
+      if ('refusal' in saved) return reply.status(409).send({ error: saved.refusal, code: 'execution_cancelled' });
       if (saved.duplicate) return reply.send({data:saved.row});
 
       // Rolling fail-rate guard: if the group's recent window is more than
@@ -1036,25 +1059,29 @@ export async function executionRoutes(app: FastifyInstance) {
     '/api/v1/executions/:id/complete',
     async (req, reply) => {
       const status = req.body?.status || 'passed';
-      const { rows: held } = await query(`SELECT metadata->>'claim_id' AS claim_id FROM executions WHERE id::text = $1 OR key = $1`, [req.params.id]);
-      if (claimMismatch(req.headers, held[0]?.claim_id)) {
-        return reply.status(409).send({ error: 'The run was handed to another worker', code: 'execution_cancelled' });
-      }
       const metadataPatch =
         req.body?.metadata && typeof req.body.metadata === 'object' && !Array.isArray(req.body.metadata)
           ? req.body.metadata
           : null;
-      // "Cancelled" is final: a worker finishing up (or an older worker that never
-      // noticed the cancel) must not turn the run back into passed/failed.
-      const { rows } = await query(
-        `UPDATE executions SET
-           status = CASE WHEN status = 'cancelled' THEN status ELSE $2::execution_status END,
-           finished_at = CASE WHEN status = 'cancelled' THEN COALESCE(finished_at, now()) ELSE now() END,
-           metadata = metadata || COALESCE($3::jsonb, '{}'::jsonb)
-         WHERE id::text = $1 OR key = $1 RETURNING *`,
-        [req.params.id, status, metadataPatch ? JSON.stringify(metadataPatch) : null]
+      const claim = req.headers['x-execution-claim'];
+      // Only the worker running the execution closes it, in the same statement as the check (notHeld() says why not).
+      let { rows } = await query(
+        `UPDATE executions SET status = $2::execution_status, finished_at = now(),
+                metadata = metadata || COALESCE($3::jsonb, '{}'::jsonb)
+          WHERE (id::text = $1 OR key = $1) AND status IN ('running','preparing')
+            AND ($4::text IS NULL OR metadata->>'claim_id' IS NOT DISTINCT FROM $4)
+          RETURNING *`,
+        [req.params.id, status, metadataPatch ? JSON.stringify(metadataPatch) : null, typeof claim === 'string' && claim !== '' ? claim : null]
       );
-      if (!rows[0]) return reply.status(404).send({ error: 'Execution not found' });
+      if (!rows[0]) {
+        ({ rows } = await query(`SELECT * FROM executions WHERE id::text = $1 OR key = $1`, [req.params.id]));
+        if (!rows[0]) return reply.status(404).send({ error: 'Execution not found' });
+        // A finished run stays as it is: a retried completion (or one after a cancel, which is final) answers 200 with it.
+        // A run that went back to the queue or on to another worker refuses the worker that lost it.
+        if (rows[0].status === 'queued' || claimMismatch(req.headers, rows[0].metadata?.claim_id)) {
+          return reply.status(409).send({ error: notHeld(req.headers, { status: rows[0].status, claim_id: rows[0].metadata?.claim_id }), code: 'execution_cancelled' });
+        }
+      }
       if (rows[0].worker_id) {
         await query(
           `UPDATE workers SET current_load = GREATEST(current_load - 1, 0),
