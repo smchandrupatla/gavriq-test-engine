@@ -1,0 +1,7 @@
+# Keeps every local worker's identity in place (scripts/gpw-accounts.mjs --keep-identities). Built with scripts/ as its
+# context (compose.gpw-pool.yaml); the saved accounts are mounted read-only.
+FROM node:22-alpine
+RUN apk add --no-cache docker-cli
+WORKDIR /app
+COPY . scripts/
+CMD ["node", "scripts/gpw-accounts.mjs", "--keep-identities"]
