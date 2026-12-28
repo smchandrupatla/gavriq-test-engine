@@ -18,7 +18,7 @@ All P0–P3 work from the test-findings list is on `main`. No open PRs. Leftover
 | P0 | Queue `execution_location` enum cast | **IN** | 0.3.1 (`fdc9183`, `bf433be`) |
 | P1 | Preflight + flake APIs | **IN** | `GET /api/v1/preflight`, `GET /api/v1/intelligence/flakes` |
 | P1 | Nightly Chrome-worker workflow | **IN** | `.github/workflows/nightly-browsers.yml` |
-| P1 | MQ / Kafka / DB adapter stubs (fail-closed blocked) | **IN** | `apps/worker/src/runners/adapters.ts` |
+| P1 | MQ / Kafka / DB adapter stubs (fail-closed blocked) | **REMOVED** | the stubs were never wired to a runner; deleted 2026-12-28 (MQ/Kafka/DB checks live in `sit/cases`) |
 | P1 | JUnit / Jest converter | **IN** | `scripts/parse-junit.mjs` |
 | P2 | JWT required for RBAC unless `RBAC_ALLOW_DEV_HEADERS` | **IN** | `apps/api/src/middleware/rbac.ts` |
 | P2 | `:8098` compatibility banner / redirect | **IN** | SIT console + `SIT_CONSOLE_REDIRECT` |

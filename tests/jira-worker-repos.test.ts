@@ -1203,7 +1203,7 @@ test('engineFileRefusal: the worker itself, scripts, workflows, instructions, pa
     // Not on the list at all.
     'apps/api/src/catalog/sub/x-cases.ts', 'apps/api/src/catalog/kan-cases.js', 'apps/api/src/catalog/kan-cases.ts.bak',
     'sit/cases/x.sit.ts', 'improvements/kan.json', 'docs/api/openapi.yaml', 'docs/API/openapi.yaml',
-    'apps/api/public/catalog/testbench.js', 'tsconfig.json', 'compose.yaml', 'verify_catalog.mjs', 'config/x.json',
+    'apps/api/public/catalog/testbench.js', 'tsconfig.json', 'compose.yaml', 'LICENSE', 'config/x.json',
     // Another spelling of a refused path is refused too.
     'Apps/Jira-Worker/src/close-gate.md', 'SCRIPTS/notes.md', 'claude.md', 'TESTS/JIRA-WORKER-notes.md', 'tests/Jira-Worker-x.test.ts',
     'apps\\jira-worker\\notes.md', './scripts/notes.md', 'docs/../scripts/notes.md', '../outside.md', '/abs/notes.md', 'D:/x/notes.md',
