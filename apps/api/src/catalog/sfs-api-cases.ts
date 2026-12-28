@@ -35,6 +35,12 @@ export const SFS_AUTHZ_SUITE: SuiteDef = { key: 'sfs-authz-matrix', name: 'SFS a
 const FILE = 'apps/api/src/catalog/sfs-api-cases.ts';
 const NO_ID = 'TE-DOES-NOT-EXIST';
 const AUDITED_READS = new Set(['getInsightsSummary']); // reading it writes an audit event: never on a standing stack
+// SFS answers these 503 "Sign-in is not configured." before any other check on a stack with no sign-in provider
+// (sfs-local has none), so they run only on an environment that sets sign_in_provider; elsewhere the worker skips them.
+const NEEDS_SIGN_IN_PROVIDER = new Set(['authorize', 'readAuthorizationServerKeys', 'readAuthorizationServerMetadata', 'readOpenIDConfiguration', 'readAuthSession', 'signInStart', 'signInCallback', 'listSessions']);
+const SIGN_IN_PROVIDER_NOTE = ' The environment must have a sign-in provider configured (setting sign_in_provider); on any other environment the case is skipped before it sends anything.';
+const signInProvider = (o: Op): Partial<CaseDef> => (NEEDS_SIGN_IN_PROVIDER.has(o.operationId) ? { validationRules: { requires_vars: ['sign_in_provider'] } } : {});
+const needsNote = (o: Op) => (NEEDS_SIGN_IN_PROVIDER.has(o.operationId) ? SIGN_IN_PROVIDER_NOTE : '');
 
 const upper = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]+/g, '-');
 const probePath = (p: string) => p.replace(/\{[^}]+\}/g, NO_ID);
@@ -95,23 +101,31 @@ function contractCase(o: Op): CaseDef {
     const signedIn = o.security !== 'public';
     const persona = readerFor(o);
     const url = `{{api}}${probePath(o.path)}`;
-    const step = hasId(o.path)
-      ? { action: 'request', method: 'GET', url, ...(signedIn ? { headers: BEARER } : {}), expected_status: 404, poll: READ_POLL, expect_headers: [{ name: 'content-type', contains: 'problem+json' }], description: `${route} with an unknown reference` }
-      : { action: 'request', method: 'GET', url, ...(signedIn ? { headers: BEARER } : {}), expected_status: 200, poll: READ_POLL, expect_headers: [{ name: 'content-type', contains: 'json' }], description: route };
+    // No dev persona's roles hold the action (scimGetUser: SCIM clients, which are services, not people), so a person
+    // signed in is refused with what SFS's policy decides for them, read from the baseline.
+    const refused = signedIn && !!o.action && o.allowedPersonas.length === 0;
+    const step = refused
+      ? { action: 'request', method: 'GET', url, headers: BEARER, expected_status: o.personaStatus[persona] ?? 403, poll: READ_POLL, expect_headers: [{ name: 'content-type', contains: 'problem+json' }], description: `${route} as a person, which the policy refuses` }
+      : hasId(o.path)
+        ? { action: 'request', method: 'GET', url, ...(signedIn ? { headers: BEARER } : {}), expected_status: 404, poll: READ_POLL, expect_headers: [{ name: 'content-type', contains: 'problem+json' }], description: `${route} with an unknown reference` }
+        : { action: 'request', method: 'GET', url, ...(signedIn ? { headers: BEARER } : {}), expected_status: 200, poll: READ_POLL, expect_headers: [{ name: 'content-type', contains: 'json' }], description: route };
     return caseDefaults({
       ...base,
-      name: `SFS ${label}: ${hasId(o.path) ? 'an unknown reference is reported as not found' : 'answers as documented'}`,
-      objective: hasId(o.path)
-        ? `Check that asking SFS to ${label} for something that does not exist is answered with a clear not-found explanation, never an error or another record.`
-        : `Check that SFS answers the ${label} request as its contract documents, so a screen or client that relies on it gets data it can read.`,
-      description: `${route} (${o.operationId})${signedIn ? `, signed in as ${persona}${o.action ? ` whose roles hold ${o.action}` : ''}` : ' without signing in (a public operation)'}: expect ${hasId(o.path) ? `404 application/problem+json for the reference ${NO_ID}` : '200 with a JSON body'}.`,
+      name: `SFS ${label}: ${refused ? 'a signed-in person is refused' : hasId(o.path) ? 'an unknown reference is reported as not found' : 'answers as documented'}`,
+      objective: refused
+        ? `Check that a person signed in to SFS cannot ${label}, because only a service account may, so this data stays out of people's hands.`
+        : hasId(o.path)
+          ? `Check that asking SFS to ${label} for something that does not exist is answered with a clear not-found explanation, never an error or another record.`
+          : `Check that SFS answers the ${label} request as its contract documents, so a screen or client that relies on it gets data it can read.`,
+      description: `${route} (${o.operationId})${signedIn ? `, signed in as ${persona}${o.action ? (refused ? `, whose roles do not hold ${o.action} (no dev persona's do)` : ` whose roles hold ${o.action}`) : ''}` : ' without signing in (a public operation)'}: expect ${refused ? `${o.personaStatus[persona] ?? 403} application/problem+json, the refusal SFS's policy gives ${persona}` : hasId(o.path) ? `404 application/problem+json for the reference ${NO_ID}` : '200 with a JSON body'}.${needsNote(o)}`,
       severity: o.security === 'public' ? 'critical' : 'medium', priority: o.security === 'public' ? 'p0' : 'p2',
-      preconditions: signedIn ? `The SFS API runs with the dev environment setting so the dev persona ${persona} exists.` : 'The SFS API is running.',
+      preconditions: (signedIn ? `The SFS API runs with the dev environment setting so the dev persona ${persona} exists.` : 'The SFS API is running.') + needsNote(o),
       steps: signedIn ? [devLogin(persona), step] : [step],
       tags: tagsFor(jira, 'read-only', 'layer:api', 'contract', `op:${o.operationId}`, ...(o.action ? [`action:${o.action}`] : [])),
       dataProfile: READ_ONLY_DATA,
-      expected: hasId(o.path) ? 'SFS says the record does not exist.' : 'SFS answers with the documented data.',
+      expected: refused ? 'SFS refuses the person.' : hasId(o.path) ? 'SFS says the record does not exist.' : 'SFS answers with the documented data.',
       atomicityNote: READS_BASELINE,
+      ...signInProvider(o),
     });
   }
 
@@ -176,12 +190,13 @@ function personaCase(o: Op, p: Persona): CaseDef {
       : `Confirm ${who} is refused when they ${label}, because none of their roles holds the permission, so data stays with the people allowed to see it.`,
     description: `${o.method} ${o.path} (${o.operationId}, action ${o.action}) as dev persona ${p.username} (roles ${p.roles.join(', ')}). SFS's policy allows ${o.allowedPersonas.join(', ') || 'none of the personas'} for this request; expect ${want}${why}.`,
     severity: allowed ? 'medium' : 'high', priority: allowed ? 'p2' : 'p1',
-    preconditions: `The SFS API runs with the dev environment setting so the dev persona ${p.username} exists.`,
+    preconditions: `The SFS API runs with the dev environment setting so the dev persona ${p.username} exists.${needsNote(o)}`,
     steps: [devLogin(p.username), { action: 'request', method: 'GET', url: `{{api}}${probePath(o.path)}`, headers: BEARER, expected_status: want, poll: READ_POLL, description: `${o.method} ${o.path} as ${p.username}` }],
     tags: tagsFor(JIRA.authz, 'read-only', 'layer:authz', 'cat:authz', `op:${o.operationId}`, `persona:${p.username}`, `action:${o.action}`, allowed ? 'allowed' : 'refused'),
     dataProfile: READ_ONLY_DATA,
     expected: allowed ? `${who} gets an answer.` : `${who} is refused.`,
     atomicityNote: READS_BASELINE,
+    ...signInProvider(o),
   });
 }
 
@@ -194,10 +209,11 @@ function anonymousCase(o: Op): CaseDef {
     objective: `Confirm that someone who has not signed in cannot ${label}, so nothing in SFS can be read anonymously.`,
     description: `${o.method} ${o.path} (${o.operationId}) without a token answers exactly 401 application/problem+json.`,
     severity: 'critical', priority: 'p0',
-    preconditions: 'The SFS API is running.',
+    preconditions: `The SFS API is running.${needsNote(o)}`,
     steps: [{ action: 'request', method: 'GET', url: `{{api}}${probePath(o.path)}`, expected_status: 401, expect_headers: [{ name: 'content-type', contains: 'problem+json' }], description: `${o.method} ${o.path} without signing in` }],
     tags: tagsFor(JIRA.authz, 'read-only', 'layer:authz', 'cat:authz', `op:${o.operationId}`, 'auth-boundary'),
     dataProfile: READ_ONLY_DATA, expected: 'SFS asks the caller to sign in.', atomicityNote: READS_BASELINE,
+    ...signInProvider(o),
   });
 }
 

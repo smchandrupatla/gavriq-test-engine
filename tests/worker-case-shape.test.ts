@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateCaseShape } from '../apps/worker/src/case-shape.ts';
+import { missingRequiredVars, validateCaseShape } from '../apps/worker/src/case-shape.ts';
 
 const env = { username: 'u0', password: 'p0', api: 'http://e', pool_user_0: 'u0', pool_pass_0: 'p0' };
 
@@ -75,5 +75,15 @@ describe('worker pre-flight: atomic case-shape validator', () => {
       steps: [{ action: 'type', selector: '#username', value: '{{anything}}' }],
     };
     assert.equal(validateCaseShape(tc, env), null);
+  });
+});
+
+describe('worker pre-flight: settings a case needs from its environment', () => {
+  it('names each required setting the environment does not set, and nothing when all are set or none is asked for', () => {
+    const tc = { validation_rules: { requires_vars: ['sign_in_provider', 'api'] } };
+    assert.deepEqual(missingRequiredVars(tc, env), ['sign_in_provider']);
+    assert.deepEqual(missingRequiredVars(tc, { ...env, sign_in_provider: 'oidc' }), []);
+    assert.deepEqual(missingRequiredVars({ validation_rules: {} }, env), []);
+    assert.deepEqual(missingRequiredVars({}, env), []);
   });
 });
