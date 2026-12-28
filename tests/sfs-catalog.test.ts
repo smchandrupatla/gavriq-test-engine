@@ -7,6 +7,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { SFS_CASES, SFS_SUITES, SFS_TYPES } from '../apps/api/src/catalog/sfs-cases.ts';
+import { SFS_API_CASES } from '../apps/api/src/catalog/sfs-api-cases.ts';
 import { TYPE_TO_ENUM } from '../apps/api/src/catalog/types.ts';
 import { readManifests } from '../apps/api/src/targets.ts';
 import { RUNNABLE_SQL, leftOutMessage } from '../apps/api/src/suspension.ts';
@@ -256,5 +257,21 @@ describe('GSFSE-2133 the standing SFS environments refuse writes', () => {
       'SFS-EVT-SEQUENCE-GAP-FREE', 'SFS-EVT-KAFKA-DELIVERY', 'SFS-EVT-MQ-DELIVERY', 'SFS-EVT-CSV-SFTP-BATCH', 'SFS-EVT-WEBHOOK-SIGNED-DELIVERY',
       'SFS-EVT-REPLAY-ONE-SUBSCRIPTION',
     ]);
+  });
+});
+
+describe('SFS cases that need a sign-in provider, and the SCIM read a person may not do', () => {
+  const needs = (c: any) => Array.isArray(c.validationRules?.requires_vars) && c.validationRules.requires_vars.includes('sign_in_provider');
+  it('only the identity routes need a sign-in provider, and no standing SFS environment sets one, so the worker skips them there', () => {
+    const keys = SFS_API_CASES.filter(needs).map((c) => c.key).sort();
+    assert.equal(keys.length, 16);
+    for (const k of keys) assert.match(k, /^SFS-(API-(AUTHORIZE|LISTSESSIONS|READAUTHORIZATIONSERVER(KEYS|METADATA)|READAUTHSESSION|READOPENIDCONFIGURATION|SIGNIN(START|CALLBACK))|AUTHZ-LISTSESSIONS-[A-Z]+)$/, k);
+    for (const e of sfsEnvironments().filter((x) => x.key === 'sfs-local' || x.key === 'sfs-sbe-preprod')) assert.ok(!e.vars.sign_in_provider, `${e.key} sets sign_in_provider`);
+  });
+  it('a signed-in person reading a SCIM user expects the refusal the policy gives, not not-found', () => {
+    const c: any = SFS_API_CASES.find((x) => x.key === 'SFS-API-SCIMGETUSER');
+    assert.ok(c, 'SFS-API-SCIMGETUSER exists');
+    assert.equal(c.steps.at(-1).expected_status, 403);
+    assert.equal(c.expected, 'SFS refuses the person.');
   });
 });

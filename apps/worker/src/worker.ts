@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { runSelenium } from './runners/selenium.js';
 import { runPlaywright, browserUnavailableReason } from './runners/playwright.js';
 import { runHttp } from './runners/http.js';
-import { validateCaseShape } from './case-shape.js';
+import { missingRequiredVars, validateCaseShape } from './case-shape.js';
 import { dedicatedVars, withIdentityLane } from './identity-lane.js';
 import { createIdentityGate } from './identity-gate.js';
 import { runPerformance } from './runners/performance.js';
@@ -311,6 +311,12 @@ async function executeCaseOnce(tc: any, baseUrl: string, env: any, headlessOverr
   const script = tc?.script || '';
   const rules = tc?.validation_rules || {};
   const vars = executionVars(env,lane);
+
+  const needs = missingRequiredVars(tc, vars);
+  if (needs.length) {
+    const remark = `Skipped before anything was sent: this case needs an environment that sets ${needs.join(', ')}, and ${env?.key || 'this environment'} does not.`;
+    return { status: 'skipped', verdict: undefined, duration_ms: 0, message: remark, classification: 'environment_problem', metrics: {}, evidence: [], remarks: [remark] };
+  }
 
   // Atomic-contract pre-flight: refuse to run a case that references a var
   // it cannot resolve. Keeps the worker from executing a half-defined case

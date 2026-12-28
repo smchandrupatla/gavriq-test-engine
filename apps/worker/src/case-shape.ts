@@ -83,3 +83,13 @@ export function validateCaseShape(tc: any, vars: Record<string, string>): string
 
   return null;
 }
+
+/**
+ * The environment settings a case says it needs (validation_rules.requires_vars) that this environment does not set,
+ * for example sign_in_provider on a stack where sign-in is not configured. The worker then skips the case, with the
+ * reason, before it sends anything: the gap is the environment's, not the application's.
+ */
+export function missingRequiredVars(tc: any, vars: Record<string, string>): string[] {
+  const wanted = tc?.validation_rules?.requires_vars;
+  return Array.isArray(wanted) ? wanted.map(String).filter((v) => !vars[v]) : [];
+}
