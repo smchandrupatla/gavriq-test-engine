@@ -26,7 +26,8 @@ test('parseArgs applies the defaults', () => {
     status: false,
     idleMin: 20,
     mergeWaitMin: 45,
-    storiesAuto: false,
+    minIdleWorkers: 5,
+    maxQueued: 20,
     runCeiling: 20,
     proofGapMin: 180,
     stateFile: 'logs/jira-worker.state.json',
@@ -37,7 +38,7 @@ test('parseArgs applies the defaults', () => {
 test('parseArgs reads every option, as "--name value" and as "--name=value"', () => {
   assert.deepEqual(
     parseArgs([
-      '--once', '--dry-run', '--status', '--idle-min', '5', '--merge-wait-min=60', '--stories', 'auto', '--run-ceiling', '10',
+      '--once', '--dry-run', '--status', '--idle-min', '5', '--merge-wait-min=60', '--min-idle-workers', '3', '--max-queued=0', '--run-ceiling', '10',
       '--proof-gap-min', '0', '--state-file', 'x\\y.json', '--stop-file=a/b.stop',
     ]),
     {
@@ -46,15 +47,14 @@ test('parseArgs reads every option, as "--name value" and as "--name=value"', ()
       status: true,
       idleMin: 5,
       mergeWaitMin: 60,
-      storiesAuto: true,
+      minIdleWorkers: 3,
+      maxQueued: 0,
       runCeiling: 10,
       proofGapMin: 0,
       stateFile: 'x\\y.json',
       stopFile: 'a/b.stop',
     },
   );
-  assert.equal(parseArgs(['--stories', 'wait']).storiesAuto, false);
-  assert.equal(parseArgs(['--stories=auto']).storiesAuto, true);
   assert.equal(parseArgs(['--forget', 'KAN-123']).forget, 'KAN-123');
   const a = parseArgs(['--engine-root', 'D:\\x\\engine', '--sand-bench-real=D:/x/sbe', '--sand-bench-clean', 'D:/x/clean']);
   assert.equal(a.engineRoot, path.resolve('D:/x/engine'), 'resolved, either slash');
@@ -80,7 +80,7 @@ test('parseArgs refuses every number that is not a plain whole number in range, 
 });
 
 test('parseArgs refuses unknown options, missing values, a value given to a switch and stray words', () => {
-  for (const argv of [['--bogus'], ['--idle-min'], ['--state-file'], ['--stories', 'sometimes'], ['--stories'], ['run'], ['--once=yes'], ['-once'], ['--state-file', ''],
+  for (const argv of [['--bogus'], ['--idle-min'], ['--state-file'], ['--stories', 'auto'], ['--min-idle-workers', '1001'], ['--max-queued'], ['run'], ['--once=yes'], ['-once'], ['--state-file', ''],
     ['--forget'], ['--forget', 'kan-1'], ['--forget', 'KAN-'], ['--forget', 'KAN-1/../x'], ['--forget', 'ABC-1'], ['--forget', 'KAN-1234567890'],
     ['--engine-root'], ['--engine-root', ''], ['--sand-bench-real', ' '], ['--sand-bench-clean'],
     ['--forget', 'KAN-1', '--dry-run'], ['--status', '--forget', 'KAN-1'], ['--once', '--forget', 'KAN-1'], ['--forget', 'KAN-1', '--forget', 'KAN-2'],
@@ -123,7 +123,7 @@ test('formatStatus lists counts and parked reasons', () => {
   assert.match(out, /KAN-4: the pull request https:\/\/github\.com\/o\/r\/pull\/7 was closed without being merged/);
   assert.match(out, /KAN-5: the review found no code work/);
   assert.match(out, /KAN-7: \(no reason recorded\)/);
-  assert.match(out, /KAN-6/, 'the planned issue waiting for worker-go is named');
+  assert.match(out, /KAN-6/, 'the planned issue the next pick builds is named');
   assert.match(out, /skipped\s+1\b/);
   assert.ok(!out.includes('\nwithout'), 'a reason never breaks the line');
 });
@@ -313,6 +313,7 @@ function world(o: { spawn?: (input: string, n: number) => { exitCode: number; st
     requests.push({ url, method, body: typeof init?.body === 'string' ? init.body : '' });
     events.push(`fetch ${method} ${url}`);
     if (url.endsWith('/health')) return new Response('{"ok":true}', { status: 200 });
+    if (url.endsWith('/api/v1/workers/allocation')) return new Response('{"data":{"idle":30,"queued":0}}', { status: 200 });
     return new Response('{"data":{"run_id":"run-1"}}', { status: 202 });
   }) as typeof fetch;
   const io: WorkerIo = {
@@ -401,7 +402,7 @@ test('--dry-run searches tier by tier like the worker: Tasks only when no Bug ca
       throw new Error('the third tier is not searched once an issue was found');
     },
   });
-  // Saved progress: one issue set aside, one in work, one planned (never left out: it comes back with worker-go).
+  // Saved progress: one issue set aside, one in work, one planned (never left out: it comes back to be built).
   fs.mkdirSync(path.dirname(w.paths.stateFile), { recursive: true });
   fs.writeFileSync(w.paths.stateFile, JSON.stringify({ version: 1, issues: { 'KAN-6': rec('KAN-6', 'planned'), 'KAN-7': rec('KAN-7', 'merged') }, skipped: { 'KAN-5': 'duplicate' } }));
   const before = fs.readFileSync(w.paths.stateFile, 'utf8');

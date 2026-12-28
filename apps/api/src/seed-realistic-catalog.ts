@@ -32,7 +32,7 @@ import { SANDBENCH_TYPES } from './catalog/sandbench-cases.js';
 import { SANDBENCH_ALL_CASES, SANDBENCH_ALL_SUITES } from './catalog/sandbench-catalog.js';
 import { ENGINE_CASES, ENGINE_SUITES, ENGINE_TYPES } from './catalog/engine-cases.js';
 import { SFS_ALL_CASES, SFS_ALL_SUITES, SFS_APP_TYPES } from './catalog/sfs-app-cases.js';
-import { sfsEnvironments } from './catalog/sfs-environments.js';
+import { STANDING_SAFETY, sfsEnvironments } from './catalog/sfs-environments.js';
 import { SFS_CASES, SFS_SUITES, SFS_TYPES } from './catalog/sfs-cases.js';
 import { RECORD_AND_PLAY_TYPE, recordAndPlaySuite } from './catalog/record-and-play-cases.js';
 import type { CaseDef, SuiteDef, TypeMeta } from './catalog/types.js';
@@ -510,8 +510,9 @@ async function main() {
       [...sfsTypes, RECORD_AND_PLAY_TYPE], sfsSuites, sfsCases
     );
     const sfsConfig = { application_key: 'gavriq-sfs-enterprise', secret_env: SFS_SECRET_ENV };
-    await upsertEnvironment('gavriq-sfs-enterprise-local', 'SFS · local Docker (development)', 'docker', SFS_LOCAL_VARS.api, SFS_LOCAL_VARS, ['gavriq-sfs-enterprise'], sfsConfig);
-    await upsertEnvironment('gavriq-sfs-enterprise-integration', 'SFS · Sand Bench integration (Kafka, MQ, FTP; development)', 'integration', SFS_INTEGRATION_VARS.api, SFS_INTEGRATION_VARS, ['gavriq-sfs-enterprise'], sfsConfig);
+    // Both point at the standing stack, so they refuse writes like sfs-local (GSFSE-2133).
+    await upsertEnvironment('gavriq-sfs-enterprise-local', 'SFS · local Docker (development)', 'docker', SFS_LOCAL_VARS.api, SFS_LOCAL_VARS, ['gavriq-sfs-enterprise'], sfsConfig, STANDING_SAFETY);
+    await upsertEnvironment('gavriq-sfs-enterprise-integration', 'SFS · Sand Bench integration (Kafka, MQ, FTP; development)', 'integration', SFS_INTEGRATION_VARS.api, SFS_INTEGRATION_VARS, ['gavriq-sfs-enterprise'], sfsConfig, STANDING_SAFETY);
     // sfs-local, sfs-sbe-preprod, sfs-sandbox and sfs-int-sandbox (catalog/sfs-environments.ts): only the two throwaway ones allow writes.
     for (const e of sfsEnvironments()) {
       await upsertEnvironment(e.key, e.name, e.envType, e.baseUrl, e.vars, ['gavriq-sfs-enterprise'], { application_key: 'gavriq-sfs-enterprise', secret_env: e.secretEnv }, e.safety);

@@ -25,6 +25,7 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { writeEvidence, writeJsonEvidence, type EvidenceItem } from '../evidence.js';
+import { substitute } from './http.js';
 
 export interface E2EStep {
   action: 'navigate' | 'agent_act' | 'agent_assert' | string;
@@ -53,10 +54,6 @@ export interface E2ERunResult {
   evidence?: EvidenceItem[];
   remarks?: string[];
   metrics?: Record<string, number>;
-}
-
-function substitute(value: string, vars: Record<string, string>): string {
-  return value.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, name) => vars[name] ?? `{{${name}}}`);
 }
 
 /** Escape a user-supplied value so it can be dropped into a double-quoted TS string. */

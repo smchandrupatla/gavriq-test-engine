@@ -4,8 +4,8 @@
   "name": "GAVRIQ SFS Enterprise",
   "repo": "gavriqlabsglobal/gavriq-sfs-enterprise",
   "environments": [
-    {"name": "local", "type": "docker", "base_url": "http://host.docker.internal:8080", "base_url_env": "SFS_LOCAL_API_URL"},
-    {"name": "integration", "type": "integration", "base_url": "http://host.docker.internal:8080", "base_url_env": "SFS_INTEGRATION_API_URL"}
+    {"name": "local", "type": "docker", "base_url": "http://host.docker.internal:8080", "base_url_env": "SFS_LOCAL_API_URL", "safety_policy": {"write_api": "prohibited"}},
+    {"name": "integration", "type": "integration", "base_url": "http://host.docker.internal:8080", "base_url_env": "SFS_INTEGRATION_API_URL", "safety_policy": {"write_api": "prohibited"}}
   ],
   "services": {
     "api": "http://host.docker.internal:8080",

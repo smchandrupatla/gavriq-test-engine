@@ -25,7 +25,8 @@ export interface EvidenceItem {
   metadata?: Record<string, unknown>;
 }
 
-const SECRET_KEY = /authorization|cookie|passw(or)?d|secret|token|api[-_]?key|x-worker-key|credential/i;
+// "pass" only at the end of a name (worker_pass, pool_pass_3, worker_adminpass): passed, passes, pass_rate and bypass are not secrets.
+const SECRET_KEY = /authorization|cookie|passw(or)?d|(?<!^|by)pass(_?\d+)?$|secret|token|api[-_]?key|x-worker-key|credential/i;
 const MASK = '[REDACTED]';
 
 /**
@@ -42,7 +43,10 @@ export function secretValues(vars: Record<string, string> = {}): string[] {
 export function redactText(text: string, secrets: string[] = []): string {
   let out = text;
   for (const s of secrets) out = out.split(s).join(MASK);
-  return out.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, `$1${MASK}`);
+  return out
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, `$1${MASK}`)
+    // A secret-named field quoted in a message, such as a response body: {"token":"eyJ..."}.
+    .replace(/("([^"\\]{1,60})"\s*:\s*")[^"\\]+/g, (m, head, key) => (SECRET_KEY.test(key) ? head + MASK : m));
 }
 
 /** Deep copy with secret-named keys masked and known secret values scrubbed from strings. */
@@ -233,8 +237,6 @@ export async function publishEvidence(items: EvidenceItem[], ctx: PublishContext
           size_bytes: body.data.size_bytes,
           metadata: { ...(item.metadata || {}), sha256: body.data.sha256 },
         });
-        // The engine holds the record now; the local copy was only scratch.
-        rmSync(local, { force: true });
         lastError = '';
         break;
       } catch (err) {
@@ -243,6 +245,8 @@ export async function publishEvidence(items: EvidenceItem[], ctx: PublishContext
       }
     }
     if (lastError) console.warn(`[evidence] upload of ${name} failed after ${UPLOAD_ATTEMPTS} attempt(s): ${lastError} — dropped`);
+    // The local copy was only scratch: the engine holds it now, or it was dropped. Kept, it would fill the worker's /tmp.
+    rmSync(local, { force: true });
   }
   return published;
 }

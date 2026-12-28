@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   MIN_AGE_MS,
   SWEEP_EVERY_MS,
@@ -110,4 +111,11 @@ test('after a case, the sweep runs only on the swept environment, once per windo
   } finally {
     delete process.env.SANDBENCH_USER_SWEEP;
   }
+});
+
+test("the next case waits for a sweep to finish, because its sign-out ends the shared administrator's sessions", () => {
+  const worker = readFileSync('apps/worker/src/worker.ts', 'utf8');
+  assert.doesNotMatch(worker, /void maybeSweepAfterCase/, 'the sweep is no longer left running in the background');
+  // One wait before each way a case starts: an endurance pass, a grouped SIT file, a single case.
+  assert.equal(worker.match(/await sweep;\r?\n\s*(if \(!await checkContext\(\)\)|const started)/g)?.length, 3);
 });

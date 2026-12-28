@@ -59,3 +59,38 @@ docker compose -p sand-bench-enterprise --project-directory ../sbe-local-stack \
 The data volumes belong to the compose project `sand-bench-enterprise`, so the stack keeps its database whichever
 folder it is started from. Never remove those volumes. After the engine is told new addresses, reseed it once
 (`POST /api/v1/ops/seed-sandbench`, or restart it) so the `sand-bench-local` environment carries them.
+
+## Keep it running: `scripts/ops/sandbench-keepalive.mjs`
+
+Sand Bench's nightly gates stop this stack (about 01:41 UTC) and leave it stopped. The Docker reclaim keeps the stopped containers
+and their images (`DEFAULT_KEEP_PROJECTS` in `scripts/ops/docker-reclaim.mjs`), so starting the stack again needs no rebuild.
+The keepalive does that start. Each pass:
+
+1. Does nothing while a gate, a build, a deploy or the Jira worker's rebuild is in flight. It asks this checkout's and Sand
+   Bench's `docker-reclaim.mjs --check-busy`.
+2. Lists the containers of the compose project `sand-bench-enterprise` and finds which of db, api, web, app-assist-db,
+   app-assist, dbviewer and testhub are not running.
+3. Starts them with the command above, adding `--build` only for a service whose image is missing, then runs the migrate step.
+4. Appends one line to `logs/sandbench-keepalive.log` when it started something or failed. A pass with nothing to do writes
+   nothing.
+
+It never runs `down`, never touches another compose project and never prints a setting's value. It starts what
+`../sbe-local-stack` holds and does not update that worktree. swaggerportal, agentmonitor and sit-console are not kept
+running.
+
+To run it every 30 minutes with no window, as the user who runs Docker Desktop (no administrator rights needed), register the
+task from PowerShell:
+
+```powershell
+$repo = 'D:\smchandrupatla\gavriq-test-engine'
+$action = New-ScheduledTaskAction -Execute 'conhost.exe' -WorkingDirectory $repo `
+  -Argument "--headless `"C:\Program Files\nodejs\node.exe`" `"$repo\scripts\ops\sandbench-keepalive.mjs`""
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 30)
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries `
+  -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 2)
+Register-ScheduledTask -TaskName 'GAVRIQ-SandBench-Keepalive' -Action $action -Trigger $trigger -Settings $settings -Force `
+  -Description 'GAVRIQ Test Engine: starts the local Sand Bench stack again when it is stopped. scripts/ops/sandbench-keepalive.mjs'
+```
+
+`Unregister-ScheduledTask -TaskName GAVRIQ-SandBench-Keepalive -Confirm:$false` removes it. The task's "last result" is
+always 0 because conhost does not pass the exit code on. Read the log instead.

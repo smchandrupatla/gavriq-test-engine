@@ -615,6 +615,9 @@ CREATE TABLE IF NOT EXISTS evidence_blobs (
   sha256       TEXT NOT NULL,
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Retention and the orphan sweep pick blobs by age (evidence-store.ts). Not CONCURRENTLY: this file runs as one
+-- multi-statement query, which Postgres treats as a transaction. The build reads only the table, not its TOAST data.
+CREATE INDEX IF NOT EXISTS idx_evidence_blobs_created ON evidence_blobs(created_at);
 
 -- Evidence is always read per result (run screen, evidence gate, reports).
 CREATE INDEX IF NOT EXISTS idx_evidence_result ON evidence(execution_result_id);

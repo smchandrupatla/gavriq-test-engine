@@ -20,7 +20,7 @@ import { cleanupRunFixture } from './sandbench-cleanup.js';
 export const POOL_SIZE = 8;
 export const ADMIN_POOL_SIZE = 2;
 
-function hashSlot(key: string, mod: number): number {
+export function hashSlot(key: string, mod: number): number {
   let h = 0;
   for (let i = 0; i < key.length; i++) h = ((h << 5) - h + key.charCodeAt(i)) | 0;
   return Math.abs(h) % mod;

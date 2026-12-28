@@ -86,7 +86,8 @@ interface Config {
   removeResult: boolean;
   releaseError?: Error;
   mergeWaitMin: number;
-  storiesAuto: boolean;
+  /** What the engine's worker allocation says before a new issue is taken: null when it has room. */
+  busy: () => string | null;
   noteError?: (n: number) => Error | undefined;
   deployError?: () => Error | undefined;
   queueRunError?: (keys: string[], app?: string, env?: string) => Error | undefined;
@@ -222,7 +223,7 @@ class World {
     imp: {},
     removeResult: true,
     mergeWaitMin: 60,
-    storiesAuto: false,
+    busy: () => null,
     mergeCommitMissingPolls: 0,
     mainSha: 'abc1234',
     ffFails: false,
@@ -368,7 +369,6 @@ class World {
           .filter((i) => tierOf(i.type) === tier)
           .filter((i) => !knownKeys.includes(i.key))
           .filter((i) => !i.labels.some((l) => WORKER_ONLY_LABELS.includes(l)))
-          .filter((i) => !i.labels.includes('needs-go-ahead') || i.labels.includes('worker-go'))
           .sort(jiraOrder)
           .slice(0, this.cfg.pageSize)
           .map((i) => ({ key: i.key, type: i.type, priority: i.priority, created: i.created, summary: i.summary, labels: [...i.labels], assignee: i.assignee ?? null }));
@@ -752,7 +752,7 @@ class World {
         this.calls.push(`wait ${ms}`);
         this.clock += ms;
       },
-      storiesAuto: this.cfg.storiesAuto,
+      engineBusy: async () => this.cfg.busy(),
       log: (line) => {
         this.logs.push(line);
       },
@@ -820,29 +820,40 @@ test('a small Bug goes from pick to closed and the Jira is closed last', async (
   w.noWorkerGoAdded();
 });
 
-test('a Story without worker-go stops at planned, creates no worktree and adds needs-go-ahead', async () => {
+test('a Story without worker-go is built at once: it is not left planned and gets no needs-go-ahead', async () => {
   const w = new World();
   w.addIssue({ key: 'KAN-2', type: 'Story', summary: 'Export drill runs as a CSV file' });
   assert.equal(await runCycle(w.deps()), 'worked');
-  assert.equal(stageOf(w, 'KAN-2'), 'planned');
-  assert.equal(w.times('create'), 0);
-  assert.equal(w.times('claim'), 0);
-  assert.ok(w.issue('KAN-2').labels.includes('needs-go-ahead'));
-  const note = w.notes.find((n) => n.add.includes('needs-go-ahead'));
-  assert.ok(note && note.comment.includes('Change the code for KAN-2'), 'the plan is posted');
-  assert.equal(w.issue('KAN-2').status, 'To Do');
-  // Waiting for the owner: the next cycles do nothing with it.
-  assert.equal(await runCycle(w.deps()), 'idle');
-  assert.equal(w.times('review'), 1);
+  assert.equal(stageOf(w, 'KAN-2'), 'merged');
+  assert.ok(!savedStages(w, 'KAN-2').includes('planned'));
+  assert.equal(w.times('claim'), 1);
+  assert.ok(!w.issue('KAN-2').labels.includes('needs-go-ahead'));
+  assert.ok(!w.notes.some((n) => n.add.includes('needs-go-ahead')));
   w.noWorkerGoAdded();
 });
 
-test('a planned Story that later has worker-go is implemented without a second review', async () => {
+test('no new issue is taken while the engine has too few idle workers; the issue is taken once it has room', async () => {
+  let busy: string | null = 'the engine has 2 idle workers, fewer than 5';
+  const w = new World({ busy: () => busy });
+  w.addIssue({ key: 'KAN-5' });
+  assert.equal(await runCycle(w.deps()), 'idle');
+  assert.equal(w.times('pick'), 0);
+  assert.equal(stageOf(w, 'KAN-5'), 'not picked');
+  assert.ok(w.logs.some((l) => l.includes('no new issue taken: the engine has 2 idle workers')));
+  busy = null;
+  assert.equal(await runCycle(w.deps()), 'worked');
+  assert.equal(stageOf(w, 'KAN-5'), 'merged');
+});
+
+test('a Story the old code left planned (needs-go-ahead, no worker-go) is built without a second review', async () => {
   const w = new World();
   w.addIssue({ key: 'KAN-3', type: 'Story', summary: 'Export drill runs as a CSV file' });
+  w.stopWhen = () => stageOf(w, 'KAN-3') === 'reviewed';
   await runCycle(w.deps());
-  assert.equal(stageOf(w, 'KAN-3'), 'planned');
-  w.issue('KAN-3').labels.push('worker-go'); // the owner says go
+  w.stopWhen = () => false;
+  // What the code before 2026-12-28 left behind: the record at planned, the issue labelled needs-go-ahead.
+  w.state.issues['KAN-3']!.stage = 'planned';
+  w.issue('KAN-3').labels.push('needs-go-ahead');
   assert.equal(await runCycle(w.deps()), 'worked');
   assert.equal(stageOf(w, 'KAN-3'), 'merged');
   assert.equal(w.times('review'), 1, 'no second review');
@@ -925,18 +936,14 @@ test('a merged issue waits for the proof window while the next issue is worked',
   assert.equal(w.times('deployLocal'), 1);
 });
 
-test('with storiesAuto a Story runs without worker-go but a tenant-isolation Task still stops at planned', async () => {
-  const w = new World({ storiesAuto: true });
-  w.addIssue({ key: 'KAN-10', type: 'Story', summary: 'Export drill runs as a CSV file' });
+test('a security-sensitive Task is reviewed and built like any other, without waiting for a label', async () => {
+  const w = new World();
   w.addIssue({ key: 'KAN-11', type: 'Task', summary: 'Tenant isolation for saved reports' });
-  const d = w.deps();
-  await runCycle(d); // the Task ranks first and waits
-  assert.equal(stageOf(w, 'KAN-11'), 'planned');
-  assert.ok(w.issue('KAN-11').labels.includes('needs-go-ahead'));
-  await runCycle(d);
-  assert.equal(stageOf(w, 'KAN-10'), 'merged');
-  assert.ok(!w.issue('KAN-10').labels.includes('needs-go-ahead'));
-  assert.ok(!w.created.some((c) => c.key === 'KAN-11'));
+  await runCycle(w.deps());
+  assert.equal(stageOf(w, 'KAN-11'), 'merged');
+  assert.equal(w.times('review'), 1);
+  assert.ok(!w.issue('KAN-11').labels.includes('needs-go-ahead'));
+  w.noWorkerGoAdded();
 });
 
 test('a model result that claims tests passed while the engine reports a failure does not close the issue', async () => {
@@ -1347,15 +1354,14 @@ test('carry-in 11: an engine-only fix needs no rebuild and still closes', async 
   assert.deepEqual(w.rec('KAN-41').fixedCases, ['KAN-41-CASE-1']);
 });
 
-test('carry-in 13: worker-go is never added by the worker, even for an issue that waits', async () => {
+test('carry-in 13: worker-go is never added by the worker, also for large and security-sensitive issues it builds', async () => {
   const w = new World();
   w.addIssue({ key: 'KAN-42', type: 'Epic', summary: 'Reports overhaul' });
   w.addIssue({ key: 'KAN-43', type: 'Task', summary: 'Rotate the encryption keys of saved exports' });
   const d = w.deps();
-  await runCycle(d);
-  await runCycle(d);
-  assert.equal(stageOf(w, 'KAN-42'), 'planned');
-  assert.equal(stageOf(w, 'KAN-43'), 'planned');
+  await w.runUntil(d, () => stageOf(w, 'KAN-42') === 'closed' && stageOf(w, 'KAN-43') === 'closed');
+  assert.notEqual(stageOf(w, 'KAN-42'), 'planned');
+  assert.notEqual(stageOf(w, 'KAN-43'), 'planned');
   w.noWorkerGoAdded();
   assert.ok(!w.issue('KAN-42').labels.includes('worker-go') && !w.issue('KAN-43').labels.includes('worker-go'));
 });
@@ -2612,12 +2618,14 @@ test('R81: --retry refuses an issue that is not parked, an unknown one, and one 
   w.addIssue({ key: 'KAN-143', type: 'Story', summary: 'A new report' });
   const d = w.deps();
   await runCycle(d); // KAN-142 parked
-  await runCycle(d); // KAN-143 planned
-  assert.equal(stageOf(w, 'KAN-143'), 'planned');
+  w.stopWhen = () => stageOf(w, 'KAN-143') === 'reviewed';
+  await runCycle(d); // KAN-143 reviewed, then the stop
+  w.stopWhen = () => false;
+  assert.equal(stageOf(w, 'KAN-143'), 'reviewed');
   const snapshot = JSON.stringify(w.state);
   const notParked = retryParked(w.state, 'KAN-143', new Date(w.clock));
   assert.equal(notParked.ok, false);
-  assert.match(notParked.message, /KAN-143 is not parked \(it is at stage planned\)/);
+  assert.match(notParked.message, /KAN-143 is not parked \(it is at stage reviewed\)/);
   const unknown = retryParked(w.state, 'KAN-999', new Date(w.clock));
   assert.equal(unknown.ok, false);
   assert.match(unknown.message, /nothing is recorded/);
@@ -2799,10 +2807,13 @@ test('R82: each search leaves out the issues the worker already holds and the on
   const second = w.picks.slice(1);
   assert.deepEqual(second[0], { tier: 1, known: ['KAN-170'] }, 'the closed Bug is left out of the Bug search');
   assert.deepEqual(second[1], { tier: 2, known: ['KAN-171'] }, 'the skipped issue is left out of every tier; the Bug record is not named in the Task search');
-  await w.runUntil(d, () => stageOf(w, 'KAN-172') === 'planned', 8);
-  assert.equal(stageOf(w, 'KAN-172'), 'planned');
-  // The owner says go: the planned Story must come back through a pick, so no search may leave it out.
-  w.issue('KAN-172').labels.push('worker-go');
+  w.stopWhen = () => stageOf(w, 'KAN-172') === 'reviewed';
+  await w.runUntil(d, () => stageOf(w, 'KAN-172') === 'reviewed', 8);
+  w.stopWhen = () => false;
+  // What the code before 2026-12-28 left: the Story planned and waiting for worker-go. It must come back through a pick
+  // and be built, so no search may leave it out.
+  w.state.issues['KAN-172']!.stage = 'planned';
+  w.issue('KAN-172').labels.push('needs-go-ahead');
   const before = w.picks.length;
   await runCycle(d);
   const later = w.picks.slice(before);
@@ -3779,14 +3790,12 @@ test('live fix 3: a step that keeps the stage logs no stage change, and a step b
     'KAN-332: pr-open → merged',
   ]);
 
-  // A planned issue and a parked one.
+  // A parked one.
   const p = new World({ prFate: () => 'never', mergeWaitMin: 45 });
   p.addIssue({ key: 'KAN-333' });
-  p.addIssue({ key: 'KAN-334', type: 'Story' });
   const dp = p.deps();
-  await p.runUntil(dp, () => stageOf(p, 'KAN-333') === 'parked' && stageOf(p, 'KAN-334') === 'planned');
+  await p.runUntil(dp, () => stageOf(p, 'KAN-333') === 'parked');
   assert.equal(stageChanges(p, 'KAN-333').at(-1), 'KAN-333: pr-open → parked');
-  assert.deepEqual(stageChanges(p, 'KAN-334'), ['KAN-334: picked → reviewed', 'KAN-334: reviewed → planned']);
   for (const line of [...w.logs, ...p.logs].filter((l) => l.includes('→'))) assert.match(line, STAGE_CHANGE);
 });
 

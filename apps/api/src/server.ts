@@ -66,7 +66,7 @@ import { webhookRoutes } from './routes/webhook.js';
 import { securityScanRoutes } from './routes/security-scans.js';
 import { startTestImprovementTicker } from './test-improvement-agent.js';
 import { startCapacityLoop } from './capacity.js';
-import { resolveActorAsync, requirePermission } from './middleware/rbac.js';
+import { resolveActorAsync, rbacGate, workerKeyGate, jwtSecretProblem } from './middleware/rbac.js';
 import { ROUTER_OPTIONS } from './router-options.js';
 
 const port = Number(process.env.PORT || process.env.TEST_ENGINE_PORT || 8787);
@@ -117,6 +117,9 @@ function sendPublic(req: FastifyRequest, reply: FastifyReply, rel: string, notFo
 }
 
 async function main() {
+  const jwtProblem = rbacEnabled ? jwtSecretProblem(process.env.JWT_SECRET) : null;
+  if (jwtProblem) throw new Error(`[boot] refusing to start: ${jwtProblem}`);
+
   try {
     await migrate();
   } catch (err) {
@@ -198,92 +201,9 @@ async function main() {
     return sendPublic(req, reply, path.join('catalog', rel));
   });
 
-  if (rbacEnabled) {
-    app.addHook('preHandler', async (req, reply) => {
-      const pathName = req.url.split('?')[0] ?? req.url;
-      const method = req.method;
-
-      if (pathName === '/health' || pathName === '/ready' || pathName === '/' || pathName === '/api/v1/meta') return;
-      if ((pathName === '/api/v1/evidence/upload' || pathName === '/api/v1/evidence/prune') && method === 'POST') {
-        return requirePermission('workers:manage')(req, reply);
-      }
-      if (pathName.startsWith('/api/v1/evidence')) return;
-      if (pathName.startsWith('/api/v1/gpw/')) {
-        if (pathName.endsWith('/release')) return requirePermission('release:decide')(req,reply);
-        if (pathName === '/api/v1/gpw/claim' || pathName === '/api/v1/gpw/complete' ||
-            pathName === '/api/v1/gpw/assignments/claim' || /^\/api\/v1\/gpw\/assignments\/[^/]+\/complete$/.test(pathName)) {
-          return requirePermission('workers:manage')(req, reply);
-        }
-        return requirePermission(method === 'GET' ? 'tests:read' : 'executions:run')(req, reply);
-      }
-      if (pathName.startsWith('/api/v1/runs')) {
-        return requirePermission(method === 'GET' ? 'tests:read' : 'executions:run')(req, reply);
-      }
-      if (pathName.startsWith('/api/v1/deployments')) {
-        return requirePermission(method === 'GET' ? 'tests:read' : 'environments:deploy')(req, reply);
-      }
-      if (pathName.startsWith('/api/v1/infra')) {
-        if (method === 'GET') return requirePermission('tests:read')(req, reply);
-        // The infra agent authenticates like a worker (X-Worker-Key).
-        if (/^\/api\/v1\/infra\/(jobs\/claim|jobs\/[^/]+\/(progress|complete)|agents\/heartbeat)$/.test(pathName)) {
-          return requirePermission('workers:manage')(req, reply);
-        }
-        return requirePermission('environments:deploy')(req, reply);
-      }
-      if (pathName.startsWith('/api/v1/work-items')) {
-        if (method === 'GET') return requirePermission('tests:read')(req, reply);
-        // A builder authenticates like a worker (X-Worker-Key) and may do nothing a person decides.
-        const builder = /^\/api\/v1\/work-items\/(claim|offer|[^/]+\/(progress|may-check-in|complete))$/.test(pathName);
-        return requirePermission(builder ? 'workers:manage' : 'tests:approve')(req, reply);
-      }
-      if (pathName.startsWith('/api/v1/fix-proposals')) {
-        if (method === 'GET') return requirePermission('tests:read')(req, reply);
-        if (/^\/api\/v1\/fix-proposals\/claim$/.test(pathName) || /\/(progress|complete)$/.test(pathName)) {
-          return requirePermission('workers:manage')(req, reply);
-        }
-        if (/\/(apply|reject)$/.test(pathName)) return requirePermission('tests:approve')(req, reply);
-      }
-      // Create/update only — leaves sub-paths like .../run-tests, .../policy untouched.
-      if (
-        (method === 'POST' && (pathName === '/api/v1/applications' || pathName === '/api/v1/environments')) ||
-        ((method === 'PATCH' || method === 'PUT') && /^\/api\/v1\/(applications|environments)\/[^/]+$/.test(pathName))
-      ) {
-        return requirePermission('environments:write')(req, reply);
-      }
-      if (pathName.startsWith('/api/v1/workers') && method === 'POST') return;
-      if (pathName === '/api/v1/executions/claim') return;
-      if (pathName === '/api/v1/build-results' && method === 'POST') return;
-
-      if (method === 'GET' && (pathName.startsWith('/api/v1/test-cases') || pathName.startsWith('/api/v1/applications') || pathName.startsWith('/api/v1/dashboard') || pathName.startsWith('/api/v1/search') || pathName.startsWith('/api/v1/test-status') || pathName.startsWith('/api/v1/build-results') || pathName.startsWith('/api/v1/workers') || pathName.startsWith('/api/v1/executions') || pathName.startsWith('/api/v1/environments') || pathName.startsWith('/api/v1/suites') || pathName.startsWith('/api/v1/release-readiness') || pathName.startsWith('/api/v1/execution-results') || pathName.startsWith('/api/v1/ui/') || pathName.startsWith('/api/v1/defect'))) {
-        return requirePermission('tests:read')(req, reply);
-      }
-      if (method === 'POST' && (pathName === '/api/v1/ui/history' || pathName === '/api/v1/reports')) {
-        return requirePermission('tests:read')(req, reply);
-      }
-      if (method === 'POST' && (pathName === '/api/v1/executions' || pathName === '/api/v1/executions/run-all' || pathName === '/api/v1/sit-runs')) {
-        return requirePermission('executions:run')(req, reply);
-      }
-      if (pathName.startsWith('/api/v1/schedule') || pathName.startsWith('/api/v1/insights')) {
-        return requirePermission(method === 'GET' ? 'tests:read' : 'executions:run')(req, reply);
-      }
-      if ((method === 'POST' || method === 'PATCH') && (pathName.startsWith('/api/v1/defect') || pathName.endsWith('/ingest-defects'))) {
-        return requirePermission('executions:run')(req, reply);
-      }
-      if ((method === 'POST' || method === 'PATCH') && (pathName.startsWith('/api/v1/defect') || pathName.endsWith('/ingest-defects'))) {
-        return requirePermission('executions:run')(req, reply);
-      }
-      // Security scans: the scanner posts with an executions:run token; reading needs tests:read.
-      if (pathName.startsWith('/api/v1/security')) {
-        return requirePermission(method === 'GET' ? 'tests:read' : 'executions:run')(req, reply);
-      }
-      if ((method === 'POST' || method === 'PUT' || method === 'PATCH') && pathName.startsWith('/api/v1/test-cases')) {
-        return requirePermission('tests:write')(req, reply);
-      }
-      if (pathName.startsWith('/api/v1/audit')) {
-        return requirePermission('audit:read')(req, reply);
-      }
-    });
-  }
+  if (rbacEnabled) app.addHook('preHandler', rbacGate);
+  app.addHook('preHandler', workerKeyGate);
+  if (!process.env.WORKER_API_KEY) app.log.warn('WORKER_API_KEY is not set: the worker endpoints (claim, results, complete, progress, register, heartbeat) are open to anyone who can reach the engine');
 
   // Evidence is the exit criterion of a run: verified in front of the result endpoints.
   registerEvidenceGate(app);

@@ -145,9 +145,11 @@ function belowTarget() {
         and c.application_id = (select id from test_engine.applications where key = '${APP}')
         and (p.test_case_id is null or p.latest_any = 'skipped' or p.latest is distinct from 'passed' or p.p10 < ${TARGET})) q
     order by case cls when 'failing' then 0 when 'skipped' then 1 when 'never' then 2 else 3 end, passes, rn, key`).map((x) => ({ key: x[0], passes: Number(x[1]), method: x[2], cls: x[3], tier: CLASS_TIER[x[3]] ?? 2 }));
-  // A failing case the fix loop has queued or is running right now is left to it, and one the sweep re-ran lately waits its turn again.
+  // A failing case a fix loop is working on is left to it: its queued or running reruns (the fix-case-loop script's and the
+  // engine's auto-fix-loop ones), and the cases of a running engine loop waiting on a fixer. One the sweep re-ran lately waits its turn again.
   const fixing = new Set(sql(`select distinct c.key from test_engine.executions e join test_engine.test_cases c on c.id = any(e.test_case_ids)
-      where e.trigger_source = 'fix-case-loop' and e.status::text in ('queued','running')`).map((x) => x[0]));
+      where e.trigger_source in ('fix-case-loop','auto-fix-loop') and e.status::text in ('queued','preparing','running')
+      union select unnest(case_keys) from test_engine.run_fix_loops where state = 'running'`).map((x) => x[0]));
   const t = state.target || {}, recent = Date.now() - FAIL_RERUN_HOURS * 3600e3;
   return rows.filter((r) => r.cls !== 'failing' || (!fixing.has(r.key) && !((t.failRerun || {})[r.key] > recent)));
 }

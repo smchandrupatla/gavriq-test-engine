@@ -103,6 +103,8 @@ Disabled by default. Enable with:
 
 ```bash
 export RBAC_ENABLED=true
+export JWT_SECRET="$(openssl rand -hex 32)"   # the engine refuses to start without one
+export RBAC_ALLOW_DEV_HEADERS=true             # local only: trust the headers below instead of a Bearer token
 npm run start:api
 ```
 

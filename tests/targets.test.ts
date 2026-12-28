@@ -53,13 +53,28 @@ describe('target manifests', () => {
     assert.match(calls[1]!.text, /config\s*=\s*environments\.config\s*\|\|\s*EXCLUDED\.config/);
   });
 
+  it('GSFSE-2133 registers a new environment with its manifest safety policy and leaves an existing one\'s alone', async () => {
+    const calls: { text: string; params: unknown[] }[] = [];
+    const sfs = readManifests('targets').find((x) => x.key === 'gavriq-sfs-enterprise')!;
+    await registerTarget(sfs, async (text, params = []) => { calls.push({ text, params }); return {}; });
+    const envs = calls.slice(1);
+    assert.deepEqual(envs.map((c) => c.params[0]), ['gavriq-sfs-enterprise-local', 'gavriq-sfs-enterprise-integration']);
+    for (const c of envs) {
+      assert.match(c.text, /INSERT INTO environments \([^)]*safety_policy\)/);
+      assert.equal(JSON.parse(String(c.params[5])).write_api, 'prohibited', String(c.params[0]));
+      assert.doesNotMatch(c.text.split('ON CONFLICT')[1]!, /safety_policy/);
+    }
+    assert.deepEqual(validateManifest({ ...good, environments: [{ name: 'local', base_url: 'http://localhost:3000', safety_policy: { write_api: 'maybe' } }] }),
+      ['environments[0].safety_policy values must be allowed, approval_required or prohibited']);
+  });
+
   it('preserves environment configuration when registering an existing target', { skip: !process.env.TEST_TARGETS_DATABASE_URL }, async () => {
     const client = new pg.Client({ connectionString: process.env.TEST_TARGETS_DATABASE_URL });
     await client.connect();
     try {
       await client.query('CREATE TEMP TABLE applications (key text PRIMARY KEY, name text, description text, status text, metadata jsonb, updated_at timestamptz)');
       await client.query("CREATE TYPE pg_temp.environment_type AS ENUM ('localhost', 'remote', 'staging')");
-      await client.query('CREATE TEMP TABLE environments (key text PRIMARY KEY, name text, env_type pg_temp.environment_type, base_url text, config jsonb, updated_at timestamptz)');
+      await client.query('CREATE TEMP TABLE environments (key text PRIMARY KEY, name text, env_type pg_temp.environment_type, base_url text, config jsonb, safety_policy jsonb, updated_at timestamptz)');
       await client.query('SET search_path TO pg_temp, public');
       const query = (text: string, params?: unknown[]) => client.query(text, params);
       await registerTarget(good, query);

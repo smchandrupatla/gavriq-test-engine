@@ -19,7 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checklistFor, assess } from './completeness.js';
 import { backoffLeftMs, retryParked, runCycle, type CycleResult, type WorkerDeps } from './cycle.js';
-import { PICK_TIERS, TIER_WORDS, isEligible, knownKeys, needsGoAhead, rank } from './pick.js';
+import { PICK_TIERS, TIER_WORDS, isEligible, knownKeys, rank } from './pick.js';
 import { mergerFresh } from './repos.js';
 import { loadState, saveState, type Stage, type WorkerState } from './state.js';
 import {
@@ -43,7 +43,8 @@ export interface Args {
   status: boolean;
   idleMin: number;
   mergeWaitMin: number;
-  storiesAuto: boolean;
+  minIdleWorkers: number;
+  maxQueued: number;
   runCeiling: number;
   proofGapMin: number;
   stateFile: string;
@@ -72,7 +73,8 @@ export const USAGE = [
   '  --status               print the saved progress and stop',
   '  --idle-min N           minutes to sleep when there is nothing to do (default 20, 1 to 1440)',
   '  --merge-wait-min N     minutes to wait for the merge agents before parking (default 45, 1 to 10080)',
-  '  --stories wait|auto    Stories and Features wait for worker-go (default wait)',
+  '  --min-idle-workers N   take a new issue only while the engine has at least N idle workers (default 5, 0 to 1000)',
+  '  --max-queued N         ...and at most N runs queued (default 20, 0 to 100000)',
   '  --run-ceiling N        Claude runs per rolling hour (default 20, 1 to 200)',
   '  --proof-gap-min N      minutes between two local Sand Bench rebuilds (default 180, 0 to 10080)',
   '  --state-file PATH      default logs/jira-worker.state.json',
@@ -89,11 +91,13 @@ const PATH_OPTIONS: Record<string, 'engineRoot' | 'sandBenchReal' | 'sandBenchCl
   '--sand-bench-clean': 'sandBenchClean',
 };
 
-const NUMBERS: Record<string, { key: 'idleMin' | 'mergeWaitMin' | 'runCeiling' | 'proofGapMin'; min: number; max: number }> = {
+const NUMBERS: Record<string, { key: 'idleMin' | 'mergeWaitMin' | 'runCeiling' | 'proofGapMin' | 'minIdleWorkers' | 'maxQueued'; min: number; max: number }> = {
   '--idle-min': { key: 'idleMin', min: 1, max: 1440 },
   '--merge-wait-min': { key: 'mergeWaitMin', min: 1, max: 10080 },
   '--run-ceiling': { key: 'runCeiling', min: 1, max: 200 },
   '--proof-gap-min': { key: 'proofGapMin', min: 0, max: 10080 },
+  '--min-idle-workers': { key: 'minIdleWorkers', min: 0, max: 1000 },
+  '--max-queued': { key: 'maxQueued', min: 0, max: 100000 },
 };
 const SWITCHES: Record<string, 'once' | 'dryRun' | 'status'> = { '--once': 'once', '--dry-run': 'dryRun', '--status': 'status' };
 
@@ -108,7 +112,8 @@ export function parseArgs(argv: string[]): Args {
     status: false,
     idleMin: 20,
     mergeWaitMin: 45,
-    storiesAuto: false,
+    minIdleWorkers: 5,
+    maxQueued: 20,
     runCeiling: 20,
     proofGapMin: 180,
     stateFile: 'logs/jira-worker.state.json',
@@ -139,12 +144,6 @@ export function parseArgs(argv: string[]): Args {
       const n = Number(v);
       if (n < num.min || n > num.max) throw new UsageError(`${name} must be from ${num.min} to ${num.max}, not ${n}`);
       a[num.key] = n;
-      continue;
-    }
-    if (name === '--stories') {
-      const v = value();
-      if (v !== 'wait' && v !== 'auto') throw new UsageError(`--stories is wait or auto, not ${JSON.stringify(v)}`);
-      a.storiesAuto = v === 'auto';
       continue;
     }
     if (name === '--state-file' || name === '--stop-file') {
@@ -191,7 +190,7 @@ const oneLine = (text: string, max: number): string => {
 };
 
 /**
- * Counts by stage (every stage, in order), each parked issue with its reason, the planned issues waiting for worker-go, and
+ * Counts by stage (every stage, in order), each parked issue with its reason, the planned issues the next pick builds, and
  * what the machine's trouble left behind: the last stop the worker made itself, the environment faults in a row and a wait
  * that still runs at `now`.
  */
@@ -209,7 +208,7 @@ export function formatStatus(s: WorkerState, now: Date = new Date()): string {
     for (const r of parked) lines.push(`  ${r.key}: ${r.parkedReason ? oneLine(r.parkedReason, 400) : '(no reason recorded)'}`);
   }
   const planned = issues.filter((r) => r.stage === 'planned').map((r) => r.key);
-  if (planned.length) lines.push(`Waiting for worker-go: ${planned.join(', ')}`);
+  if (planned.length) lines.push(`Planned, built at the next pick: ${planned.join(', ')}`);
   // Trouble that is the machine's, not an issue's: the run of faults, the wait, and the last stop the worker made itself.
   const env = s.env;
   if (env?.halted) lines.push(`The worker stopped itself at ${oneLine(String(env.halted.at), 40)}: ${oneLine(String(env.halted.reason), 600)}`);
@@ -296,11 +295,11 @@ export async function runLoop(d: WorkerDeps, o: LoopOptions): Promise<{ code: nu
 /**
  * The pick as the worker makes it (Bugs, then Tasks, then every other type; a later tier only when the one before it has
  * nothing to take), then a read-only look at the first issue the worker would take: the checklist for its type, what
- * `assess` finds missing (what the review would add) and whether it would wait for worker-go. Prints keys and checklist
+ * `assess` finds missing (what the review would add). Prints keys and checklist
  * names only, never Jira text. Writes nothing. A search that fails ends the dry run with its error (exit code 1 from the
  * caller): this is where a search Jira refuses shows first.
  */
-export async function dryRunPass(b: Built, print: (line: string) => void, storiesAuto: boolean): Promise<number> {
+export async function dryRunPass(b: Built, print: (line: string) => void): Promise<number> {
   const d = b.deps;
   for (const tier of PICK_TIERS) {
     const known = knownKeys(d.state, tier);
@@ -322,7 +321,6 @@ export async function dryRunPass(b: Built, print: (line: string) => void, storie
       const a = assess(description, c.type);
       print(`  checklist for ${oneLine(c.type, 30)}: ${checklistFor(c.type).join(', ')}`);
       print(a.complete ? '  the description is complete: the review would add nothing' : `  the review would add: ${a.missing.join(', ')}`);
-      print(needsGoAhead(c, storiesAuto) ? '  it would then wait for the owner\'s worker-go (plan only)' : '  it would then be built without waiting');
       return 0;
     }
   }
@@ -528,7 +526,8 @@ export async function run(argv: string[], io: WorkerIo, defaultEngineRoot: strin
           paths,
           engineBase,
           dryRun: args.dryRun,
-          storiesAuto: args.storiesAuto,
+          minIdleWorkers: args.minIdleWorkers,
+          maxQueued: args.maxQueued,
           runCeiling: args.runCeiling,
           proofGapMin: args.proofGapMin,
           mergeWaitMin: args.mergeWaitMin,
@@ -555,7 +554,7 @@ export async function run(argv: string[], io: WorkerIo, defaultEngineRoot: strin
 
     if (args.dryRun) {
       try {
-        return await dryRunPass(built, io.print, args.storiesAuto);
+        return await dryRunPass(built, io.print);
       } catch (e) {
         io.printErr(`dry run failed: ${oneLine((e as Error).message, 800)}`);
         return 1;
@@ -574,7 +573,7 @@ export async function run(argv: string[], io: WorkerIo, defaultEngineRoot: strin
       log(`stopping before the first cycle: engine workers an earlier run paused could not be unpaused: ${oneLine((e as Error).message, 800)}`);
       return 1;
     }
-    log(`started (pid ${io.pid}${args.once ? ', one cycle' : ''}; engine ${engineRoot}; idle ${args.idleMin} min, merge wait ${args.mergeWaitMin} min, run ceiling ${args.runCeiling}/h, proof gap ${args.proofGapMin} min, stories ${args.storiesAuto ? 'auto' : 'wait'})`);
+    log(`started (pid ${io.pid}${args.once ? ', one cycle' : ''}; engine ${engineRoot}; idle ${args.idleMin} min, merge wait ${args.mergeWaitMin} min, run ceiling ${args.runCeiling}/h, proof gap ${args.proofGapMin} min, new issues while the engine has >= ${args.minIdleWorkers} idle workers and <= ${args.maxQueued} queued)`);
     const out = await runLoop(built.deps, { once: args.once, idleMin: args.idleMin, stopRequested, sleep: (ms) => io.sleep(ms), log, ...(heartbeat ? { heartbeat } : {}) });
     if (lockLost) {
       log(`stopped: ${LOCK_LOST}`);

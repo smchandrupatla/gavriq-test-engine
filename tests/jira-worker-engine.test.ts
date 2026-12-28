@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { LOCAL_STACKS, localStackOf, makeEngine, stackOf, type CaseResult } from '../apps/jira-worker/src/engine.js';
+import { LOCAL_STACKS, engineBusy, localStackOf, makeEngine, stackOf, type CaseResult } from '../apps/jira-worker/src/engine.js';
 import { casesWaitingOn, removeIssue } from '../apps/jira-worker/src/known-defects.js';
 
 // Nothing here reaches the engine or the network: every test hands makeEngine a fake `fetch` that answers with real
@@ -1194,4 +1194,13 @@ test('a very long list is read in one pass', () => {
   const src = `{\n  'KAN-1': [\n${keys.map((k) => `    '${k}',`).join('\n')}\n  ],\n  'KAN-2': ['Z'],\n}\n`;
   assert.deepEqual(casesWaitingOn(src, 'KAN-1'), keys);
   assert.equal(removeIssue(src, 'KAN-1'), "{\n  'KAN-2': ['Z'],\n}\n");
+});
+test('engineBusy: room only with enough idle workers and a short queue; an engine that cannot be asked has none', async () => {
+  const ask = (make: Make) => engineBusy(BASE, server({ 'GET /api/v1/workers/allocation': make }).fetchFn, 5, 20);
+  assert.equal(await ask(json({ data: { idle: 5, queued: 20 } })), null);
+  assert.match((await ask(json({ data: { idle: 4, queued: 0 } }))) ?? '', /4 idle workers, fewer than 5/);
+  assert.match((await ask(json({ data: { idle: 30, queued: 21 } }))) ?? '', /21 runs queued, more than 20/);
+  assert.match((await ask(json({ data: {} }))) ?? '', /no idle and queued counts/);
+  assert.match((await ask(text('down', 503))) ?? '', /HTTP 503/);
+  assert.match((await ask(boom())) ?? '', /could not be read: fetch failed/);
 });

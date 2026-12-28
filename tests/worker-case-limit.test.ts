@@ -15,6 +15,11 @@ describe('time limit of one case', () => {
     assert.equal(caseLimitMs(settings, soak), 120_000);
   });
 
+  it('gives a soak its declared duration plus 30 seconds when the case names no longer budget', () => {
+    const soak = { test_type: 'performance', validation_rules: { duration_seconds: 60 } };
+    assert.equal(caseLimitMs(settings, soak), 90_000);
+  });
+
   it('does not shorten a limit the owner set for the type', () => {
     const tuned = { test_type_timeout_seconds: { performance: 300 } } as any;
     const soak = { test_type: 'performance', timeout_seconds: 120, validation_rules: { duration_seconds: 60 } };
