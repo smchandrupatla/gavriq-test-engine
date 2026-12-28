@@ -48298,7 +48298,7 @@ The published use-case catalogue and operator walkthrough strips.
 
 #### SB-UC-dsNew-ALT-1 — UC-dsNew alt flow 1: Items can be added after shell creation.
 
-**Objective.** Check an alternative path of "Create new dataset": items can be added after the empty dataset has been created, and the dataset then lists the added item and its row count. (Currently a known defect: the application fails internally when an item is added, so this test stays red until that is fixed.)
+**Objective.** Check an alternative path of "Create new dataset": items can be added after the empty dataset has been created, and the dataset then lists the added item and its row count.
 
 | | |
 |---|---|
@@ -48312,12 +48312,12 @@ The published use-case catalogue and operator walkthrough strips.
 | **Type / level** | acceptance / system |
 | **Lifecycle** | active (automated) |
 | **Timeout** | 60s |
-| **Tags** | `usecase` `sand-bench` `alternate-flow` `dsNew` `known-defect` |
+| **Tags** | `usecase` `sand-bench` `alternate-flow` `dsNew` |
 | **Automation link** | apps/api/src/catalog/sandbench-usecase-flow-cases-batch2b.ts#SB-UC-dsNew-ALT-1 (http runner) |
 | **Attachments** | [Use case UC-dsNew](docs/use-cases/UC-dsNew.md) · [Catalog documentation](docs/TEST-CASE-CATALOG.md) |
 | **Triage** | Investigating · Sand Bench team |
 
-**What it does (technical).** Alternate flow of UC-dsNew (Create new dataset): "Items can be added after shell creation." POST /api/v1/datasets/:id/items with the dataset's current etag in If-Match must answer 200 with {id, etag, items, row_count}: the appended item gets id dsi_1 and row_count is the sum of the item counts (collections.ts appendDatasetItems, collectionHelpers.ts mergeDatasetItems). KNOWN APPLICATION DEFECT, re-confirmed on staging 2026-11-13 (commit a8d72039ae8e): the route answers 500 {"error":{"code":"internal"}} for every request that carries an If-Match, because appendDatasetItems runs "ALTER TABLE datasets ADD COLUMN IF NOT EXISTS items" inside the request transaction (collections.ts line 656) and the application's database role may not alter the table. The case asserts the documented result and fails until the application is fixed.
+**What it does (technical).** Alternate flow of UC-dsNew (Create new dataset): "Items can be added after shell creation." POST /api/v1/datasets/:id/items with the dataset's current etag in If-Match must answer 200 with {id, etag, items, row_count}: the appended item gets id dsi_1 and row_count is the sum of the item counts (collections.ts appendDatasetItems, collectionHelpers.ts mergeDatasetItems). Adding an item only changes stored data and must not change the database structure, which the application's database role is not allowed to do (KAN-1812).
 
 **Preconditions.** Sand Bench web/api reachable; demo operator identity enabled.
 
@@ -48327,7 +48327,7 @@ The published use-case catalogue and operator walkthrough strips.
 |---|---|---|---|
 | 1 | Sign in to the API as the demo operator (POST /api/v1/session/login). | It answers OK (200). | Username = the demo operator username, password = the demo password |
 | 2 | Send a new dataset to the API — create dataset shell (POST /api/v1/datasets). | It answers OK (200) and "row_count" is 0. | Name = "TE-UC-DS-ITEMS-<stamp>". Signed in (token from the sign-in step) |
-| 3 | Send a request about the items of the selected dataset to the API — add one item to the dataset (known defect: the application answers an internal error) (POST /api/v1/datasets/<ds_id>/items). | It answers OK (200) and "id" is the ds id captured earlier; "items" is not empty; "items" has at most 1 entries; "items.0.id" is "dsi_1"; "items.0.kind" is "definition"; "items.0.ref" is "pain.001.001.09"; "items.0.count" is 1; "row_count" is 1; "etag" is present. | Items = a list of 1. Signed in (token from the sign-in step). Header if-match: the ds etag captured earlier |
+| 3 | Send a request about the items of the selected dataset to the API — add one item to the dataset (POST /api/v1/datasets/<ds_id>/items). | It answers OK (200) and "id" is the ds id captured earlier; "items" is not empty; "items" has at most 1 entries; "items.0.id" is "dsi_1"; "items.0.kind" is "definition"; "items.0.ref" is "pain.001.001.09"; "items.0.count" is 1; "row_count" is 1; "etag" is present. | Items = a list of 1. Signed in (token from the sign-in step). Header if-match: the ds etag captured earlier |
 | 4 | Ask the application's API for the selected dataset — reopen the dataset: the added item is stored (GET /api/v1/datasets/<ds_id>). | It answers OK (200) and "items.0.ref" is "pain.001.001.09"; "row_count" is 1. | Signed in (token from the sign-in step) |
 
 <details><summary>Executable detail</summary>
@@ -48338,7 +48338,7 @@ The published use-case catalogue and operator walkthrough strips.
    2. **POST** `{{api}}/api/v1/datasets` — create dataset shell
       - expect: status 200; `row_count` = 0
       - capture `ds_id` ← `id`, `ds_etag` ← `etag`; body: `{"name":"TE-UC-DS-ITEMS-{{ts}}"}`
-   3. **POST** `{{api}}/api/v1/datasets/{{ds_id}}/items` — add one item to the dataset (known defect: the application answers an internal error)
+   3. **POST** `{{api}}/api/v1/datasets/{{ds_id}}/items` — add one item to the dataset
       - expect: status 200; `id` = "{{ds_id}}", `items` length ≥ 1, `items` , `items.0.id` = "dsi_1", `items.0.kind` = "definition", `items.0.ref` = "pain.001.001.09", `items.0.count` = 1, `row_count` = 1, `etag` exists
       - body: `{"items":[{"ref":"pain.001.001.09","kind":"definition","count":1}]}`
    4. **GET** `{{api}}/api/v1/datasets/{{ds_id}}` — reopen the dataset: the added item is stored
@@ -48360,13 +48360,13 @@ The published use-case catalogue and operator walkthrough strips.
 
 **Data profile.** `synthetic-named` — Generated per run; the dataset is deleted in cleanup.
 
-**Expected result.** Answers OK (200) and the item appended as dsi_1 and row_count 1, and the same on reopening. KNOWN DEFECT: the application answers 500 Internal error today, so this case fails.
+**Expected result.** Answers OK (200) and the item appended as dsi_1 and row_count 1, and the same on reopening.
 
 <details><summary>Triage notes</summary>
 
 - **Flakiness.** None known — a deterministic request-and-check.
-- **Known workarounds.** Re-run after confirming the target is up and reachable from the worker.
-- **Common failure causes.** Known defect (tagged known-defect): stays red until the Sand Bench team fixes it; target not deployed or unreachable from the worker; response contract changed in a new build; demo identity disabled or its password rotated (reported as authentication_problem).
+- **Known workarounds.** KAN-1812: if adding the item answers an internal error, the application is an older build from before this fix. Update the application and run the case again.
+- **Common failure causes.** The application under test was built before the KAN-1812 fix, cannot be reached, or the demo operator cannot sign in.
 
 </details>
 

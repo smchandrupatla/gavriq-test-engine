@@ -10,11 +10,9 @@
  * versioned record needs an If-Match header carrying the record's own "etag"
  * field (412 without it or with a stale one).
  *
- * Three cases here assert the application's documented behaviour and fail on
+ * Two cases here assert the application's documented behaviour and fail on
  * this build because the application answers "Internal error" (500) instead —
  * they are tagged known-defect and must stay red until the application is fixed:
- *   SB-UC-dsNew-ALT-1  adding items to a dataset (collections.ts appendDatasetItems
- *                      runs ALTER TABLE on every request)
  *   SB-UC-tsNew-ALT-2  an empty reorder list (specLifecycle.ts reorderSuiteCases
  *                      throws a plain Error instead of a validation error)
  *   SB-UC-tsNew-EXC-2  an unknown member id (database trigger
@@ -80,20 +78,22 @@ C.push(
   {
     key: 'SB-UC-dsNew-ALT-1',
     name: 'UC-dsNew alt flow 1: Items can be added after shell creation.',
-    objective: 'Check an alternative path of "Create new dataset": items can be added after the empty dataset has been created, and the dataset then lists the added item and its row count. (Currently a known defect: the application fails internally when an item is added, so this test stays red until that is fixed.)',
-    description: 'Alternate flow of UC-dsNew (Create new dataset): "Items can be added after shell creation." POST /api/v1/datasets/:id/items with the dataset\'s current etag in If-Match must answer 200 with {id, etag, items, row_count}: the appended item gets id dsi_1 and row_count is the sum of the item counts (collections.ts appendDatasetItems, collectionHelpers.ts mergeDatasetItems). KNOWN APPLICATION DEFECT, re-confirmed on staging 2026-11-13 (commit a8d72039ae8e): the route answers 500 {"error":{"code":"internal"}} for every request that carries an If-Match, because appendDatasetItems runs "ALTER TABLE datasets ADD COLUMN IF NOT EXISTS items" inside the request transaction (collections.ts line 656) and the application\'s database role may not alter the table. The case asserts the documented result and fails until the application is fixed.',
+    objective: 'Check an alternative path of "Create new dataset": items can be added after the empty dataset has been created, and the dataset then lists the added item and its row count.',
+    description: 'Alternate flow of UC-dsNew (Create new dataset): "Items can be added after shell creation." POST /api/v1/datasets/:id/items with the dataset\'s current etag in If-Match must answer 200 with {id, etag, items, row_count}: the appended item gets id dsi_1 and row_count is the sum of the item counts (collections.ts appendDatasetItems, collectionHelpers.ts mergeDatasetItems). Adding an item only changes stored data and must not change the database structure, which the application\'s database role is not allowed to do (KAN-1812).',
     suiteKey: 'sb-usecase', testType: 'acceptance', method: 'http', severity: 'high', priority: 'p1',
     preconditions: 'Sand Bench web/api reachable; demo operator identity enabled.',
     steps: [
       API_LOGIN,
       { action: 'request', method: 'POST', url: '{{api}}/api/v1/datasets', headers: BEARER, body: { name: 'TE-UC-DS-ITEMS-{{ts}}' }, expected_status: 200, expect_json: [{ path: 'row_count', equals: 0 }], save: { ds_id: 'id', ds_etag: 'etag' }, description: 'create dataset shell' },
-      { action: 'request', method: 'POST', url: '{{api}}/api/v1/datasets/{{ds_id}}/items', headers: { authorization: 'Bearer {{token}}', 'if-match': '{{ds_etag}}' }, body: { items: [{ kind: 'definition', ref: 'pain.001.001.09', count: 1 }] }, expected_status: 200, expect_json: [{ path: 'id', equals: '{{ds_id}}' }, { path: 'items', min_length: 1 }, { path: 'items', max_length: 1 }, { path: 'items.0.id', equals: 'dsi_1' }, { path: 'items.0.kind', equals: 'definition' }, { path: 'items.0.ref', equals: 'pain.001.001.09' }, { path: 'items.0.count', equals: 1 }, { path: 'row_count', equals: 1 }, { path: 'etag', exists: true }], description: 'add one item to the dataset (known defect: the application answers an internal error)' },
+      { action: 'request', method: 'POST', url: '{{api}}/api/v1/datasets/{{ds_id}}/items', headers: { authorization: 'Bearer {{token}}', 'if-match': '{{ds_etag}}' }, body: { items: [{ kind: 'definition', ref: 'pain.001.001.09', count: 1 }] }, expected_status: 200, expect_json: [{ path: 'id', equals: '{{ds_id}}' }, { path: 'items', min_length: 1 }, { path: 'items', max_length: 1 }, { path: 'items.0.id', equals: 'dsi_1' }, { path: 'items.0.kind', equals: 'definition' }, { path: 'items.0.ref', equals: 'pain.001.001.09' }, { path: 'items.0.count', equals: 1 }, { path: 'row_count', equals: 1 }, { path: 'etag', exists: true }], description: 'add one item to the dataset' },
       { action: 'request', method: 'GET', url: '{{api}}/api/v1/datasets/{{ds_id}}', headers: BEARER, expected_status: 200, expect_json: [{ path: 'items.0.ref', equals: 'pain.001.001.09' }, { path: 'row_count', equals: 1 }], description: 'reopen the dataset: the added item is stored' },
     ],
     cleanupSteps: cleanupDataset('ds_id'),
-    tags: ['usecase', 'sand-bench', 'alternate-flow', 'dsNew', 'known-defect'],
+    tags: ['usecase', 'sand-bench', 'alternate-flow', 'dsNew'],
     dataProfile: { profile: 'synthetic-named', data: 'One dataset shell, then one item (a pain.001.001.09 definition, count 1) added to it.', source: 'Generated per run; the dataset is deleted in cleanup.' },
-    expected: '200 with the item appended as dsi_1 and row_count 1, and the same on reopening. KNOWN DEFECT: the application answers 500 Internal error today, so this case fails.',
+    expected: '200 with the item appended as dsi_1 and row_count 1, and the same on reopening.',
+    knownWorkarounds: 'KAN-1812: if adding the item answers an internal error, the application is an older build from before this fix. Update the application and run the case again.',
+    commonFailureCauses: 'The application under test was built before the KAN-1812 fix, cannot be reached, or the demo operator cannot sign in.',
   },
   {
     key: 'SB-UC-dsNew-ALT-2',
