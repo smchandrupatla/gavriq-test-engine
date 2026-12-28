@@ -216,7 +216,9 @@ describe('e2e api flow', () => {
     });
     assert.equal(badIds.status, 400);
 
-    const testCase = detail.body.data.test_cases[0];
+    // run-tests refuses a suspended, retired or specified-only case (RUNNABLE_SQL).
+    const testCase = detail.body.data.test_cases.find((c: any) =>
+      !c.suspended_at && !['deprecated', 'archived'].includes(c.lifecycle) && c.automation_status !== 'to_be_automated');
     if (!testCase) return;
     const run = await api(`/api/v1/applications/${application.key}/run-tests`, {
       method: 'POST',

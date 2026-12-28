@@ -27,7 +27,8 @@ test("the SQL tier is the same answer as the code, read from the execution's met
 
 test("the claim takes the lowest tier first, before the suite spread and the queue order", () => {
   const claim = src("apps/api/src/routes/executions.ts");
-  assert.match(claim, /ORDER BY \$\{PRIORITY_TIER_SQL\('q'\)\}, \$\{FIRST_IN_TIER_SQL\('q'\)\}, \(/);
+  // Only a held (tenant-wide) execution goes ahead of the tier.
+  assert.match(claim, /ORDER BY CASE WHEN \$\{holdingSql\('q'\)\} THEN 0 ELSE 1 END, \$\{PRIORITY_TIER_SQL\('q'\)\}, \$\{FIRST_IN_TIER_SQL\('q'\)\}, \(/);
   assert.match(claim, /import \{ FIRST_IN_TIER_SQL, PRIORITY_TIER_SQL \} from '\.\.\/priority\.js'/);
 });
 
