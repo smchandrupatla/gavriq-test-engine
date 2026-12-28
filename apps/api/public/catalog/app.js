@@ -1773,7 +1773,7 @@ function showGpwPanel(){
     panel.innerHTML='<div class="hp-body"><b>GPW work blocked</b> · '+esc(c.reason)+'</div>';
     return;
   }
-  panel.innerHTML='<div class="card-head"><h3>Application guidance</h3><a class="btn primary" href="/team/'+encodeURIComponent(c.application)+'/">Manage GPW team</a><details><summary>'+c.sources.length+' sources · '+esc(c.revision.slice(0,12))+'</summary><ul>'+
+  panel.innerHTML='<div class="card-head"><h3>Application guidance</h3><a class="btn primary" href="#/workers/gpw">Open the GPW board</a><details><summary>'+c.sources.length+' sources · '+esc(c.revision.slice(0,12))+'</summary><ul>'+
     c.sources.map(s=>'<li>'+esc(s.kind)+' · '+esc(s.path)+'</li>').join('')+'</ul></details></div>'+
     '<div class="hp-body"><p class="muted small">Prepare a read-only brief using the application’s rules and code.</p>'+
     '<form class="hp-actions"><select aria-label="Worker role">'+c.roles.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.title)+'</option>').join('')+'</select>'+
@@ -1805,8 +1805,26 @@ function showGpwPanel(){
     finally{button.disabled=false;}
   };
 }
+// The Workers View has two tabs: the workers list (#/workers) and the GPW board (#/workers/gpw, gpw-board.js).
+const workersTabs=tab=>`<nav class="tabs workers-tabs" aria-label="Workers View sections"><a class="tab-btn${tab==='list'?' active':''}" href="#/workers"${tab==='list'?' aria-current="page"':''}>Workers</a><a class="tab-btn${tab==='gpw'?' active':''}" href="#/workers/gpw"${tab==='gpw'?' aria-current="page"':''}>GPW board</a></nav>`;
+// The mounted board is kept while it is on screen so a live refresh never wipes the operator's draft.
+let gpwBoard=null;
+async function renderGpwBoardTab(){
+  const app=state.appKey,run=state.hashQuery.get('run')||'',delivery=state.hashQuery.get('delivery'),key=[app,run,delivery].join('|');
+  const shown=()=>gpwBoard&&gpwBoard.key===key&&gpwBoard.node.isConnected;
+  if(shown())return;
+  el('content').innerHTML=workersTabs('gpw')+'<div class="hp-loading"><div class="skel" style="height:160px"></div></div>';
+  try{await loadBundle('/catalog/gpw-board.js');}
+  catch(e){el('content').innerHTML=workersTabs('gpw')+`<div class="card empty">Could not load the GPW board (${esc(e.message)}).</div>`;return;}
+  if(state.view!=='workers'||state.workersTab!=='gpw'||state.appKey!==app||shown())return;
+  const node=run?gpwBriefing(run):gpwBoardMount(app,delivery);
+  gpwBoard={key,node};
+  el('content').innerHTML=workersTabs('gpw');
+  el('content').append(node);
+}
 function renderWorkersView(){
   el('viewTitle').textContent='Workers View · '+envName();
+  if(state.workersTab==='gpw')return renderGpwBoardTab();
   const workers=(state.workers||[]).filter(workerFresh);
   const executions=(state.executions||[]).filter(e=>['running','preparing'].includes(e.status)&&e.worker_id);
   const byWorker=new Map();for(const e of executions){if(!byWorker.has(e.worker_id))byWorker.set(e.worker_id,[]);byWorker.get(e.worker_id).push(e);}
@@ -1840,10 +1858,11 @@ function renderWorkersView(){
     if(!response.ok) throw Error();
     return response.json();
   }).then(snapshot=>{
-    const repairs=snapshot.repairs.map(item=>`<li><a href="/catalog/gpw.html?run=${encodeURIComponent(item.run)}">${esc(item.caseKey)}</a> · reproduced by ${esc(item.worker)} · repaired version ${esc(item.version??'pending')} · ${Number(item.verified)} verified executions at repair · commit ${esc(item.commit?.slice(0,8)||'pending')}</li>`);
+    const repairs=snapshot.repairs.map(item=>`<li><a href="#/workers/gpw?run=${encodeURIComponent(item.run)}">${esc(item.caseKey)}</a> · reproduced by ${esc(item.worker)} · repaired version ${esc(item.version??'pending')} · ${Number(item.verified)} verified executions at repair · commit ${esc(item.commit?.slice(0,8)||'pending')}</li>`);
     progress.innerHTML=`<div class="card"><h3>Sand Bench repair campaign</h3><p>${esc(snapshot.phase||'Awaiting supervisor')} · ${esc(snapshot.reason||'')} · snapshot ${esc(snapshot.at)}</p><p>${snapshot.enrolled} enrolled · ${snapshot.assigned} assigned · ${snapshot.results} campaign results</p><h4>Repair history</h4><ul>${repairs.join('')}</ul></div>`;
   }).catch(()=>{progress.textContent='Sand Bench repair campaign status unavailable.'});
   showGpwPanel();
+  el('content').insertAdjacentHTML('afterbegin',workersTabs('list'));
 }
 function renderHistory(){
   const V=state.view;
@@ -1955,7 +1974,7 @@ function gpwProgress(r,ids,names,results,active){
   const current=active&&r.execution_count===1&&r.status==='running'?remaining[0]:null;
   return `<div class="card"><div class="card-head"><h2>GPW QA/QC</h2><span class="muted small">${reviewed} of ${results.length} reviewed · ${repeats} recurring</span>
     <div class="hp-actions">${retry?`<button class="btn" data-action="gpw-review" data-id="${esc(r.id)}">Review missing results</button>`:''}
-    <a class="btn" href="/catalog/gpw.html?run=${encodeURIComponent(r.id)}" target="_blank" rel="noopener">Open briefing</a></div></div>
+    <a class="btn" href="#/workers/gpw?run=${encodeURIComponent(r.id)}">Open briefing</a></div></div>
     <div class="hp-body">${esc(r.gpw_blocked||r.gpw_context?.reason||r.worker_id||'Waiting for a worker')} · ${done.size}/${ids.length} cases reported
       ${r.gpw_context?.ready?' · Application guidance '+esc(r.gpw_context.revision.slice(0,12)):''}
       ${active&&remaining.length&&r.execution_count===1?`<div class="gpw-queue">${remaining.map(id=>`<div class="gpw-case"><a href="#/case/${encodeURIComponent(id)}">${esc(names.get(id)?.name||id)}</a>${badge(id===current?'running':'queued')}</div>`).join('')}</div>`:''}
@@ -4691,7 +4710,8 @@ function parseHash(){
   else if(v==='case'&&arg){state.view='case';state.caseId=arg;state.caseTab=parts[2]==='runs'?'runs':'details';}
   else if(v==='method'&&arg){state.view='method';state.methodName=arg;}
   else if(v==='tag'&&arg){state.view='tag';state.tagName=arg;}
-  else if(v==='home'||v==='workers'||v==='history'||v==='runs-running'||v==='runs-all'||v==='builds'||v==='baseline'||v==='config-retention'||v==='config-timeouts'||v==='config-per-type-retention'||v==='config-circuit-breaker'||v==='config-auto-fix'||v==='config-insights'||v==='config-remote-triggers'||v==='config-apps'||v==='config-envs'||v==='config-infra'||v==='schedules'||v==='create-run'||v==='fixes'||v==='defect-log'||v==='defect-dashboard'||v==='reports'||v==='insights'||v==='catalog-coverage'||v==='record-new')state.view=v;
+  else if(v==='workers'){state.view=v;state.workersTab=arg==='gpw'?'gpw':'list';}
+  else if(v==='home'||v==='history'||v==='runs-running'||v==='runs-all'||v==='builds'||v==='baseline'||v==='config-retention'||v==='config-timeouts'||v==='config-per-type-retention'||v==='config-circuit-breaker'||v==='config-auto-fix'||v==='config-insights'||v==='config-remote-triggers'||v==='config-apps'||v==='config-envs'||v==='config-infra'||v==='schedules'||v==='create-run'||v==='fixes'||v==='defect-log'||v==='defect-dashboard'||v==='reports'||v==='insights'||v==='catalog-coverage'||v==='record-new')state.view=v;
   else state.view='overview';
 }
 async function onRoute(){

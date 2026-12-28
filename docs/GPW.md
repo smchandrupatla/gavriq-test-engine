@@ -5,7 +5,7 @@ historical replay, deployment evidence and limits.
 
 ## QA issues and knowledge checks
 
-Open **Manage GPW team → QA issues and recovery evidence** to see the latest
+Open **Workers View → GPW board → QA issues and recovery evidence** to see the latest
 failure per incident, distinct runs affected, environment, confidence, proposed
 next check and any later reviewed pass. Each issue has a stable local ID.
 The register uses retained results. A later pass is evidence for follow-up.
@@ -47,7 +47,7 @@ with no comparable pairs is insufficient evidence of classification accuracy.
 
 ## Delivery team
 
-Open **Workers View → Manage GPW team**.
+Open **Workers View → GPW board** (`/#/workers/gpw`). The old `/team/<application>/` address redirects there.
 Choose an individual role for a brief, or select the team, describe the objective,
 select an environment and add case keys. The worker count is a request to the run
 planner. Independent assignments use the available pool. One GPW can fill different
@@ -217,7 +217,8 @@ In Workers View, the worker name opens its newest active execution for this sele
 Each assignment also has its own link. When multiple workers share a run, an assignment
 shows only that worker's execution. The current case is estimated from execution order
 and results received so far. Expand a result to inspect the GPW review, steps and evidence.
-Use **Open briefing** to read the report, print slides or save a PDF.
+Use **Open briefing** to read the report in **Workers View → GPW board**, print it or save a PDF.
+The old `/catalog/gpw.html?run=<id>` links redirect there.
 The run report includes the latest result per execution and case, including repeated cases
 on different workers. The console group view keeps its existing latest result per case.
 
