@@ -28,8 +28,10 @@ services:
     mem_limit: 256m
   redpanda:
     healthcheck:
-      test: ["CMD-SHELL", "rpk cluster info >/dev/null 2>&1"]
-      interval: 10s
-      timeout: 5s
-      retries: 18
+      # Docker's timeout ends only the shell, not a hung rpk under it: about 100 piled up here on 2026-12-29 and froze
+      # the Docker VM. "timeout -s KILL" ends rpk itself (the image has GNU timeout 9.1).
+      test: ["CMD-SHELL", "timeout -s KILL 8 rpk cluster info >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 10s
+      retries: 6
     mem_limit: 1536m
