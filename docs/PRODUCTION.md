@@ -7,8 +7,8 @@
 | `DATABASE_URL` | yes | Postgres connection string |
 | `PORT` | no | Default `8787` |
 | `RBAC_ENABLED` | recommended | `true` in production |
-| `WORKER_API_KEY` | recommended | Shared secret; workers send `X-Worker-Key` |
-| `JWT_SECRET` | optional | For gateway-validated Bearer tokens |
+| `WORKER_API_KEY` | recommended | Shared secret; workers send `X-Worker-Key`. Once set, the worker endpoints (claim, results, complete, progress, register, heartbeat) refuse calls without it, RBAC on or off |
+| `JWT_SECRET` | with RBAC | Signs the Bearer tokens. The engine refuses to start with `RBAC_ENABLED=true` and no `JWT_SECRET` or a published default |
 | `AUTO_SEED` | no | Only for empty/dev environments |
 | `TARGET_BASE_URL` | worker | Default target under test |
 
@@ -17,14 +17,16 @@
 ```bash
 export RBAC_ENABLED=true
 export WORKER_API_KEY="$(openssl rand -hex 32)"
+export JWT_SECRET="$(openssl rand -hex 32)"
 ```
 
-Clients must send:
+Clients must send a Bearer token signed with `JWT_SECRET` (`apps/api/src/scripts/mint-token.ts`):
 
 ```
-x-actor-id: <user-id>
-x-actor-roles: test_engineer,developer
+Authorization: Bearer <jwt with roles>
 ```
+
+Rules match the route, not the raw URL. Reads are open to every role; a write no rule names (`routePermission` in `apps/api/src/middleware/rbac.ts`) is refused to everyone but `test_admin`.
 
 Workers must send:
 

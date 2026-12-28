@@ -8,6 +8,20 @@ services:
       GPW_SIT_PARALLEL: ${GPW_SIT_PARALLEL:-0}
       AUTO_SCALE_WORKERS: "0"
       DB_CONNECT_TIMEOUT_MS: "15000"
+  # Puts a restarted or recreated worker's identity back within 30 s; without it the worker takes no work. It needs the
+  # Docker socket (it writes into the workers' memory-only /run/gpw) and reads the saved accounts; it signs in to nothing.
+  identity-keeper:
+    profiles: [workers]
+    build:
+      context: ./scripts
+      dockerfile: ../Dockerfile.identity-keeper
+    image: gavriq-test-engine-identity-keeper:local
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./secrets/gpw:/app/secrets/gpw:ro
+    logging:
+      options: { max-size: "5m", max-file: "2" }
   test-engine-worker:
     environment:
       GPW_DEDICATED_LOCAL: "1"
@@ -15,5 +29,14 @@ services:
       SB_POOL_PASSWORD: ""
       WORKER_MAX_CONCURRENCY: "1"
       WORKER_POLL_MS: "3000"
+      # Straight to the Sand Bench containers on their network, not through Docker Desktop's port forwarding, which
+      # refused or timed out about a third of the requests under load (2026-12-27). Other loopback ports still use the gateway.
+      WORKER_LOOPBACK_ROUTES: ${WORKER_LOOPBACK_ROUTES:-28787=sand-bench-enterprise-api-1:8787,28080=sand-bench-enterprise-web-1:80,8090=sand-bench-enterprise-dbviewer-1:8090,8091=sand-bench-enterprise-testhub-1:8091}
+    networks: [default, sandbench]
     tmpfs:
       - /run/gpw:mode=0700,size=1m
+networks:
+  # Sand Bench's own network (deploy/sandbench-local/README.md): start Sand Bench before the workers.
+  sandbench:
+    external: true
+    name: sand-bench-enterprise_default

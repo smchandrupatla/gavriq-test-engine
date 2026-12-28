@@ -10,7 +10,7 @@ import { sql } from './gpw-stability.mjs';
 const tenant = 'admin/tenants/tenant_default/';
 const dir = 'secrets/gpw';
 const secret = () => randomBytes(24).toString('base64url') + 'aZ9!';
-const docker = (args,input) => execFileSync('docker',args,{encoding:'utf8',input,windowsHide:true,timeout:60000,maxBuffer:16<<20});
+const docker = (args,input) => execFileSync('docker',args,{encoding:'utf8',input,windowsHide:true,timeout:180000,maxBuffer:16<<20});
 async function call(route, token, body, method=body?'POST':'GET', extra={}) {
   const response = await fetch((process.env.SB_LOCAL_API_URL||'http://127.0.0.1:8787').replace(/\/+$/,'')+'/api/v1/'+route, {
     method,redirect:'error',signal:AbortSignal.timeout(30000),
@@ -49,14 +49,24 @@ export function allocate(workers,previous={}) {
   return map;
 }
 export function inventory(count) {
+  const workers=runningWorkers();
+  if (workers.length!==count) throw Error('Expected '+count+' running worker containers, found '+workers.length);
+  return workers;
+}
+/** The worker ids of every running local worker container, each checked for its memory-only identity storage. */
+export function runningWorkers() {
+  return runningWorkerStarts().map(w=>w.worker);
+}
+/** Each running worker's id with when its container last started (a restart empties its identity file). */
+export function runningWorkerStarts() {
   const ids=docker(['ps','-q','--filter','label=com.docker.compose.project=gavriq-test-engine',
     '--filter','label=com.docker.compose.service=test-engine-worker']).trim().split(/\s+/).filter(Boolean);
-  if (ids.length!==count) throw Error('Expected '+count+' running worker containers, found '+ids.length);
+  if (!ids.length) return [];
   const workers=JSON.parse(docker(['inspect',...ids]));
   return workers.map(c=>{
     if (!c.Config.Env.includes('GPW_DEDICATED_LOCAL=1') || !c.HostConfig.Tmpfs?.['/run/gpw'] ||
         !c.Id.startsWith(c.Config.Hostname)) throw Error('Missing isolated identity storage for '+c.Name);
-    return 'worker-'+c.Config.Hostname;
+    return {worker:'worker-'+c.Config.Hostname,startedAt:String(c.State?.StartedAt||'')};
   });
 }
 export async function checkProvisioning(count, canRaise=false) {
@@ -176,23 +186,91 @@ const WRITE_IDENTITY="const fs=require('fs'),p='/run/gpw/identity.json';const b=
  * without its identity takes no work. Unlike the full provisioning this changes no account, role or roster, signs in to
  * nothing and does not need a quiet queue; it only copies what an earlier provisioning saved. No password is logged.
  */
-export async function restoreIdentities(count) {
-  const workers=inventory(count);
-  const [snapshot]=sql(`select json_build_object('roster',coalesce(config->'worker_lanes','{}')) from environments where key='sand-bench-local'`);
-  const read=name=>existsSync(dir+'/'+name+'.json')?JSON.parse(readFileSync(dir+'/'+name+'.json','utf8')):null;
-  const restored=[], skipped=[], failed=[];
-  for (const worker of workers) {
-    const lane=snapshot.roster?.[worker];
-    const identity=Number.isInteger(lane)?identityFromRecords(worker,lane,read('te-worker-user-'+lane),read('gpw-admin-'+lane)):null;
-    if (!identity) { skipped.push(worker); continue; }
-    try { docker(['exec','-i',worker.slice(7),'node','-e',WRITE_IDENTITY],JSON.stringify(identity)); restored.push(worker); }
-    catch { failed.push(worker); }
+export async function restoreIdentities() {
+  return keepIdentities({once:true});
+}
+
+/**
+ * The lane each running worker should hold: a worker still in the roster keeps its lane, a new worker (a recreated
+ * container has a new id) gets the lowest lane no running worker holds, and workers that are gone leave the roster.
+ */
+export function relane(workers, roster={}) {
+  const kept=Object.fromEntries(Object.entries(roster||{}).filter(([w])=>workers.includes(w)));
+  return allocate([...workers],kept);
+}
+
+/**
+ * Which running workers need their identity put back this round: not those seen with it since their container last
+ * started (`confirmed`, worker -> startedAt), and not those that still have it (`has`). Marks the latter confirmed.
+ */
+export function needingRestore(starts, confirmed, has) {
+  const out=[];
+  for (const {worker,startedAt} of starts) {
+    if (confirmed.get(worker)===startedAt) continue;
+    if (has(worker)) { confirmed.set(worker,startedAt); continue; }
+    out.push({worker,startedAt});
   }
-  console.log('Restored '+restored.length+' worker identities'+(skipped.length?'; no saved identity for '+skipped.join(', ')+' (run the full provisioning in a quiet queue)':'')+(failed.length?'; could not reach '+failed.join(', ')+' (run this again)':''));
-  return {restored,skipped,failed};
+  return out;
+}
+
+function hasIdentity(worker) {
+  try { docker(['exec',worker.slice(7),'test','-s','/run/gpw/identity.json']); return true; } catch { return false; }
+}
+
+/**
+ * Keeps every local worker able to take work: every `intervalMs` it gives recreated workers a free lane, and puts the
+ * saved identity back into any worker whose memory-only file is empty (after a restart or a recreate). A worker without
+ * its identity takes no work at all, and until now only someone running --restore-identities by hand fixed that: on
+ * 2026-12-25 all 20 workers sat idle for five hours behind a queue of 1,100 cases. Changes no account and signs in to
+ * nothing; passwords travel only over stdin into the worker, never to the log.
+ */
+export async function keepIdentities({intervalMs=30000,once=false,log=console.log}={}) {
+  const read=name=>existsSync(dir+'/'+name+'.json')?JSON.parse(readFileSync(dir+'/'+name+'.json','utf8')):null;
+  // A worker seen with its identity is not looked inside again until its container starts again: Docker is slow under load.
+  const confirmed=new Map();
+  // A worker without saved accounts is reported once per container start, not every round.
+  const reported=new Map();
+  for (;;) {
+    try {
+      const starts=runningWorkerStarts();
+      const workers=starts.map(w=>w.worker);
+      if (workers.length) {
+        const [snapshot]=sql(`select json_build_object('roster',coalesce(config->'worker_lanes','{}')) from environments where key='sand-bench-local'`);
+        const roster=snapshot?.roster||{};
+        const next=relane(workers,roster);
+        const moved=workers.filter(w=>roster[w]!==next[w]);
+        const stale=Object.keys(roster).filter(w=>!workers.includes(w));
+        if (moved.length || stale.length) {
+          // Every key is a checked worker id and every value an integer, so the literal is safe to inline.
+          const [saved]=sql(`update environments set config=jsonb_set(config,'{worker_lanes}','${JSON.stringify(next)}'::jsonb), updated_at=now()
+            where key='sand-bench-local' returning config->'worker_lanes'`);
+          if (!saved || !workers.every(w=>saved[w]===next[w])) throw Error('the roster was not saved');
+          log(`[keep-identities] roster: ${moved.length} worker(s) given a lane, ${stale.length} gone worker(s) removed`);
+        }
+        const restored=[], noRecord=[], failed=[];
+        for (const {worker,startedAt} of needingRestore(starts,confirmed,hasIdentity)) {
+          const lane=next[worker];
+          const identity=identityFromRecords(worker,lane,read('te-worker-user-'+lane),read('gpw-admin-'+lane));
+          if (!identity) {
+            if (reported.get(worker)!==startedAt) { reported.set(worker,startedAt); noRecord.push(worker+' (lane '+lane+')'); }
+            continue;
+          }
+          try { docker(['exec','-i',worker.slice(7),'node','-e',WRITE_IDENTITY],JSON.stringify(identity)); restored.push(worker); confirmed.set(worker,startedAt); }
+          catch { failed.push(worker); }
+        }
+        if (restored.length || noRecord.length || failed.length)
+          log(`[keep-identities] ${new Date().toISOString()} restored ${restored.length}`+
+            (noRecord.length?`; no saved accounts for ${noRecord.join(', ')} (run the full provisioning in a quiet queue)`:'')+
+            (failed.length?`; could not reach ${failed.join(', ')} (tried again next round)`:''));
+      }
+    } catch (e) { log(`[keep-identities] ${new Date().toISOString()} ${e.message}`); }
+    if (once) return;
+    await sleep(intervalMs);
+  }
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  if (process.argv.includes('--restore-identities')) await restoreIdentities(Number(process.env.WORKER_REPLICAS||40));
+  if (process.argv.includes('--keep-identities')) await keepIdentities({once:process.argv.includes('--once')});
+  else if (process.argv.includes('--restore-identities')) await restoreIdentities();
   else await provision(Number(process.env.WORKER_REPLICAS||40),process.argv.includes('--raise-limit-to-240'));
 }

@@ -16,9 +16,9 @@ Owner decision, 2026-12-20. Whatever runs work, in whichever loop: **(0) cases n
 
 Rules and enforcement: `docs/EXECUTION-PRIORITY.md`, `apps/api/src/priority.ts` (the claim order), `tests/priority.test.ts`. Callers set `metadata.priority_tier` (0, 1, 2 or 3) on the runs they queue.
 
-## Jira worker: never merges, `worker-go` is the owner's (standing instruction)
+## Jira worker: takes KAN issues on its own, never merges (standing instruction)
 
-The Jira worker (`apps/jira-worker/`, operating notes `docs/JIRA-WORKER.md`) takes Sand Bench KAN issues, builds and proves them, and closes them only when a code check passes. Three rules hold for every agent here:
+The Jira worker (`apps/jira-worker/`, operating notes `docs/JIRA-WORKER.md`) takes Sand Bench KAN issues, builds and proves them, and closes them only when a code check passes. **Owner decision, 2026-12-28:** it takes any open KAN issue on its own whenever the engine's workers are idle (it asks `GET /api/v1/workers/allocation` before each new issue); `worker-go` is no longer needed. Three rules hold for every agent here:
 - The test cases its commits and PRs add or change follow the plain-language test-case rule above (`.github/skills/plain-language-test-cases/SKILL.md`, `.github/skills/test-case-lifecycle/SKILL.md`).
 - It never merges, force-pushes or uses `--admin`: its PRs wait for Sand Bench's merge agent and `scripts/pr-merger/poll.mjs`.
-- `worker-go` is the owner's label: no agent adds it; it is the owner's go-ahead for a planned issue.
+- No agent adds the `worker-go` label (the worker's code refuses to); the worker no longer waits for it.

@@ -36,6 +36,9 @@ services:
       HOST: "0.0.0.0"
       API_INTERNAL_PORT: "18787"
       SIT_INTERNAL_PORT: "18098"
+      # The 192 MB default heap cap suits Render's 512 MB container; here a run of thousands of cases ran the API out of
+      # heap 7 times an hour (2026-12-27), dropping every claim and result in flight.
+      ENGINE_API_HEAP_MB: ${ENGINE_API_HEAP_MB:-1536}
       RBAC_ENABLED: "false"
       JWT_SECRET: ${TEST_ENGINE_JWT_SECRET:-}
       AUTO_SEED: ${AUTO_SEED:-true}

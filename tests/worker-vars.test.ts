@@ -14,17 +14,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const WORKER = readFileSync(path.join(here, '..', 'apps', 'worker', 'src', 'worker.ts'), 'utf8');
 
 describe('worker buildVars — per-worker user pool pin', () => {
-  it('declares POOL_SIZE + ADMIN_POOL_SIZE matching the catalog', () => {
-    assert.match(WORKER, /const POOL_SIZE = 8;/);
-    assert.match(WORKER, /const ADMIN_POOL_SIZE = 2;/);
-  });
-
-  it('hashes WORKER_ID to pin the worker to a stable slot (same algorithm as user-pool.ts)', () => {
-    const fn = WORKER.match(/function workerPoolSlot\(workerId: string, mod: number\): number \{([\s\S]*?)\n\}/);
-    assert.ok(fn, 'workerPoolSlot must be present');
-    // The 32-bit djb2 variant used by catalog/user-pool.ts.
-    assert.match(fn![1]!, /\(\(h << 5\) - h \+ workerId\.charCodeAt\(i\)\) \| 0/);
-    assert.match(fn![1]!, /Math\.abs\(h\) % mod/);
+  it('pins the worker to a pool slot with the catalog\'s own hash and pool sizes, imported, not copied', () => {
+    assert.match(WORKER, /import \{ ADMIN_POOL_SIZE, POOL_SIZE, hashSlot \} from '\.\.\/\.\.\/api\/src\/catalog\/user-pool\.js';/);
+    assert.match(WORKER, /const uSlot = hashSlot\(WORKER_ID, POOL_SIZE\);/);
+    assert.match(WORKER, /const aSlot = hashSlot\(\`\${WORKER_ID}:admin\`, ADMIN_POOL_SIZE\);/);
   });
 
   it('exposes {{worker_id}} / {{worker_slot}} / {{worker_user}} / {{worker_pass}} / {{worker_admin}} to runners', () => {

@@ -4,7 +4,8 @@
  * Pure rules, no Jira or engine calls. The caller searches tier by tier with `buildPickJql(tier, knownKeys)`: Bugs, then
  * Tasks, then every other type, each search ordered by Jira (High before Low, oldest first) and without the issues the
  * worker already holds (`knownKeys`). `rank` orders a page again in code, `isEligible` drops the ones the worker must not
- * touch, and `needsGoAhead` says whether the owner has to say yes first. Issue text is only ever matched against fixed
+ * touch. The worker builds every issue it takes without waiting for a go-ahead (owner decision 2026-12-28); `needsGoAhead`
+ * is kept for the engine's own work list (apps/api/src/work-items.ts). Issue text is only ever matched against fixed
  * words here; it is never read as an instruction.
  */
 
@@ -37,7 +38,6 @@ export interface Eligibility {
 
 /** Labels that take an issue out of the worker's hands for good. */
 const EXCLUDED_LABELS = ['worker-parked', 'needs-owner', 'worker-done'] as const;
-const GO_AHEAD_LABEL = 'needs-go-ahead';
 const GO_LABEL = 'worker-go';
 
 const TYPE_ORDER = ['bug', 'task'];
@@ -109,7 +109,6 @@ export function buildPickJql(tier: PickTier, knownKeys: readonly string[] = []):
     'statusCategory != Done',
     TIER_CLAUSE[tier],
     `(labels is EMPTY OR labels not in (${excluded}))`,
-    `(labels is EMPTY OR labels not in ("${GO_AHEAD_LABEL}") OR labels = "${GO_LABEL}")`,
     ...(keys.length ? [`key not in (${keys.join(', ')})`] : []),
   ].join(' AND ');
   return `${where} ORDER BY priority DESC, created ASC`;
@@ -122,7 +121,7 @@ const PARKED_OR_CLOSED = ['parked', 'closed'];
  * The keys a search for `tier` need not return, most useful first (the search names only the first `MAX_EXCLUDED_KEYS`):
  * the recorded issues of the tier's type that are in work, then every issue the worker set aside (their type is not
  * recorded, so they are left out of every tier), then the tier's parked and closed issues (Jira's labels and status keep
- * most of those out anyway). Never a planned issue: it comes back through a pick once the owner has added `worker-go`.
+ * most of those out anyway). Never a planned issue (left by the code before 2026-12-28): it comes back through a pick and is built.
  */
 export function knownKeys(
   state: { issues: Record<string, { stage: string; type: string }>; skipped: Record<string, string> },
@@ -222,9 +221,6 @@ export function isEligible(c: Candidate, ctx: EligibilityContext): Eligibility {
   for (const label of EXCLUDED_LABELS) {
     if (hasLabel(c, label)) return { ok: false, reason: `labelled ${label}` };
   }
-  if (hasLabel(c, GO_AHEAD_LABEL) && !hasLabel(c, GO_LABEL)) {
-    return { ok: false, reason: 'waiting for go-ahead' };
-  }
   if (typeof c.key === 'string' && Object.hasOwn(ctx.skipped, c.key)) {
     const why = ctx.skipped[c.key];
     return { ok: false, reason: why ? `skipped: ${why}` : 'skipped' };
@@ -242,7 +238,8 @@ export function isEligible(c: Candidate, ctx: EligibilityContext): Eligibility {
 }
 
 /**
- * True when the owner has to add `worker-go` before the worker starts building.
+ * True when an item on the engine's work list (apps/api/src/work-items.ts) waits for a person's go. The Jira worker no
+ * longer asks it: it builds every issue it takes.
  *
  * Large issues wait (large by type, by security-sensitive words, or because the review sized it large). `storiesAuto` lifts
  * the wait only for Stories and Features that are not security-sensitive: Epics, security-sensitive work, and a Bug or Task
