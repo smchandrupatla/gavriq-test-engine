@@ -8,6 +8,11 @@
 #
 # So this overlay changes no address and no port. It only puts memory ceilings on the two
 # containers, because the Docker VM is shared with many other containers.
+#
+# Sign-in: the desk requires a login on everything except /health and /ready. Its default account is
+# admin / password (the owner's choice for local test tools, docs/desk-login.md in the desk). Engine cases and
+# scripts call it with HTTP Basic, for example curl -u admin:password http://127.0.0.1:18092/app/status.
+# To use another account, set DESK_ADMIN_USER and DESK_ADMIN_PASSWORD for the desk, and change the callers.
 name: gavriq-mq-desk
 services:
   mqportal:

@@ -327,7 +327,8 @@ function appBranch(branch: string): { repo: RepoName; key: string } | undefined 
  * engineRoot); otherwise this throws. Then git is asked (`git worktree list --porcelain` in the owning repository) and the
  * path must be a registered worktree on a branch this app names for that key (`fix/<key>-...` for Sand Bench,
  * `claude/jira-<key>-...` for the engine). If it is not, nothing more runs (no link removal, no remove) and this returns
- * false without throwing. Only then is the worktree's `node_modules` link removed (Sand Bench's and the engine's alike),
+ * false without throwing. A worktree with uncommitted changes (`git status --porcelain`) is kept: this throws, naming it.
+ * Only then is the worktree's `node_modules` link removed (Sand Bench's and the engine's alike),
  * without following it, and the worktree removed with `git worktree remove --force`.
  */
 export function removeWorktree(p: RepoPaths, worktreePath: string, exec: Exec = defaultExec): boolean {
@@ -353,6 +354,11 @@ export function removeWorktree(p: RepoPaths, worktreePath: string, exec: Exec = 
   );
   const made = registered?.branch?.startsWith('refs/heads/') ? appBranch(registered.branch.slice('refs/heads/'.length)) : undefined;
   if (!made || made.repo !== repo || made.key !== key) return false;
+
+  // Uncommitted work is never thrown away: the worktree is kept for the operator (and `--retry` finds it again).
+  // autocrlf=true for this look only: these checkouts mix CRLF and LF, and line endings alone are not work.
+  const dirty = exec('git', ['-c', 'core.autocrlf=true', 'status', '--porcelain'], target).trim();
+  if (dirty) throw new Error(`kept ${target}: it has uncommitted changes (${dirty.split(/\r?\n/).length} path${dirty.includes('\n') ? 's' : ''})`);
 
   // Before the forced remove, for either repository: git must never meet the link, or it could delete through it.
   removeNodeModulesLink(target);

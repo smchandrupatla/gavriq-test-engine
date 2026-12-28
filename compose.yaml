@@ -36,6 +36,9 @@ services:
       HOST: "0.0.0.0"
       API_INTERNAL_PORT: "18787"
       SIT_INTERNAL_PORT: "18098"
+      # The 192 MB default heap cap suits Render's 512 MB container; here a run of thousands of cases ran the API out of
+      # heap 7 times an hour (2026-12-27), dropping every claim and result in flight.
+      ENGINE_API_HEAP_MB: ${ENGINE_API_HEAP_MB:-1536}
       RBAC_ENABLED: "false"
       JWT_SECRET: ${TEST_ENGINE_JWT_SECRET:-}
       AUTO_SEED: ${AUTO_SEED:-true}
@@ -64,7 +67,9 @@ services:
       # target so a slow case profile has headroom.
       WORKER_SCALE_MAX: ${WORKER_SCALE_MAX:-40}
       AUTO_SCALE_WORKERS: ${AUTO_SCALE_WORKERS:-1}
+      # Where the API finds each application's checkout inside this container (GPW_<KEY>_ROOT, gpw-context.ts). The mounts are below.
       GPW_SAND_BENCH_ROOT: /gpw/sand-bench
+      GPW_GAVRIQ_SFS_ENTERPRISE_ROOT: /gpw/gavriq-sfs-enterprise
       GPW_PUBLIC_URL: ${GPW_PUBLIC_URL:-}
       GPW_DIAGNOSIS: ${GPW_DIAGNOSIS:-off}
       GPW_CONFLUENCE_URL: ${GPW_CONFLUENCE_URL:-}
@@ -115,6 +120,14 @@ services:
       - ${GPW_SAND_BENCH_ROOT:-../sand-bench-enterprise}/apps/app-assist/overview.mjs:/gpw/sand-bench/apps/app-assist/overview.mjs:ro
       - ${GPW_SAND_BENCH_ROOT:-../sand-bench-enterprise}/scripts/gate:/gpw/sand-bench/scripts/gate:ro
       - ${GPW_SAND_BENCH_ROOT:-../sand-bench-enterprise}/scripts/deploy/pre-deploy-checks.mjs:/gpw/sand-bench/scripts/deploy/pre-deploy-checks.mjs:ro
+      # The same for GAVRIQ SFS Enterprise: the rule documents and code its profile in config/gpw.json names, read-only. Without
+      # GPW_GAVRIQ_SFS_ENTERPRISE_ROOT in .env the mounts are empty placeholders and SFS runs are refused with that reason;
+      # nothing is created beside your checkouts. Its .env.local and .git stay out.
+      - ${GPW_GAVRIQ_SFS_ENTERPRISE_ROOT:-./.tmp/no-checkout/gavriq-sfs-enterprise}/README.md:/gpw/gavriq-sfs-enterprise/README.md:ro
+      - ${GPW_GAVRIQ_SFS_ENTERPRISE_ROOT:-./.tmp/no-checkout/gavriq-sfs-enterprise}/docs:/gpw/gavriq-sfs-enterprise/docs:ro
+      - ${GPW_GAVRIQ_SFS_ENTERPRISE_ROOT:-./.tmp/no-checkout/gavriq-sfs-enterprise}/apps/app-assist/src:/gpw/gavriq-sfs-enterprise/apps/app-assist/src:ro
+      - ${GPW_GAVRIQ_SFS_ENTERPRISE_ROOT:-./.tmp/no-checkout/gavriq-sfs-enterprise}/web/sfs/assets:/gpw/gavriq-sfs-enterprise/web/sfs/assets:ro
+      - ${GPW_GAVRIQ_SFS_ENTERPRISE_ROOT:-./.tmp/no-checkout/gavriq-sfs-enterprise}/infra/integration/sandbench/lib:/gpw/gavriq-sfs-enterprise/infra/integration/sandbench/lib:ro
       # Remote-execution trigger config: file-edit, no restart needed.
       - type: bind
         source: ./config
@@ -199,6 +212,11 @@ services:
       # Password of the staging operator pool (pool.op0…): one identity per identity
       # lane, set by deploy/staging/user-pool.mjs. Fictional, staging only.
       SB_STAGING_POOL_PASSWORD: ${SB_STAGING_POOL_PASSWORD:-SandBench-Pool-Stage-01}
+      # GAVRIQ SFS Enterprise (targets/gavriq-sfs-enterprise): the dev-only demo password its dev personas sign in with,
+      # and the intake machine key SFS was started with (SFS_INTAKE_API_KEY in its .env.local). No default: without them
+      # the SFS cases that sign in or use the key fail at sign-in, and nothing is guessed.
+      SFS_DEV_PASSWORD: ${SFS_DEV_PASSWORD:-}
+      SFS_INTAKE_API_KEY: ${SFS_INTAKE_API_KEY:-}
     volumes:
       - type: bind
         source: ./secrets/sb-viewer

@@ -12,6 +12,7 @@ import { CronError, describeCron, isValidTimezone, nextRun, parseCron, upcoming 
 import { describeTarget, legacyTarget, normalizeTarget, TargetError, type RunTarget } from './target.js';
 import { DEFAULT_APPLICATION_KEY } from '../app-config.js';
 import { RUNNABLE_SQL } from '../suspension.js';
+import { environmentRefusal } from '../run-guards.js';
 
 export { CronError, TargetError };
 
@@ -88,13 +89,21 @@ export type FireResult = {
   case_count: number;
 };
 
+/** The environment asked for, or null when none was. */
 async function environmentId(db: Db, ref?: string | null): Promise<string | null> {
-  if (ref) {
-    const { rows } = await db.query(`SELECT id FROM environments WHERE id::text = $1 OR key = $1`, [ref]);
-    if (!rows[0]) throw new SchedulerError(400, `Unknown environment ${ref}`);
-    return rows[0].id;
-  }
-  const { rows } = await db.query(`SELECT id FROM environments WHERE key IN ('local-dev','sandbox') ORDER BY key LIMIT 1`);
+  if (!ref) return null;
+  const { rows } = await db.query(`SELECT id FROM environments WHERE id::text = $1 OR key = $1`, [ref]);
+  if (!rows[0]) throw new SchedulerError(400, `Unknown environment ${ref}`);
+  return rows[0].id;
+}
+
+/** The environment an application runs on when nobody named one: an active one that says it is for this application, a local one first, never a hosted or production one. */
+async function defaultEnvironment(db: Db, application: string): Promise<string | null> {
+  const { rows } = await db.query(
+    `SELECT id FROM environments
+      WHERE status = 'active' AND env_type IN ('localhost','docker','development','integration')
+        AND (config->'applications' ? $1 OR config->>'application_key' = $1)
+      ORDER BY (key = $1 || '-local') DESC, (env_type IN ('localhost','docker')) DESC, key LIMIT 1`, [application]);
   return rows[0]?.id ?? null;
 }
 
@@ -122,24 +131,42 @@ export async function fire(db: Db, input: FireInput): Promise<FireResult> {
     return { outcome: 'skipped_empty', run_id, case_count: 0 };
   }
 
-  const env = await environmentId(db, input.environment_id);
-  const prefix = input.trigger === 'schedule' ? 'sched' : input.trigger === 'event' ? 'evt' : 'run';
-  const key = `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  const { rows } = await db.query(
-    `INSERT INTO executions (key, requested_by, test_case_ids, environment_id, status, trigger_source, metadata)
-     VALUES ($1,$2,$3,$4,'queued',$5,$6::jsonb) RETURNING id, key`,
-    [
-      key, input.requested_by, caseIds, env,
-      input.trigger === 'event' ? 'ci' : input.trigger,
-      JSON.stringify({
-        target: input.target, label: input.label ?? null,
-        ...(input.schedule ? { schedule_id: input.schedule.id, schedule_name: input.schedule.name } : {}),
-      }),
-    ]
+  // One execution per application: a worker runs an execution against one application, so a mixed one can never start.
+  const chosen = await environmentId(db, input.environment_id);
+  const { rows: owners } = await db.query<{ app: string; ids: string[] }>(
+    `SELECT a.key AS app, array_agg(tc.id ORDER BY array_position($1::uuid[], tc.id)) AS ids
+       FROM test_cases tc JOIN applications a ON a.id = tc.application_id WHERE tc.id = ANY($1::uuid[]) GROUP BY a.key ORDER BY a.key`,
+    [caseIds]
   );
-  const execution = rows[0] as { id: string; key: string };
-  const run_id = await record('queued', caseIds.length, execution.id, null);
-  return { outcome: 'queued', run_id, execution, case_count: caseIds.length };
+  const { rows: chosenRow } = chosen ? await db.query(`SELECT key, config FROM environments WHERE id = $1`, [chosen]) : { rows: [] as any[] };
+  const prefix = input.trigger === 'schedule' ? 'sched' : input.trigger === 'event' ? 'evt' : 'run';
+  const group = `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const queued: Array<{ id: string; key: string; cases: number }> = [];
+  const notes: string[] = [];
+  for (const owner of owners) {
+    const refusal = chosenRow[0] ? environmentRefusal(chosenRow[0] as any, [owner.app]) : null;
+    const env = chosen ?? (await defaultEnvironment(db, owner.app));
+    if (refusal || !env) { notes.push(refusal ?? `${owner.app} was left out: it has no local environment, so choose one`); continue; }
+    const { rows } = await db.query(
+      `INSERT INTO executions (key, requested_by, test_case_ids, environment_id, status, trigger_source, metadata)
+       VALUES ($1,$2,$3,$4,'queued',$5,$6::jsonb) RETURNING id, key`,
+      [
+        owners.length > 1 ? `${group}-${owner.app}` : group, input.requested_by, owner.ids, env,
+        input.trigger === 'event' ? 'ci' : input.trigger,
+        JSON.stringify({
+          target: input.target, label: input.label ?? null, application_key: owner.app,
+          ...(owners.length > 1 ? { run_group: group } : {}),
+          ...(input.schedule ? { schedule_id: input.schedule.id, schedule_name: input.schedule.name } : {}),
+        }),
+      ]
+    );
+    queued.push({ ...(rows[0] as { id: string; key: string }), cases: owner.ids.length });
+  }
+  if (!queued.length) throw new SchedulerError(400, notes.join('. ') || 'The target has no cases that belong to an application');
+  const count = queued.reduce((n, q) => n + q.cases, 0);
+  const { cases: _cases, ...execution } = queued[0]!;
+  const run_id = await record('queued', count, execution.id, notes.length ? notes.join('. ') : null);
+  return { outcome: 'queued', run_id, execution, case_count: count };
 }
 
 // ---------------------------------------------------------------------------

@@ -26,7 +26,7 @@
  * execution; the loop parks.
  */
 import type { FastifyInstance } from 'fastify';
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -35,7 +35,8 @@ import { createReseedQueue } from '../reseed-queue.js';
 import { audit } from '../middleware/rbac.js';
 import { fixerMode, recordFixAction, resumeAfterPatch, setCaseAside } from '../run-fix-loop.js';
 import { findCaseSource } from './catalog-source.js';
-import { checkCaseLiteral, spliceCaseText } from '../catalog/literal-check.js';
+import { checkCaseLiteral } from '../catalog/literal-check.js';
+import { editCatalogFile } from '../catalog/file-edit.js';
 import { changesOnlyNotes, EMPTY_ANSWERS_BEFORE_SET_ASIDE } from '../fix-patch-kind.js';
 import { authorize, blocked, modelGuidance } from '../gpw-context.js';
 
@@ -374,49 +375,41 @@ export async function fixProposalRoutes(app: FastifyInstance) {
         return reply.status(400).send({ error: 'source_file must resolve inside apps/api/src/catalog/' });
       }
 
-      const fileTextBefore = readFileSync(absFile, 'utf8');
-      if (!fileTextBefore.includes(before)) {
+      if (!readFileSync(absFile, 'utf8').includes(before)) {
         await markRejected(proposal.id, 'before_source not found in current file (stale patch?)', b);
         await resumeAfterPatch(proposal.run_id, 'rejected');
         return reply.status(409).send({ error: 'before_source does not match the current file contents' });
       }
-      // Cut and join, never a replace with a replacement string: see spliceCaseText for what "$'" in a replacement did to this file.
-      const spliced = spliceCaseText(fileTextBefore, before, after);
-      if ('error' in spliced) {
-        await markRejected(proposal.id, `Refused the replacement: ${spliced.error}`, b);
-        if (!REVIEW_SOURCES.includes(proposal.rationale_inputs?.source)) await resumeAfterPatch(proposal.run_id, 'rejected');
-        return reply.status(422).send({ error: `The replacement cannot be written: ${spliced.error}` });
-      }
-      const fileTextAfter = spliced.text;
-      // Snapshot the full file so a sibling-regression later can revert this
-      // one proposal without replaying every proposal applied in between.
-      await query(
-        `UPDATE fix_proposals SET
-           status = 'applied', classification = $2, rationale = $3, rationale_inputs = $4::jsonb,
-           before_source = $5, after_source = $6, diff = $7, signature = COALESCE($8, signature), commit_sha = $9,
-           siblings_snapshot = jsonb_build_object('file_text_before', $10::text),
-           completed_at = now(), updated_at = now()
-         WHERE id = $1`,
-        [
-          proposal.id,
-          classification,
-          String(b.rationale || '').slice(0, 8000),
-          JSON.stringify(b.rationale_inputs || {}),
-          before,
-          after,
-          typeof b.diff === 'string' ? b.diff.slice(0, 64 * 1024) : null,
-          typeof b.signature === 'string' ? b.signature.slice(0, 128) : null,
-          typeof b.commit_sha === 'string' ? b.commit_sha.slice(0, 64) : null,
-          fileTextBefore,
-        ]
-      );
-
+      // Written under the file's lock, and marked applied only once the write is on disk (catalog/file-edit.ts).
+      let refused: string | null;
       try {
-        writeFileSync(absFile, fileTextAfter, 'utf8');
+        refused = await editCatalogFile(absFile, before, after, () => query(
+          `UPDATE fix_proposals SET
+             status = 'applied', classification = $2, rationale = $3, rationale_inputs = $4::jsonb,
+             before_source = $5, after_source = $6, diff = $7, signature = COALESCE($8, signature), commit_sha = $9,
+             completed_at = now(), updated_at = now()
+           WHERE id = $1`,
+          [
+            proposal.id,
+            classification,
+            String(b.rationale || '').slice(0, 8000),
+            JSON.stringify(b.rationale_inputs || {}),
+            before,
+            after,
+            typeof b.diff === 'string' ? b.diff.slice(0, 64 * 1024) : null,
+            typeof b.signature === 'string' ? b.signature.slice(0, 128) : null,
+            typeof b.commit_sha === 'string' ? b.commit_sha.slice(0, 64) : null,
+          ]
+        ));
       } catch (err) {
         await markRejected(proposal.id, `Write failed: ${(err as Error).message}`, b);
         await resumeAfterPatch(proposal.run_id, 'rejected');
         return reply.status(500).send({ error: 'Could not write catalog file', detail: (err as Error).message });
+      }
+      if (refused) {
+        await markRejected(proposal.id, `Refused the replacement: ${refused}`, b);
+        if (!REVIEW_SOURCES.includes(proposal.rationale_inputs?.source)) await resumeAfterPatch(proposal.run_id, 'rejected');
+        return reply.status(422).send({ error: `The replacement cannot be written: ${refused}` });
       }
 
       // Reseed via the same tsx subprocess as /api/v1/ops/seed-sandbench. We
@@ -474,25 +467,19 @@ export async function fixProposalRoutes(app: FastifyInstance) {
       await query(`UPDATE fix_proposals SET status = 'pending', reason = $2 WHERE id = $1`, [proposal.id, 'Source changed after the proposal was generated']);
       return reply.status(409).send({ error: 'Proposal is stale because the case source changed' });
     }
-    const spliced = spliceCaseText(fileTextBefore, before, after);
-    if ('error' in spliced) {
-      await query(`UPDATE fix_proposals SET status = 'rejected', reason = $2, completed_at = now(), updated_at = now() WHERE id = $1`, [proposal.id, `Refused the replacement: ${spliced.error}`.slice(0, 500)]);
-      return reply.status(422).send({ error: `The replacement cannot be written: ${spliced.error}` });
-    }
-    const fileTextAfter = spliced.text;
+    let refused: string | null;
     try {
-      writeFileSync(absFile, fileTextAfter, 'utf8');
+      refused = await editCatalogFile(absFile, before, after, () => query(
+        `UPDATE fix_proposals SET status = 'applied', reason = 'Approved by operator', completed_at = now(), updated_at = now() WHERE id = $1`,
+        [proposal.id]));
     } catch (err) {
       await query(`UPDATE fix_proposals SET status = 'pending', reason = $2 WHERE id = $1`, [proposal.id, `Write failed: ${(err as Error).message}`]);
       return reply.status(500).send({ error: 'Could not write catalog file' });
     }
-    await query(
-      `UPDATE fix_proposals SET status = 'applied', reason = 'Approved by operator',
-         siblings_snapshot = jsonb_build_object('file_text_before', $2::text),
-         completed_at = now(), updated_at = now()
-       WHERE id = $1`,
-      [proposal.id, fileTextBefore]
-    );
+    if (refused) {
+      await query(`UPDATE fix_proposals SET status = 'rejected', reason = $2, completed_at = now(), updated_at = now() WHERE id = $1`, [proposal.id, `Refused the replacement: ${refused}`.slice(0, 500)]);
+      return reply.status(422).send({ error: `The replacement cannot be written: ${refused}` });
+    }
     spawnReseed();
     if (!REVIEW_SOURCES.includes(proposal.rationale_inputs?.source)) {
       await recordFixAction(proposal.run_id, 'rerun', `Operator approved the patch for ${proposal.case_key}; reseeding and resuming.`, { case_key: proposal.case_key, fix_proposal_id: proposal.id });
@@ -509,24 +496,35 @@ export async function fixProposalRoutes(app: FastifyInstance) {
     async (req, reply) => {
       const reason = String(req.body?.reason || 'Rejected by operator').slice(0, 500);
       const existing=(await query("SELECT * FROM fix_proposals WHERE id::text=$1",[req.params.id])).rows[0];
+      const markRejectedIfStill = async () => {
+        const { rows } = await query(
+          `UPDATE fix_proposals SET status = 'rejected', reason = $2, completed_at = now(), updated_at = now()
+            WHERE id::text = $1 AND status IN ('pending','claimed','applied') AND status=$3 RETURNING *`,
+          [req.params.id, reason, existing?.status]
+        );
+        return rows[0];
+      };
+      let proposal: any;
       if (existing?.status==='applied') {
         const decision=await proposalPolicy(existing,'apply');
         if (decision && !decision.ok) return reply.status(403).send(decision);
-      }
-      const { rows } = await query(
-        `UPDATE fix_proposals SET status = 'rejected', reason = $2, completed_at = now(), updated_at = now()
-          WHERE id::text = $1 AND status IN ('pending','claimed','applied') AND status=$3 RETURNING *`,
-        [req.params.id, reason, existing?.status]
-      );
-      if (!rows[0]) return reply.status(409).send({ error: 'Not a cancellable proposal' });
-      const proposal = rows[0];
-
-      // If an applied patch is being rejected, revert the file write.
-      if (proposal.before_source && proposal.source_file && proposal.siblings_snapshot?.file_text_before) {
-        const absFile = resolve(REPO_ROOT, proposal.source_file);
-        if (withinCatalog(absFile) && existsSync(absFile)) {
-          try { writeFileSync(absFile, String(proposal.siblings_snapshot.file_text_before), 'utf8'); spawnReseed(); } catch {}
+        // Undo only this fix: put its own before-text back in place of its after-text, so later fixes to other cases
+        // in the same file stay. When its after-text is no longer in the file (the case was changed since), refuse.
+        const absFile = resolve(REPO_ROOT, String(existing.source_file || ''));
+        if (!existing.before_source || !existing.after_source || !withinCatalog(absFile) || !existsSync(absFile)) {
+          return reply.status(409).send({ error: 'This fix cannot be undone: its catalogue file or its recorded change is missing. Change the case by hand instead.' });
         }
+        const refused = await editCatalogFile(absFile, existing.after_source, existing.before_source, async () => {
+          proposal = await markRejectedIfStill();
+          if (!proposal) throw Object.assign(new Error('Not a cancellable proposal'), { statusCode: 409 });
+        });
+        if (refused) {
+          return reply.status(409).send({ error: `This fix cannot be undone on its own because the case was changed after it (${refused}). Change the case by hand instead.` });
+        }
+        spawnReseed();
+      } else {
+        proposal = await markRejectedIfStill();
+        if (!proposal) return reply.status(409).send({ error: 'Not a cancellable proposal' });
       }
       if (!REVIEW_SOURCES.includes(proposal.rationale_inputs?.source)) {
         await recordFixAction(proposal.run_id, 'stop', `Operator rejected proposal for ${proposal.case_key}: ${reason}`, { fix_proposal_id: proposal.id });

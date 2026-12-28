@@ -49,7 +49,7 @@ const reportLines=['# Sand Bench worker evidence','',
   'The assignment column includes other runs on the shared engine. A case in an assigned batch may still be waiting to execute.','',
   '| Worker | Verified login slot | Completed reviews | Example reviewed case | Assigned run | Batch size |',
   '| --- | --- | --- | --- | --- | --- |'];
-const link=run=>run && /^run-[a-z0-9-]+$/i.test(run)?'['+run+'](http://127.0.0.1:8797/catalog/gpw.html?run='+run+')':'None';
+const link=run=>run && /^run-[a-z0-9-]+$/i.test(run)?'['+run+'](http://127.0.0.1:8797/#/workers/gpw?run='+run+')':'None';
 for (const id of [...workerIds].sort()) {
   const w=workers.find(item=>item.worker===id);
   const done=rows.filter(item=>item.reviewer===id);

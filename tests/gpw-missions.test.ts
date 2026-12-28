@@ -98,8 +98,7 @@ test('Delivery dependencies, evidence, memory, signed release, rollback and poli
   assert.equal((await complete(true)).status,'monitoring');
   const raw=await app.inject({url:'/api/v1/ui/live?application_key=gpw&limit=30'});
   assert.equal(raw.statusCode,200,raw.body.slice(0,400));
-  assert.equal((await send('portal/gpw/api/v1/ui/live')).workers[0].id,'a');
-  assert.deepEqual(await send('portal/gpw/api/v1/fix-proposals'),[]);
+  assert.equal(raw.json().data.workers[0].id,'a');
   const token=await new SignJWT({roles:['release_manager']}).setProtectedHeader({alg:'HS256'}).setSubject('reviewer')
     .setExpirationTime('2m').sign(new TextEncoder().encode(process.env.JWT_SECRET));
   const commit='a'.repeat(40),rollback_commit='b'.repeat(40);

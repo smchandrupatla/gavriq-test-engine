@@ -26,6 +26,7 @@ import { clampAttempts, fixLoopDefaultMaxAttempts, startFixLoop } from '../run-f
 import { autoFixDefaultOn, resolveAutoFix } from '../auto-fix-default.js';
 import { suspendedRemark } from '../suspension.js';
 import { estimateRun } from '../run-estimate.js';
+import { environmentRefusal, writesData } from '../run-guards.js';
 import { isFanOutExecution, isUnclaimed, rollupState } from '../run-rollup.js';
 import { DEFAULT_LANE_CAP, parseRunMode, validateRunMode } from '../run-modes.js';
 
@@ -261,10 +262,12 @@ export async function queueRun(r: RunRequest, actorId?: string | null, mission?:
   if (environment.status !== 'active') {
     return { status: 409, body: { error: `Environment is ${environment.status}`, environment: environment.key } };
   }
+  const foreign = environmentRefusal(environment as any, [application.key]);
+  if (foreign) return { status: 409, body: { error: foreign, code: 'environment_of_another_application' } };
 
   // Resolve keys from the database before checking the policy, including a
   // schedule firing or a request being replayed after a managed deployment.
-  const governed = r.trigger_source==='app-assist' || r.metadata?.gpw===true;
+  const governed = r.trigger_source==='gpw-task' || r.metadata?.gpw===true;
   let revision:string|undefined;
   if (governed) {
     const decision=await authorize(application.key,r.dry_run?'plan':'run');
@@ -352,6 +355,12 @@ export async function queueRun(r: RunRequest, actorId?: string | null, mission?:
   }
 
   const policy = (environment.safety_policy || {}) as Record<string, string>;
+  // Read the steps only where writes are prohibited: the writers are refused there whatever their category.
+  const writers = new Set<string>();
+  if (policy.write_api === 'prohibited') {
+    const { rows } = await query(`SELECT id, steps, validation_rules FROM test_cases WHERE application_id = $1 AND lifecycle NOT IN ('deprecated','archived')`, [application.id]);
+    for (const w of rows) if (writesData(w)) writers.add(w.id);
+  }
   const approved = new Set(strings(r.approved_categories) || []);
   const seen = new Set<string>();
   const excluded: Array<{ case_key: string; reason: string }> = [];
@@ -381,6 +390,11 @@ export async function queueRun(r: RunRequest, actorId?: string | null, mission?:
     const decision = policy[category];
     if (decision === 'prohibited' || (decision === 'approval_required' && !approved.has(category))) {
       excluded.push({ case_key: c.key, reason: `${category} is ${decision} on ${environment.key}` });
+      continue;
+    }
+    // Whatever its category: a case that writes never runs where the environment prohibits writes.
+    if (writers.has(c.id)) {
+      excluded.push({ case_key: c.key, reason: `it writes data, and write_api is prohibited on ${environment.key}` });
       continue;
     }
 

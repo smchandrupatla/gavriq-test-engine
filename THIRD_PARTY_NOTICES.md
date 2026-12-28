@@ -4,27 +4,7 @@ The proprietary LICENSE covers first-party software. Dependencies and container 
 
 | Dependency | Version | Declared license |
 | --- | --- | --- |
-| node_modules/@aws-sdk/checksums | 3.1000.29 | Apache-2.0 |
-| node_modules/@aws-sdk/client-s3 | 3.1121.0 | Apache-2.0 |
-| node_modules/@aws-sdk/core | 3.977.9 | Apache-2.0 |
-| node_modules/@aws-sdk/credential-provider-env | 3.972.70 | Apache-2.0 |
-| node_modules/@aws-sdk/credential-provider-http | 3.972.72 | Apache-2.0 |
-| node_modules/@aws-sdk/credential-provider-ini | 3.973.15 | Apache-2.0 |
-| node_modules/@aws-sdk/credential-provider-login | 3.972.77 | Apache-2.0 |
-| node_modules/@aws-sdk/credential-provider-node | 3.972.81 | Apache-2.0 |
-| node_modules/@aws-sdk/credential-provider-process | 3.972.70 | Apache-2.0 |
-| node_modules/@aws-sdk/credential-provider-sso | 3.973.14 | Apache-2.0 |
-| node_modules/@aws-sdk/credential-provider-web-identity | 3.972.76 | Apache-2.0 |
-| node_modules/@aws-sdk/middleware-sdk-s3 | 3.972.75 | Apache-2.0 |
-| node_modules/@aws-sdk/nested-clients | 3.997.44 | Apache-2.0 |
-| node_modules/@aws-sdk/signature-v4-multi-region | 3.996.46 | Apache-2.0 |
-| node_modules/@aws-sdk/token-providers | 3.1116.0 | Apache-2.0 |
-| node_modules/@aws-sdk/types | 3.974.5 | Apache-2.0 |
-| node_modules/@aws-sdk/xml-builder | 3.972.40 | Apache-2.0 |
-| node_modules/@aws/lambda-invoke-store | 0.3.0 | Apache-2.0 |
 | node_modules/@bazel/runfiles | 6.5.0 | Apache-2.0 |
-| node_modules/@cucumber/gherkin | 42.0.1 | MIT |
-| node_modules/@cucumber/messages | 34.2.1 | MIT |
 | node_modules/@esbuild/aix-ppc64 | 0.28.2 | MIT |
 | node_modules/@esbuild/android-arm | 0.28.2 | MIT |
 | node_modules/@esbuild/android-arm64 | 0.28.2 | MIT |
@@ -58,15 +38,6 @@ The proprietary LICENSE covers first-party software. Dependencies and container 
 | node_modules/@fastify/merge-json-schemas | 0.2.1 | MIT |
 | node_modules/@fastify/proxy-addr | 5.1.0 | MIT |
 | node_modules/@pinojs/redact | 0.4.0 | MIT |
-| node_modules/@playwright/test | 1.63.0 | Apache-2.0 |
-| node_modules/@playwright/test/node_modules/playwright | 1.63.0 | Apache-2.0 |
-| node_modules/@playwright/test/node_modules/playwright-core | 1.63.0 | Apache-2.0 |
-| node_modules/@smithy/core | 3.33.3 | Apache-2.0 |
-| node_modules/@smithy/credential-provider-imds | 4.5.2 | Apache-2.0 |
-| node_modules/@smithy/fetch-http-handler | 5.7.2 | Apache-2.0 |
-| node_modules/@smithy/node-http-handler | 4.11.3 | Apache-2.0 |
-| node_modules/@smithy/signature-v4 | 5.7.3 | Apache-2.0 |
-| node_modules/@smithy/types | 4.17.2 | Apache-2.0 |
 | node_modules/@types/d3-color | 3.1.3 | MIT |
 | node_modules/@types/d3-drag | 3.0.7 | MIT |
 | node_modules/@types/d3-interpolate | 3.0.4 | MIT |
@@ -86,7 +57,6 @@ The proprietary LICENSE covers first-party software. Dependencies and container 
 | node_modules/ajv/node_modules/fast-uri | 3.1.6 | BSD-3-Clause |
 | node_modules/atomic-sleep | 1.0.0 | MIT |
 | node_modules/avvio | 9.3.0 | MIT |
-| node_modules/bowser | 2.14.1 | MIT |
 | node_modules/classcat | 5.0.5 | MIT |
 | node_modules/cookie | 1.1.1 | MIT |
 | node_modules/core-util-is | 1.0.3 | MIT |
@@ -112,7 +82,6 @@ The proprietary LICENSE covers first-party software. Dependencies and container 
 | node_modules/fastq | 1.20.3 | ISC |
 | node_modules/find-my-way | 9.9.0 | MIT |
 | node_modules/fsevents | 2.3.2 | MIT |
-| node_modules/hash-wasm | 4.12.0 | MIT |
 | node_modules/immediate | 3.0.6 | MIT |
 | node_modules/inherits | 2.0.4 | ISC |
 | node_modules/ipaddr.js | 2.5.0 | MIT |
@@ -172,7 +141,6 @@ The proprietary LICENSE covers first-party software. Dependencies and container 
 | node_modules/thread-stream/node_modules/real-require | 1.0.0 | MIT |
 | node_modules/tmp | 0.2.7 | MIT |
 | node_modules/toad-cache | 3.7.4 | MIT |
-| node_modules/tslib | 2.8.1 | 0BSD |
 | node_modules/tsx | 4.23.13 | MIT |
 | node_modules/tsx/node_modules/fsevents | 2.3.3 | MIT |
 | node_modules/typescript | 5.9.3 | Apache-2.0 |

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { ENGINE_CASES, ENGINE_SUITES, ENGINE_TYPES } from '../apps/api/src/catalog/engine-cases.ts';
 import { SANDBENCH_ALL_CASES as SANDBENCH_CASES } from '../apps/api/src/catalog/sandbench-catalog.js';
+import { SFS_CASES } from '../apps/api/src/catalog/sfs-cases.ts';
 import { ARTEFACT, FIXTURES, ISOLATED } from '../apps/api/src/catalog/engine-case-kit.ts';
 import { TYPE_TO_ENUM } from '../apps/api/src/catalog/types.ts';
 
@@ -13,7 +14,7 @@ const typeKeys = ENGINE_TYPES.map((t) => t.key.toLowerCase());
 
 describe('Test Engine self-test catalogue', () => {
   it('keeps catalog cases independent of suite order and other cases', () => {
-    for (const testCase of [...ENGINE_CASES, ...SANDBENCH_CASES]) {
+    for (const testCase of [...ENGINE_CASES, ...SANDBENCH_CASES, ...SFS_CASES]) {
       const contract = `${testCase.description}\n${testCase.preconditions}`;
       assert.doesNotMatch(
         contract,
@@ -33,7 +34,7 @@ describe('Test Engine self-test catalogue', () => {
     const ACTION_URL = /\/(stage|transitions|validate|rotate|execute|claim|cancel|finish|dummy|close|verify|accept|reject|resolve|archive|promote|publish|discard|withdraw|revoke|dispatch|replay|results)(\/|\b)/i;
     const JUSTIFICATIONS = new Set(['tests-interaction', 'tests-idempotency', 'tests-independence', 'pending-split']);
     const problems: string[] = [];
-    for (const c of [...ENGINE_CASES, ...SANDBENCH_CASES]) {
+    for (const c of [...ENGINE_CASES, ...SANDBENCH_CASES, ...SFS_CASES]) {
       if (c.method !== 'http') continue;
       const perEndpoint = new Map<string, number>();
       for (const step of stepsOf(c)) {
@@ -207,7 +208,7 @@ describe('Test Engine self-test catalogue', () => {
   it('does not hard-code a persona username in any step body', () => {
     const FORBIDDEN = /^(admin|operator\.acme|analyst\.acme|reviewer\.acme|auditor\.acme|admin\.acme|analyst)$/i;
     const problems: string[] = [];
-    for (const c of [...ENGINE_CASES, ...SANDBENCH_CASES]) {
+    for (const c of [...ENGINE_CASES, ...SANDBENCH_CASES, ...SFS_CASES]) {
       for (const [idx, step] of stepsOf(c).entries()) {
         const body = (step as Step).body as Record<string, unknown> | undefined;
         if (!body || typeof body !== 'object') continue;
@@ -225,7 +226,7 @@ describe('Test Engine self-test catalogue', () => {
   // The audit script `scripts/audit-case-atomicity.mts` holds the heuristic.
   it('leaves no HTTP case with an unflagged create→act→cleanup gap', async () => {
     const { auditCases } = await import('../scripts/audit-case-atomicity.mts');
-    const findings = auditCases([...SANDBENCH_CASES, ...ENGINE_CASES]);
+    const findings = auditCases([...SANDBENCH_CASES, ...ENGINE_CASES, ...SFS_CASES]);
     assert.deepEqual(findings, [], findings.map((f) => `${f.key} [${f.category}] ${f.detail}`).join('\n'));
   });
 

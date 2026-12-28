@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { resolveClaudeBin } from '../apps/fixer-agent/src/claude-bin.js';
+import { spawn } from 'node:child_process';
+import { killTree, resolveClaudeBin } from '../apps/fixer-agent/src/claude-bin.js';
 
 const exe = process.platform === 'win32' ? 'claude.exe' : 'claude';
 const dir = (v: string) => path.join('H', '.vscode', 'extensions', `anthropic.claude-code-${v}-win32-x64`, 'resources', 'native-binary', exe);
@@ -34,4 +35,15 @@ test('the editor\'s own CLAUDE_CODE_EXECPATH is preferred when CLAUDE_BIN is gon
 
 test('with nothing installed the command is looked up on the PATH', () => {
   assert.equal(resolveClaudeBin({}, () => false, () => [], 'H'), 'claude');
+});
+
+test('a timed-out claude started through the shell dies with the shell, not only the shell', { skip: process.platform !== 'win32' }, async () => {
+  // The shell starts a node child that prints its pid and waits, like claude under cmd.exe.
+  const shell = spawn(`"${process.execPath}" -e "console.log(process.pid); setTimeout(() => {}, 60000)"`, { shell: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  const childPid = Number(await new Promise<string>((done) => shell.stdout!.once('data', (d) => done(String(d).trim()))));
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  assert.ok(alive(childPid));
+  killTree(shell.pid, () => shell.kill('SIGKILL'));
+  for (let i = 0; i < 50 && alive(childPid); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(alive(childPid), false, 'the program the shell started must be killed too');
 });

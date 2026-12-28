@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,4 +35,17 @@ export function resolveClaudeBin(
     if (exists(exe)) return exe;
   }
   return 'claude';
+}
+
+/**
+ * Kills the process and, on Windows, its children; falls back to killing just the process if taskkill does not manage.
+ * A claude started through the shell is a child of cmd.exe, so killing only the shell left claude running.
+ * (Same as killTree in apps/jira-worker/src/claude-run.ts, which can import this one.)
+ */
+export function killTree(pid: number | undefined, kill: () => void): void {
+  if (process.platform === 'win32' && pid !== undefined) {
+    const r = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    if (!r.error && r.status === 0) return;
+  }
+  kill();
 }

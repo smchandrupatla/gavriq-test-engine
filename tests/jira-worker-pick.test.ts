@@ -124,7 +124,7 @@ test('an unreadable creation time sorts after readable ones and does not break t
 // ---- the search sent to Jira ----
 
 const LABEL_CLAUSES =
-  '(labels is EMPTY OR labels not in ("worker-parked", "needs-owner", "worker-done")) AND (labels is EMPTY OR labels not in ("needs-go-ahead") OR labels = "worker-go")';
+  '(labels is EMPTY OR labels not in ("worker-parked", "needs-owner", "worker-done"))';
 const ORDER = ' ORDER BY priority DESC, created ASC';
 
 test('buildPickJql searches one tier at a time, Bugs, then Tasks, then every other type, and Jira orders each: High before Low, oldest first (R82)', () => {
@@ -134,9 +134,11 @@ test('buildPickJql searches one tier at a time, Bugs, then Tasks, then every oth
   assert.equal(buildPickJql(3), `project = KAN AND statusCategory != Done AND issuetype not in ("Bug", "Task") AND ${LABEL_CLAUSES}${ORDER}`);
   for (const tier of PICK_TIERS) {
     const jql = buildPickJql(tier);
-    for (const label of ['worker-parked', 'needs-owner', 'worker-done', 'needs-go-ahead', 'worker-go']) {
+    for (const label of ['worker-parked', 'needs-owner', 'worker-done']) {
       assert.ok(jql.includes(label), `${label} should be in the search: ${jql}`);
     }
+    // No go-ahead is waited for (2026-12-28): an issue labelled needs-go-ahead is searched like any other.
+    assert.ok(!jql.includes('needs-go-ahead') && !jql.includes('worker-go'), jql);
     assert.equal(jql.split(/order by/i).length, 2, 'one ORDER BY, at the end');
   }
   // A tier that does not exist is refused, not turned into a search for everything.
@@ -190,14 +192,14 @@ test('knownKeys lists what a tier\'s search need not return: issues in work, ski
   assert.deepEqual(knownKeys(state, 2), ['KAN-20', 'KAN-9', 'KAN-200']);
   assert.deepEqual(knownKeys(state, 3), ['KAN-11', 'KAN-9', 'KAN-200']);
   for (const tier of PICK_TIERS) {
-    assert.ok(!knownKeys(state, tier).includes('KAN-31') && !knownKeys(state, tier).includes('KAN-10'), 'a planned issue must come back through a pick once worker-go is on it');
+    assert.ok(!knownKeys(state, tier).includes('KAN-31') && !knownKeys(state, tier).includes('KAN-10'), 'a planned issue must come back through a pick, to be built');
   }
   assert.deepEqual(knownKeys({ issues: {}, skipped: {} }, 1), []);
   // An issue both skipped and recorded is named once.
   assert.deepEqual(knownKeys({ issues: { 'KAN-5': { stage: 'parked', type: 'Bug' } }, skipped: { 'KAN-5': 'x' } }, 1), ['KAN-5']);
 });
 
-test('buildPickJql keeps issues with no labels, drops the parked, owner and done ones for good, and lets go-ahead ones through only with worker-go', () => {
+test('buildPickJql keeps issues with no labels and drops the parked, owner and done ones for good', () => {
   const clauses = buildPickJql(1, ['KAN-1']).split(' ORDER BY ')[0]!.split(' AND ');
   const hardExcluded = clauses.find((c) => c.includes('worker-parked'));
   assert.ok(hardExcluded, 'a clause for the permanently excluded labels');
@@ -205,11 +207,6 @@ test('buildPickJql keeps issues with no labels, drops the parked, owner and done
   assert.ok(hardExcluded.includes('labels is EMPTY'), 'issues with no labels are kept');
   assert.ok(!hardExcluded.includes('worker-go'), 'worker-go must not rescue a parked issue');
   assert.ok(!hardExcluded.includes('needs-go-ahead'));
-
-  const goAhead = clauses.find((c) => c.includes('needs-go-ahead'));
-  assert.ok(goAhead, 'a clause for needs-go-ahead');
-  assert.ok(goAhead.includes('worker-go'), 'needs-go-ahead is lifted by worker-go');
-  assert.ok(goAhead.includes('labels is EMPTY'), 'issues with no labels are kept');
 });
 
 test('buildPickJql has balanced brackets and quotes, for every tier, with and without known keys', () => {
@@ -249,13 +246,9 @@ test('a plain issue is eligible', () => {
   assert.deepEqual(isEligible(issue({ key: 'KAN-1' }), ctx()), { ok: true });
 });
 
-test('needs-go-ahead is skipped unless worker-go is also there', () => {
-  const waiting = issue({ key: 'KAN-1', labels: ['needs-go-ahead'] });
-  const cleared = issue({ key: 'KAN-2', labels: ['needs-go-ahead', 'worker-go'] });
-  const waitingResult = isEligible(waiting, ctx());
-  assert.equal(waitingResult.ok, false);
-  assert.ok(waitingResult.reason);
-  assert.deepEqual(isEligible(cleared, ctx()), { ok: true });
+test('an issue labelled needs-go-ahead is eligible without worker-go (owner decision 2026-12-28)', () => {
+  assert.deepEqual(isEligible(issue({ key: 'KAN-1', labels: ['needs-go-ahead'] }), ctx()), { ok: true });
+  assert.deepEqual(isEligible(issue({ key: 'KAN-2', labels: ['needs-go-ahead', 'worker-go'] }), ctx()), { ok: true });
 });
 
 test('parked, owner and done issues are never eligible, even with worker-go', () => {

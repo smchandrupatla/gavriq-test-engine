@@ -7,7 +7,7 @@ import { parseEnv } from 'node:util';
 import { createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { sql } from './gpw-stability.mjs';
-import { inventory, provision, checkProvisioning } from './gpw-accounts.mjs';
+import { inventory, provision, checkProvisioning, restoreIdentities } from './gpw-accounts.mjs';
 
 const dir='.tmp/harness-evidence/gpw-ten/';
 mkdirSync(dir,{recursive:true});
@@ -59,6 +59,11 @@ async function deploy() {
 }
 try {
   let ready=false;
+  // Workers that were restarted (a reboot, a Docker restart) have an empty identity file and take no Sand Bench work. The
+  // loop below enrolls them only in a quiet queue, and with work queued for them the queue never gets quiet, so put the
+  // identities they already own back first. Nothing is created or changed; workers that never had one are left to the loop.
+  try { status('restoring worker identities',{...(await restoreIdentities(size))}); }
+  catch (err) { status('identities not restored',{reason:String(err.message).split('\n')[0].slice(0,180)}); }
   while (!stop()) {
     report();
     try {

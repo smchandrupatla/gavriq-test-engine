@@ -7,7 +7,8 @@ export interface TargetManifest {
   name: string;
   repo?: string;
   /** base_url_env: an environment variable that, when set, replaces base_url (the local Sand Bench port is moved in .env, SB_LOCAL_WEB_URL). */
-  environments: { name: string; base_url: string; base_url_env?: string; type?: string }[];
+  /** safety_policy is written only when the environment is first registered; an existing environment keeps its own. */
+  environments: { name: string; base_url: string; base_url_env?: string; type?: string; safety_policy?: Record<string, string> }[];
   services?: Record<string, string>;
   suites?: { dir?: string; taxonomy?: 'manifest' | 'filename-prefix'; catalog?: string };
   auth?: Record<string, string>;
@@ -19,6 +20,7 @@ const ENV_TYPES = new Set([
   'production', 'docker', 'kubernetes', 'aws', 'azure', 'gcp', 'remote',
 ]);
 const KEY_RE = /^[a-z][a-z0-9-]*$/;
+const POLICY = new Set(['allowed', 'approval_required', 'prohibited']);
 
 /** Returns a list of problems; empty means valid. */
 export function validateManifest(m: unknown): string[] {
@@ -35,6 +37,7 @@ export function validateManifest(m: unknown): string[] {
       if (typeof env?.name !== 'string' || !KEY_RE.test(env.name)) errors.push(`environments[${i}].name must match ^[a-z][a-z0-9-]*$`);
       if (typeof env?.base_url !== 'string' || !/^https?:\/\//.test(env.base_url)) errors.push(`environments[${i}].base_url must be an http(s) URL`);
       if (env?.type !== undefined && !ENV_TYPES.has(String(env.type))) errors.push(`environments[${i}].type is not a known environment type`);
+      if (env?.safety_policy !== undefined && (!env.safety_policy || typeof env.safety_policy !== 'object' || !Object.values(env.safety_policy as object).every((v) => POLICY.has(String(v))))) errors.push(`environments[${i}].safety_policy values must be allowed, approval_required or prohibited`);
     });
   }
   return errors;
@@ -85,11 +88,11 @@ export async function registerTarget(m: TargetManifest, query: Query): Promise<v
   );
   for (const env of m.environments) {
     await query(
-      `INSERT INTO environments (key, name, env_type, base_url, config)
-       VALUES ($1, $2, $3::environment_type, $4, $5::jsonb)
+      `INSERT INTO environments (key, name, env_type, base_url, config, safety_policy)
+       VALUES ($1, $2, $3::environment_type, $4, $5::jsonb, $6::jsonb)
        ON CONFLICT (key) DO UPDATE SET base_url = EXCLUDED.base_url, env_type = EXCLUDED.env_type,
          config = environments.config || EXCLUDED.config, updated_at = now()`,
-      [`${m.key}-${env.name}`, `${m.name} / ${env.name}`, environmentType(env), environmentBaseUrl(env), JSON.stringify({ application_key: m.key })],
+      [`${m.key}-${env.name}`, `${m.name} / ${env.name}`, environmentType(env), environmentBaseUrl(env), JSON.stringify({ application_key: m.key }), JSON.stringify(env.safety_policy ?? {})],
     );
   }
 }

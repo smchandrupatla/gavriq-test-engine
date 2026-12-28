@@ -401,6 +401,7 @@ test('removeWorktree removes the link first and then the Sand Bench worktree fro
       assert.equal(linkGoneWhenGitRan, true, 'by the time git runs, the link is gone and the real files are intact');
       assert.deepEqual(calls.map((c) => [lineOf(c), c.cwd]), [
         ['git worktree list --porcelain', real],
+        ['git -c core.autocrlf=true status --porcelain', wt],
         [`git worktree remove --force ${wt}`, real],
       ]);
       assert.ok(fs.existsSync(path.join(real, 'node_modules', 'x.txt')));
@@ -432,6 +433,7 @@ test('removeWorktree removes the link first and then the engine worktree, and th
       assert.equal(linkGoneWhenGitRan, true, 'by the time git runs, the link is gone and the engine checkout\'s files are intact');
       assert.deepEqual(calls.map((c) => [lineOf(c), c.cwd]), [
         ['git worktree list --porcelain', engine],
+        ['git -c core.autocrlf=true status --porcelain', wt],
         [`git worktree remove --force ${wt}`, engine],
       ]);
       assert.equal(fs.readFileSync(path.join(engine, 'node_modules', 'x.txt'), 'utf8'), 'keep me');
@@ -446,8 +448,18 @@ test('removeWorktree removes an engine worktree from the engine repository', () 
   assert.equal(removeWorktree(paths, ENG_WT, exec), true);
   assert.deepEqual(calls.map((c) => [lineOf(c), c.cwd]), [
     ['git worktree list --porcelain', paths.engineRoot],
+    ['git -c core.autocrlf=true status --porcelain', ENG_WT],
     [`git worktree remove --force ${ENG_WT}`, paths.engineRoot],
   ]);
+});
+
+test('removeWorktree keeps a worktree with uncommitted changes: it throws naming the path and removes nothing (audit finding 14)', () => {
+  const { exec, calls } = fake([
+    [/^git worktree list --porcelain$/, listing([[paths.engineRoot, 'main'], [ENG_WT, 'claude/jira-kan-123-fix-login']])],
+    [/^git -c core.autocrlf=true status --porcelain$/, ' M apps/api/src/catalog/x.ts\n?? tests/new.test.ts\n'],
+  ]);
+  assert.throws(() => removeWorktree(paths, ENG_WT, exec), (e: Error) => e.message.includes(ENG_WT) && /uncommitted changes \(2 paths\)/.test(e.message));
+  assert.ok(!calls.some((c) => /worktree remove/.test(lineOf(c))), 'nothing removed');
 });
 
 test('removeWorktree refuses any path this app did not make', () => {
@@ -507,7 +519,7 @@ test('the folder the app uses is compared without regard to case on Windows', (t
   const shouty = path.join(BASE.toUpperCase(), 'sbe-wt-kan-8');
   const { exec, calls } = fake([[/^git worktree list --porcelain$/, listing([[path.join(BASE, 'sbe-wt-kan-8'), 'fix/kan-8-x']])]]);
   assert.equal(removeWorktree(paths, shouty, exec), true);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
 });
 
 test('removeWorktree does nothing when git does not list the path on a branch this app made', () => {
@@ -1191,7 +1203,7 @@ test('engineFileRefusal: the worker itself, scripts, workflows, instructions, pa
     // Not on the list at all.
     'apps/api/src/catalog/sub/x-cases.ts', 'apps/api/src/catalog/kan-cases.js', 'apps/api/src/catalog/kan-cases.ts.bak',
     'sit/cases/x.sit.ts', 'improvements/kan.json', 'docs/api/openapi.yaml', 'docs/API/openapi.yaml',
-    'apps/api/public/catalog/testbench.js', 'tsconfig.json', 'compose.yaml', 'verify_catalog.mjs', 'config/x.json',
+    'apps/api/public/catalog/testbench.js', 'tsconfig.json', 'compose.yaml', 'LICENSE', 'config/x.json',
     // Another spelling of a refused path is refused too.
     'Apps/Jira-Worker/src/close-gate.md', 'SCRIPTS/notes.md', 'claude.md', 'TESTS/JIRA-WORKER-notes.md', 'tests/Jira-Worker-x.test.ts',
     'apps\\jira-worker\\notes.md', './scripts/notes.md', 'docs/../scripts/notes.md', '../outside.md', '/abs/notes.md', 'D:/x/notes.md',

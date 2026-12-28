@@ -13,7 +13,7 @@
  * keeps taking the service down cannot loop for ever. Results of the lost attempt are discarded because the whole
  * execution runs again.
  *
- * The reaper runs once at API boot, on every claim request, and when a worker registers (a freshly started worker holds
+ * The reaper runs once at API boot, every minute (server.ts), on every claim request, and when a worker registers (a freshly started worker holds
  * no jobs, so anything still assigned to its id is lost at once and does not wait for the lease).
  */
 
@@ -51,7 +51,12 @@ export interface InFlightExecution {
   metadata: Record<string, unknown> | null;
   /** Seconds since the later of started_at and the latest recorded result, measured by the database clock. */
   idle_seconds: number;
+  /** Its worker has not reported for WORKER_GONE_SECONDS (or no longer exists). */
+  worker_gone?: boolean;
 }
+
+/** Workers report every 15 seconds, also in the middle of a case, so three silent minutes mean the worker is gone. */
+export const WORKER_GONE_SECONDS = 180;
 
 export type ReclaimDecision = { action: 'keep' } | { action: 'requeue'; attempts: number } | { action: 'fail'; attempts: number };
 
@@ -64,7 +69,8 @@ export function attemptsOf(metadata: Record<string, unknown> | null | undefined)
 /** What to do with one running or preparing execution. `leaseSecs` null means "lost for certain, ignore the lease". */
 export function decideReclaim(row: InFlightExecution, leaseSecs: number | null): ReclaimDecision {
   if (row.status !== 'running' && row.status !== 'preparing') return { action: 'keep' };
-  if (leaseSecs !== null && !(row.idle_seconds > leaseSecs)) return { action: 'keep' };
+  const lease = leaseSecs !== null && row.worker_gone ? Math.min(leaseSecs, WORKER_GONE_SECONDS) : leaseSecs;
+  if (lease !== null && !(row.idle_seconds > lease)) return { action: 'keep' };
   const attempts = attemptsOf(row.metadata) + 1;
   return attempts >= MAX_ATTEMPTS ? { action: 'fail', attempts } : { action: 'requeue', attempts };
 }
@@ -105,7 +111,9 @@ export async function reclaimStaleExecutions(db: ReaperDb, opts: ReclaimOptions 
               COALESCE(e.started_at, e.created_at),
               (SELECT max(r.created_at) FROM execution_results r WHERE r.execution_id = e.id),
               (e.metadata->>'endurance_progress_at')::timestamptz
-            )))::float8 AS idle_seconds
+            )))::float8 AS idle_seconds,
+            NOT EXISTS (SELECT 1 FROM workers w WHERE w.id = e.worker_id
+                         AND w.last_heartbeat > now() - make_interval(secs => ${WORKER_GONE_SECONDS})) AS worker_gone
        FROM executions e
       WHERE e.status IN ('running','preparing')${scope}`,
     params
@@ -123,7 +131,7 @@ export async function reclaimStaleExecutions(db: ReaperDb, opts: ReclaimOptions 
       ? await db.query(
           `UPDATE executions
               SET status = 'queued', worker_id = NULL, started_at = NULL, finished_at = NULL,
-                  metadata = (metadata - 'identity_lane' - 'serial_group')
+                  metadata = (metadata - 'identity_lane' - 'serial_group' - 'claim_id')
                              || jsonb_build_object('attempts', $4::int, 'last_reclaimed_at', now(),
                                                    'last_reclaim_reason', $5::text)
             WHERE id = $1 AND status = $2::execution_status AND started_at IS NOT DISTINCT FROM $3::timestamptz

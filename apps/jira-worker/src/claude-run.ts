@@ -38,7 +38,7 @@ export type Runner = (o: {
 export type SpawnLike = (
   cmd: string,
   args: string[],
-  opts: { cwd?: string; timeoutMs: number; input: string },
+  opts: { cwd?: string; timeoutMs: number; input: string; /** The process's whole environment; this one's when left out. */ env?: NodeJS.ProcessEnv },
 ) => Promise<{ exitCode: number; stdout: string; stderr: string }>;
 
 // ---------------------------------------------------------------- tool lists
@@ -121,7 +121,7 @@ const NO_LOCAL_TOOLS = ['Read', 'Grep', 'Glob', 'Bash', 'PowerShell', 'Edit', 'W
  * folder. Each is given twice: relative (any depth under the folders the run may read) and from the file system root on
  * every drive (`//**`), so the rule holds whatever folder the run starts in. A Read rule also covers Grep and Glob.
  */
-const SECRET_READS = [
+export const SECRET_READS = [
   'Read(**/.env*)', 'Read(//**/.env*)',
   'Read(logs/**)', 'Read(//**/logs/**)',
   'Read(**/*.pem)', 'Read(//**/*.pem)',
@@ -207,8 +207,8 @@ export const defaultSpawn: SpawnLike = (cmd, args, opts) =>
     try {
       // Through the shell the command line is built here, quoted, rather than handed over as args (Node warns about that).
       child = shell
-        ? spawnChild([cmd, ...args].map(quote).join(' '), { cwd: opts.cwd, windowsHide: true, shell: true, stdio: ['pipe', 'pipe', 'pipe'] })
-        : spawnChild(cmd, args, { cwd: opts.cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+        ? spawnChild([cmd, ...args].map(quote).join(' '), { cwd: opts.cwd, env: opts.env, windowsHide: true, shell: true, stdio: ['pipe', 'pipe', 'pipe'] })
+        : spawnChild(cmd, args, { cwd: opts.cwd, env: opts.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (e) {
       return finish({ exitCode: 127, stdout: '', stderr: (e as Error).message });
     }

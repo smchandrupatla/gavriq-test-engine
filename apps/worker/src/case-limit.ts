@@ -34,9 +34,9 @@ export function caseLimitMs(settings: CaseLimitSettings, tc: any): number {
   const byType = caseTimeoutMs(settings, tc?.test_type || 'other');
   const own = Number(tc?.timeout_seconds) > 0 ? Number(tc.timeout_seconds) * 1000 : 0;
   // A load case that declares how long it must run (a 60-second soak, a 15-second spike) cannot finish inside a limit
-  // shorter than its own declared duration, so its own budget applies when it is the longer one.
+  // shorter than that duration: it gets its duration plus 30 seconds to sign in and wind down, or its own budget if longer.
   const soakSeconds = tc?.test_type === 'performance' ? Number(tc?.validation_rules?.duration_seconds) : 0;
-  const declaresDuration = Number.isFinite(soakSeconds) && soakSeconds > 0;
-  return isSitScript(tc?.script) || declaresDuration ? Math.max(byType, own) : byType;
+  const soakMs = Number.isFinite(soakSeconds) && soakSeconds > 0 ? soakSeconds * 1000 + 30_000 : 0;
+  return isSitScript(tc?.script) || soakMs ? Math.max(byType, own, soakMs) : byType;
 }
 

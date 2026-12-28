@@ -25,6 +25,7 @@ record-agent.pid
 
 # Scratch written by the author-time harness (dev/scripts/run-catalog-local.ts)
 .tmp/harness-evidence/
+.tmp/no-checkout/
 .tmp/lane*/
 .tmp/*.json
 # Run logs and loop state written by the scripts (fix loop, sweep, quality loop, PR merger, reclaim)

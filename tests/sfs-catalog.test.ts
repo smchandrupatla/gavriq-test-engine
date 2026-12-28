@@ -1,0 +1,260 @@
+/**
+ * GAVRIQ SFS Enterprise registered as an application under test: its catalogue,
+ * its target manifest, its GPW profile, and the rule that specified-only cases
+ * (features SFS has not built yet) are visible but never queued.
+ */
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { SFS_CASES, SFS_SUITES, SFS_TYPES } from '../apps/api/src/catalog/sfs-cases.ts';
+import { TYPE_TO_ENUM } from '../apps/api/src/catalog/types.ts';
+import { readManifests } from '../apps/api/src/targets.ts';
+import { RUNNABLE_SQL, leftOutMessage } from '../apps/api/src/suspension.ts';
+import { STANDING_SAFETY, sfsEnvironments } from '../apps/api/src/catalog/sfs-environments.ts';
+import { claimWriteRefusal, writesData } from '../apps/api/src/run-guards.ts';
+
+const TEST_TYPES = ['unit', 'component', 'service', 'api', 'ui', 'integration', 'system', 'e2e', 'regression', 'smoke', 'sanity', 'acceptance', 'contract', 'database', 'workflow', 'event', 'batch', 'scheduler', 'file', 'performance', 'security', 'resilience', 'deployment', 'selenium-baseline', 'other'];
+type Step = Record<string, any>;
+const stepsOf = (c: (typeof SFS_CASES)[number]) => (c.steps || []) as Step[];
+const executable = SFS_CASES.filter((c) => !c.specifiedOnly);
+const specified = SFS_CASES.filter((c) => c.specifiedOnly);
+
+/** The SFS routes the executable cases may use: each one was called on a running SFS (sfs-kit.ts). */
+const VERIFIED_ROUTES: RegExp[] = [
+  /^\{\{(?:sandbox_)?api\}\}\/(health|ready)$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/te-no-such-route$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/auth\/(me|dev-login|access-profile)$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/intake\/(messages|channels)(\?.*)?$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/lists\/versions(\/[^/?]+\/promote\?source=.+)?$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/audit\/(events|verify)(\?.*)?$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/cases\/[^/]+(\/audit\/verify)?$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/tenants(\/[^/]+)?$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/webhooks\/dlq$/,
+  /^\{\{appAssist\}\}\/(health|auth\/sign-in|appassist\/overview|)$/,
+  /^\{\{kafkaRest\}\}\/topics\/sfs\.payments\.inbound$/,
+  // The event framework and its receiving desks (ST-EVT-21), each called on a running SFS and desk on 26 Dec 2026 (EVT).
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/events(\?.*)?$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/event-subscriptions(\/[^/]+\/(status|replay))?$/,
+  /^\{\{(?:sandbox_)?api\}\}\/v1\/event-dead-letters(\?.*)?$/,
+  /^\{\{apiPortal\}\}\/app\/sfs\/(deliveries|evidence|reset)(\?.*)?$/,
+  /^\{\{(kafkaPortal|mqPortal)\}\}\/app\/sfs\/(run|receive|send)$/,
+  /^\{\{ftpPortal\}\}\/app\/sfs\/evidence$/,
+  /^\{\{web\}\}\/sfs\/(index\.html|screens\/s01-sign-in\.html)$/,
+];
+
+describe('SFS catalogue', () => {
+  it('has unique SFS- keys and names', () => {
+    assert.ok(SFS_CASES.length >= 40, `only ${SFS_CASES.length} cases`);
+    assert.equal(new Set(SFS_CASES.map((c) => c.key)).size, SFS_CASES.length, 'duplicate key');
+    assert.equal(new Set(SFS_CASES.map((c) => c.name.toLowerCase())).size, SFS_CASES.length, 'duplicate name');
+    for (const c of SFS_CASES) assert.match(c.key, /^SFS-[A-Z0-9-]+$/, c.key);
+  });
+
+  it('puts every case in a known suite whose type is registered', () => {
+    const types = new Set(SFS_TYPES.map((t) => t.key));
+    for (const s of SFS_SUITES) {
+      assert.ok(types.has(s.typeKey), `${s.key}: type ${s.typeKey} not in SFS_TYPES`);
+      assert.ok(TYPE_TO_ENUM[s.typeKey], `${s.key}: type ${s.typeKey} has no test_type`);
+    }
+    for (const c of SFS_CASES) {
+      assert.ok(SFS_SUITES.some((s) => s.key === c.suiteKey), `${c.key}: unknown suite ${c.suiteKey}`);
+      assert.ok(TEST_TYPES.includes(c.testType), `${c.key}: test type ${c.testType} is not a test_type value`);
+    }
+    for (const s of SFS_SUITES) assert.ok(SFS_CASES.some((c) => c.suiteKey === s.key), `${s.key} is empty`);
+  });
+
+  it('ties every case to an SFS story and requirement (no invented ids)', () => {
+    const backlogIds = new Set<string>();
+    for (const c of SFS_CASES) {
+      const stories = c.tags.filter((t) => t.startsWith('story:')).map((t) => t.slice(6));
+      const reqs = c.tags.filter((t) => t.startsWith('req:')).map((t) => t.slice(4));
+      const actions = c.tags.filter((t) => t.startsWith('action:'));
+      assert.ok(stories.length || actions.length, `${c.key}: no story or catalogue action`);
+      for (const s of stories) { assert.match(s, /^ST-[A-Z]{3}-\d{2}$/, `${c.key}: story ${s}`); backlogIds.add(s); }
+      for (const r of reqs) assert.match(r, /^[A-Z]{3}-\d{2}$/, `${c.key}: requirement ${r}`);
+      assert.ok(c.tags.includes('sfs'), `${c.key}: no sfs tag`);
+    }
+    assert.ok([...backlogIds].some((s) => s.startsWith('ST-EVT-')), 'no event framework story covered');
+  });
+
+  it('covers the asked areas: health, sign-in, intake on every channel, events, audit, tenancy, access', () => {
+    const has = (pred: (c: (typeof SFS_CASES)[number]) => boolean, what: string) => assert.ok(SFS_CASES.some(pred), `no case for ${what}`);
+    has((c) => c.key.includes('HEALTH'), 'health');
+    has((c) => c.key.includes('READY'), 'readiness');
+    has((c) => c.suiteKey === 'sfs-sign-in', 'sign-in closed behaviour');
+    has((c) => c.suiteKey === 'sfs-intake-api' && !c.specifiedOnly, 'intake over the API');
+    for (const ch of ['kafka', 'mq', 'ftp']) has((c) => c.tags.includes(ch) && c.key.startsWith('SFS-INTAKE-'), `intake over ${ch}`);
+    for (const story of ['ST-EVT-03', 'ST-EVT-07', 'ST-EVT-08', 'ST-EVT-14', 'ST-EVT-15', 'ST-EVT-16', 'ST-EVT-17', 'ST-EVT-18']) has((c) => c.tags.includes(`story:${story}`), story);
+    has((c) => c.suiteKey === 'sfs-audit', 'audit integrity');
+    has((c) => c.suiteKey === 'sfs-tenancy', 'tenancy isolation');
+    has((c) => c.suiteKey === 'sfs-access', 'access refusals');
+  });
+
+  it('marks unbuilt features as specified, never as executable', () => {
+    assert.ok(specified.length >= 1 && executable.length >= 50, `${executable.length} executable, ${specified.length} specified`);
+    for (const c of specified) {
+      assert.ok(c.specifiedOnly!.awaits.length && c.specifiedOnly!.awaits.every((s) => /^ST-[A-Z]{3}-\d{2}$/.test(s)), `${c.key}: awaits no story`);
+      assert.ok(c.specifiedOnly!.detail.length > 20, `${c.key}: no detail`);
+      assert.ok(c.tags.includes('specified-not-executable'), `${c.key}: not tagged specified`);
+    }
+    for (const c of executable) assert.ok(!c.tags.includes('specified-not-executable'), `${c.key}: tagged specified but executable`);
+    // The event framework (EP-50 EVT) is built: its cases are executable except where they say what they await
+    // (tests/sfs-eventing-evt.test.ts).
+  });
+
+  it('lets executable cases call only routes verified on a running SFS', () => {
+    const problems: string[] = [];
+    for (const c of executable) {
+      for (const [i, s] of stepsOf(c).entries()) {
+        const url = String(s.url || s.value || '');
+        if (s.action !== 'request' && s.action !== 'navigate') continue;
+        if (!VERIFIED_ROUTES.some((re) => re.test(url))) problems.push(`${c.key} step ${i + 1}: ${url}`);
+      }
+    }
+    assert.deepEqual(problems, []);
+  });
+
+  it('never puts a secret in a case: the demo password and the intake key come from variables', () => {
+    for (const c of SFS_CASES) {
+      const text = JSON.stringify(c);
+      assert.doesNotMatch(text, /"password":"(?!\{\{sfs_password\}\}|te-not-the-demo-password)/, `${c.key}: literal password`);
+      assert.doesNotMatch(text, /Bearer (?!\{\{|dev-sess-|te-wrong-intake-key-)/, `${c.key}: literal bearer token`);
+      for (const s of stepsOf(c)) {
+        const u = s.body?.username;
+        if (typeof u === 'string') assert.match(u, /^\{\{sfs_(maker|checker|analyst|auditor)\}\}$/, `${c.key}: hard-coded persona ${u}`);
+      }
+    }
+  });
+
+  it('signs in to the Kafka and MQ desks on every desk call: HTTP Basic with the desks\' default account', () => {
+    // The desks require a login (docs/desk-login.md in each desk); admin / password is their published default,
+    // the owner's choice for local test tools, so it is not a secret of the run.
+    const expected = `Basic ${Buffer.from('admin:password').toString('base64')}`;
+    const calls: string[] = [];
+    const problems: string[] = [];
+    for (const c of SFS_CASES) {
+      stepsOf(c).forEach((s, i) => {
+        const url = String(s.url || '');
+        if (!/^\{\{(kafkaPortal|mqPortal)\}\}/.test(url)) return;
+        calls.push(`${c.key} step ${i + 1}`);
+        if (s.headers?.authorization !== expected) problems.push(`${c.key} step ${i + 1}: ${url}`);
+      });
+    }
+    assert.ok(calls.length >= 3, `only ${calls.length} desk calls found`);
+    assert.deepEqual(problems, []);
+  });
+
+  it('starts every signed-in case with its own sign-in, so cases run alone and in parallel', () => {
+    for (const c of executable.filter((x) => x.method === 'http')) {
+      const saved = new Set<string>();
+      for (const [i, s] of stepsOf(c).entries()) {
+        for (const m of JSON.stringify(s.headers || {}).matchAll(/\{\{(\w+_token)\}\}/g)) assert.ok(saved.has(m[1]!), `${c.key} step ${i + 1}: uses ${m[1]} before signing in`);
+        for (const name of Object.keys(s.save || {})) saved.add(name);
+      }
+    }
+  });
+});
+
+describe('SFS registration', () => {
+  it('has a valid target manifest with development environments only', () => {
+    const m = readManifests('targets').find((x) => x.key === 'gavriq-sfs-enterprise');
+    assert.ok(m, 'targets/gavriq-sfs-enterprise/target.json missing');
+    assert.deepEqual(m!.environments.map((e) => e.name), ['local', 'integration']);
+    for (const e of m!.environments) assert.notEqual(e.type, 'production');
+    assert.ok(m!.services?.api && m!.services?.health?.endsWith('/health'));
+  });
+
+  it('seeds the application, both environments and the secret references', () => {
+    const seed = readFileSync('apps/api/src/seed-realistic-catalog.ts', 'utf8');
+    assert.match(seed, /'gavriq-sfs-enterprise': \{ appKey: 'gavriq-sfs-enterprise', defaultEnvironment: 'gavriq-sfs-enterprise-local'/);
+    assert.match(seed, /const APPLICATIONS = \['sand-bench', 'gavriq-test-engine', 'gavriq-sfs-enterprise'\]/);
+    assert.match(seed, /upsertEnvironment\('gavriq-sfs-enterprise-local'/);
+    assert.match(seed, /upsertEnvironment\('gavriq-sfs-enterprise-integration'/);
+    assert.match(seed, /sfs_password: 'SFS_DEV_PASSWORD', sfs_intake_key: 'SFS_INTAKE_API_KEY'/);
+    assert.match(seed, /sfs_password: '', sfs_intake_key: ''/);
+    // Every address is on loopback.
+    for (const m of seed.matchAll(/localUrl\('SFS_\w+', '([^']+)'\)/g)) assert.match(m[1]!, /^http:\/\/127\.0\.0\.1:\d+$/);
+  });
+
+  it('has a GPW profile whose pinned documents cover every governing kind', () => {
+    const profiles = JSON.parse(readFileSync('config/gpw.json', 'utf8'));
+    const pins = JSON.parse(readFileSync('config/gpw-authorities.json', 'utf8'));
+    const p = profiles['gavriq-sfs-enterprise'];
+    assert.ok(p, 'no GPW profile');
+    for (const kind of Object.keys(p.documents).filter((k) => !['business', 'features'].includes(k))) assert.match(pins['gavriq-sfs-enterprise'][kind] || '', /^[a-f0-9]{64}$/, `no pin for ${kind}`);
+  });
+});
+
+describe('specified-only cases are never queued', () => {
+  it('the shared runnable predicate leaves out cases still to be automated', () => {
+    assert.match(RUNNABLE_SQL, /automation_status <> 'to_be_automated'/);
+    assert.match(RUNNABLE_SQL, /suspended_at IS NULL/);
+  });
+
+  it('says how many specified cases were left out', () => {
+    assert.equal(
+      leftOutMessage([{ id: '1', key: 'A', reason: 'specified', detail: '' }, { id: '2', key: 'B', reason: 'suspended', detail: '' }]),
+      '2 cases were left out (1 suspended, 1 specified only, not built yet).'
+    );
+  });
+
+  it('the seed writes specified cases as drafts still to be automated', () => {
+    const seed = readFileSync('apps/api/src/seed-realistic-catalog.ts', 'utf8');
+    assert.match(seed, /c\.specifiedOnly \? 'to_be_automated' : 'automated'/);
+    assert.match(seed, /c\.specifiedOnly \? 'draft' : 'active'/);
+    assert.match(seed, /\$32::automation_status,\$33::test_lifecycle/);
+  });
+});
+
+describe('GSFSE-2133 the standing SFS environments refuse writes', () => {
+  const STANDING = ['gavriq-sfs-enterprise-local', 'gavriq-sfs-enterprise-integration'];
+  const stored = (c: (typeof SFS_CASES)[number]) => ({ key: c.key, steps: c.steps, validation_rules: { cleanup_steps: c.cleanupSteps } });
+  // The policy each source writes for an environment: the seed's own call (its default allows writes), and the target
+  // manifest that registers the environment at every boot when the seed has not run (targets.ts registerTarget).
+  const seed = readFileSync('apps/api/src/seed-realistic-catalog.ts', 'utf8');
+  const manifest = readManifests('targets').find((x) => x.key === 'gavriq-sfs-enterprise')!;
+  const POLICY_FROM: Record<string, (k: string) => object> = {
+    seed: (k) => (seed.match(new RegExp(`upsertEnvironment\\('${k}',[^\\n]*\\);`))?.[0].endsWith(', STANDING_SAFETY);') ? STANDING_SAFETY : { write_api: 'allowed' }),
+    manifest: (k) => manifest.environments.find((e) => `${manifest.key}-${e.name}` === k)?.safety_policy ?? {},
+  };
+  // What claimWriteRefusal reads from Postgres, answered in memory: the environment row as that source wrote it, then the claimed cases.
+  const fakeDb = (envKey: string, policy: object, cases: Array<(typeof SFS_CASES)[number]>) => ({
+    query: async (text: string) => ({ rows: /FROM environments/.test(text) ? [{ key: envKey, safety_policy: policy }] : cases.map(stored) }),
+  });
+
+  it('seeds both with the write-prohibited policy of the other standing stacks', () => {
+    assert.equal(STANDING_SAFETY.write_api, 'prohibited');
+    assert.equal(sfsEnvironments().find((e) => e.key === 'sfs-local')!.safety, STANDING_SAFETY);
+    for (const k of STANDING) assert.match(seed, new RegExp(`upsertEnvironment\\('${k}',[^\\n]*, sfsConfig, STANDING_SAFETY\\);`), k);
+  });
+
+  it('refuses a writing case at claim on both, as the seed or the manifest wrote them, and lets a read-only case through', async () => {
+    const writer = SFS_CASES.find((c) => c.key === 'SFS-EVT-KAFKA-DELIVERY')!;
+    const reader = executable.find((c) => !writesData(stored(c)))!;
+    for (const [source, policyOf] of Object.entries(POLICY_FROM)) for (const k of STANDING) {
+      assert.match((await claimWriteRefusal(fakeDb(k, policyOf(k), [writer, reader]), 'env-id', ['a', 'b'])) || '', new RegExp(`${k} prohibits writes.*SFS-EVT-KAFKA-DELIVERY`), `${source}: ${k}`);
+      assert.equal(await claimWriteRefusal(fakeDb(k, policyOf(k), [reader]), 'env-id', ['b']), null, `${source}: ${k}`);
+    }
+  });
+
+  it('runs every platform case that writes on the throwaway SFS API, calling only it', () => {
+    const sandbox = sfsEnvironments().find((e) => e.key === 'sfs-sandbox')!;
+    const moved = SFS_CASES.filter((c) => c.sourceFile === 'sfs-platform-cases.ts' && writesData(stored(c)));
+    assert.equal(moved.length, 16);
+    for (const c of moved) {
+      assert.equal(c.environment, 'sfs-sandbox', c.key);
+      assert.ok(!JSON.stringify(c).includes('{{api}}'), `${c.key} still calls the standing stack`);
+      for (const v of new Set([...JSON.stringify(c).matchAll(/\{\{(sandbox_api|sfs_(?:maker|checker|analyst|auditor|password|intake_key))\}\}/g)].map((m) => m[1]!))) assert.ok(v in sandbox.vars, `${c.key}: sfs-sandbox has no ${v}`);
+    }
+    assert.equal(sandbox.secretEnv.sfs_intake_key, 'SFS_INTAKE_API_KEY');
+  });
+
+  it('leaves the channel and event cases refused: no throwaway environment has the brokers and desks', () => {
+    const left = SFS_CASES.filter((c) => !c.specifiedOnly && writesData(stored(c)) && STANDING.includes(c.environment || 'gavriq-sfs-enterprise-local'));
+    assert.deepEqual(left.map((c) => c.key), [
+      'SFS-INTAKE-KAFKA-PAYMENT-SCREENED', 'SFS-INTAKE-MQ-PAYMENT-SCREENED', 'SFS-EVT-ACTION-EMITS-ONE-EVENT', 'SFS-EVT-DENIED-ACTION-EMITS-NOTHING',
+      'SFS-EVT-SEQUENCE-GAP-FREE', 'SFS-EVT-KAFKA-DELIVERY', 'SFS-EVT-MQ-DELIVERY', 'SFS-EVT-CSV-SFTP-BATCH', 'SFS-EVT-WEBHOOK-SIGNED-DELIVERY',
+      'SFS-EVT-REPLAY-ONE-SUBSCRIPTION',
+    ]);
+  });
+});

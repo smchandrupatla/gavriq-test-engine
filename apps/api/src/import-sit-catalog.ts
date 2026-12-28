@@ -76,7 +76,8 @@ function identityOf(row: { script?: string | null; automation_link?: string | nu
 }
 
 async function main() {
-  await migrate();
+  // As the seed: SEED_SKIP_MIGRATE=1 when the server already migrated, so its ALTER TABLE locks cannot deadlock the workers.
+  if (process.env.SEED_SKIP_MIGRATE !== '1') await migrate();
   const { dir, origin } = await sourceRoot();
   const deployed = await listSitTests(dir);
   const engineOwned = path.resolve(dir) === path.resolve(root) ? { files: [], tests: [] } : await listEngineOwnedSitTests(root);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fixerJob, jobCounts, workerJob } from '../apps/api/src/worker-jobs.ts';
+import { builderJob, fixerJob, jobCounts, workerJob } from '../apps/api/src/worker-jobs.ts';
 
 test('a worker with a running execution is running that case', () => {
   const job = workerJob({ status: 'busy' }, [{ run_id: 'run-my18', current_case_name: 'New feeder needs a name' }]);
@@ -38,7 +38,12 @@ test('counts carry every kind, zeros included', () => {
   assert.equal(c.idle, 2);
   assert.equal(c.fixing, 1);
   assert.equal(c.running, 0);
-  assert.equal(Object.keys(c).length, 7);
+  assert.equal(Object.keys(c).length, 8);
+});
+
+test('a builder shows the code work it holds', () => {
+  assert.deepEqual(builderJob({ key: 'WI-000001', kind: 'code_fix', title: 'SB-1: total' }), { kind: 'code_work', label: 'Code fix WI-000001 · SB-1: total' });
+  assert.equal(builderJob({ key: 'WI-000002', kind: 'jira_task', title: 'x' }).label, 'Jira task WI-000002 · x');
 });
 
 test('long labels are cut to one line', () => {

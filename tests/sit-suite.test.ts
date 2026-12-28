@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { extractTestNames, listEngineOwnedSitTests, listSitTests, sitKeyFor, sitLinkFor, sitMetaFor, sitObjectiveFor, sitScreenFields, sitScriptFor, uniqueSitKeyFor } from '../apps/api/src/sit-inventory.js';
-import { namePattern, parseTapTests, runSitGroup, sitBaseFor, sitSourceRoot, sitTestOf } from '../apps/worker/src/runners/sit.js';
+import { namePattern, parseTapTests, runSit, runSitGroup, sitBaseFor, sitSourceRoot, sitTestOf } from '../apps/worker/src/runners/sit.js';
 
 describe('SIT inventory', () => {
   it('finds tests declared with the usual name, an import alias, or a local wrapper', () => {
@@ -286,6 +286,25 @@ describe('one SIT file, run once for all of its cases', () => {
     // Each case keeps only its own part of the output as its evidence.
     assert.match(results.get('a')!.output || '', /alpha is fine/);
     assert.doesNotMatch(results.get('a')!.output || '', /beta breaks|delta/);
+  });
+
+  it('runs a single case through the same runner and keeps what the single-case path promised', async () => {
+    writeFileSync(path.join(source, 'sit/cases/20-late-crash.sit.ts'), [
+      'import { test } from "node:test";',
+      'test("alpha is fine", () => {});',
+      'setTimeout(() => { throw new Error("late boom"); }, 50);',
+    ].join('\n'));
+    const opts = { sourceRoot: source, baseUrl: 'http://web.example', vars: { api: 'http://api.example' }, timeoutSeconds: 60 };
+    const ok = await runSit({ ...opts, script: 'sit/cases/10-demo.sit.ts::alpha is fine' });
+    assert.equal(ok.status, 'passed', ok.message);
+    assert.match(ok.output || '', /# pass 1/, 'a lone case keeps the whole TAP stream as its log');
+    // The test passed, but the file died after it: a non-zero exit is never a pass.
+    const crash = await runSit({ ...opts, script: 'sit/cases/20-late-crash.sit.ts::alpha is fine' });
+    assert.equal(crash.status, 'failed', crash.message);
+    assert.match(crash.message, /20-late-crash\.sit\.ts/);
+    const cancelled = await runSit({ ...opts, script: 'sit/cases/10-demo.sit.ts::alpha is fine', signal: AbortSignal.abort() });
+    assert.deepEqual([cancelled.status, cancelled.message], ['error', 'Run cancelled']);
+    assert.equal((await runSit({ script: 'not-a-sit-file' })).classification, 'script_problem');
   });
 
   it('fails every case with the reason when the file is not in the deployed suite', async () => {

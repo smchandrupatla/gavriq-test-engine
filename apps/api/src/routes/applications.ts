@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { query } from '../db/client.js';
+import { RUNNABLE_SQL } from '../suspension.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -146,11 +147,11 @@ export async function applicationRoutes(app: FastifyInstance) {
         });
       }
 
-      // Only run cases that belong to this application — and never a suspended or
-      // removed one (suspension.ts).
+      // Only run cases that belong to this application — and never a suspended,
+      // removed or specified-only one (suspension.ts RUNNABLE_SQL).
       const owned = await query<{ id: string }>(
-        `SELECT id FROM test_cases WHERE application_id = $1 AND id = ANY($2::uuid[])
-           AND suspended_at IS NULL AND lifecycle NOT IN ('deprecated','archived')`,
+        `SELECT tc.id FROM test_cases tc WHERE tc.application_id = $1 AND tc.id = ANY($2::uuid[])
+           AND ${RUNNABLE_SQL}`,
         [application.id, [...new Set(testCaseIds)]]
       );
       testCaseIds = owned.rows.map((r) => r.id);
