@@ -27,6 +27,7 @@ import { prepareAssignment } from './gpw-roles.js';
 import { verifyDispatch } from './gpw-dispatch.js';
 import { runOutcome } from './run-outcome.js';
 import { maybeSweepAfterCase } from './sandbench-user-sweep.js';
+import { parseRoutes, reachableFrom } from './loopback.js';
 
 const API = process.env.TEST_ENGINE_API || 'http://127.0.0.1:8787';
 const pinnedHost = process.env.GPW_DEDICATED_LOCAL === '1' && process.env.HOSTNAME;
@@ -72,16 +73,18 @@ const CAPABILITIES: string[] = process.env.WORKER_CAPABILITIES
  * fail every case with "fetch failed" when a containerized worker claims the
  * job. Such targets are re-pointed at the host gateway so any environment
  * selected in the console runs on whichever worker is online.
- * WORKER_LOOPBACK_HOST overrides the gateway name; set it to "off" to disable.
+ * WORKER_LOOPBACK_HOST overrides the gateway name; set it to "off" to disable. WORKER_LOOPBACK_ROUTES sends chosen host
+ * ports straight to a container on a shared Docker network instead (loopback.ts).
  */
 const IN_CONTAINER = process.env.WORKER_IN_CONTAINER
   ? process.env.WORKER_IN_CONTAINER === 'true'
   : existsSync('/.dockerenv');
 const LOOPBACK_HOST = process.env.WORKER_LOOPBACK_HOST || (IN_CONTAINER ? 'host.docker.internal' : '');
 
+const LOOPBACK_ROUTES = parseRoutes(process.env.WORKER_LOOPBACK_ROUTES);
+
 function reachable(value: string): string {
-  if (!LOOPBACK_HOST || LOOPBACK_HOST === 'off') return value;
-  return value.replace(/(\bhttps?:\/\/)(?:127\.0\.0\.1|localhost|\[::1\])(?=[:/]|$)/gi, `$1${LOOPBACK_HOST}`);
+  return reachableFrom(value, LOOPBACK_HOST, LOOPBACK_ROUTES);
 }
 
 function headers(): Record<string, string> {
