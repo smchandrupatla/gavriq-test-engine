@@ -261,6 +261,8 @@ CREATE TABLE IF NOT EXISTS test_cases (
 CREATE INDEX IF NOT EXISTS idx_test_cases_app ON test_cases(application_id);
 CREATE INDEX IF NOT EXISTS idx_test_cases_lifecycle ON test_cases(lifecycle);
 CREATE INDEX IF NOT EXISTS idx_test_cases_type ON test_cases(test_type);
+-- Lookups by id or key (id::text = $1 OR key = $1, about 50 routes) use this with the key index instead of reading the whole table: a case fetch took 4 s at 12k cases.
+CREATE INDEX IF NOT EXISTS idx_test_cases_id_text ON test_cases((id::text));
 CREATE INDEX IF NOT EXISTS idx_test_cases_tags ON test_cases USING GIN(tags);
 
 -- ---------------------------------------------------------------------------
@@ -419,6 +421,8 @@ ALTER TABLE executions ADD COLUMN IF NOT EXISTS name TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_executions_status ON executions(status);
 CREATE INDEX IF NOT EXISTS idx_executions_env ON executions(environment_id);
+-- Same for executions (every run completion looks its run up this way).
+CREATE INDEX IF NOT EXISTS idx_executions_id_text ON executions((id::text));
 -- Runs are groups of executions sharing metadata.run_group (trigger API, run-all).
 CREATE INDEX IF NOT EXISTS idx_executions_run_group ON executions((metadata->>'run_group'));
 
