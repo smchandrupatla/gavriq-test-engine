@@ -3,7 +3,7 @@ import { StageResultError } from './claude-run.js';
 import { DeployStopError, EnvironmentFault, rebuildTargets, undeployable, type Deployer } from './deploy.js';
 import { LOCAL_STACKS, localStackOf, stackOf, type CaseStatus, type Engine, type ListedEnvironment } from './engine.js';
 import { casesWaitingOn } from './known-defects.js';
-import { PICK_TIERS, TIER_WORDS, isEligible, knownKeys, needsGoAhead, rank, type Candidate, type ImpStatus, type PickTier } from './pick.js';
+import { PICK_TIERS, TIER_WORDS, isEligible, knownKeys, rank, type Candidate, type ImpStatus, type PickTier } from './pick.js';
 import { PLAN_SHOWN_MAX, type WorkerLabel } from './prompts.js';
 import { ENGINE_FILES_RULE, TYPE_CHECK, engineFileRefusal, sanitizeSlug, type Exec, type FailedCheck, type PrStatus, type TypeCheckCommand } from './repos.js';
 import {
@@ -121,8 +121,11 @@ export interface WorkerDeps {
   /** How long the worker waits for every PR of an issue to be merged before it parks the issue. */
   mergeWaitMin: number;
   waitMs(ms: number): Promise<void>;
-  /** `--stories auto`: Stories and Features that are not security-sensitive run without worker-go. */
-  storiesAuto: boolean;
+  /**
+   * Asked before a new issue is taken (never for one already in work): null when the engine has idle workers and a short
+   * queue, otherwise why not, in words. Never throws; an engine that cannot be asked is a why-not.
+   */
+  engineBusy(): Promise<string | null>;
   /** The owner's Jira account id (issues assigned to anyone else are left alone). */
   me?: string;
   /** How long one engine run may take. Default 90 minutes. */
@@ -712,6 +715,12 @@ export async function runCycle(d: WorkerDeps): Promise<CycleResult> {
   // Proof before a pick, so merged issues are not starved by a long backlog; it only acts when it can move something.
   const proof = await proofPass(d);
   if (proof !== 'nothing') return proof;
+  // New work only while the engine's own workers have room: the build and the proof share this machine with them.
+  const busy = await d.engineBusy();
+  if (busy) {
+    log(d, `no new issue taken: ${busy}`);
+    return 'idle';
+  }
   return pickNext(d);
 }
 
@@ -771,14 +780,13 @@ async function pickPage(d: WorkerDeps, tier: PickTier): Promise<Candidate[] | Cy
 async function takeFirst(d: WorkerDeps, candidates: Candidate[]): Promise<CycleResult | null> {
   for (const c of rank(candidates)) {
     const known = d.state.issues[c.key];
-    // Only a planned issue comes back through a pick: when the owner has said go (or the rules no longer ask for it).
+    // Only a planned issue comes back through a pick: one the code before 2026-12-28 left waiting for worker-go.
     if (known && known.stage !== 'planned') continue;
     const eligible = isEligible(c, { impStatus: (ref) => d.impStatus(ref), skipped: d.state.skipped, ...(d.me !== undefined ? { me: d.me } : {}) });
     if (known) {
       if (!eligible.ok) continue;
-      if (needsGoAhead(c, d.storiesAuto, saved(known).result?.scope)) continue;
       put(d, c.key, 'reviewed', {}, { issue: issueFields(c), labels: [...c.labels] });
-      log(d, `${c.key}: the go-ahead is there; building it from the saved plan`);
+      log(d, `${c.key}: building it from the saved plan`);
       return continueAfterStep(d, c.key);
     }
     if (!eligible.ok) {
@@ -804,7 +812,7 @@ function continueAfterStep(d: WorkerDeps, key: string): Promise<CycleResult> {
   return workIssue(d, key);
 }
 
-/** Runs the issue's stages until it rests (planned, pr wait over, merged, parked) or the stop request or the breaker ends it. */
+/** Runs the issue's stages until it rests (pr wait over, merged, parked) or the stop request or the breaker ends it. */
 async function workIssue(d: WorkerDeps, key: string): Promise<CycleResult> {
   for (;;) {
     const r = recOf(d, key);
@@ -843,7 +851,7 @@ async function workIssue(d: WorkerDeps, key: string): Promise<CycleResult> {
   }
 }
 
-// ---------------------------------------------------------------- picked -> reviewed -> planned | claimed
+// ---------------------------------------------------------------- picked -> reviewed -> claimed
 
 async function reviewStep(d: WorkerDeps, key: string): Promise<Step> {
   const r = recOf(d, key);
@@ -894,15 +902,7 @@ async function decideStep(d: WorkerDeps, key: string): Promise<Step> {
       ['needs-owner'],
     );
   }
-  if (needsGoAhead(c, d.storiesAuto, result.scope)) {
-    const out = await d.stages.note(c, {
-      comment: `plan for ${key}. It waits for the owner's go-ahead: add the label worker-go and the worker builds it as planned.\n\n${result.plan ?? '(no written plan)'}`,
-      addLabels: ['needs-go-ahead'],
-    });
-    put(d, key, 'planned', {}, { labels: out.labels });
-    log(d, `${key}: planned, waiting for worker-go`);
-    return 'worked';
-  }
+  // No go-ahead is waited for (owner decision 2026-12-28): the review above is the plan, and the build starts here.
   // Worktrees (reused after a crash: same slug, same branch), then the claim naming the branch.
   const slug = saved(r).slug ?? sanitizeSlug(c.summary);
   for (const repo of result.repos) {

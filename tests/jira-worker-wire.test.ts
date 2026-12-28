@@ -717,7 +717,7 @@ function buildWorld(dryRun: boolean) {
   };
   const paths = pathsFor(engineRoot, { stateFile: 'logs/jira-worker.state.json', stopFile: 'logs/jira-worker.stop' });
   const config: WireConfig = {
-    engineRoot, paths, engineBase: 'http://127.0.0.1:8797', dryRun, storiesAuto: false, runCeiling: 20, proofGapMin: 0, mergeWaitMin: 45,
+    engineRoot, paths, engineBase: 'http://127.0.0.1:8797', dryRun, minIdleWorkers: 5, maxQueued: 20, runCeiling: 20, proofGapMin: 0, mergeWaitMin: 45,
     secrets: ['very-secret-value'], stopRequested: () => false,
   };
   const built = buildDeps(config, io);

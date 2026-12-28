@@ -11,17 +11,19 @@ under the owner's own Jira account.** The worker's comments always start with `J
 
 ## What it does on its own, and what waits for you
 
-- **On its own, end to end:** Bugs and small Tasks. Pick, review (missing parts of the description are added below the
-  original text, never replacing it), claim, implement in a fresh worktree, a separate review of the diff, local checks,
-  pull requests, wait for the merge agents, rebuild the local Sand Bench, roll new test cases into the engine, rerun,
-  record, close.
-- **Planned, then waits for you:** Stories, Features, Epics, any work the review sizes as large, and anything in a
-  security-sensitive area (sign-in and identity, passwords and secrets, permissions, encryption and keys, tenant isolation,
-  audit, data access, uploads, sessions and tokens). The worker posts a written plan, labels the issue `needs-go-ahead` and
-  moves on. **Add the label `worker-go` and a later cycle builds it as planned.** `worker-go` is yours: the worker never adds
-  it.
-- `--stories auto` lets Stories and Features that are not security-sensitive run without `worker-go`. Epics,
-  security-sensitive work and a Bug or Task the review found large still wait.
+- **On its own, end to end, every open KAN issue it may take** (owner decision 2026-12-28: "the idle worker should pick
+  up Jira or the KAN issues without any external intervention"): Bugs, Tasks, Stories, Features, Epics, large work and
+  security-sensitive work alike. Pick, review (missing parts of the description are added below the original text, never
+  replacing it; the review is the plan), claim, implement in a fresh worktree, a separate review of the diff, local
+  checks, pull requests, wait for the merge agents, rebuild the local Sand Bench, roll new test cases into the engine,
+  rerun, record, close. **`worker-go` is no longer needed** and the worker no longer adds `needs-go-ahead`. The worker
+  still never adds `worker-go` (the code refuses to), and it never merges: its pull requests wait for the merge agents.
+  An issue an earlier version left planned with `needs-go-ahead` is found by the next search of its type and built from
+  its saved plan; the old label stays on it.
+- **Only while the engine has room.** Before it takes a new issue the worker asks the engine
+  (`GET /api/v1/workers/allocation`) and goes on only when at least `--min-idle-workers` (default 5) of its workers are
+  idle and at most `--max-queued` (default 20) runs are queued. Otherwise, or when the engine does not answer, it logs
+  why and sleeps `--idle-min`. An issue already in work, and the proof of merged ones, carry on regardless.
 - Issues that cannot be reproduced, duplicates, "works as designed" and non-code Tasks are never closed by the worker: it
   posts what it found and labels them `needs-owner`.
 - **A description the worker cannot complete waits for you, before anything is built.** After the review the code reads
@@ -48,9 +50,8 @@ under the owner's own Jira account.** The worker's comments always start with `J
   because the Atlassian connector saves a longer answer to a file, and the search run cannot read a file (the number is
   `PICK_PAGE_SIZE` in `apps/jira-worker/src/pick.ts`; see residual risk 23). It goes on to the
   next group only when the page of the one before holds nothing it can take, so a Task is taken only when no Bug can
-  be, and a Story only when no Bug and no Task can be. A planned issue with `worker-go` is found by the search of its
-  own type: a Story you said go for is built when no Bug and no Task can be taken. A cycle with nothing to take makes
-  three searches (three Claude runs) before it sleeps.
+  be, and a Story only when no Bug and no Task can be. A cycle with nothing to take makes three searches (three Claude
+  runs) before it sleeps.
 
 ## Start, stop, status
 
@@ -115,7 +116,7 @@ log files are then the named engine root's.
   its comment. A stop file made while a review runs takes effect after it: the review finishes and writes, then the
   worker stops. The first live run showed this. Only `--dry-run` writes nothing to Jira.
 - **Status:** `node --import tsx apps/jira-worker/src/worker.ts --status` prints the number of issues in each stage, every
-  parked issue with its reason, and the planned issues waiting for `worker-go`. While the worker waits after an
+  parked issue with its reason, and any issue an earlier version left planned (the next pick builds it). While the worker waits after an
   environment fault it also prints how many faults in a row there were, until when nothing is tried and why; and after the
   worker stopped itself, when and why. It reads the state file only.
 - **One cycle:** `--once` runs one cycle and stops. **One cycle is not one issue, and a later cycle can take a new
@@ -130,8 +131,7 @@ log files are then the named engine root's.
   keeps a cycle to one issue or to the proof alone (residual risk 28).
 - **Preview:** `--dry-run` makes the same searches the worker makes (Bugs, then Tasks, then every other type, each only
   when the one before had nothing to take), lists what each returned, and for the first issue the worker would take reads
-  its description and prints what the review would add (checklist names only, never the Jira text) and whether it would
-  wait for `worker-go`. It runs only the read-only pick and read-back stages and writes nothing to Jira, git, GitHub, the
+  its description and prints what the review would add (checklist names only, never the Jira text). It runs only the read-only pick and read-back stages and writes nothing to Jira, git, GitHub, the
   engine or docker, and no file under the engine checkout (its Claude runs start in an empty folder it makes in the
   system temp folder and removes again). It takes no lock, so it can run beside a running worker. When Jira refuses a
   search it prints what Jira said and ends with exit code 1. "Writes nothing" is true of `--dry-run` only: every other
@@ -182,7 +182,8 @@ log files are then the named engine root's.
 | --- | --- | --- |
 | `--idle-min N` | 20 | Minutes to sleep when there is nothing to do (1 to 1440). An idle worker spends no Claude runs while it sleeps. |
 | `--merge-wait-min N` | 45 | Minutes to wait for every PR of an issue to be merged before parking it (1 to 10080). Counted again from each fix the worker pushes to a PR whose check failed. |
-| `--stories wait\|auto` | wait | See above. |
+| `--min-idle-workers N` | 5 | A new issue is taken only while the engine has at least N idle workers (0 to 1000). |
+| `--max-queued N` | 20 | ...and at most N runs queued (0 to 100000). |
 | `--run-ceiling N` | 20 | Claude runs per rolling hour (1 to 200). At the ceiling the worker waits; it does not fail anything. |
 | `--proof-gap-min N` | 180 | Minutes between two rebuilds of the local Sand Bench (0 to 10080; 0: whenever the queue is quiet). |
 | `--state-file PATH` | `logs/jira-worker.state.json` | Saved progress per issue; a restart resumes from it. |
@@ -206,10 +207,10 @@ claude binary is otherwise found again on every run by `apps/fixer-agent/src/cla
 Save this filter in Jira:
 
 ```
-project = KAN AND labels in (needs-go-ahead, needs-owner, worker-parked) AND statusCategory != Done
+project = KAN AND labels in (needs-owner, worker-parked) AND statusCategory != Done
 ```
 
-`needs-go-ahead`: read the plan comment and add `worker-go` (or not). `needs-owner`: read the worker's comment; it asks a
+`needs-owner`: read the worker's comment; it asks a
 question or says why it will not do the work. `worker-parked`: the worker gave up after three attempts or a bounded wait
 (a pull request that was closed or not merged in time, a record too long to post); its last comment gives the reason,
 and so does `--status`. When the cause is put right, see "Try a parked issue again".
@@ -220,8 +221,8 @@ and so does `--status`. When the cause is put right, see "Try a parked issue aga
 | --- | --- | --- |
 | `worker-reviewed` | worker | The review ran; any parts it added are below the original description. |
 | `jira-worker` | worker | The worker claimed the issue (In Progress) and is working on it. |
-| `needs-go-ahead` | worker | A plan is posted; the issue waits for `worker-go`. |
-| `worker-go` | **you** | Go ahead with the posted plan. The worker never adds it: the code refuses to ask a run for it, and a run that adds it anyway is rejected by the code. |
+| `needs-go-ahead` | earlier versions | Left by the worker before 2026-12-28 on an issue it planned. No longer added and no longer waited for: the issue is built. |
+| `worker-go` | **you** (no longer needed) | Was the go-ahead for a planned issue; the worker no longer waits for it. The worker never adds it: the code refuses to ask a run for it, and a run that adds it anyway is rejected by the code. |
 | `needs-owner` | worker | Only you can settle it (a question, cannot reproduce, duplicate, works as designed, not code work, the description is still missing named parts after two reviews, the description may have changed under the review, or the issue was already Done before the worker's closing check ran). The worker leaves it alone. |
 | `worker-parked` | worker | The worker gave up after 3 attempts or a bounded wait; the reason is in the last comment and in `--status`. |
 | `worker-done` | worker | The closing check passed and the worker moved the issue to Done. |
@@ -239,7 +240,7 @@ All start with `Jira worker:` and appear under your account.
 
 - **The review comment:** which parts were added to the description and which of them are verified (from the code, the
   issue's comments, engine results) or inferred. The additions are under the heading "Added by Jira worker, <date>".
-- **"plan for KAN-…"** with the plan: it waits for `worker-go`.
+- **"plan for KAN-…"** with the plan (earlier versions only): it waited for `worker-go`; the worker now builds it.
 - **"started on branch …"**: claimed, In Progress; the branch is `fix/kan-<n>-<slug>` in Sand Bench and
   `claude/jira-kan-<n>-<slug>` in this repository.
 - **"attempt N of 3 … did not succeed"** with what went wrong: the worker will try again (the issue stays In Progress).
