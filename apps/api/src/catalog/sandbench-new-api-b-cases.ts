@@ -86,7 +86,7 @@ const STEP_TITLE = 'TE-FNB tour step {{rand}}-{{ts}}';
 const STEP_TITLE_2 = 'TE-FNB tour step renamed {{rand}}-{{ts}}';
 const STEP_BODY = 'A temporary step written by an automated check; it is removed straight away.';
 const TOUR_FORBIDDEN = 'Changing the Onboarding Journey needs the Manage tenant configuration permission (admin:tenant).';
-const STEP_GONE ='That onboarding step is not in the catalogue any more. Reload the list.';
+const STEP_GONE = 'That onboarding step is not in the catalogue any more. Reload the list.';
 
 C.push({
   key: 'SB-FN-B-ONBOARDING-STEP-ADD-CHANGE-REMOVE',
@@ -196,7 +196,7 @@ C.push({
   tags: ['integration', 'sand-bench', 'api', 'auth-required', 'administrator', 'onboarding-journey', 'negative', 'validation'],
   dataProfile: { profile: 'boundary', data: 'An empty step; a step with a 121-letter title and tour kind "medium"; changes to a step reference that does not exist; an empty settings save.', source: 'inline' },
   expected: 'Every attempt is refused with its own reason, and the tour is not changed.',
-  flakinessNotes: 'KAN-1978: checks that a person who is not an administrator is refused on all four ways of changing the tour (add, change, remove, save settings).',
+  flakinessNotes: 'KAN-1978: SB-FN-B-ONBOARDING-STEP-REFUSALS checks that a person who is not an administrator is refused on all four ways of changing the tour (add, change, remove, save settings).',
   commonFailureCauses: 'A wording change in onboardingJourney.ts; the operator was given the tenant configuration permission.',
 });
 
