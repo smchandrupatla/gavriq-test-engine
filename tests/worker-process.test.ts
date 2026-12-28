@@ -78,7 +78,7 @@ test('a worker runs a case of an application it has never heard of, on that appl
 test('a run whose environment cannot be read is an error, never a run against another address', async (t) => {
   const wrong = await listen(t, () => ({ status: 200, body: {} }));
   const engine = await listen(t, fakeEngine(() => wrong.url, (c) => (c.path === '/api/v1/environments/env-1' ? { status: 503 } : null)));
-  worker(t, engine.url, { TARGET_BASE_URL: wrong.url });
+  worker(t, engine.url, { TARGET_BASE_URL: wrong.url, WORKER_RETRY_BUDGET_MS: '1000' });
   await until('the run to be closed', () => engine.calls.some((c) => c.path.endsWith('/complete')));
   const closed = engine.calls.find((c) => c.path.endsWith('/complete'))!;
   assert.equal(closed.body.status, 'error');

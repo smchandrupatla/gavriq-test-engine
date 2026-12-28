@@ -3,6 +3,8 @@
  * Concurrent HTTP load without requiring an external k6 binary.
  * Captures latency percentiles, throughput, error rate.
  */
+import { substitute } from './http.js';
+
 export interface PerfRunInput {
   baseUrl: string;
   script?: string;
@@ -150,7 +152,7 @@ export async function runPerformance(input: PerfRunInput): Promise<PerfRunResult
   const method = (input.method || 'GET').toUpperCase();
   const vars: Record<string, string> = { base: input.baseUrl.replace(/\/$/, ''), ...(input.vars || {}) };
   const url = input.url
-    ? input.url.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, name) => vars[name] ?? `{{${name}}}`)
+    ? substitute(input.url, vars)
     : `${vars.base}${path}`;
   const timeout = (input.timeoutSeconds || 10) * 1000;
 
@@ -311,6 +313,21 @@ export async function runPerformance(input: PerfRunInput): Promise<PerfRunResult
     `${success} succeeded, ${failed} failed (${metrics.error_rate_pct}% failure rate), ${metrics.rps} requests per second.`,
     `Half of the answers arrived within ${metrics.latency_p50_ms} ms; 95 out of 100 within ${metrics.latency_p95_ms} ms; the slowest took ${metrics.latency_max_ms} ms.`,
   ];
+  // A run that was stopped (its time limit, a cancel) or sent nothing measured less than the case asked for: never a pass.
+  if (input.signal?.aborted || total === 0) {
+    const what = total ? `was stopped after ${Math.round(duration / 1000)} seconds, before it was complete` : 'was stopped before it sent a single request';
+    return {
+      status: 'failed',
+      message: `perf ${method} ${url}: the run ${what} (${total} requests sent)`,
+      duration_ms: duration,
+      classification: 'timeout',
+      metrics,
+      timeseries,
+      samples,
+      remarks: [told[0]!, `Result: not judged — the run ${what}, so its numbers do not cover what the case asked for.`],
+    };
+  }
+
   if (total > 0 && failed === total) {
     const unreachable = !/^HTTP \d+/.test(firstError);
     const unauthorized = counts[401] === total;

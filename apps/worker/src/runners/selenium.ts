@@ -7,6 +7,7 @@ import { Builder, By, until, type WebDriver } from 'selenium-webdriver';
 import chrome from 'selenium-webdriver/chrome.js';
 import { redact, secretValues, writeEvidence, writeJsonEvidence, type EvidenceItem } from '../evidence.js';
 import { runSandbenchUploadSelenium } from './sandbench-upload-selenium.js';
+import { substitute } from './http.js';
 
 export interface SeleniumRunInput {
   script?: string;
@@ -249,7 +250,6 @@ async function execute(input: SeleniumRunInput, log: RunLog): Promise<SeleniumRu
     const shot = atStep(await captureScreenshot(driver, outcome), log.steps.length);
     if (shot) evidence.push(shot);
   };
-  const sub = (v: string) => v.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, name) => vars[name] ?? `{{${name}}}`);
 
   // Cancelling quits the browser; the command in flight then fails and the finally below cleans up.
   const onAbort = () => { driver?.quit().catch(() => undefined); };
@@ -275,8 +275,8 @@ async function execute(input: SeleniumRunInput, log: RunLog): Promise<SeleniumRu
       for (const [idx, raw] of input.steps.entries()) {
         const step = {
           ...raw,
-          value: raw.value !== undefined ? sub(raw.value) : undefined,
-          expected: raw.expected !== undefined ? sub(raw.expected) : undefined,
+          value: raw.value !== undefined ? substitute(raw.value, vars) : undefined,
+          expected: raw.expected !== undefined ? substitute(raw.expected, vars) : undefined,
         };
         const label = `step ${idx + 1}${step.description ? ` (${step.description})` : ` ${step.action}`}`;
         const t0 = Date.now();

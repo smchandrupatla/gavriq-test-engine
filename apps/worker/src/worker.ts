@@ -19,7 +19,7 @@ import { createCaseDeadline } from './case-deadline.js';
 import { caseLimitMs } from './case-limit.js';
 import { failedJobCompletion } from './job-failure.js';
 import { closeBrowserPool, sweepStaleBrowserTemp } from './runners/playwright.js';
-import { ensureEvidence, evidencePreflight, publishEvidence, secretValues } from './evidence.js';
+import { ensureEvidence, evidencePreflight, publishEvidence, redactText, secretValues } from './evidence.js';
 import { gateFailure, readWakeUp, wakeAndCheck } from './env-gate.js';
 import { runEndurance, type EndurancePassState } from './endurance.js';
 import { hasGuidance, reviewBatch, type ReviewInput } from './qa-analysis.js';
@@ -28,6 +28,8 @@ import { verifyDispatch } from './gpw-dispatch.js';
 import { runOutcome } from './run-outcome.js';
 import { maybeSweepAfterCase } from './sandbench-user-sweep.js';
 import { parseRoutes, reachableFrom } from './loopback.js';
+import { TRY_TIMEOUT_MS, withRetry } from './retry.js';
+import { ADMIN_POOL_SIZE, POOL_SIZE, hashSlot } from '../../api/src/catalog/user-pool.js';
 
 const API = process.env.TEST_ENGINE_API || 'http://127.0.0.1:8787';
 const pinnedHost = process.env.GPW_DEDICATED_LOCAL === '1' && process.env.HOSTNAME;
@@ -115,27 +117,20 @@ async function api(path: string, opts: RequestInit = {}) {
   return body;
 }
 
+/** Total waiting between tries of one call: about the time an engine restart takes. */
+const RETRY_BUDGET_MS = Number(process.env.WORKER_RETRY_BUDGET_MS || 120_000);
+
 /**
- * For the calls that record a verdict or close a run. A control plane that is
- * busy for a moment (no answer, or a 5xx / 429) is asked again, so a case that
- * ran does not lose its result and an execution is not left "running" for the
+ * For the calls that record a verdict or close a run, and the reads a run cannot
+ * start without. A control plane that is busy or restarting (no answer, a
+ * timeout, a 5xx / 408 / 429) is asked again (retry.ts), so a case that ran
+ * does not lose its result and an execution is not left "running" for the
  * abandoned-run sweep to mark as an error. An answer that says no — a cancelled
  * run, a result the evidence gate refuses — is final and is not repeated.
  */
-async function apiDurable(path: string, opts: RequestInit = {}, attempts = 5) {
+async function apiDurable(path: string, opts: RequestInit = {}) {
   if (path.endsWith('/results')) opts = { ...opts, headers:{ ...opts.headers, 'x-result-delivery':randomUUID() } };
-  let last: unknown;
-  for (let attempt = 1; attempt <= attempts; attempt++) {
-    try {
-      return await api(path, opts);
-    } catch (err) {
-      last = err;
-      const status = (err as { status?: number }).status;
-      if (status !== undefined && status < 500 && status !== 429 && status !== 408) throw err;
-      if (attempt < attempts) await new Promise((r) => setTimeout(r, 1000 * attempt));
-    }
-  }
-  throw last;
+  return withRetry(() => api(path, { ...opts, signal: AbortSignal.timeout(TRY_TIMEOUT_MS) }), RETRY_BUDGET_MS);
 }
 
 /** `resume`: this process is still running its jobs, the engine only lost its record of the worker. */
@@ -167,30 +162,22 @@ async function heartbeat() {
 async function fetchTestCase(id: string) {
   // Retried: an engine that is busy answers late or not at all, and a case that could not be
   // read must never be run as something else (see runJob: a missing case is an error).
-  for (let attempt = 1; attempt <= 5; attempt++) {
-    try {
-      const res = await api(`/api/v1/test-cases/${id}`);
-      if (res?.data) return res.data;
-    } catch {
-      /* try again */
-    }
-    await new Promise((r) => setTimeout(r, 1000 * attempt));
+  try {
+    return (await apiDurable(`/api/v1/test-cases/${id}`))?.data ?? null;
+  } catch {
+    return null;
   }
-  return null;
 }
 
 /** null only when the run names no environment. One that cannot be read is an error: its cases must never run against the default address, which belongs to another application. */
 async function fetchEnvironment(id: string | null | undefined) {
   if (!id) return null;
   let last = 'no answer';
-  for (let attempt = 1; attempt <= 5; attempt++) {
-    try {
-      const res = await api(`/api/v1/environments/${id}`);
-      if (res?.data) return res.data;
-    } catch (err) {
-      last = (err as Error).message;
-    }
-    if (attempt < 5) await new Promise((r) => setTimeout(r, 500 * attempt));
+  try {
+    const res = await apiDurable(`/api/v1/environments/${id}`);
+    if (res?.data) return res.data;
+  } catch (err) {
+    last = (err as Error).message;
   }
   throw new Error(`Could not read the environment of this run, so nothing was run: ${last.slice(0, 200)}`);
 }
@@ -209,7 +196,7 @@ const DEFAULT_FAILURE_LIMIT = 20;
 
 async function fetchSettings(): Promise<EngineSettings> {
   try {
-    const res = await api('/api/v1/settings');
+    const res = await apiDurable('/api/v1/settings');
     return res?.data || {};
   } catch (err) {
     console.warn('[worker] could not load settings, using defaults (24h timeout, 20 consecutive failures):', (err as Error).message);
@@ -267,15 +254,6 @@ type RunnerResult = {
  * N distinct identities, so Sand Bench's one-session-per-user rule does not
  * invalidate another worker's login mid-run.
  */
-const POOL_SIZE = 8;
-const ADMIN_POOL_SIZE = 2;
-function workerPoolSlot(workerId: string, mod: number): number {
-  // Same hashSlot as apps/api/src/catalog/user-pool.ts — kept in sync here
-  // so the catalog's pickUserForWorker and the runner's buildVars agree.
-  let h = 0;
-  for (let i = 0; i < workerId.length; i++) h = ((h << 5) - h + workerId.charCodeAt(i)) | 0;
-  return Math.abs(h) % mod;
-}
 function buildVars(env: any): Record<string, string> {
   const vars: Record<string, string> = {};
   const cfg = env?.config || {};
@@ -287,8 +265,8 @@ function buildVars(env: any): Record<string, string> {
   // Pin this worker to a pool slot and expose it to cases. If the matching
   // pool_user_<slot> / pool_pass_<slot> vars are present on this env, mirror
   // them under the generic worker_user / worker_pass keys.
-  const uSlot = workerPoolSlot(WORKER_ID, POOL_SIZE);
-  const aSlot = workerPoolSlot(`${WORKER_ID}:admin`, ADMIN_POOL_SIZE);
+  const uSlot = hashSlot(WORKER_ID, POOL_SIZE);
+  const aSlot = hashSlot(`${WORKER_ID}:admin`, ADMIN_POOL_SIZE);
   vars.worker_id = WORKER_ID;
   vars.worker_slot = String(uSlot);
   vars.worker_admin_slot = String(aSlot);
@@ -312,13 +290,19 @@ function executionVars(env: any, lane: unknown) {
   return dedicatedVars(vars,WORKER_ID,lane,account);
 }
 
+/**
+ * The user sweep the last case started. It signs the shared administrator out at its end, which ends that account's
+ * every session, so the next case waits for it (`await sweep`) instead of being signed out partway through.
+ */
+let sweep: Promise<unknown> | null = null;
+
 async function executeCase(tc: any, baseUrl: string, env: any, headlessOverride?: boolean, signal?: AbortSignal, lane?: unknown): Promise<RunnerResult> {
   try {
     return await executeCaseOnce(tc, baseUrl, env, headlessOverride, signal, lane);
   } finally {
     // Deactivates the throwaway users cases leave behind (timed-out ones included), at most
-    // once per half hour per worker, in the background: see sandbench-user-sweep.ts.
-    try { void maybeSweepAfterCase(env?.key, executionVars(env, lane)); } catch { /* no account: nothing to sweep with */ }
+    // once per half hour per worker, while this case's result is recorded: see sandbench-user-sweep.ts.
+    try { sweep = maybeSweepAfterCase(env?.key, executionVars(env, lane)) ?? sweep; } catch { /* no account: nothing to sweep with */ }
   }
 }
 
@@ -736,8 +720,9 @@ async function runJob(execution: any) {
           duration_ms: result.duration_ms,
           started_at: started,
           finished_at: new Date().toISOString(),
-          message: result.message,
-          remarks: [...gateRemarks.splice(0), ...(result.remarks && result.remarks.length ? result.remarks : [result.message])],
+          // Masked like the evidence: a failing step can quote a response with a token in it, or a filled-in password.
+          message: redactText(result.message, secrets),
+          remarks: [...gateRemarks.splice(0), ...(result.remarks && result.remarks.length ? result.remarks : [result.message])].map((r) => redactText(String(r), secrets)),
           classification: result.classification,
           metrics: result.metrics || {},
           evidence,
@@ -834,6 +819,7 @@ async function runJob(execution: any) {
           const passNo = (lastPassNo += 1);
           const out: { caseKey: string; status: 'passed' | 'failed' | 'skipped'; ms: number; message: string }[] = [];
           for (const tc of runnable) {
+            await sweep;
             if (!await checkContext()) break;
             const started = new Date().toISOString();
             const deadline = createCaseDeadline(caseLimitMs(settings, tc), { parent: cancel.signal });
@@ -909,6 +895,7 @@ async function runJob(execution: any) {
         if (o && o.file === sit.file) group.push({ id: otherId, tc: other, name: o.name });
       }
       if (group.length > 1) {
+        await sweep;
         const started = new Date().toISOString();
         // Each case keeps its own time limit; together they are the file's.
         const limitMs = Math.min(4 * 3_600_000, group.reduce((n, g) => n + caseLimitMs(settings, g.tc), 0));
@@ -953,6 +940,7 @@ async function runJob(execution: any) {
     }
 
     done.add(caseId);
+    await sweep;
     if (!await checkContext()) return stopped();
     const started = new Date().toISOString();
     const testType = tc?.test_type || 'other';
