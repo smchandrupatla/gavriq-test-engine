@@ -22,7 +22,7 @@ const BASELINE_FILE = fileURLToPath(new URL('./sfs-contract-baseline.json', impo
 const SCREENS: Screen[] = existsSync(BASELINE_FILE) ? JSON.parse(readFileSync(BASELINE_FILE, 'utf8')).screens : [];
 
 export const SFS_JOURNEY_SUITE: SuiteDef = { key: 'sfs-gui-journeys', name: 'SFS console journeys', description: 'Each native SFS console page, opened by the persona it is for: it shows its heading and loads its list from the live API.', typeKey: 'usecase', category: 'qa' };
-export const SFS_RESPONSIVE_SUITE: SuiteDef = { key: 'sfs-gui-responsive', name: 'SFS console on every screen size', description: 'All 54 SFS console pages at the eleven window sizes of the GUI plan: the page fills the window and nothing scrolls sideways.', typeKey: 'compatibility', category: 'qc' };
+export const SFS_RESPONSIVE_SUITE: SuiteDef = { key: 'sfs-gui-responsive', name: 'SFS console on every screen size', description: 'All 54 SFS console pages at the eleven window sizes of the GUI plan, and the six App Assist pages at a phone, a tablet and a laptop window: the page fills the window and nothing scrolls sideways.', typeKey: 'compatibility', category: 'qc' };
 export const SFS_A11Y_SUITE: SuiteDef = { key: 'sfs-a11y', name: 'SFS console accessibility smoke', description: 'Structural accessibility checks on all 54 SFS console pages. The full rule scan waits for the engine\'s axe step.', typeKey: 'compliance', category: 'qc' };
 
 const FILE = 'apps/api/src/catalog/sfs-gui-cases.ts';
@@ -181,8 +181,65 @@ const ALERT_HISTORY_TAB: CaseDef = caseDefaults({
   component: 'Console: Alert detail',
 });
 
+// GSFSE-1669 (S-A5): the six App Assist pages on their own origin ({{app_assist_web}}) at a small phone, an upright tablet
+// and a laptop window, as SFS's tests/e2e-web/appassist-responsive.test.mjs checks them. At 1100 px and below the menu is a
+// drawer behind the menu button ([data-aa-menu-toggle], aria-expanded); wider, it sits beside the page.
+const APP_ASSIST_PAGES = [
+  { file: 's55-appassist-sign-in.html', code: 'S55', title: 'App Assist sign-in', gate: true },
+  { file: 's56-appassist-overview.html', code: 'S56', title: 'App Assist overview', gate: false },
+  { file: 's57-appassist-review-queue.html', code: 'S57', title: 'App Assist review queue', gate: false },
+  { file: 's58-appassist-coverage.html', code: 'S58', title: 'App Assist coverage', gate: false },
+  { file: 's59-appassist-autonomy.html', code: 'S59', title: 'App Assist autonomy', gate: false },
+  { file: 's60-appassist-security.html', code: 'S60', title: 'App Assist security', gate: false },
+];
+const APP_ASSIST_VIEWPORTS = SFS_VIEWPORTS.filter((v) => ['360x740', '768x1024', '1440x900'].includes(`${v.width}x${v.height}`));
+const AAS_DRAWER_MAX = 1100;
+
+function appAssistCase(p: (typeof APP_ASSIST_PAGES)[number], v: (typeof SFS_VIEWPORTS)[number]): CaseDef {
+  const drawer = v.width <= AAS_DRAWER_MAX;
+  const frame = p.gate ? '.gate' : '.app';
+  const menu = p.gate ? []
+    : drawer ? [
+      { action: 'wait_for', selector: '[data-aa-menu-toggle]', timeout_ms: 15000, description: 'the menu button', text: 'Look for the menu button', expected_text: 'The menu button is on screen.' },
+      { action: 'click', selector: '[data-aa-menu-toggle]', description: 'open the menu', text: 'Press the menu button', expected_text: 'The menu slides in.' },
+      { action: 'assert_attribute', selector: '[data-aa-menu-toggle]', value: 'aria-expanded', must_contain: 'true', description: 'the menu is open', text: 'Check the menu is open', expected_text: 'The menu button says the menu is open.' },
+    ] : [
+      { action: 'wait_for', selector: '.rj .sidebar', timeout_ms: 15000, description: 'the menu beside the page', text: 'Look for the menu beside the page', expected_text: 'The menu is shown beside the page.' },
+      { action: 'wait_for', selector: '[data-aa-menu-toggle]', state: 'hidden', timeout_ms: 15000, description: 'no menu button', text: 'Check there is no menu button', expected_text: 'No menu button is shown, because the menu is already there.' },
+    ];
+  return caseDefaults({
+    key: `SFS-AAS-RESP-${v.width}X${v.height}-${p.code}`, suiteKey: SFS_RESPONSIVE_SUITE.key, testType: 'ui', method: 'playwright', timeoutSeconds: 120,
+    name: `SFS ${p.title} fills a ${v.width}x${v.height} window`,
+    objective: `Open the ${p.title} page in a ${v.label} window, ${v.width} by ${v.height}, and confirm it uses the whole window, needs no sideways scrolling${p.gate ? '' : `, shows its top bar and lets the reader reach the menu${drawer ? ' through the menu button' : ' beside the page'}`}.`,
+    description: `Chromium at ${v.width}x${v.height}. ${p.gate ? 'Open' : 'Sign in through App Assist\'s local development sign-in ({{app_assist_web}}/auth/sign-in), then open'} {{app_assist_web}}/${p.file}; ${p.gate ? 'the sign-in panel (.gate) shows' : 'the page content (#aa-root) loads and the top bar (.rj .topbar) is visible'}; document scrollWidth is within 2 px of innerWidth; the frame (${frame}) is the window width less at most a 17 px scroll bar (pattern ${sfsWidthPattern(v.width)})${p.gate ? '' : drawer ? `; at ${AAS_DRAWER_MAX} px and below the menu button ([data-aa-menu-toggle]) shows and pressing it sets aria-expanded="true"` : '; the menu (.rj .sidebar) is beside the page and the menu button is hidden'}. Only reads: the menu button opens the drawer and changes nothing.`,
+    severity: 'medium', priority: v.width <= 390 ? 'p1' : 'p2',
+    preconditions: 'App Assist runs on the standing SFS stack with its local development sign-in (environment setting app_assist_dev_sign_in) and its pages on app_assist_web; the worker has Chromium. Elsewhere the case is skipped before anything is opened.',
+    steps: [
+      ...(p.gate ? [] : [
+        { action: 'navigate', value: '{{app_assist_web}}/auth/sign-in', description: 'App Assist dev sign-in', text: 'Sign in to App Assist with its local development sign-in', expected_text: 'App Assist signs the reader in and opens its overview.' },
+        { action: 'wait_for', selector: '.rj .topbar', timeout_ms: 30000, description: 'signed in', text: 'Wait for App Assist to open', expected_text: 'The App Assist top bar is shown.' },
+      ]),
+      { action: 'navigate', value: `{{app_assist_web}}/${p.file}`, description: `open ${p.code}`, text: `Open the ${p.title} page`, expected_text: `The ${p.title} page opens.` },
+      p.gate
+        ? { action: 'wait_for', selector: '.gate', timeout_ms: 30000, description: 'the sign-in panel', text: 'Wait for the sign-in panel', expected_text: 'The sign-in panel is shown.' }
+        : { action: 'wait_for', selector: '#aa-root > *', state: 'attached', timeout_ms: 30000, description: 'the page content', text: 'Wait for the page content', expected_text: 'The page content has loaded.' },
+      ...(p.gate ? [] : [{ action: 'wait_for', selector: '.rj .topbar', timeout_ms: 15000, description: 'the top bar', text: 'Look for the top bar', expected_text: 'The top bar is visible.' }]),
+      { action: 'assert_no_horizontal_overflow', description: 'no sideways scrolling', text: 'Check the page does not scroll sideways', expected_text: 'Nothing sticks out past the right edge of the window.' },
+      { action: 'assert_computed_style_matches', selector: frame, value: 'width', must_contain: sfsWidthPattern(v.width), description: 'the frame is as wide as the window', text: 'Measure the width of the page frame', expected_text: `The frame is ${v.width} pixels wide, less at most a scroll bar.` },
+      ...menu,
+      { action: 'screenshot', value: `sfs-aas-${p.code}-${v.width}x${v.height}`, description: 'evidence', text: 'Take a screenshot', expected_text: 'A screenshot is stored with the result.' },
+    ],
+    validationRules: { browser: 'chromium', viewport: { width: v.width, height: v.height }, requires_vars: ['app_assist_web', 'app_assist_dev_sign_in'] },
+    tags: tagsFor(JIRA.viewport, 'read-only', 'layer:gui', 'cat:responsive', 'e2e-gui', 'playwright', `vp:${v.width}x${v.height}`, `screen:${p.code}`, 'browser:chromium', 'product:app-assist', 'jira:GSFSE-1669'),
+    dataProfile: { profile: 'none (read-only)', data: 'Opens App Assist pages and reads what they show; the local development sign-in needs no password.', source: 'App Assist local development sign-in' },
+    expected: `${p.title} fills the ${v.width}x${v.height} window with no sideways scrolling${p.gate ? '' : ', its top bar visible and its menu reachable'}.`,
+    component: `App Assist: ${p.title.replace(/^App Assist /, '')}`,
+  });
+}
+
 export const SFS_GUI_CASES: CaseDef[] = tagSource(FILE.split('/').pop()!, [
   ALERT_HISTORY_TAB,
+  ...APP_ASSIST_PAGES.flatMap((p) => APP_ASSIST_VIEWPORTS.map((v) => appAssistCase(p, v))),
   ...SCREENS.filter((s) => s.native).map(journeyCase),
   ...SCREENS.flatMap((s) => SFS_VIEWPORTS.map((v) => responsiveCase(s, v))),
   ...SCREENS.map(a11yCase),
