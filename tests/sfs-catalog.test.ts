@@ -369,3 +369,36 @@ describe('SFS cases that need a sign-in provider, and the SCIM read a person may
     assert.equal(c.expected, 'SFS refuses the person.');
   });
 });
+
+describe('GSFSE-1669 App Assist fills the window on every device', () => {
+  const aas = (SFS_GUI_CASES as any[]).filter((c) => c.key.startsWith('SFS-AAS-RESP-'));
+  const local = sfsEnvironments().find((e) => e.key === 'sfs-local')!;
+
+  it('opens the six App Assist pages at 360x740, 768x1024 and 1440x900, read-only, on App Assist\'s own origin', () => {
+    assert.equal(aas.length, 18);
+    assert.deepEqual([...new Set(aas.map((c) => c.validationRules.viewport.width))].sort((a, b) => a - b), [360, 768, 1440]);
+    for (const c of aas) {
+      assert.ok(c.tags.includes('read-only') && c.tags.includes('jira:GSFSE-1669'), c.key);
+      assert.deepEqual(c.validationRules.requires_vars, ['app_assist_web', 'app_assist_dev_sign_in'], c.key);
+      assert.ok(c.steps.some((s: any) => s.action === 'assert_no_horizontal_overflow'), `${c.key} checks for sideways scrolling`);
+      assert.ok(c.steps.every((s: any) => s.action !== 'navigate' || s.value.startsWith('{{app_assist_web}}/')), `${c.key} stays on App Assist`);
+    }
+    assert.equal(local.vars.app_assist_web, 'http://127.0.0.1:8789');
+    assert.ok(!sfsEnvironments().find((e) => e.key === 'sfs-sbe-preprod')!.vars.app_assist_dev_sign_in, 'skipped where App Assist has no dev sign-in');
+  });
+
+  it('opens the menu through its button at 1100 px and below, and finds it beside the page wider; the sign-in page has neither', () => {
+    const at = (w: number, code: string) => aas.find((c) => c.key === `SFS-AAS-RESP-${w}X${w === 360 ? 740 : w === 768 ? 1024 : 900}-${code}`)!;
+    for (const w of [360, 768]) {
+      const s = at(w, 'S57').steps;
+      assert.ok(s.some((x: any) => x.action === 'click' && x.selector === '[data-aa-menu-toggle]'));
+      assert.ok(s.some((x: any) => x.action === 'assert_attribute' && x.value === 'aria-expanded' && x.must_contain === 'true'));
+      assert.ok(s.some((x: any) => x.action === 'wait_for' && x.selector === '.rj .topbar'));
+    }
+    const wide = at(1440, 'S57').steps;
+    assert.ok(wide.some((x: any) => x.action === 'wait_for' && x.selector === '[data-aa-menu-toggle]' && x.state === 'hidden'));
+    assert.ok(!wide.some((x: any) => x.action === 'click'));
+    const gate = at(360, 'S55').steps;
+    assert.ok(!gate.some((x: any) => x.action === 'click' || String(x.value).endsWith('/auth/sign-in')), 'the sign-in page is opened signed out');
+  });
+});
