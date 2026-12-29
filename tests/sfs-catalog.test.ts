@@ -285,6 +285,17 @@ describe('SFS cases that need a sign-in provider, and the SCIM read a person may
       assert.equal(step.follow_redirects, false, key);
     }
   });
+  it('sfs-local names every dev persona a case signs in as, and a case that needs the throwaway API says so (so it is skipped, not failed)', () => {
+    const local = sfsEnvironments().find((x) => x.key === 'sfs-local')!.vars;
+    const all = [...SFS_CASES, ...SFS_API_CASES] as any[];
+    const used = new Set(all.flatMap((c) => JSON.stringify(c.steps).match(/\{\{sfs_(maker|checker|analyst|auditor)\}\}/g) || []));
+    assert.ok(used.size > 0, 'some case signs in as a dev persona');
+    for (const v of used) assert.ok(local[v.slice(2, -2)], `sfs-local sets ${v}`);
+    const sandbox = all.filter((c) => JSON.stringify(c.steps).includes('{{sandbox_api}}'));
+    assert.ok(sandbox.length > 0, 'some case uses the throwaway API');
+    for (const c of sandbox) assert.ok(c.environment === 'sfs-sandbox' || c.validationRules?.requires_vars?.includes('sandbox_api'), `${c.key} needs sandbox_api`);
+    assert.ok(SFS_API_CASES.filter((c: any) => JSON.stringify(c.steps).includes('{{sandbox_api}}')).every((c: any) => c.validationRules?.requires_vars?.includes('sandbox_api')));
+  });
   it('a signed-in person reading a SCIM user expects the refusal the policy gives, not not-found', () => {
     const c: any = SFS_API_CASES.find((x) => x.key === 'SFS-API-SCIMGETUSER');
     assert.ok(c, 'SFS-API-SCIMGETUSER exists');

@@ -44,6 +44,8 @@ export const STANDING_SAFETY = {
 const THROWAWAY = { ...STANDING_SAFETY, write_api: 'allowed' };
 // The passwords are empty here and filled by the worker from its own environment (secret_env).
 const SECRET_ENV = { sfs_password: 'SFS_DEV_PASSWORD' };
+// The dev personas' user names (documented, not secret); the platform cases sign in as {{sfs_maker}} and the others.
+const PERSONAS = { sfs_maker: 'admin', sfs_checker: 'checker', sfs_analyst: 'analyst', sfs_auditor: 'auditor' };
 
 export function sfsEnvironments(): SfsEnvironment[] {
   const p = ports();
@@ -52,12 +54,12 @@ export function sfsEnvironments(): SfsEnvironment[] {
   const intSbe = url('SFS_INT_SANDBOX_SBE_URL', 'http://127.0.0.1:18287');
   return [
     // sign_in_provider: the standing stack has the dev sign-in provider since SFS #87 (2026-12-29), so its identity-route cases run.
-    { key: 'sfs-local', name: 'SFS · local Docker (gavriq-sfs-platform)', envType: 'docker', baseUrl: p.web, vars: { ...p, sfs_password: '', sign_in_provider: 'sfs-dev-signin' }, secretEnv: SECRET_ENV, safety: STANDING_SAFETY },
+    { key: 'sfs-local', name: 'SFS · local Docker (gavriq-sfs-platform)', envType: 'docker', baseUrl: p.web, vars: { ...p, ...PERSONAS, sfs_password: '', sign_in_provider: 'sfs-dev-signin' }, secretEnv: SECRET_ENV, safety: STANDING_SAFETY },
     { key: 'sfs-sbe-preprod', name: 'SFS + Sand Bench · integration (sbe-sfs-preprod), reads only', envType: 'integration', baseUrl: p.web, vars: { ...p, sfs_password: '' }, secretEnv: SECRET_ENV, safety: STANDING_SAFETY },
     {
       key: 'sfs-sandbox', name: 'SFS · throwaway API for write cases', envType: 'docker', baseUrl: sandbox,
       // The platform cases that write (sfs-cases.ts) also sign in as the dev personas and use the intake machine key here.
-      vars: { sandbox_api: sandbox, sfs_password: '', sfs_maker: 'admin', sfs_checker: 'checker', sfs_analyst: 'analyst', sfs_auditor: 'auditor', sfs_intake_key: '' },
+      vars: { sandbox_api: sandbox, ...PERSONAS, sfs_password: '', sfs_intake_key: '' },
       secretEnv: { ...SECRET_ENV, sfs_intake_key: 'SFS_INTAKE_API_KEY' }, safety: THROWAWAY,
     },
     {
