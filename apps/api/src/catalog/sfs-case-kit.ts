@@ -44,6 +44,7 @@ export const PERSONA_LABEL: Record<string, string> = {
   investigator: 'the investigator',
   mlro: 'the money laundering reporting officer',
   auditor: 'the auditor',
+  auditsec: 'the audit security officer',
 };
 
 /** Signs in to SFS through the dev sign-in as one of its six dev personas and keeps the session for later steps. */

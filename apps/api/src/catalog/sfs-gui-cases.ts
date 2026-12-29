@@ -181,6 +181,32 @@ const ALERT_HISTORY_TAB: CaseDef = caseDefaults({
   component: 'Console: Alert detail',
 });
 
+// GSFSE-1757: s27 for a persona without any rule action. auditsec (audit_security_officer) holds neither rule.item.read nor
+// rulepacks.read, so rules.js builds no tab and says so before its ?tab=packs check (AC-4's packs-only message needs a
+// persona with rule.item.read but not rulepacks.read, which no dev persona is; SFS's browser test proves that one).
+const RULES_NO_ACCESS: CaseDef = caseDefaults({
+  key: 'SFS-GUI-S27-NO-RULE-ACTIONS', suiteKey: SFS_JOURNEY_SUITE.key, testType: 'security', method: 'playwright', timeoutSeconds: 120,
+  name: 'SFS console: the audit security officer is told they have no rule access',
+  objective: 'Confirm that someone whose access profile holds no rule actions, opening the rule packs link, is told so plainly and shown no rules or rule packs.',
+  description: 'Chromium 1440x900. Sign in through s01 as auditsec (role audit_security_officer: no rule.item.read, no rulepacks.read), open {{web}}/sfs/screens/s27-rule-packs.html?tab=packs, wait for the stated state (#rj-root .rj-state) and read "Your access profile has no rule actions" in it; no tab ([role=tab]) and no list row (tr[data-id]) is on the page, so no rules or packs were read (rules.js mountRules); screenshot as evidence.',
+  severity: 'high', priority: 'p1',
+  preconditions: 'The SFS console and API are running with the dev environment setting, so the dev persona auditsec exists; the worker has Chromium.',
+  steps: [
+    ...signIn('auditsec'),
+    { action: 'navigate', value: '{{web}}/sfs/screens/s27-rule-packs.html?tab=packs', description: 'open the rule packs link', text: 'Open the link to the rule packs', expected_text: 'The rules page opens.' },
+    { action: 'wait_for', selector: '#rj-root .rj-state', timeout_ms: 30000, description: 'the stated access state', text: 'Wait for the page to say what it can show', expected_text: 'The page shows a message instead of a list.' },
+    { action: 'assert_selector_text', selector: '#rj-root .rj-state', must_contain: 'Your access profile has no rule actions', description: 'no rule access', text: 'Read the message', expected_text: 'It says the access profile has no rule actions.' },
+    { action: 'wait_for', selector: '#rj-root [role="tab"]', state: 'detached', timeout_ms: 5000, description: 'no tabs', text: 'Check there are no tabs', expected_text: 'Neither a Rules nor a Rule packs tab is shown.' },
+    { action: 'wait_for', selector: '#rj-root tr[data-id]', state: 'detached', timeout_ms: 5000, description: 'no rows', text: 'Check no rules or packs are listed', expected_text: 'No rule or rule pack is listed.' },
+    { action: 'screenshot', value: 'sfs-s27-no-rule-actions', description: 'evidence', text: 'Take a screenshot', expected_text: 'A screenshot is stored with the result.' },
+  ],
+  validationRules: { browser: 'chromium', viewport: { width: 1440, height: 900 } },
+  tags: tagsFor(JIRA.journeys, 'read-only', 'layer:journey', 'e2e-gui', 'playwright', 'screen:S27', 'persona:auditsec', 'cat:authz', 'jira:GSFSE-1757'),
+  dataProfile: SCREEN_DATA,
+  expected: 'The audit security officer is told they have no rule actions and sees no rules or rule packs.',
+  component: 'Console: Rules and rule packs',
+});
+
 // GSFSE-1669 (S-A5): the six App Assist pages on their own origin ({{app_assist_web}}) at a small phone, an upright tablet
 // and a laptop window, as SFS's tests/e2e-web/appassist-responsive.test.mjs checks them. At 1100 px and below the menu is a
 // drawer behind the menu button ([data-aa-menu-toggle], aria-expanded); wider, it sits beside the page.
@@ -239,6 +265,7 @@ function appAssistCase(p: (typeof APP_ASSIST_PAGES)[number], v: (typeof SFS_VIEW
 
 export const SFS_GUI_CASES: CaseDef[] = tagSource(FILE.split('/').pop()!, [
   ALERT_HISTORY_TAB,
+  RULES_NO_ACCESS,
   ...APP_ASSIST_PAGES.flatMap((p) => APP_ASSIST_VIEWPORTS.map((v) => appAssistCase(p, v))),
   ...SCREENS.filter((s) => s.native).map(journeyCase),
   ...SCREENS.flatMap((s) => SFS_VIEWPORTS.map((v) => responsiveCase(s, v))),
