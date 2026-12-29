@@ -402,3 +402,14 @@ describe('GSFSE-1669 App Assist fills the window on every device', () => {
     assert.ok(!gate.some((x: any) => x.action === 'click' || String(x.value).endsWith('/auth/sign-in')), 'the sign-in page is opened signed out');
   });
 });
+
+describe('GSFSE-1757 s27 for a persona with no rule actions', () => {
+  it('signs in as auditsec, opens the packs link and reads the no-rule-actions state, with no tab and no row', () => {
+    const c: any = (SFS_GUI_CASES as any[]).find((x) => x.key === 'SFS-GUI-S27-NO-RULE-ACTIONS');
+    assert.ok(c && c.tags.includes('read-only') && c.tags.includes('jira:GSFSE-1757') && c.tags.includes('persona:auditsec'));
+    assert.ok(c.steps.some((s: any) => s.action === 'type' && s.selector === '#username' && s.value === 'auditsec'));
+    assert.ok(c.steps.some((s: any) => s.action === 'navigate' && s.value.endsWith('/s27-rule-packs.html?tab=packs')));
+    assert.ok(c.steps.some((s: any) => s.action === 'assert_selector_text' && s.must_contain === 'Your access profile has no rule actions'));
+    for (const sel of ['#rj-root [role="tab"]', '#rj-root tr[data-id]']) assert.ok(c.steps.some((s: any) => s.action === 'wait_for' && s.selector === sel && s.state === 'detached'), sel);
+  });
+});
