@@ -154,7 +154,33 @@ function a11yCase(s: Screen): CaseDef {
 }
 
 export const SFS_GUI_SUITES: SuiteDef[] = [SFS_JOURNEY_SUITE, SFS_RESPONSIVE_SUITE, SFS_A11Y_SUITE];
+// An alert's History tab (record-tabs.js historyTab), shown to a persona holding record.history.read. Alert ids are made per
+// stack, so the triage list opens its first alert (?open=first); the record pane builds the same tabs as s07 (withRecordTabs).
+const ALERT_HISTORY_TAB: CaseDef = caseDefaults({
+  key: 'SFS-GUI-ALERT-HISTORY-TAB', suiteKey: SFS_JOURNEY_SUITE.key, testType: 'acceptance', method: 'playwright', timeoutSeconds: 120,
+  name: 'SFS console: the analyst reads an alert\'s history',
+  objective: 'Confirm the analyst can open an alert and read its history in the console, so they can see who did what to it and when.',
+  description: 'Chromium 1440x900. Sign in through s01 as analyst, open {{web}}/sfs/screens/s06-alert-triage.html?open=first (the first alert opens with its tabs, as on s07), press the History tab (#rj-tab-history), wait for the tab panel (#rj-tabpanel) and read "Newest first, from the audit trail." (the history was read; entries are li in ol.rj-hist); screenshot as evidence.',
+  severity: 'high', priority: 'p1',
+  preconditions: 'The SFS console and API are running with the dev environment setting, the stack holds at least one alert, and the worker has Chromium.',
+  steps: [
+    ...signIn('analyst'),
+    { action: 'navigate', value: '{{web}}/sfs/screens/s06-alert-triage.html?open=first', description: 'open the first alert', text: 'Open the alert triage page with its first alert', expected_text: 'The first alert opens beside the list.' },
+    { action: 'wait_for', selector: '#rj-tab-history', timeout_ms: 30000, description: 'the History tab', text: 'Wait for the alert\'s History tab', expected_text: 'The alert shows a History tab.' },
+    { action: 'click', selector: '[role="tab"]#rj-tab-history', description: 'open the History tab', text: 'Press History', expected_text: 'The History tab opens.' },
+    { action: 'wait_for', selector: '#rj-tabpanel', timeout_ms: 30000, description: 'the history panel', text: 'Wait for the history panel', expected_text: 'The panel with the alert\'s history is shown.' },
+    { action: 'assert_text', must_contain: 'Newest first, from the audit trail.', description: 'the history was read', text: 'Read the panel', expected_text: 'It says the entries are newest first, from the audit trail.' },
+    { action: 'screenshot', value: 'sfs-alert-history-tab', description: 'evidence', text: 'Take a screenshot', expected_text: 'A screenshot is stored with the result.' },
+  ],
+  validationRules: { browser: 'chromium', viewport: { width: 1440, height: 900 } },
+  tags: tagsFor(JIRA.journeys, 'read-only', 'layer:journey', 'e2e-gui', 'playwright', 'screen:S07', 'persona:analyst', 'action:record.history.read', 'jira:GSFSE-1715', 'jira:GSFSE-1782'),
+  dataProfile: SCREEN_DATA,
+  expected: 'The alert\'s history opens for the analyst.',
+  component: 'Console: Alert detail',
+});
+
 export const SFS_GUI_CASES: CaseDef[] = tagSource(FILE.split('/').pop()!, [
+  ALERT_HISTORY_TAB,
   ...SCREENS.filter((s) => s.native).map(journeyCase),
   ...SCREENS.flatMap((s) => SFS_VIEWPORTS.map((v) => responsiveCase(s, v))),
   ...SCREENS.map(a11yCase),

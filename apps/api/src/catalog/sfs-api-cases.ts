@@ -34,7 +34,16 @@ export const SFS_AUTHZ_SUITE: SuiteDef = { key: 'sfs-authz-matrix', name: 'SFS a
 
 const FILE = 'apps/api/src/catalog/sfs-api-cases.ts';
 const NO_ID = 'TE-DOES-NOT-EXIST';
-const AUDITED_READS = new Set(['getInsightsSummary']); // reading it writes an audit event: never on a standing stack
+// Reading these writes an insights.read audit event on the tenant's metrics (routes_screen_reads.go): never on a standing
+// stack. Record reads (history, notes, attachments, access reviews) audit a read event like every other record read.
+const AUDITED_READS = new Set(['getInsightsSummary', 'getExecutivePack']);
+// Writes whose refusals are checked per persona: every persona whose roles lack the action, and someone not signed in.
+// A POST is a write to the engine's guard (run-guards.ts writesData), so they run only on the throwaway API.
+const REFUSED_WRITES = new Set(['createAccessReview', 'recordAccessReviewDecision']);
+// The stories each operation's cases trace to, beyond the contract and authorization matrix.
+const STORIES = (o: Op): string[] =>
+  o.path.startsWith('/v1/admin/access-reviews') ? ['jira:GSFSE-2141', 'jira:GSFSE-1902']
+    : o.action === 'record.history.read' ? ['jira:GSFSE-1715', 'jira:GSFSE-1782'] : [];
 // SFS answers these 503 "Sign-in is not configured." before any other check on a stack with no sign-in provider
 // (sfs-local has none), so they run only on an environment that sets sign_in_provider; elsewhere the worker skips them.
 const NEEDS_SIGN_IN_PROVIDER = new Set(['authorize', 'readAuthorizationServerKeys', 'readAuthorizationServerMetadata', 'readOpenIDConfiguration', 'readAuthSession', 'signInStart', 'signInCallback', 'listSessions']);
@@ -221,15 +230,23 @@ function personaCase(o: Op, p: Persona): CaseDef {
       : `Confirm ${who} is refused when they ${label}, because none of their roles holds the permission, so data stays with the people allowed to see it.`,
     description: `${o.method} ${o.path} (${o.operationId}, action ${o.action}) as dev persona ${p.username} (roles ${p.roles.join(', ')}). SFS's policy allows ${o.allowedPersonas.join(', ') || 'none of the personas'} for this request; expect ${want}${why}.`,
     severity: allowed ? 'medium' : 'high', priority: allowed ? 'p2' : 'p1',
-    preconditions: `The SFS API runs with the dev environment setting so the dev persona ${p.username} exists.${needsNote(o)}`,
-    steps: [devLogin(p.username), { action: 'request', method: 'GET', url: `{{api}}${probePath(o.path)}`, headers: BEARER, expected_status: want, poll: READ_POLL, description: `${o.method} ${o.path} as ${p.username}` }],
-    tags: tagsFor(JIRA.authz, 'read-only', 'layer:authz', 'cat:authz', `op:${o.operationId}`, `persona:${p.username}`, `action:${o.action}`, allowed ? 'allowed' : 'refused'),
-    dataProfile: READ_ONLY_DATA,
+    preconditions: `${isWrite(o) ? 'A throwaway SFS API started for this run (environment sfs-sandbox) runs' : 'The SFS API runs'} with the dev environment setting so the dev persona ${p.username} exists.${isWrite(o) ? ' On any other environment the case stops before sending anything.' : ''}${needsNote(o)}`,
+    steps: [devLogin(p.username, apiOf(o)), { action: 'request', method: o.method, url: `${apiOf(o)}${probePath(o.path)}`, headers: BEARER, ...writeBody(o), expected_status: want, poll: READ_POLL, description: `${o.method} ${o.path} as ${p.username}` }],
+    tags: tagsFor(JIRA.authz, safetyOf(o), 'layer:authz', 'cat:authz', `op:${o.operationId}`, `persona:${p.username}`, `action:${o.action}`, allowed ? 'allowed' : 'refused'),
+    ...writeOnly(o),
     expected: allowed ? `${who} gets an answer.` : `${who} is refused.`,
-    atomicityNote: READS_BASELINE,
     ...signInProvider(o),
   });
 }
+
+// A refused write is sent only to the throwaway SFS API, with an empty request: a person refused there has nothing done.
+const isWrite = (o: Op) => o.method !== 'GET';
+const apiOf = (o: Op) => (isWrite(o) ? '{{sandbox_api}}' : '{{api}}');
+const writeBody = (o: Op) => (isWrite(o) ? { body: {} } : {});
+const safetyOf = (o: Op) => (isWrite(o) ? 'sandbox-only' as const : 'read-only' as const);
+const writeOnly = (o: Op): Pick<CaseDef, 'dataProfile'> & Partial<CaseDef> => (isWrite(o)
+  ? { dataProfile: SANDBOX_DATA, environment: 'sfs-sandbox', validationRules: { requires_vars: ['sandbox_api'] } }
+  : { dataProfile: READ_ONLY_DATA, atomicityNote: READS_BASELINE });
 
 function anonymousCase(o: Op): CaseDef {
   const key = `SFS-AUTHZ-${upper(o.operationId)}-NOAUTH`;
@@ -237,18 +254,42 @@ function anonymousCase(o: Op): CaseDef {
   return caseDefaults({
     key, suiteKey: SFS_AUTHZ_SUITE.key, testType: 'security', method: 'http', timeoutSeconds: 30,
     name: `SFS ${label} without signing in: refused`,
-    objective: `Confirm that someone who has not signed in cannot ${label}, so nothing in SFS can be read anonymously.`,
+    objective: `Confirm that someone who has not signed in cannot ${label}, so nothing in SFS can be ${isWrite(o) ? 'changed' : 'read'} anonymously.`,
     description: `${o.method} ${o.path} (${o.operationId}) without a token answers exactly 401 application/problem+json.`,
     severity: 'critical', priority: 'p0',
-    preconditions: `The SFS API is running.${needsNote(o)}`,
-    steps: [{ action: 'request', method: 'GET', url: `{{api}}${probePath(o.path)}`, expected_status: 401, expect_headers: [{ name: 'content-type', contains: 'problem+json' }], description: `${o.method} ${o.path} without signing in` }],
-    tags: tagsFor(JIRA.authz, 'read-only', 'layer:authz', 'cat:authz', `op:${o.operationId}`, 'auth-boundary'),
-    dataProfile: READ_ONLY_DATA, expected: 'SFS asks the caller to sign in.', atomicityNote: READS_BASELINE,
+    preconditions: `${isWrite(o) ? 'A throwaway SFS API started for this run (environment sfs-sandbox) is running. On any other environment the case stops before sending anything.' : 'The SFS API is running.'}${needsNote(o)}`,
+    steps: [{ action: 'request', method: o.method, url: `${apiOf(o)}${probePath(o.path)}`, ...writeBody(o), expected_status: 401, expect_headers: [{ name: 'content-type', contains: 'problem+json' }], description: `${o.method} ${o.path} without signing in` }],
+    tags: tagsFor(JIRA.authz, safetyOf(o), 'layer:authz', 'cat:authz', `op:${o.operationId}`, 'auth-boundary'),
+    ...writeOnly(o), expected: 'SFS asks the caller to sign in.',
     ...signInProvider(o),
   });
 }
 
 const PROTECTED_READS = BASELINE.operations.filter((o) => o.method === 'GET' && o.security !== 'public' && !AUDITED_READS.has(o.operationId));
+
+const REFUSALS = BASELINE.operations.filter((o) => REFUSED_WRITES.has(o.operationId));
+
+// The history of a record that exists: the contract case only asks for an unknown one. Alert ids are made per stack, so
+// the case reads the first alert the analyst can see and asks for its history.
+const HISTORY_OF_A_SEEDED_ALERT: CaseDef = caseDefaults({
+  key: 'SFS-HISTORY-ALERT-SEEDED-RECORD', suiteKey: SFS_CONTRACT_SUITE.key, testType: 'api', method: 'http', timeoutSeconds: 60,
+  name: 'SFS alert history: an existing alert\'s history is listed, newest first',
+  objective: 'Confirm the analyst can read the history of an alert that exists, so a reviewer can see who did what to it and when.',
+  description: 'Signed in as analyst, GET {{api}}/v1/alerts?limit=1 gives the first alert the analyst can see; GET {{api}}/v1/alerts/{id}/history (listAlertHistory, action record.history.read) answers 200 with the list envelope: items and total.',
+  severity: 'high', priority: 'p1',
+  preconditions: 'The SFS API runs with the dev environment setting, and the stack holds at least one alert (the seeded demo alerts).',
+  steps: [devLogin('analyst'),
+    { action: 'request', method: 'GET', url: '{{api}}/v1/alerts?limit=1', headers: BEARER, expected_status: 200, poll: READ_POLL, expect_json: [{ path: 'items.0.alert_id', exists: true }], save: { alert_id: 'items.0.alert_id' }, description: 'the first alert', text: 'List the alerts the analyst can see', expected_text: 'At least one alert is listed.' },
+    { action: 'request', method: 'GET', url: '{{api}}/v1/alerts/{{alert_id}}/history', headers: BEARER, expected_status: 200, poll: READ_POLL, expect_headers: [{ name: 'content-type', contains: 'json' }], expect_json: [{ path: 'items', exists: true }, { path: 'total', exists: true }], description: 'the alert\'s history', text: 'Ask for the history of that alert', expected_text: 'Its history is listed: the entries and how many there are.' }],
+  tags: tagsFor(JIRA.contract, 'read-only', 'layer:api', 'contract', 'op:listAlertHistory', 'action:record.history.read', 'jira:GSFSE-1715', 'jira:GSFSE-1782'),
+  dataProfile: READ_ONLY_DATA, expected: 'The alert\'s history is listed.', atomicityNote: READS_BASELINE,
+});
+
+const stories = (c: CaseDef): CaseDef => {
+  const op = BASELINE.operations.find((o) => c.tags.includes(`op:${o.operationId}`));
+  const more = op ? STORIES(op).filter((t) => !c.tags.includes(t)) : [];
+  return more.length ? { ...c, tags: [...c.tags, ...more] } : c;
+};
 
 export const SFS_API_SUITES: SuiteDef[] = [SFS_SMOKE_SUITE, SFS_CONTRACT_SUITE, SFS_AUTHZ_SUITE];
 export const SFS_API_CASES: CaseDef[] = tagSource(FILE.split('/').pop()!, [
@@ -256,4 +297,7 @@ export const SFS_API_CASES: CaseDef[] = tagSource(FILE.split('/').pop()!, [
   ...BASELINE.operations.map(contractCase),
   ...PROTECTED_READS.filter((o) => o.action).flatMap((o) => BASELINE.personas.map((p) => personaCase(o, p))),
   ...PROTECTED_READS.map(anonymousCase),
-]);
+  ...REFUSALS.flatMap((o) => BASELINE.personas.filter((p) => !o.allowedPersonas.includes(p.username)).map((p) => personaCase(o, p))),
+  ...REFUSALS.map(anonymousCase),
+  HISTORY_OF_A_SEEDED_ALERT,
+].map(stories));
