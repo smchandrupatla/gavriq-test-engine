@@ -54,7 +54,8 @@ export function sfsEnvironments(): SfsEnvironment[] {
   const intSbe = url('SFS_INT_SANDBOX_SBE_URL', 'http://127.0.0.1:18287');
   return [
     // sign_in_provider: the standing stack has the dev sign-in provider since SFS #87 (2026-12-29), so its identity-route cases run.
-    { key: 'sfs-local', name: 'SFS · local Docker (gavriq-sfs-platform)', envType: 'docker', baseUrl: p.web, vars: { ...p, ...PERSONAS, sfs_password: '', sign_in_provider: 'sfs-dev-signin' }, secretEnv: SECRET_ENV, safety: STANDING_SAFETY },
+    // app_assist_dev_sign_in: its App Assist runs the local development sign-in on purpose (infra/deploy/.env.local, Q-041).
+    { key: 'sfs-local', name: 'SFS · local Docker (gavriq-sfs-platform)', envType: 'docker', baseUrl: p.web, vars: { ...p, ...PERSONAS, sfs_password: '', sign_in_provider: 'sfs-dev-signin', app_assist_dev_sign_in: 'on' }, secretEnv: SECRET_ENV, safety: STANDING_SAFETY },
     { key: 'sfs-sbe-preprod', name: 'SFS + Sand Bench · integration (sbe-sfs-preprod), reads only', envType: 'integration', baseUrl: p.web, vars: { ...p, sfs_password: '' }, secretEnv: SECRET_ENV, safety: STANDING_SAFETY },
     {
       key: 'sfs-sandbox', name: 'SFS · throwaway API for write cases', envType: 'docker', baseUrl: sandbox,

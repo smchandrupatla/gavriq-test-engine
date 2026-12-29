@@ -120,7 +120,9 @@ C.push({
   objective: 'Confirm App Assist, the engineering portal, honestly reports that sign-in is unavailable while no identity provider has been chosen, instead of pretending to be healthy.',
   description: 'GET {{appAssist}}/health answers 503 {"status":"degraded","dependencies":{"identity_provider":"unavailable","audit_store":"ok"}} while the placeholder identity provider of Q-041 is in place (apps/app-assist/src/api/main.ts UnconfiguredIdentityProvider). Once Q-041 is decided and a provider adapter is configured this answers 200 ok: update the case then.',
   suiteKey: 'sfs-smoke', testType: 'smoke', method: 'http', severity: 'medium', priority: 'p2',
-  preconditions: 'App Assist is running without the local development sign-in (APP_ASSIST_DEV_SIGN_IN off) and no identity provider is configured (decision Q-041 open).',
+  preconditions: 'App Assist is running without the local development sign-in (APP_ASSIST_DEV_SIGN_IN off) and no identity provider is configured (decision Q-041 open). Only an environment that says so (setting app_assist_closed) runs this case; elsewhere it is skipped with that reason.',
+  // sfs-local runs App Assist's dev sign-in on purpose (APP_ASSIST_DEV_SIGN_IN=on), so there it is healthy, not closed.
+  validationRules: { requires_vars: ['app_assist_closed'] },
   steps: [{ action: 'request', method: 'GET', url: '{{appAssist}}/health', expected_status: 503,
     expect_json: [{ path: 'status', equals: 'degraded' }, { path: 'dependencies.identity_provider', equals: 'unavailable' }, { path: 'dependencies.audit_store', equals: 'ok' }],
     description: 'App Assist health while sign-in is closed', text: 'Ask App Assist how it is', expected: 'It answers that it is degraded (503): the identity provider is unavailable and its audit store is fine.' }],
@@ -211,7 +213,8 @@ C.push({
   objective: 'Start a sign-in on App Assist and confirm it hands the person to the organisation\'s identity provider, with protection against forged replies, instead of asking for a password itself.',
   description: 'GET {{appAssist}}/auth/sign-in answers 303 with Location <issuer>/authorize?state=<48 hex>&nonce=<48 hex>&redirect_uri=<public origin>/auth/callback and sets a HttpOnly Secure SameSite=Lax sign-in state cookie. With the Q-041 placeholder the issuer is the configured APP_ASSIST_IDP_ISSUER, which does not answer: the person cannot complete sign-in (closed). Note: scripts/local-deploy.sh tells the operator sign-in answers 503; the running service answers 303 to the issuer (reported to the SFS team).',
   suiteKey: 'sfs-sign-in', testType: 'security', method: 'http', severity: 'high', priority: 'p1',
-  preconditions: 'App Assist is running without the local development sign-in.',
+  preconditions: 'App Assist is running without the local development sign-in and with an identity provider (APP_ASSIST_OIDC_ISSUER). Only an environment that says so (setting app_assist_oidc_issuer) runs this case; elsewhere it is skipped with that reason.',
+  validationRules: { requires_vars: ['app_assist_oidc_issuer'] },
   steps: [{ action: 'request', method: 'GET', url: '{{appAssist}}/auth/sign-in', follow_redirects: false, expected_status: 303,
     expect_headers: [{ name: 'location', contains: '/authorize?state=' }, { name: 'location', contains: '&nonce=' }, { name: 'location', contains: 'redirect_uri=' }, { name: 'set-cookie', contains: 'HttpOnly' }, { name: 'set-cookie', contains: 'SameSite=Lax' }],
     description: 'sign-in redirect', text: 'Start a sign-in on App Assist', expected: 'App Assist redirects (303) to the identity provider with a one-time state and nonce, and keeps the state in a protected cookie.' }],
@@ -223,10 +226,28 @@ C.push({
 });
 
 C.push({
+  key: 'SFS-AUTH-APPASSIST-DEV-SIGN-IN-RETURNS-TO-CALLBACK',
+  name: 'App Assist\'s development sign-in returns straight to its own callback, with protection against forged replies',
+  objective: 'On a development stack that uses App Assist\'s local sign-in, start a sign-in and confirm App Assist sends the browser straight back to its own callback with a one-time code and state, never to an outside password form.',
+  description: 'With APP_ASSIST_DEV_SIGN_IN=on and no APP_ASSIST_OIDC_ISSUER (sfs-local, owner question Q-041 open), GET {{appAssist}}/auth/sign-in answers 303 with Location <public origin>/auth/callback?code=<one-time>&state=<one-time> and sets a HttpOnly SameSite=Lax sign-in state cookie (apps/app-assist/src/domain/local-dev-idp.ts). A stack with an identity provider is covered by SFS-AUTH-APPASSIST-SIGN-IN-GOES-TO-IDP instead.',
+  suiteKey: 'sfs-sign-in', testType: 'security', method: 'http', severity: 'high', priority: 'p1',
+  preconditions: 'App Assist is running with its local development sign-in (APP_ASSIST_DEV_SIGN_IN=on). Only an environment that says so (setting app_assist_dev_sign_in) runs this case; elsewhere it is skipped with that reason.',
+  validationRules: { requires_vars: ['app_assist_dev_sign_in'] },
+  steps: [{ action: 'request', method: 'GET', url: '{{appAssist}}/auth/sign-in', follow_redirects: false, expected_status: 303,
+    expect_headers: [{ name: 'location', contains: '/auth/callback?' }, { name: 'location', contains: 'code=' }, { name: 'location', contains: 'state=' }, { name: 'set-cookie', contains: 'HttpOnly' }, { name: 'set-cookie', contains: 'SameSite=Lax' }],
+    description: 'development sign-in redirect', text: 'Start a sign-in on App Assist', expected: 'App Assist redirects (303) back to its own callback with a one-time code and state, and keeps the state in a protected cookie.' }],
+  atomicityNote: READS_BASELINE('A sign-in start keeps a ten-minute pending state in memory only; nothing is stored.'),
+  tags: ['sign-in', 'app-assist', 'q-041', ...trace(['ST-AAS-01', 'ST-IDN-01'], ['DSP-09', 'FNA-13'], ['appassist.session.sign_in'])],
+  dataProfile: NONE,
+  expected: 'A 303 to App Assist\'s own callback with a one-time code and state.',
+  attachments: storyLinks(['ST-AAS-01']),
+});
+
+C.push({
   key: 'SFS-AUTH-APPASSIST-PAGES-CLOSED',
   name: 'App Assist pages stay closed without a session',
   objective: 'Open an App Assist page without signing in and confirm it is refused, and that a browser is sent to sign in rather than shown the page.',
-  description: 'GET {{appAssist}}/appassist/overview with no session cookie answers 401 problem+json (type https://gavriq-sfs.example/problems/unauthenticated, detail "Sign in to App Assist."), and the refusal is audited. GET {{appAssist}}/ with Accept text/html answers 303 to /auth/sign-in.',
+  description: 'GET {{appAssist}}/appassist/overview with no session cookie answers 401 problem+json (type https://gavriq-sfs.example/problems/unauthenticated, detail "Sign in to App Assist."), and the refusal is audited. GET {{appAssist}}/ with Accept text/html answers 303 to the sign-in page /s55-appassist-sign-in.html (SIGN_IN_PAGE, apps/app-assist/src/api/static-pages.ts), whether sign-in is open or closed.',
   suiteKey: 'sfs-sign-in', testType: 'security', method: 'http', severity: 'high', priority: 'p1',
   preconditions: 'App Assist is running.',
   steps: [
@@ -234,7 +255,7 @@ C.push({
       expect_json: [{ path: 'type', equals: 'https://gavriq-sfs.example/problems/unauthenticated' }, { path: 'detail', equals: 'Sign in to App Assist.' }],
       description: 'page without a session', text: 'Open the App Assist overview without signing in', expected: 'Refused — sign-in required (401).' },
     { action: 'request', method: 'GET', url: '{{appAssist}}/', headers: { accept: 'text/html' }, follow_redirects: false, expected_status: 303,
-      expect_headers: [{ name: 'location', contains: '/auth/sign-in' }],
+      expect_headers: [{ name: 'location', contains: '/s55-appassist-sign-in.html' }],
       description: 'browser without a session', text: 'Open App Assist\'s home as a browser would, without signing in', expected: 'The browser is redirected (303) to the sign-in page.' },
   ],
   atomicityNote: READS_BASELINE('Unauthenticated reads; the refusals are appended to App Assist\'s audit store, which is append-only.'),

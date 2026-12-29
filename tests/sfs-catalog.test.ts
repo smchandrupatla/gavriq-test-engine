@@ -302,6 +302,19 @@ describe('SFS cases that need a sign-in provider, and the SCIM read a person may
     assert.ok(waits.length > 0, 'some case waits for the workspace');
     for (const s of waits) assert.equal(s.state, 'attached');
   });
+  it('App Assist: sfs-local runs the dev sign-in, so only the dev sign-in case runs there; the closed and identity-provider cases say what they need', () => {
+    const local = sfsEnvironments().find((x) => x.key === 'sfs-local')!.vars;
+    const c = (key: string): any => SFS_CASES.find((x) => x.key === key);
+    const needs = (key: string) => c(key)?.validationRules?.requires_vars ?? [];
+    assert.deepEqual(needs('SFS-SMOKE-APPASSIST-HEALTH-CLOSED'), ['app_assist_closed']);
+    assert.deepEqual(needs('SFS-AUTH-APPASSIST-SIGN-IN-GOES-TO-IDP'), ['app_assist_oidc_issuer']);
+    assert.deepEqual(needs('SFS-AUTH-APPASSIST-DEV-SIGN-IN-RETURNS-TO-CALLBACK'), ['app_assist_dev_sign_in']);
+    assert.equal(local.app_assist_dev_sign_in, 'on');
+    assert.ok(!local.app_assist_closed && !local.app_assist_oidc_issuer);
+    const dev = c('SFS-AUTH-APPASSIST-DEV-SIGN-IN-RETURNS-TO-CALLBACK').steps[0];
+    assert.deepEqual(dev.expect_headers.filter((h: any) => h.name === 'location').map((h: any) => h.contains), ['/auth/callback?', 'code=', 'state=']);
+    assert.equal(c('SFS-AUTH-APPASSIST-PAGES-CLOSED').steps[1].expect_headers[0].contains, '/s55-appassist-sign-in.html');
+  });
   it('a signed-in person reading a SCIM user expects the refusal the policy gives, not not-found', () => {
     const c: any = SFS_API_CASES.find((x) => x.key === 'SFS-API-SCIMGETUSER');
     assert.ok(c, 'SFS-API-SCIMGETUSER exists');
