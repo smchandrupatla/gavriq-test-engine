@@ -356,7 +356,8 @@ describe('SFS cases that need a sign-in provider, and the SCIM read a person may
     // Record panes come from record.js: tab id rj-tab-<record>-history, panel rj-pnl-<record>-history (not tabhost's #rj-tabpanel).
     assert.ok(gui.steps.some((s: any) => s.action === 'click' && s.selector === '.rj-dock [role="tab"][id$="-history"]'));
     assert.ok(gui.steps.some((s: any) => s.action === 'wait_for' && s.selector === '.rj-dock [role="tabpanel"][id$="-history"]'));
-    assert.ok(gui.steps.some((s: any) => s.action === 'assert_selector_text' && s.selector.endsWith('[id$="-history"]') && s.must_contain === 'Newest first, from the audit trail.'));
+    // A read history shows the toolbar's Refresh button whether the alert has entries or none; a refusal or not-found does not.
+    assert.ok(gui.steps.some((s: any) => s.action === 'wait_for' && s.selector === '.rj-dock [role="tabpanel"][id$="-history"] .rj-toolbar [data-refresh]'));
     for (const c of [api, gui, ...(SFS_API_CASES as any[]).filter((x) => x.tags.includes('op:listAlertHistory'))]) {
       assert.ok(c.tags.includes('jira:GSFSE-1715') && c.tags.includes('jira:GSFSE-1782'), `${c.key} traces to the history stories`);
     }

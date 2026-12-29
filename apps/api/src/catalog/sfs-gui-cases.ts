@@ -160,7 +160,7 @@ const ALERT_HISTORY_TAB: CaseDef = caseDefaults({
   key: 'SFS-GUI-ALERT-HISTORY-TAB', suiteKey: SFS_JOURNEY_SUITE.key, testType: 'acceptance', method: 'playwright', timeoutSeconds: 120,
   name: 'SFS console: the analyst reads an alert\'s history',
   objective: 'Confirm the analyst can open an alert and read its history in the console, so they can see who did what to it and when.',
-  description: 'Chromium 1440x900. Sign in through s01 as analyst, open {{web}}/sfs/screens/s06-alert-triage.html?open=first (the first alert opens with its tabs, as on s07), press the History tab in the record dock (record.js: .rj-dock [role=tab] with id rj-tab-<record>-history), wait for its panel (.rj-dock [role=tabpanel] with id rj-pnl-<record>-history) and read in that panel "Newest first, from the audit trail." (the history was read; entries are li in ol.rj-hist); screenshot as evidence.',
+  description: 'Chromium 1440x900. Sign in through s01 as analyst, open {{web}}/sfs/screens/s06-alert-triage.html?open=first (the first alert opens with its tabs, as on s07), press the History tab in the record dock (record.js: .rj-dock [role=tab] with id rj-tab-<record>-history), wait for its panel (.rj-dock [role=tabpanel] with id rj-pnl-<record>-history) and wait in that panel for the toolbar Refresh button (.rj-toolbar [data-refresh]), which only a read history shows, with "Newest first, from the audit trail." above entries (li in ol.rj-hist) or "Nothing has been recorded about this record yet."; screenshot as evidence.',
   severity: 'high', priority: 'p1',
   preconditions: 'The SFS console and API are running with the dev environment setting, the stack holds at least one alert, and the worker has Chromium.',
   steps: [
@@ -169,7 +169,9 @@ const ALERT_HISTORY_TAB: CaseDef = caseDefaults({
     { action: 'wait_for', selector: '.rj-dock [role="tab"][id$="-history"]', timeout_ms: 30000, description: 'the History tab', text: 'Wait for the alert\'s History tab', expected_text: 'The alert shows a History tab.' },
     { action: 'click', selector: '.rj-dock [role="tab"][id$="-history"]', description: 'open the History tab', text: 'Press History', expected_text: 'The History tab opens.' },
     { action: 'wait_for', selector: '.rj-dock [role="tabpanel"][id$="-history"]', timeout_ms: 30000, description: 'the history panel', text: 'Wait for the history panel', expected_text: 'The panel with the alert\'s history is shown.' },
-    { action: 'assert_selector_text', selector: '.rj-dock [role="tabpanel"][id$="-history"]', must_contain: 'Newest first, from the audit trail.', description: 'the history was read', text: 'Read the panel', expected_text: 'It says the entries are newest first, from the audit trail.' },
+    // The first alert may have entries or none: a read history (200) shows the toolbar with Refresh either way; a refusal,
+    // not-found or failed read shows a notice and no toolbar (record-tabs.js historyTab load).
+    { action: 'wait_for', selector: '.rj-dock [role="tabpanel"][id$="-history"] .rj-toolbar [data-refresh]', timeout_ms: 30000, description: 'the history was read', text: 'Read the panel', expected_text: 'The panel says "Newest first, from the audit trail." above the entries, or "Nothing has been recorded about this record yet.", with a Refresh button: the history was read.' },
     { action: 'screenshot', value: 'sfs-alert-history-tab', description: 'evidence', text: 'Take a screenshot', expected_text: 'A screenshot is stored with the result.' },
   ],
   validationRules: { browser: 'chromium', viewport: { width: 1440, height: 900 } },
