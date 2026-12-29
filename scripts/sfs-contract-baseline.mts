@@ -55,7 +55,9 @@ export interface Operation {
 }
 export interface Persona { username: string; roles: string[] }
 /** One policy question: may each persona perform action, with the resource in another tenant or not. */
-export interface DecisionCheck { action: string; other_tenant: boolean }
+/** record_base: a record sub-resource's entity record path without /{id} (routes_records.go recordGate), whose read actions
+ * the request also needs, any one of them. */
+export interface DecisionCheck { action: string; other_tenant: boolean; record_base?: string }
 export interface Decision { allowed: boolean; status: number; slug: string }
 /** Answers, per check, one decision per persona in order. */
 export type Decide = (tenant: string, personas: Persona[], checks: DecisionCheck[]) => Decision[][];
@@ -151,7 +153,10 @@ export function buildBaseline(src: { openapi: string; goSources: string[]; perso
     const auth: HandlerAuth | null = (handler && handlerAuth.get(handler)) || (declaredAction ? { action: declaredAction, authorize: 'plain', resourceTenant: 'none' } : null);
     return { ...o, auth };
   });
-  const checks = parsed.filter((o) => o.auth).map((o) => ({ action: o.auth!.action, other_tenant: o.auth!.resourceTenant === 'path' }));
+  const checks = parsed.filter((o) => o.auth).map((o): DecisionCheck => {
+    const base = o.auth!.action.startsWith('record.') ? o.path.match(/^(.+)\/\{id\}\/(?:history|notes|attachments|versions)(?:\/|$)/)?.[1] : undefined;
+    return { action: o.auth!.action, other_tenant: o.auth!.resourceTenant === 'path', ...(base ? { record_base: base } : {}) };
+  });
   const answers = checks.length ? src.decide(tenant, personas, checks) : [];
   let i = 0;
   const operations: Operation[] = parsed.map(({ auth, ...o }) => {
@@ -235,8 +240,10 @@ const ORACLE_GO = `package main
 import (
 	"encoding/json"
 	"os"
+	"strings"
 
 	"github.com/gavriqlabsglobal/gavriq-sfs-enterprise/services/authz"
+	"github.com/gavriqlabsglobal/gavriq-sfs-enterprise/services/console"
 )
 
 type persona struct {
@@ -246,6 +253,7 @@ type persona struct {
 type check struct {
 	Action      string \`json:"action"\`
 	OtherTenant bool   \`json:"other_tenant"\`
+	RecordBase  string \`json:"record_base"\`
 }
 type out struct {
 	Allowed bool   \`json:"allowed"\`
@@ -264,6 +272,13 @@ func main() {
 	}
 	// The dev API's evaluator (platform-api NewAuthzEvaluator for env dev): no paper role matrix.
 	pl := authz.Pipeline{Evaluator: authz.NewEvaluator(authz.DefaultCatalogue(), authz.DefaultSoDRules()), Audit: func(authz.TraceRecord) error { return nil }}
+	// A record sub-resource also needs one of its entity's read actions (platform-api recordGate, authorizeAny).
+	readActions := map[string][]string{}
+	for _, e := range console.Registry() {
+		if e.Record != nil {
+			readActions[strings.TrimSuffix(e.Record.Path, "/{id}")] = e.ReadActions
+		}
+	}
 	res := make([][]out, len(q.Checks))
 	for i, c := range q.Checks {
 		rt := ""
@@ -271,10 +286,26 @@ func main() {
 			rt = "te-other-tenant"
 		}
 		for _, p := range q.Personas {
-			r := pl.Run(authz.PipelineRequest{EdgeOK: true, TokenOK: true, SessionOK: true, Action: c.Action, Channel: "api",
-				Principal: &authz.Principal{ID: "te-" + p.Username, Type: "person", Tenant: q.Tenant, Roles: p.Roles, StepUpVerified: true},
-				Resource:  authz.ResourceAttrs{Tenant: rt}, DeviceCompliant: true})
-			res[i] = append(res[i], out{r.Allowed, r.HTTPStatus, r.ProblemSlug})
+			run := func(action string) authz.PipelineResult {
+				return pl.Run(authz.PipelineRequest{EdgeOK: true, TokenOK: true, SessionOK: true, Action: action, Channel: "api",
+					Principal: &authz.Principal{ID: "te-" + p.Username, Type: "person", Tenant: q.Tenant, Roles: p.Roles, StepUpVerified: true},
+					Resource:  authz.ResourceAttrs{Tenant: rt}, DeviceCompliant: true})
+			}
+			r := run(c.Action)
+			o := out{r.Allowed, r.HTTPStatus, r.ProblemSlug}
+			if acts, ok := readActions[c.RecordBase]; ok && c.RecordBase != "" && o.Allowed {
+				// authorizeAny: allowed by any read action; otherwise the first one's refusal, or forbidden when there is none.
+				o = out{false, 403, "forbidden"}
+				for j, a := range acts {
+					if ra := run(a); ra.Allowed {
+						o = out{true, ra.HTTPStatus, ra.ProblemSlug}
+						break
+					} else if j == 0 {
+						o = out{false, ra.HTTPStatus, ra.ProblemSlug}
+					}
+				}
+			}
+			res[i] = append(res[i], o)
 		}
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(res)

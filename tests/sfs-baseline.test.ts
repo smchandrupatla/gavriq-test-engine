@@ -184,6 +184,21 @@ describe('S-H2 SFS contract baseline parsers (GSFSE-1761)', () => {
     assert.deepEqual(o.personaStatus, { admin: 404, analyst: 404 });
   });
 
+  it('asks about a record sub-resource with its entity\'s record path, so the oracle adds the entity\'s read actions', () => {
+    const openapi = JSON.stringify({ paths: {
+      '/v1/tenants/{id}/history': { get: { operationId: 'listTenantHistory', 'x-gavriq-action': 'record.history.read', responses: { 200: {} } } },
+      '/v1/rules/{id}/versions/{version}': { get: { operationId: 'getRuleVersion', 'x-gavriq-action': 'record.version.read', responses: { 200: {} } } },
+      '/v1/event-subscriptions': { get: { operationId: 'listEventSubscriptions', 'x-gavriq-action': 'event.subscription.list', responses: { 200: {} } } },
+    } });
+    asked.length = 0;
+    buildBaseline({ ...SRC, openapi });
+    assert.deepEqual(asked[0]!.checks, [
+      { action: 'record.history.read', other_tenant: false, record_base: '/v1/tenants' },
+      { action: 'record.version.read', other_tenant: false, record_base: '/v1/rules' },
+      { action: 'event.subscription.list', other_tenant: false },
+    ]);
+  });
+
   it('takes the contract\'s x-gavriq-action when no handler names one (event admin routes)', () => {
     const o = buildBaseline(SRC).operations.find((x) => x.operationId === 'listEventSubscriptions')!;
     assert.equal(o.action, 'event.subscription.list');

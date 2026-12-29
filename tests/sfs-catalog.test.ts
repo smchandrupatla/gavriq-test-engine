@@ -353,8 +353,10 @@ describe('SFS cases that need a sign-in provider, and the SCIM read a person may
     assert.equal(api.steps[1].save.alert_id, 'items.0.alert_id');
     const gui: any = (SFS_GUI_CASES as any[]).find((c) => c.key === 'SFS-GUI-ALERT-HISTORY-TAB');
     assert.ok(gui, 'the History tab case exists');
-    assert.ok(gui.steps.some((s: any) => s.action === 'click' && s.selector === '[role="tab"]#rj-tab-history'));
-    assert.ok(gui.steps.some((s: any) => s.action === 'assert_text' && s.must_contain === 'Newest first, from the audit trail.'));
+    // Record panes come from record.js: tab id rj-tab-<record>-history, panel rj-pnl-<record>-history (not tabhost's #rj-tabpanel).
+    assert.ok(gui.steps.some((s: any) => s.action === 'click' && s.selector === '.rj-dock [role="tab"][id$="-history"]'));
+    assert.ok(gui.steps.some((s: any) => s.action === 'wait_for' && s.selector === '.rj-dock [role="tabpanel"][id$="-history"]'));
+    assert.ok(gui.steps.some((s: any) => s.action === 'assert_selector_text' && s.selector.endsWith('[id$="-history"]') && s.must_contain === 'Newest first, from the audit trail.'));
     for (const c of [api, gui, ...(SFS_API_CASES as any[]).filter((x) => x.tags.includes('op:listAlertHistory'))]) {
       assert.ok(c.tags.includes('jira:GSFSE-1715') && c.tags.includes('jira:GSFSE-1782'), `${c.key} traces to the history stories`);
     }
