@@ -50,7 +50,8 @@ function signIn(persona: string) {
     { action: 'type', selector: '#username', value: persona, description: 'user name', text: `Type the user name of ${PERSONA_LABEL[persona] || persona}`, expected_text: 'The user name is filled in.' },
     { action: 'type', selector: '#password', value: '{{sfs_password}}', description: 'password', text: 'Type the dev password', expected_text: 'The password is filled in.' },
     { action: 'click', selector: '#sign-in', description: 'sign in', text: 'Press Sign in', expected_text: 'The identity provider signs the persona in and sends the browser back to SFS.' },
-    { action: 'wait_for', selector: 'nav.sidebar', timeout_ms: 60000, description: 'the signed-in workspace', text: 'Wait for the signed-in workspace', expected_text: 'The workspace with the main menu is shown.' },
+    // attached, not visible: phone and tablet widths fold the menu away (nav.sidebar is hidden there), the page is still signed in.
+    { action: 'wait_for', selector: 'nav.sidebar', state: 'attached', timeout_ms: 60000, description: 'the signed-in workspace', text: 'Wait for the signed-in workspace', expected_text: 'The signed-in workspace loads, with its main menu on the page (folded away on narrow screens).' },
   ];
 }
 

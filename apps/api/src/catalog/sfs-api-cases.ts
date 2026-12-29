@@ -194,6 +194,8 @@ function contractCase(o: Op): CaseDef {
     tags: tagsFor(jira, 'sandbox-only', 'layer:api', 'contract', `op:${o.operationId}`, ...(o.action ? [`action:${o.action}`] : [])),
     dataProfile: SANDBOX_DATA,
     environment: 'sfs-sandbox',
+    // Elsewhere {{sandbox_api}} is unset: the worker skips the case with that reason instead of failing it.
+    validationRules: { requires_vars: ['sandbox_api'] },
     expected: 'An unsigned request is refused; a signed-in empty request gets a documented answer.',
   });
 }

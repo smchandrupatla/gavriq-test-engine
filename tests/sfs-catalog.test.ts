@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { SFS_CASES, SFS_SUITES, SFS_TYPES } from '../apps/api/src/catalog/sfs-cases.ts';
 import { SFS_API_CASES } from '../apps/api/src/catalog/sfs-api-cases.ts';
+import { SFS_GUI_CASES } from '../apps/api/src/catalog/sfs-gui-cases.ts';
 import { TYPE_TO_ENUM } from '../apps/api/src/catalog/types.ts';
 import { readManifests } from '../apps/api/src/targets.ts';
 import { RUNNABLE_SQL, leftOutMessage } from '../apps/api/src/suspension.ts';
@@ -284,6 +285,22 @@ describe('SFS cases that need a sign-in provider, and the SCIM read a person may
       assert.equal(step.expected_status, status, key);
       assert.equal(step.follow_redirects, false, key);
     }
+  });
+  it('sfs-local names every dev persona a case signs in as, and a case that needs the throwaway API says so (so it is skipped, not failed)', () => {
+    const local = sfsEnvironments().find((x) => x.key === 'sfs-local')!.vars;
+    const all = [...SFS_CASES, ...SFS_API_CASES, ...SFS_GUI_CASES] as any[];
+    const used = new Set(all.flatMap((c) => JSON.stringify(c.steps).match(/\{\{sfs_(maker|checker|analyst|auditor)\}\}/g) || []));
+    assert.ok(used.size > 0, 'some case signs in as a dev persona');
+    for (const v of used) assert.ok(local[v.slice(2, -2)], `sfs-local sets ${v}`);
+    const sandbox = all.filter((c) => JSON.stringify(c.steps).includes('{{sandbox_api}}'));
+    assert.ok(sandbox.length > 0, 'some case uses the throwaway API');
+    for (const c of sandbox) assert.ok(c.environment === 'sfs-sandbox' || c.validationRules?.requires_vars?.includes('sandbox_api'), `${c.key} needs sandbox_api`);
+    assert.ok(SFS_API_CASES.filter((c: any) => JSON.stringify(c.steps).includes('{{sandbox_api}}')).every((c: any) => c.validationRules?.requires_vars?.includes('sandbox_api')));
+  });
+  it('the browser sign-in waits for the workspace menu to be on the page, not visible (narrow screens fold it away)', () => {
+    const waits = (SFS_GUI_CASES as any[]).flatMap((c) => c.steps).filter((s: any) => s.action === 'wait_for' && s.selector === 'nav.sidebar');
+    assert.ok(waits.length > 0, 'some case waits for the workspace');
+    for (const s of waits) assert.equal(s.state, 'attached');
   });
   it('a signed-in person reading a SCIM user expects the refusal the policy gives, not not-found', () => {
     const c: any = SFS_API_CASES.find((x) => x.key === 'SFS-API-SCIMGETUSER');
