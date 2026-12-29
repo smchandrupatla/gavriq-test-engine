@@ -34,15 +34,23 @@ const page = (s: Screen) => `{{web}}/sfs/screens/${s.file}`;
 const code = (s: Screen) => `S${String(s.n).padStart(2, '0')}`;
 const titleOf = (s: Screen) => s.pageTitle || s.title;
 
-/** Signs in through the console's own sign-in form (the dev sign-in behind it) and waits for the signed-in shell. */
+/**
+ * Signs in the way staff do: the console sends the organisation to its identity provider, which on a dev stack is SFS's
+ * dev provider (SFS #87, 127.0.0.1:5560); the persona signs in there and comes back to the workspace. The flow has to start
+ * on the console's own address ({{web}}, 8088): the sign-in state is bound to it. Waits are long because the stack answers
+ * slowly under load (5 to 9 s a page on 2026-12-29).
+ */
 function signIn(persona: string) {
   return [
     { action: 'navigate', value: '{{web}}/sfs/screens/s01-sign-in.html', description: 'open the sign-in page', text: 'Open the SFS sign-in page', expected_text: 'The sign-in page opens.' },
-    { action: 'wait_for', selector: '#sfs-login-form', timeout_ms: 20000, description: 'the sign-in form is ready', text: 'Wait for the sign-in form', expected_text: 'The form for a user name and password is shown.' },
-    { action: 'type', selector: '#sfs-username', value: persona, description: 'user name', text: `Type the user name of ${PERSONA_LABEL[persona] || persona}`, expected_text: 'The user name is filled in.' },
-    { action: 'type', selector: '#sfs-password', value: '{{sfs_password}}', description: 'password', text: 'Type the dev password', expected_text: 'The password is filled in.' },
-    { action: 'click', selector: '#sfs-login-form button[type="submit"]', description: 'sign in', text: 'Press Sign in', expected_text: 'SFS signs the persona in.' },
-    { action: 'wait_for', selector: 'nav.sidebar', timeout_ms: 30000, description: 'the signed-in home page', text: 'Wait for the signed-in home page', expected_text: 'The home page with the main menu is shown.' },
+    { action: 'wait_for', selector: '#sfs-signin-form', timeout_ms: 45000, description: 'the sign-in form is ready', text: 'Wait for the sign-in form', expected_text: 'The form asking for the organisation is shown.' },
+    { action: 'type', selector: '#sfs-tenant', value: 'northbridge-uk', description: 'organisation', text: 'Type the organisation northbridge-uk', expected_text: 'The organisation is filled in.' },
+    { action: 'click', selector: '#sfs-signin-submit', description: 'continue to the identity provider', text: 'Press Continue', expected_text: 'SFS sends the browser to the organisation\'s sign-in page.' },
+    { action: 'wait_for', selector: '#dev-idp-login', timeout_ms: 45000, description: 'the identity provider\'s sign-in form', text: 'Wait for the identity provider\'s sign-in form', expected_text: 'The form for a user name and password is shown.' },
+    { action: 'type', selector: '#username', value: persona, description: 'user name', text: `Type the user name of ${PERSONA_LABEL[persona] || persona}`, expected_text: 'The user name is filled in.' },
+    { action: 'type', selector: '#password', value: '{{sfs_password}}', description: 'password', text: 'Type the dev password', expected_text: 'The password is filled in.' },
+    { action: 'click', selector: '#sign-in', description: 'sign in', text: 'Press Sign in', expected_text: 'The identity provider signs the persona in and sends the browser back to SFS.' },
+    { action: 'wait_for', selector: 'nav.sidebar', timeout_ms: 60000, description: 'the signed-in workspace', text: 'Wait for the signed-in workspace', expected_text: 'The workspace with the main menu is shown.' },
   ];
 }
 

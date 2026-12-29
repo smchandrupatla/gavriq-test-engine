@@ -27,7 +27,7 @@ import { prepareAssignment } from './gpw-roles.js';
 import { verifyDispatch } from './gpw-dispatch.js';
 import { runOutcome } from './run-outcome.js';
 import { maybeSweepAfterCase } from './sandbench-user-sweep.js';
-import { parseRoutes, reachableFrom } from './loopback.js';
+import { FORWARD, forwardPort, parseRoutes, reachableFrom } from './loopback.js';
 import { TRY_TIMEOUT_MS, withRetry } from './retry.js';
 import { ADMIN_POOL_SIZE, POOL_SIZE, hashSlot } from '../../api/src/catalog/user-pool.js';
 
@@ -84,6 +84,9 @@ const IN_CONTAINER = process.env.WORKER_IN_CONTAINER
 const LOOPBACK_HOST = process.env.WORKER_LOOPBACK_HOST || (IN_CONTAINER ? 'host.docker.internal' : '');
 
 const LOOPBACK_ROUTES = parseRoutes(process.env.WORKER_LOOPBACK_ROUTES);
+if (LOOPBACK_HOST && LOOPBACK_HOST !== 'off') {
+  for (const [port, target] of LOOPBACK_ROUTES) if (target === FORWARD) forwardPort(Number(port), LOOPBACK_HOST);
+}
 
 function reachable(value: string): string {
   return reachableFrom(value, LOOPBACK_HOST, LOOPBACK_ROUTES);

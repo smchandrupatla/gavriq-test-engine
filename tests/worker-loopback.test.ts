@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseRoutes, reachableFrom } from '../apps/worker/src/loopback.ts';
+import net from 'node:net';
+import { forwardPort, parseRoutes, reachableFrom } from '../apps/worker/src/loopback.ts';
 
 const routes = parseRoutes('28787=sand-bench-enterprise-api-1:8787, 28080=sand-bench-enterprise-web-1:80');
 
@@ -21,4 +22,29 @@ test('a routed port goes straight to its container, every other loopback address
 test('with no routes the worker behaves as before, and "off" leaves addresses alone', () => {
   assert.equal(reachableFrom('http://127.0.0.1:28787/', 'host.docker.internal', parseRoutes(undefined)), 'http://host.docker.internal:28787/');
   assert.equal(reachableFrom('http://127.0.0.1:28787/', 'off', routes), 'http://127.0.0.1:28787/');
+});
+
+test('a forwarded port keeps its loopback address, and the worker passes each connection on to the host', async () => {
+  const fwd = parseRoutes('28787=sand-bench-enterprise-api-1:8787,8088=forward,5560=forward');
+  assert.equal(reachableFrom('http://127.0.0.1:8088/sfs/screens/s01-sign-in.html', 'host.docker.internal', fwd), 'http://127.0.0.1:8088/sfs/screens/s01-sign-in.html');
+  assert.equal(reachableFrom('http://127.0.0.1:28787/x', 'host.docker.internal', fwd), 'http://sand-bench-enterprise-api-1:8787/x');
+
+  // A local echo server stands in for the host; the forward listens on another free port and must reach it.
+  const echo = net.createServer((s) => s.pipe(s));
+  await new Promise<void>((done) => echo.listen(0, '127.0.0.1', done));
+  const target = (echo.address() as net.AddressInfo).port;
+  const probe = net.createServer();
+  await new Promise<void>((done) => probe.listen(0, '127.0.0.1', done));
+  const port = (probe.address() as net.AddressInfo).port;
+  await new Promise<void>((done) => probe.close(() => done()));
+  const server = forwardPort(port, '127.0.0.1', target);
+  await new Promise<void>((done) => server.once('listening', done));
+  const reply = await new Promise<string>((done, fail) => {
+    const c = net.connect(port, '127.0.0.1', () => c.write('ping'));
+    c.on('data', (d) => { done(String(d)); c.end(); });
+    c.on('error', fail);
+  });
+  assert.equal(reply, 'ping');
+  await new Promise<void>((done) => server.close(() => done()));
+  await new Promise<void>((done) => echo.close(() => done()));
 });

@@ -31,7 +31,9 @@ services:
       WORKER_POLL_MS: "3000"
       # Straight to the Sand Bench containers on their network, not through Docker Desktop's port forwarding, which
       # refused or timed out about a third of the requests under load (2026-12-27). Other loopback ports still use the gateway.
-      WORKER_LOOPBACK_ROUTES: ${WORKER_LOOPBACK_ROUTES:-28787=sand-bench-enterprise-api-1:8787,28080=sand-bench-enterprise-web-1:80,8090=sand-bench-enterprise-dbviewer-1:8090,8091=sand-bench-enterprise-testhub-1:8091}
+      # 8088 and 5560 (the SFS console and its dev sign-in provider) are forwarded inside the worker instead, so SFS's sign-in
+      # redirects to 127.0.0.1 reach the host (loopback.ts FORWARD).
+      WORKER_LOOPBACK_ROUTES: ${WORKER_LOOPBACK_ROUTES:-28787=sand-bench-enterprise-api-1:8787,28080=sand-bench-enterprise-web-1:80,8090=sand-bench-enterprise-dbviewer-1:8090,8091=sand-bench-enterprise-testhub-1:8091,8088=forward,5560=forward}
     networks: [default, sandbench]
     tmpfs:
       - /run/gpw:mode=0700,size=1m
