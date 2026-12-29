@@ -78,8 +78,9 @@ describe('S-H2 contract and persona cases (GSFSE-1761, S-D6 GSFSE-1863, S-D7 GSF
       }
       if (c.tags.includes('read-only')) assert.ok(!writesData(stored(c)), `${c.key}: a read-only case the engine would count as a write`);
       if (c.method === 'playwright') {
-        for (const s of stepsOf(c).filter((x) => x.action === 'type')) assert.match(s.selector || '', /#sfs-(username|password)/, `${c.key}: a screen case types only into the sign-in form`);
-        assert.ok(!stepsOf(c).some((s) => s.action === 'click' && !/sfs-login-form/.test(s.selector || '') && !/^(nav|\.nav|a\[href|\.tab|\[role="tab"\])/.test(s.selector || '')), `${c.key}: a screen case clicks only sign-in, menu links and tabs`);
+        // The sign-in: the organisation on the console's form, then user name and password on the dev identity provider's.
+        for (const s of stepsOf(c).filter((x) => x.action === 'type')) assert.match(s.selector || '', /^#(sfs-tenant|username|password)$/, `${c.key}: a screen case types only into the sign-in forms`);
+        assert.ok(!stepsOf(c).some((s) => s.action === 'click' && !/^#(sfs-signin-submit|sign-in)$/.test(s.selector || '') && !/^(nav|\.nav|a\[href|\.tab|\[role="tab"\])/.test(s.selector || '')), `${c.key}: a screen case clicks only sign-in, menu links and tabs`);
       }
     }
   });
