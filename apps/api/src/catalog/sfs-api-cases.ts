@@ -41,6 +41,17 @@ const NEEDS_SIGN_IN_PROVIDER = new Set(['authorize', 'readAuthorizationServerKey
 const SIGN_IN_PROVIDER_NOTE = ' The environment must have a sign-in provider configured (setting sign_in_provider); on any other environment the case is skipped before it sends anything.';
 const signInProvider = (o: Op): Partial<CaseDef> => (NEEDS_SIGN_IN_PROVIDER.has(o.operationId) ? { validationRules: { requires_vars: ['sign_in_provider'] } } : {});
 const needsNote = (o: Op) => (NEEDS_SIGN_IN_PROVIDER.has(o.operationId) ? SIGN_IN_PROVIDER_NOTE : '');
+/**
+ * Public identity routes whose bare read is not a 200: the request sent and the answer contracts/platform-api.openapi.json
+ * documents for it (checked live on sfs-local 2026-12-29). Redirects are not followed, so no step ever goes to the sign-in
+ * provider (a host port a containerized worker cannot reach).
+ */
+const IDENTITY_PROBES: Record<string, { query: string; status: number; does: string; says: string }> = {
+  signInStart: { query: '?tenant=northbridge-uk', status: 302, does: 'for the dev tenant northbridge-uk', says: 'SFS sends the browser on to the sign-in provider.' },
+  signInCallback: { query: '', status: 303, does: 'with no sign-in state or code', says: 'SFS sends the browser back to the sign-in page instead of signing anyone in.' },
+  authorize: { query: '', status: 400, does: 'that was not pushed first', says: 'SFS refuses an authorization request it was not given first.' },
+  readAuthSession: { query: '', status: 401, does: 'with no session', says: 'SFS says nobody is signed in.' },
+};
 
 const upper = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]+/g, '-');
 const probePath = (p: string) => p.replace(/\{[^}]+\}/g, NO_ID);
@@ -96,6 +107,24 @@ function contractCase(o: Op): CaseDef {
   const route = `${o.method} ${o.path}`;
   const base = { key, suiteKey: SFS_CONTRACT_SUITE.key, testType: 'api', method: 'http' as const, timeoutSeconds: 60, automationLink: `${FILE}#${key} (http runner, contracts/platform-api.openapi.json ${o.operationId})` };
   const jira = JIRA.contract;
+
+  const probe = IDENTITY_PROBES[o.operationId];
+  if (o.method === 'GET' && probe) {
+    return caseDefaults({
+      ...base,
+      name: `SFS ${label}: a request ${probe.does} gets the documented answer`,
+      objective: `Check that SFS answers a ${label} request ${probe.does} the way its contract documents, so sign-in can neither be skipped nor broken by a bad request.`,
+      description: `${route}${probe.query} (${o.operationId}) without signing in, redirects not followed: expect ${probe.status}, one of the answers the contract documents for it.${needsNote(o)}`,
+      severity: 'critical', priority: 'p0',
+      preconditions: `The SFS API is running with a sign-in provider configured.${needsNote(o)}`,
+      steps: [{ action: 'request', method: 'GET', url: `{{api}}${o.path}${probe.query}`, follow_redirects: false, expected_status: probe.status, poll: READ_POLL, description: `${route} ${probe.does}`, text: `Send the ${label} request ${probe.does}`, expected_text: probe.says }],
+      tags: tagsFor(jira, 'read-only', 'layer:api', 'contract', `op:${o.operationId}`),
+      dataProfile: READ_ONLY_DATA,
+      expected: probe.says,
+      atomicityNote: READS_BASELINE,
+      ...signInProvider(o),
+    });
+  }
 
   if (o.method === 'GET' && !AUDITED_READS.has(o.operationId)) {
     const signedIn = o.security !== 'public';

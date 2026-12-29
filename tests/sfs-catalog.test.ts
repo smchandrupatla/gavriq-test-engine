@@ -262,11 +262,28 @@ describe('GSFSE-2133 the standing SFS environments refuse writes', () => {
 
 describe('SFS cases that need a sign-in provider, and the SCIM read a person may not do', () => {
   const needs = (c: any) => Array.isArray(c.validationRules?.requires_vars) && c.validationRules.requires_vars.includes('sign_in_provider');
-  it('only the identity routes need a sign-in provider, and no standing SFS environment sets one, so the worker skips them there', () => {
+  it('only the identity routes need a sign-in provider; sfs-local has one (SFS #87), sfs-sbe-preprod does not, so the worker skips them there', () => {
     const keys = SFS_API_CASES.filter(needs).map((c) => c.key).sort();
     assert.equal(keys.length, 16);
     for (const k of keys) assert.match(k, /^SFS-(API-(AUTHORIZE|LISTSESSIONS|READAUTHORIZATIONSERVER(KEYS|METADATA)|READAUTHSESSION|READOPENIDCONFIGURATION|SIGNIN(START|CALLBACK))|AUTHZ-LISTSESSIONS-[A-Z]+)$/, k);
-    for (const e of sfsEnvironments().filter((x) => x.key === 'sfs-local' || x.key === 'sfs-sbe-preprod')) assert.ok(!e.vars.sign_in_provider, `${e.key} sets sign_in_provider`);
+    const env = (key: string) => sfsEnvironments().find((x) => x.key === key)!;
+    assert.equal(env('sfs-local').vars.sign_in_provider, 'sfs-dev-signin');
+    assert.ok(!env('sfs-sbe-preprod').vars.sign_in_provider, 'sfs-sbe-preprod sets sign_in_provider');
+  });
+  it('the identity routes that do not answer 200 expect what the contract documents, and never follow a redirect to the sign-in provider', () => {
+    const want: Record<string, [string, number]> = {
+      'SFS-API-SIGNINSTART': ['/v1/auth/sign-in?tenant=northbridge-uk', 302],
+      'SFS-API-SIGNINCALLBACK': ['/v1/auth/callback', 303],
+      'SFS-API-AUTHORIZE': ['/oauth2/authorize', 400],
+      'SFS-API-READAUTHSESSION': ['/v1/auth/session', 401],
+    };
+    for (const [key, [path, status]] of Object.entries(want)) {
+      const step: any = (SFS_API_CASES.find((c) => c.key === key) as any)?.steps.at(-1);
+      assert.ok(step, `${key} exists`);
+      assert.equal(step.url, `{{api}}${path}`, key);
+      assert.equal(step.expected_status, status, key);
+      assert.equal(step.follow_redirects, false, key);
+    }
   });
   it('a signed-in person reading a SCIM user expects the refusal the policy gives, not not-found', () => {
     const c: any = SFS_API_CASES.find((x) => x.key === 'SFS-API-SCIMGETUSER');
