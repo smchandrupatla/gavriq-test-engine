@@ -326,6 +326,39 @@ describe('SFS cases that need a sign-in provider, and the SCIM read a person may
       assert.ok(!after.some((s: any) => s.selector === 'tr[data-id], .rj-state' || s.action === 'click'), `${c.key} waits for no list and presses nothing`);
     }
   });
+  it('access reviews: reads per persona on the standing stack; the two writes only as refusals, and only on the throwaway API', () => {
+    const all = SFS_API_CASES as any[];
+    const of = (op: string) => all.filter((c) => c.tags.includes(`op:${op}`));
+    for (const op of ['listAccessReviews', 'getAccessReview', 'createAccessReview', 'recordAccessReviewDecision']) {
+      const cs = of(op);
+      assert.ok(cs.length > 0, `cases for ${op}`);
+      for (const c of cs) assert.ok(c.tags.includes('jira:GSFSE-2141') && c.tags.includes('jira:GSFSE-1902'), `${c.key} traces to the access-review stories`);
+    }
+    for (const op of ['createAccessReview', 'recordAccessReviewDecision']) {
+      const personas = of(op).filter((c) => c.key.startsWith('SFS-AUTHZ-'));
+      assert.ok(personas.some((c) => c.key.endsWith('-NOAUTH')), `${op} has a NOAUTH case`);
+      for (const c of personas) {
+        assert.ok(!/-(ADMIN|CHECKER)$/.test(c.key), `${c.key}: no persona allowed to write is sent`);
+        const last = c.steps.at(-1);
+        assert.ok([401, 403].includes(last.expected_status), `${c.key} expects a refusal`);
+        assert.ok(String(last.url).startsWith('{{sandbox_api}}') && c.validationRules?.requires_vars?.includes('sandbox_api'), `${c.key} only on the throwaway API`);
+      }
+    }
+    assert.ok(!all.some((c) => c.tags.includes('op:getExecutivePack') && c.tags.includes('read-only')), 'getExecutivePack never reads on a standing stack');
+  });
+  it('alert history: a seeded alert\'s history and the History tab, read-only, traced to GSFSE-1715 and GSFSE-1782', () => {
+    const api: any = (SFS_API_CASES as any[]).find((c) => c.key === 'SFS-HISTORY-ALERT-SEEDED-RECORD');
+    assert.ok(api, 'the seeded-record history case exists');
+    assert.equal(api.steps.at(-1).url, '{{api}}/v1/alerts/{{alert_id}}/history');
+    assert.equal(api.steps[1].save.alert_id, 'items.0.alert_id');
+    const gui: any = (SFS_GUI_CASES as any[]).find((c) => c.key === 'SFS-GUI-ALERT-HISTORY-TAB');
+    assert.ok(gui, 'the History tab case exists');
+    assert.ok(gui.steps.some((s: any) => s.action === 'click' && s.selector === '[role="tab"]#rj-tab-history'));
+    assert.ok(gui.steps.some((s: any) => s.action === 'assert_text' && s.must_contain === 'Newest first, from the audit trail.'));
+    for (const c of [api, gui, ...(SFS_API_CASES as any[]).filter((x) => x.tags.includes('op:listAlertHistory'))]) {
+      assert.ok(c.tags.includes('jira:GSFSE-1715') && c.tags.includes('jira:GSFSE-1782'), `${c.key} traces to the history stories`);
+    }
+  });
   it('a signed-in person reading a SCIM user expects the refusal the policy gives, not not-found', () => {
     const c: any = SFS_API_CASES.find((x) => x.key === 'SFS-API-SCIMGETUSER');
     assert.ok(c, 'SFS-API-SCIMGETUSER exists');

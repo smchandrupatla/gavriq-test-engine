@@ -86,7 +86,8 @@ describe('S-H2 contract and persona cases (GSFSE-1761, S-D6 GSFSE-1863, S-D7 GSF
   });
 
   it('checks every protected read for every persona: allowed reads answer, the others are refused', () => {
-    for (const o of BASELINE.operations.filter((x) => x.method === 'GET' && x.action && x.operationId !== 'getInsightsSummary')) {
+    // The audited reads (they write an insights.read event) run only on the throwaway API, so they have no persona matrix.
+    for (const o of BASELINE.operations.filter((x) => x.method === 'GET' && x.action && !['getInsightsSummary', 'getExecutivePack'].includes(x.operationId))) {
       for (const p of BASELINE.personas) {
         const c = SFS_ALL_CASES.find((x) => x.key === `SFS-AUTHZ-${o.operationId.toUpperCase()}-${p.username.toUpperCase()}`);
         assert.ok(c, `no persona case for ${o.operationId} as ${p.username}`);
