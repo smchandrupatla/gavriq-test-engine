@@ -63,27 +63,43 @@ function openPage(s: Screen) {
   ];
 }
 
+// Pages whose first tab is not a list (tabhost.js #rj-tabpanel), by design: what that tab shows instead. s50 reads nothing
+// until its button is pressed, and each press writes an audit event (GSFSE-1902), so the case only looks.
+const TABBED_FIRST_VIEW: Record<string, { text: string; shows: string }> = {
+  's42-retention-legal-hold.html': { text: 'Retention purge', shows: 'the Policies tab with the retention settings' },
+  's50-audit-verifier.html': { text: 'Verify the chain now', shows: 'the Verify tab with its button to verify the chain' },
+};
+
+function firstView(tab?: { text: string; shows: string }) {
+  if (tab) return [
+    { action: 'wait_for', selector: '#rj-tabpanel', timeout_ms: 30000, description: 'the first tab loaded', text: 'Wait for the first tab to load', expected_text: `The page shows ${tab.shows}.` },
+    { action: 'assert_text', must_contain: tab.text, description: `the first tab shows "${tab.text}"`, text: `Read the first tab`, expected_text: `It says "${tab.text}".` },
+  ];
+  return [{ action: 'wait_for', selector: 'tr[data-id], .rj-state', timeout_ms: 30000, description: 'the list loaded', text: 'Wait for the list to load', expected_text: 'Rows are shown, or the page says the list is empty or not allowed.' }];
+}
+
 function journeyCase(s: Screen, i: number): CaseDef {
   const persona = FAMILY_PERSONA[s.family] || 'admin';
   const loadsList = s.pattern === 'P1' && !s.preview;
+  const tab = loadsList ? TABBED_FIRST_VIEW[s.file] : undefined;
   const key = `SFS-GUI-${String(i + 1).padStart(3, '0')}`;
   return caseDefaults({
     key, suiteKey: SFS_JOURNEY_SUITE.key, testType: 'acceptance', method: 'playwright', timeoutSeconds: 120,
     name: `SFS console: ${PERSONA_LABEL[persona]} opens ${titleOf(s)}`,
-    objective: `Confirm ${PERSONA_LABEL[persona]} can sign in and open the ${titleOf(s)} page${loadsList ? ', and that it loads its list from the running SFS service or says plainly why it cannot' : ' and see it'}.`,
-    description: `Chromium 1440x900. Sign in through s01 as ${persona}, open {{web}}/sfs/screens/${s.file} (${s.title}, pattern ${s.pattern}, family ${s.family}), wait for a heading and the tab title "${titleOf(s)}"${loadsList ? ', then wait for list rows (tr[data-id]) or a stated list state (.rj-state: empty, refused or failed)' : ''}; screenshot as evidence.`,
+    objective: `Confirm ${PERSONA_LABEL[persona]} can sign in and open the ${titleOf(s)} page${tab ? `, and that it shows ${tab.shows}` : loadsList ? ', and that it loads its list from the running SFS service or says plainly why it cannot' : ' and see it'}.`,
+    description: `Chromium 1440x900. Sign in through s01 as ${persona}, open {{web}}/sfs/screens/${s.file} (${s.title}, pattern ${s.pattern}, family ${s.family}), wait for a heading and the tab title "${titleOf(s)}"${tab ? `, then wait for the first tab (#rj-tabpanel) and its text "${tab.text}"` : loadsList ? ', then wait for list rows (tr[data-id]) or a stated list state (.rj-state: empty, refused or failed)' : ''}; screenshot as evidence.`,
     severity: 'high', priority: 'p1',
     preconditions: `The SFS console and API are running with the dev environment setting; the worker has Chromium.`,
     steps: [
       ...signIn(persona),
       ...openPage(s),
-      ...(loadsList ? [{ action: 'wait_for', selector: 'tr[data-id], .rj-state', timeout_ms: 30000, description: 'the list loaded', text: 'Wait for the list to load', expected_text: 'Rows are shown, or the page says the list is empty or not allowed.' }] : []),
+      ...(loadsList ? firstView(tab) : []),
       { action: 'screenshot', value: `sfs-${code(s)}-journey`, description: 'evidence', text: 'Take a screenshot', expected_text: 'A screenshot is stored with the result.' },
     ],
     validationRules: { browser: 'chromium', viewport: { width: 1440, height: 900 } },
     tags: tagsFor(JIRA.journeys, 'read-only', 'layer:journey', 'e2e-gui', 'playwright', `screen:${code(s)}`, `persona:${persona}`, `pattern:${s.pattern}`),
     dataProfile: SCREEN_DATA,
-    expected: `${titleOf(s)} opens for ${PERSONA_LABEL[persona]}${loadsList ? ' and its list loads' : ''}.`,
+    expected: `${titleOf(s)} opens for ${PERSONA_LABEL[persona]}${tab ? ` and shows ${tab.shows}` : loadsList ? ' and its list loads' : ''}.`,
     component: `Console: ${titleOf(s)}`,
   });
 }

@@ -315,6 +315,17 @@ describe('SFS cases that need a sign-in provider, and the SCIM read a person may
     assert.deepEqual(dev.expect_headers.filter((h: any) => h.name === 'location').map((h: any) => h.contains), ['/auth/callback?', 'code=', 'state=']);
     assert.equal(c('SFS-AUTH-APPASSIST-PAGES-CLOSED').steps[1].expect_headers[0].contains, '/s55-appassist-sign-in.html');
   });
+  it('the journeys to the two tabbed pages wait for their first tab, not a list, and press nothing there', () => {
+    const want: Record<string, string> = { 's42-retention-legal-hold.html': 'Retention purge', 's50-audit-verifier.html': 'Verify the chain now' };
+    for (const [file, text] of Object.entries(want)) {
+      const c: any = (SFS_GUI_CASES as any[]).find((x) => x.suiteKey === 'sfs-gui-journeys' && x.steps.some((s: any) => s.action === 'navigate' && String(s.value).endsWith(file)));
+      assert.ok(c, `a journey opens ${file}`);
+      const after = c.steps.slice(c.steps.findIndex((s: any) => String(s.value).endsWith(file)));
+      assert.ok(after.some((s: any) => s.action === 'wait_for' && s.selector === '#rj-tabpanel'), `${c.key} waits for the first tab`);
+      assert.ok(after.some((s: any) => s.action === 'assert_text' && s.must_contain === text), `${c.key} reads "${text}"`);
+      assert.ok(!after.some((s: any) => s.selector === 'tr[data-id], .rj-state' || s.action === 'click'), `${c.key} waits for no list and presses nothing`);
+    }
+  });
   it('a signed-in person reading a SCIM user expects the refusal the policy gives, not not-found', () => {
     const c: any = SFS_API_CASES.find((x) => x.key === 'SFS-API-SCIMGETUSER');
     assert.ok(c, 'SFS-API-SCIMGETUSER exists');
