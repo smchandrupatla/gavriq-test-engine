@@ -85,6 +85,7 @@ const STEPS = '{{api}}/api/v1/onboarding-journey/steps';
 const STEP_TITLE = 'TE-FNB tour step {{rand}}-{{ts}}';
 const STEP_TITLE_2 = 'TE-FNB tour step renamed {{rand}}-{{ts}}';
 const STEP_BODY = 'A temporary step written by an automated check; it is removed straight away.';
+const TOUR_FORBIDDEN = 'Changing the Onboarding Journey needs the Manage tenant configuration permission (admin:tenant).';
 const STEP_GONE = 'That onboarding step is not in the catalogue any more. Reload the list.';
 
 C.push({
@@ -140,17 +141,29 @@ C.push({
 
 C.push({
   key: 'SB-FN-B-ONBOARDING-STEP-REFUSALS',
-  name: 'The guided tour refuses an operator\'s change, an over-long or unknown-kind step and changes to a step that does not exist',
-  objective: 'Make sure only the administrator may change the guided tour, that a step with an over-long title or an unknown kind of tour is refused with the fields named, and that changing, opening or removing a step that does not exist is refused with a plain reason.',
+  name: 'The guided tour refuses an operator\'s add, change, removal and settings save, an over-long or unknown-kind step and changes to a step that does not exist',
+  objective: 'Make sure only the administrator may add, change or remove a step of the guided tour or save its settings, that a step with an over-long title or an unknown kind of tour is refused with the fields named, and that changing, opening or removing a step that does not exist is refused with a plain reason.',
   description:
-    'Operator: POST /api/v1/onboarding-journey/steps {} answers 403 forbidden "Changing the Onboarding Journey needs the Manage tenant configuration permission (admin:tenant)." (admin() runs before any input check). Administrator: POST with a 121-character title and variant "medium" answers 422 validation_failed "Check the highlighted fields." with fields.title too_long and fields.variant invalid (TITLE_MAX 120); PATCH /steps/does-not-exist {move:"sideways"} answers 422 "move must be up or down." (fields.move invalid) and {} answers 422 "Nothing to change." — both refused before the step is looked up; PATCH {title} and DELETE on /steps/does-not-exist answer 404 not_found "That onboarding step is not in the catalogue any more. Reload the list."; GET /steps/does-not-exist answers 404 "That onboarding step was not found." Nothing is created. Source: modules/registerOnboardingJourney.ts, modules/onboardingJourney.ts.',
+    'Operator: POST /api/v1/onboarding-journey/steps {}, PATCH /steps/does-not-exist {}, DELETE /steps/does-not-exist and PUT /api/v1/onboarding-journey/settings {} each answer 403 forbidden "Changing the Onboarding Journey needs the Manage tenant configuration permission (admin:tenant)." (admin() runs before any input check; an empty body or a missing id changes nothing even if the check is broken). Administrator: POST with a 121-character title and variant "medium" answers 422 validation_failed "Check the highlighted fields." with fields.title too_long and fields.variant invalid (TITLE_MAX 120); PATCH /steps/does-not-exist {move:"sideways"} answers 422 "move must be up or down." (fields.move invalid) and {} answers 422 "Nothing to change." — both refused before the step is looked up; PATCH {title} and DELETE on /steps/does-not-exist answer 404 not_found "That onboarding step is not in the catalogue any more. Reload the list."; GET /steps/does-not-exist answers 404 "That onboarding step was not found." Nothing is created. Source: modules/registerOnboardingJourney.ts, modules/onboardingJourney.ts.',
   suiteKey: SB_NEW_API_B_SUITE.key, testType: 'integration', method: 'http', severity: 'medium', priority: 'p2',
   preconditions: 'The application is running; the operator and the administrator can sign in. Every change sent here is refused, so the tour is not changed.',
   steps: [
     OPERATOR_LOGIN,
     { action: 'request', method: 'POST', url: STEPS, headers: OP, body: {}, expected_status: 403,
-      expect_json: says('forbidden', 'Changing the Onboarding Journey needs the Manage tenant configuration permission (admin:tenant).'),
+      expect_json: says('forbidden', TOUR_FORBIDDEN),
       description: 'an operator may not add a tour step', text: 'As the operator, try to add an empty tour step',
+      expected: 'The application refuses: changing the tour needs the tenant configuration permission.' },
+    { action: 'request', method: 'PATCH', url: `${STEPS}/does-not-exist`, headers: OP, body: {}, expected_status: 403,
+      expect_json: says('forbidden', TOUR_FORBIDDEN),
+      description: 'an operator may not change a tour step', text: 'As the operator, try to change a step that does not exist, sending nothing to change',
+      expected: 'The application refuses: changing the tour needs the tenant configuration permission.' },
+    { action: 'request', method: 'DELETE', url: `${STEPS}/does-not-exist`, headers: OP, expected_status: 403,
+      expect_json: says('forbidden', TOUR_FORBIDDEN),
+      description: 'an operator may not remove a tour step', text: 'As the operator, try to remove a step that does not exist',
+      expected: 'The application refuses: changing the tour needs the tenant configuration permission.' },
+    { action: 'request', method: 'PUT', url: '{{api}}/api/v1/onboarding-journey/settings', headers: OP, body: {}, expected_status: 403,
+      expect_json: says('forbidden', TOUR_FORBIDDEN),
+      description: 'an operator may not save the tour settings', text: 'As the operator, try to save the tour settings, sending nothing to change',
       expected: 'The application refuses: changing the tour needs the tenant configuration permission.' },
     ADMIN_LOGIN,
     { action: 'request', method: 'POST', url: STEPS, headers: AD,
@@ -181,8 +194,9 @@ C.push({
   ],
   timeoutSeconds: 30,
   tags: ['integration', 'sand-bench', 'api', 'auth-required', 'administrator', 'onboarding-journey', 'negative', 'validation'],
-  dataProfile: { profile: 'boundary', data: 'An empty step; a step with a 121-letter title and tour kind "medium"; changes to a step reference that does not exist.', source: 'inline' },
+  dataProfile: { profile: 'boundary', data: 'An empty step; a step with a 121-letter title and tour kind "medium"; changes to a step reference that does not exist; an empty settings save.', source: 'inline' },
   expected: 'Every attempt is refused with its own reason, and the tour is not changed.',
+  flakinessNotes: 'KAN-1978: SB-FN-B-ONBOARDING-STEP-REFUSALS checks that a person who is not an administrator is refused on all four ways of changing the tour (add, change, remove, save settings).',
   commonFailureCauses: 'A wording change in onboardingJourney.ts; the operator was given the tenant configuration permission.',
 });
 
