@@ -413,3 +413,37 @@ describe('GSFSE-1757 s27 for a persona with no rule actions', () => {
     for (const sel of ['#rj-root [role="tab"]', '#rj-root tr[data-id]']) assert.ok(c.steps.some((s: any) => s.action === 'wait_for' && s.selector === sel && s.state === 'detached'), sel);
   });
 });
+
+describe('Stories the contract cases do not reach: GSFSE-1800, GSFSE-2132, GSFSE-1964', () => {
+  const by = (k: string): any => (SFS_API_CASES as any[]).find((c) => c.key === k);
+  const READS = ['SFS-MONITORING-REQUEST-COUNTERS-RISE', 'SFS-USERS-SORT-BY-EMAIL-REFUSED', 'SFS-LISTPREFS-KNOWN-LIST-DEFAULTS', 'SFS-LISTPREFS-UNKNOWN-LIST-404', 'SFS-LISTPREFS-NO-TOKEN-401'];
+  const WRITES = ['SFS-LISTPREFS-SAVE-THEN-READ', 'SFS-WEBHOOK-DELIVERIES-FAILED-AND-STAGE'];
+
+  it('reads only on the standing stack, and writes only on the throwaway API', () => {
+    for (const k of READS) {
+      const c = by(k);
+      assert.ok(c && c.tags.includes('read-only') && !c.environment, k);
+      assert.ok(c.steps.every((s: any) => s.method === 'GET' || s.url.endsWith('/v1/auth/dev-login')), `${k} only reads`);
+    }
+    for (const k of WRITES) {
+      const c = by(k);
+      assert.ok(c && c.tags.includes('sandbox-only') && c.environment === 'sfs-sandbox', k);
+      assert.deepEqual(c.validationRules.requires_vars, ['sandbox_api'], k);
+      assert.ok(c.steps.every((s: any) => s.url.startsWith('{{sandbox_api}}/')), `${k} stays on the throwaway API`);
+    }
+  });
+
+  it('asks the request count to rise by the three reads, and checks each story\'s answer', () => {
+    const m = by('SFS-MONITORING-REQUEST-COUNTERS-RISE').steps;
+    assert.equal(m.filter((s: any) => s.url === '{{api}}/v1/alerts?limit=1').length, 3);
+    assert.deepEqual(m.at(-1).expect_json[0], { path: 'request_counters.requests', min: '{{before}}+3' });
+    assert.equal(by('SFS-USERS-SORT-BY-EMAIL-REFUSED').steps.at(-1).expect_json[0].equals, 'invalid_sort');
+    assert.equal(by('SFS-LISTPREFS-UNKNOWN-LIST-404').steps.at(-1).expected_status, 404);
+    assert.equal(by('SFS-LISTPREFS-NO-TOKEN-401').steps.at(-1).expected_status, 401);
+    const d = by('SFS-WEBHOOK-DELIVERIES-FAILED-AND-STAGE').steps;
+    assert.ok(d.some((s: any) => s.url.endsWith('?status=retrying') && s.expected_status === 422));
+    assert.ok(d.some((s: any) => s.url.endsWith('?failure_stage=retrying') && s.expected_status === 200));
+    assert.ok(d.some((s: any) => /203\.0\.113\./.test(s.body?.url || '')), 'the webhook points at a documentation address');
+    for (const [k, t] of [['SFS-MONITORING-REQUEST-COUNTERS-RISE', 'jira:GSFSE-1800'], ['SFS-USERS-SORT-BY-EMAIL-REFUSED', 'jira:GSFSE-2132'], ['SFS-LISTPREFS-SAVE-THEN-READ', 'jira:GSFSE-1964']] as const) assert.ok(by(k).tags.includes(t), k);
+  });
+});

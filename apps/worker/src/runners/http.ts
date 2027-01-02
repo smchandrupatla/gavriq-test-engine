@@ -9,7 +9,7 @@
  *     ({"token": "token"} → vars.token = body.token) for later steps
  *     (e.g. headers: {authorization: "Bearer {{token}}"}).
  *   - `expect_json` asserts on the body by dot-path (equals / contains / exists /
- *     matches, min and max for numbers, min_length and max_length for arrays
+ *     matches, min and max for numbers (a bound may add numbers: "{{before}}+3"), min_length and max_length for arrays
  *     and strings).
  *   - `poll` re-issues the same request until every expectation passes or the
  *     poll window closes — the async round-trip primitive (message sent via one
@@ -165,6 +165,12 @@ function getPath(obj: unknown, dotPath: string): unknown {
     cur = cur[/^\d+$/.test(part) ? Number(part) : part];
   }
   return cur;
+}
+
+/** A min or max bound: a number, or numbers joined by "+" once substituted ("{{before}}+3"); NaN otherwise. */
+export function numericBound(text: string): number {
+  const parts = text.split('+').map((p) => p.trim());
+  return parts.every((p) => /^-?\d+(\.\d+)?$/.test(p)) ? parts.reduce((sum, p) => sum + Number(p), 0) : NaN;
 }
 
 /** Fills each {{name}} with its test-data value; a name with no value (or a null one) is left as written, so the gap shows. Shared by every runner. */
@@ -426,13 +432,13 @@ function checkExpectations(
     }
     if (ex.min !== undefined) {
       const num = Number(actual);
-      const bound = Number(substitute(String(ex.min), vars));
+      const bound = numericBound(substitute(String(ex.min), vars));
       if (!Number.isFinite(bound)) return `expect_json ${ex.path}: min did not resolve to a finite number`;
       if (actual === null || actual === undefined || !Number.isFinite(num) || num < bound) return `expect_json ${ex.path}: ${JSON.stringify(actual)} < ${bound}`;
     }
     if (ex.max !== undefined) {
       const num = Number(actual);
-      const bound = Number(substitute(String(ex.max), vars));
+      const bound = numericBound(substitute(String(ex.max), vars));
       if (!Number.isFinite(bound)) return `expect_json ${ex.path}: max did not resolve to a finite number`;
       if (actual === null || actual === undefined || !Number.isFinite(num) || num > bound) return `expect_json ${ex.path}: ${JSON.stringify(actual)} > ${bound}`;
     }
