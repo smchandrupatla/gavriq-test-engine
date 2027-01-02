@@ -438,11 +438,12 @@ describe('Stories the contract cases do not reach: GSFSE-1800, GSFSE-2132, GSFSE
     assert.equal(m.filter((s: any) => s.url === '{{api}}/v1/alerts?limit=1').length, 3);
     assert.deepEqual(m.at(-1).expect_json[0], { path: 'request_counters.requests', min: '{{before}}+3' });
     assert.equal(by('SFS-USERS-SORT-BY-EMAIL-REFUSED').steps.at(-1).expect_json[0].equals, 'invalid_sort');
-    assert.deepEqual([404, 401].map((st, i) => by(['SFS-LISTPREFS-UNKNOWN-LIST-404', 'SFS-LISTPREFS-NO-TOKEN-401'][i]).steps.at(-1).expected_status), [404, 401]);
+    assert.equal(by('SFS-LISTPREFS-UNKNOWN-LIST-404').steps.at(-1).expected_status, 404);
+    assert.equal(by('SFS-LISTPREFS-NO-TOKEN-401').steps.at(-1).expected_status, 401);
     const d = by('SFS-WEBHOOK-DELIVERIES-FAILED-AND-STAGE').steps;
     assert.ok(d.some((s: any) => s.url.endsWith('?status=retrying') && s.expected_status === 422));
     assert.ok(d.some((s: any) => s.url.endsWith('?failure_stage=retrying') && s.expected_status === 200));
     assert.ok(d.some((s: any) => /203\.0\.113\./.test(s.body?.url || '')), 'the webhook points at a documentation address');
-    for (const [k, t] of [['SFS-MONITORING-REQUEST-COUNTERS-RISE', 'jira:GSFSE-1800'], ['SFS-USERS-SORT-BY-EMAIL-REFUSED', 'jira:GSFSE-2132'], ['SFS-LISTPREFS-SAVE-THEN-READ', 'jira:GSFSE-1964']]) assert.ok(by(k).tags.includes(t), k);
+    for (const [k, t] of [['SFS-MONITORING-REQUEST-COUNTERS-RISE', 'jira:GSFSE-1800'], ['SFS-USERS-SORT-BY-EMAIL-REFUSED', 'jira:GSFSE-2132'], ['SFS-LISTPREFS-SAVE-THEN-READ', 'jira:GSFSE-1964']] as const) assert.ok(by(k).tags.includes(t), k);
   });
 });
