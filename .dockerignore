@@ -8,3 +8,8 @@ node_modules
 secrets
 
 .docker-results/
+
+# Scratch, worktrees and logs: no Dockerfile copies them, and they were ~230 MB of build context
+.tmp/
+.worktrees/
+logs/
