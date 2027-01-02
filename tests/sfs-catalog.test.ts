@@ -447,3 +447,38 @@ describe('Stories the contract cases do not reach: GSFSE-1800, GSFSE-2132, GSFSE
     for (const [k, t] of [['SFS-MONITORING-REQUEST-COUNTERS-RISE', 'jira:GSFSE-1800'], ['SFS-USERS-SORT-BY-EMAIL-REFUSED', 'jira:GSFSE-2132'], ['SFS-LISTPREFS-SAVE-THEN-READ', 'jira:GSFSE-1964']] as const) assert.ok(by(k).tags.includes(t), k);
   });
 });
+
+describe('GSFSE-1862: the five governed routes by persona, and step-up on the e-filing dispatch', () => {
+  const baseline = JSON.parse(readFileSync(new URL('../apps/api/src/catalog/sfs-contract-baseline.json', import.meta.url), 'utf8'));
+  const ops: Record<string, any> = Object.fromEntries(baseline.operations.map((o: any) => [o.operationId, o]));
+  const cases = (SFS_API_CASES as any[]).filter((c) => c.tags.includes('jira:GSFSE-1862'));
+
+  it('sends every call to the throwaway API only', () => {
+    assert.equal(cases.length, 7);
+    for (const c of cases) {
+      assert.ok(c.environment === 'sfs-sandbox' && c.tags.includes('sandbox-only'), c.key);
+      assert.ok(c.steps.every((s: any) => s.url.startsWith('{{sandbox_api}}/')), `${c.key} stays on the throwaway API`);
+    }
+  });
+
+  it('expects what the contract baseline allows each persona on each route', () => {
+    for (const c of cases.filter((x) => x.key.startsWith('SFS-GOVERNED-ROUTES-AS-'))) {
+      const persona = c.steps[0].body.username;
+      for (const s of c.steps.slice(1)) {
+        const op = ops[s.description.split(' ')[0]];
+        const allowed = op.allowedPersonas.includes(persona);
+        assert.equal(s.expected_status, allowed ? (op.operationId === 'efilingDispatch' ? 404 : 200) : 403, `${c.key}: ${op.operationId}`);
+        assert.ok(s.headers['idempotency-key'], `${c.key}: ${op.operationId} is keyed`);
+      }
+    }
+  });
+
+  it('waits out the step-up window with a read, then expects the refusal and an unsent filing', () => {
+    const s = cases.find((c) => c.key === 'SFS-EFILING-DISPATCH-NEEDS-STEP-UP').steps;
+    const wait = s.findIndex((x: any) => x.url.endsWith('/v1/auth/access-profile'));
+    assert.equal(s[wait].method, 'GET');
+    assert.ok(s[wait].poll.timeout_ms > 15 * 60000, 'the wait is longer than the 15-minute window');
+    assert.deepEqual(s[wait + 1].expect_json.at(-1), { path: 'gate', equals: 'step_up' });
+    assert.deepEqual(s.at(-1).expect_json, [{ path: 'filing.state', equals: 'approved' }]);
+  });
+});

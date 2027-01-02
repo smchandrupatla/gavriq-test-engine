@@ -360,6 +360,68 @@ const STORY_CASES: CaseDef[] = [
     ['op:createWebhook', 'op:dispatchWebhook', 'op:listWebhookDeliveries', 'jira:GSFSE-2132'], 'The undeliverable delivery is failed, with its stage; the old status filter is refused.'),
 ];
 
+// ---- GSFSE-1862: the five governed routes, by persona, and step-up on the e-filing dispatch (platform-api 6fb29b1) ----
+// Each call is a POST that writes at least an audit event, so every case runs on the throwaway API (owner decision D2).
+// The dev personas that hold one story role are analyst (l1_analyst), investigator, mlro and auditor; auditsec holds
+// audit_security_officer alone, and checker holds rule_approver and tenant_admin (with mlro and investigator). The story's
+// l2_analyst, rule_author, security_admin, platform_operator and workload have no dev persona, so they are not run.
+
+const GOVERNED = [
+  { path: '/v1/screening/ownership', op: 'screeningOwnership', what: 'the ownership test (is a company owned by blocked people)', allowed: ['investigator', 'mlro', 'checker'],
+    body: { target_entity_id: 'ent_1', jurisdiction: 'OFAC', entities: { ent_1: { id: 'ent_1', name: 'Company A', is_sanctioned_direct: false }, p1: { id: 'p1', name: 'Blocked One', is_sanctioned_direct: true }, p2: { id: 'p2', name: 'Blocked Two', is_sanctioned_direct: true } }, links: [{ parent_id: 'p1', child_id: 'ent_1', percentage: 25 }, { parent_id: 'p2', child_id: 'ent_1', percentage: 25 }] } },
+  { path: '/v1/filings/validate', op: 'filingsValidate', what: 'the check of a report before it is filed', allowed: ['investigator', 'mlro', 'checker'],
+    body: { type: 'FinCEN_SAR', payload: { subject_name: 'John Doe', suspicious_activity_narrative: 'Detailed suspicious activity report narrative explaining the layering transaction.', activity_date: '2026-12-20' } } },
+  { path: '/v1/rails/screen-mt', op: 'railsScreenMT', what: 'the check of a translated payment message', allowed: ['analyst', 'investigator', 'mlro', 'checker'],
+    body: { source_rail: 'MT103', raw_source: ':50K:Alice\n:70:Payment\n:72:Info', target_rail: 'ISO20022', translated_output: 'Translated message' } },
+  { path: '/v1/rules/simulate', op: 'rulesSimulate', what: 'the trial run of a draft rule', allowed: ['checker'],
+    body: { rule_id: 'rule_1', version: 1, condition: { field: 'amount', operator: '>', value: 500 }, action: 'review', fixtures: [{ payload: { amount: 1000 } }] } },
+  // No filing has this id: a persona whose role may dispatch gets 404, so nothing can be sent.
+  { path: '/v1/filings/efiling-dispatch', op: 'efilingDispatch', what: 'sending a filing to the authority', allowed: ['mlro', 'checker'], body: { filing_id: NO_ID } },
+];
+const DISPATCH = '{{sandbox_api}}/v1/filings/efiling-dispatch';
+const keyed = (n: string, token = 'sfsToken') => ({ authorization: `Bearer {{${token}}}`, 'idempotency-key': `te-1862-{{rand}}-${n}` });
+const refused = (slug: string) => [{ path: 'type', matches: `/${slug}$` }];
+
+function governedCase(persona: string): CaseDef {
+  const who = PERSONA_LABEL[persona];
+  const steps = GOVERNED.map((g, i) => {
+    const ok = g.allowed.includes(persona);
+    const dispatch = g.op === 'efilingDispatch';
+    return {
+      action: 'request', method: 'POST', url: `{{sandbox_api}}${g.path}`, headers: keyed(String(i + 1)), body: g.body,
+      expected_status: ok ? (dispatch ? 404 : 200) : 403, ...(ok && !dispatch ? {} : { expect_json: refused(ok ? 'not-found' : 'forbidden') }),
+      description: `${g.op} as ${persona}`, text: `Ask for ${g.what}`,
+      expected_text: !ok ? 'SFS refuses: this role may not do it.' : dispatch ? 'The role may send filings; SFS finds no such filing, so nothing is sent.' : 'SFS answers with the result.',
+    };
+  });
+  return onSandbox(`SFS-GOVERNED-ROUTES-AS-${persona.toUpperCase()}`, `SFS governed calculations: what ${who} may run`,
+    `Confirm ${who} may run only the calculations their role allows and is refused the rest, so nobody can use a check or send a filing their job does not cover.`,
+    `On the throwaway API, signed in as ${persona}, one keyed POST to each of the five governed routes. Allowed: ${GOVERNED.filter((g) => g.allowed.includes(persona)).map((g) => g.path).join(', ') || 'none'} (200; the dispatch answers 404 for a filing that does not exist). Everything else answers 403 forbidden.`,
+    [devLogin(persona, '{{sandbox_api}}'), ...steps], ['jira:GSFSE-1862', ...GOVERNED.map((g) => `op:${g.op}`)],
+    `${who} gets answers where the role allows and is refused everywhere else.`);
+}
+
+const FILING = '{{sandbox_api}}/v1/filings/te-1862-{{rand}}';
+const STEP_UP: CaseDef = {
+  ...onSandbox('SFS-EFILING-DISPATCH-NEEDS-STEP-UP', 'SFS e-filing: a report is not sent once the officer\'s sign-in is too old',
+    'Confirm a report to the authority is only sent by a money laundering reporting officer who signed in recently, so a session left open cannot be used to send a report, and that nothing is sent when it is refused.',
+    'On the throwaway API: mlro drafts a UK SAR (POST {{sandbox_api}}/v1/filings, id te-1862-<rand>) and asks for approval; checker approves it. The freshly signed-in mlro\'s dispatch (POST .../efiling-dispatch) passes step-up and answers 503 unavailable-fail-closed, because no deployed SFS configures a submission channel. GET {{sandbox_api}}/v1/auth/access-profile is read every 30 seconds until step_up.verified is false (the step-up window is 15 minutes). A second dispatch then answers 403 gate-required with gate step_up, and the filing is still approved, so nothing was sent.',
+    [devLogin('mlro', '{{sandbox_api}}'),
+      { action: 'request', method: 'POST', url: '{{sandbox_api}}/v1/filings', headers: keyed('draft'), body: { filing_id: 'te-1862-{{rand}}', type: 'UK_NCA_SAR', payload: '{"disclosed_party":"Corvane Textiles Ltd","grounds_for_suspicion":"Rapid pass-through of funds to unrelated accounts."}' }, expected_status: 201, expect_json: [{ path: 'state', equals: 'draft' }], description: 'draft a report', text: 'Draft a made-up suspicious activity report', expected_text: 'SFS keeps the draft.' },
+      { action: 'request', method: 'POST', url: `${FILING}/request-approval`, headers: keyed('ask'), expected_status: 200, expect_json: [{ path: 'state', equals: 'pending_approval' }], description: 'ask for approval', text: 'Ask for the report to be approved', expected_text: 'The report waits for a second person.' },
+      { ...devLogin('checker', '{{sandbox_api}}'), save: { checkerToken: 'token' } },
+      { action: 'request', method: 'POST', url: `${FILING}/approve`, headers: keyed('approve', 'checkerToken'), expected_status: 200, expect_json: [{ path: 'state', equals: 'approved' }], description: 'a second person approves', text: 'As the checker, approve the report', expected_text: 'The report is approved.' },
+      { action: 'request', method: 'POST', url: DISPATCH, headers: keyed('send-1'), body: { filing_id: 'te-1862-{{rand}}' }, expected_status: 503, expect_json: refused('unavailable-fail-closed'), description: 'send while recently signed in', text: 'As the officer, send the report straight away', expected_text: 'The sign-in is recent enough; SFS has no channel to the authority here, so it refuses and sends nothing.' },
+      { action: 'request', method: 'GET', url: '{{sandbox_api}}/v1/auth/access-profile', headers: BEARER, expected_status: 200, poll: { timeout_ms: 1020000, interval_ms: 30000 }, expect_json: [{ path: 'step_up.verified', equals: false }, { path: 'step_up.max_age_seconds', equals: 900 }], description: 'wait out the step-up window', text: 'Wait until the officer\'s sign-in is older than 15 minutes', expected_text: 'SFS says the sign-in is no longer recent enough.' },
+      { action: 'request', method: 'POST', url: DISPATCH, headers: keyed('send-2'), body: { filing_id: 'te-1862-{{rand}}' }, expected_status: 403, expect_json: [...refused('gate-required'), { path: 'gate', equals: 'step_up' }], description: 'send with an old sign-in', text: 'Send the report again', expected_text: 'SFS refuses: the officer must sign in again first.' },
+      { action: 'request', method: 'GET', url: FILING, headers: BEARER, expected_status: 200, expect_json: [{ path: 'filing.state', equals: 'approved' }], description: 'still not sent', text: 'Look at the report', expected_text: 'It is still approved: nothing was sent.' }],
+    ['jira:GSFSE-1862', 'op:createFiling', 'op:requestFilingApproval', 'op:approveFiling', 'op:efilingDispatch', 'op:getAccessProfile', 'op:getFiling'],
+    'Once the officer\'s sign-in is older than 15 minutes, the report is refused and not sent.'),
+  timeoutSeconds: 1200,
+};
+
+const GOVERNED_CASES: CaseDef[] = [...['analyst', 'investigator', 'mlro', 'auditor', 'auditsec', 'checker'].map(governedCase), STEP_UP];
+
 const stories = (c: CaseDef): CaseDef => {
   const op = BASELINE.operations.find((o) => c.tags.includes(`op:${o.operationId}`));
   const more = op ? STORIES(op).filter((t) => !c.tags.includes(t)) : [];
@@ -376,4 +438,5 @@ export const SFS_API_CASES: CaseDef[] = tagSource(FILE.split('/').pop()!, [
   ...REFUSALS.map(anonymousCase),
   HISTORY_OF_A_SEEDED_ALERT,
   ...STORY_CASES,
+  ...GOVERNED_CASES,
 ].map(stories));
