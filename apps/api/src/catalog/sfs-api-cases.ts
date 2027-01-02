@@ -285,6 +285,81 @@ const HISTORY_OF_A_SEEDED_ALERT: CaseDef = caseDefaults({
   dataProfile: READ_ONLY_DATA, expected: 'The alert\'s history is listed.', atomicityNote: READS_BASELINE,
 });
 
+// ---- stories the generated contract cases do not reach (the SFS session's requests of 2026-12-30) -------------------
+
+const read = (key: string, name: string, objective: string, description: string, steps: any[], tags: string[], expected: string, priority: 'p1' | 'p2' = 'p2'): CaseDef => caseDefaults({
+  key, suiteKey: SFS_CONTRACT_SUITE.key, testType: 'api', method: 'http', timeoutSeconds: 60, name, objective, description,
+  severity: priority === 'p1' ? 'high' : 'medium', priority,
+  preconditions: 'The SFS API runs with the dev environment setting, so the dev personas exist.',
+  steps, tags: tagsFor(JIRA.contract, 'read-only', 'layer:api', 'contract', ...tags), dataProfile: READ_ONLY_DATA, expected, atomicityNote: READS_BASELINE,
+});
+const onSandbox = (key: string, name: string, objective: string, description: string, steps: any[], tags: string[], expected: string): CaseDef => caseDefaults({
+  key, suiteKey: SFS_CONTRACT_SUITE.key, testType: 'api', method: 'http', timeoutSeconds: 120, name, objective, description,
+  severity: 'medium', priority: 'p2',
+  preconditions: 'A throwaway SFS API started for this run (environment sfs-sandbox) runs with the dev environment setting. On any other environment the case stops before sending anything.',
+  steps, tags: tagsFor(JIRA.contract, 'sandbox-only', 'layer:api', 'contract', ...tags), dataProfile: SANDBOX_DATA,
+  environment: 'sfs-sandbox', validationRules: { requires_vars: ['sandbox_api'] }, expected,
+});
+const counters = (save?: Record<string, string>, min?: string) => ({
+  action: 'request', method: 'GET', url: '{{api}}/v1/monitoring/alerts', headers: BEARER, expected_status: 200, poll: READ_POLL,
+  expect_json: [{ path: 'request_counters.requests', ...(min ? { min } : { exists: true }) }, { path: 'request_counters.errors', exists: true }],
+  ...(save ? { save } : {}),
+  description: min ? 'the counters after' : 'the counters before',
+  text: min ? 'Read the monitoring alerts again' : 'Read the monitoring alerts and note the request count',
+  expected_text: min ? 'The request count went up by at least the three reads.' : 'The answer carries the bank\'s request and error counts.',
+});
+const ALERTS_READ = { action: 'request', method: 'GET', url: '{{api}}/v1/alerts?limit=1', headers: BEARER, expected_status: 200, poll: READ_POLL, description: 'one read', text: 'Read the alert list', expected_text: 'The alert list answers.' };
+const DELIVERIES = '{{sandbox_api}}/v1/webhooks/wh-te-{{rand}}/deliveries';
+
+const STORY_CASES: CaseDef[] = [
+  // GSFSE-1800 AC-3. Every dev persona is in northbridge-uk, so the other-tenant half of the story has no persona to run as.
+  read('SFS-MONITORING-REQUEST-COUNTERS-RISE', 'SFS monitoring: the bank\'s request count goes up with its reads',
+    'Confirm the monitoring alerts carry the bank\'s own request and error counts, and that the request count goes up when the bank reads, so an operator can see how busy the bank\'s API is.',
+    'Signed in as admin, GET {{api}}/v1/monitoring/alerts carries request_counters {requests, errors} for the caller\'s tenant; after three more authenticated reads (GET {{api}}/v1/alerts?limit=1) the same read shows requests at least the first count plus 3 (other traffic of the tenant may add more). The story\'s other half, a persona of another tenant seeing only its own count, is not run: every dev persona belongs to northbridge-uk.',
+    [devLogin('admin'), counters({ before: 'request_counters.requests' }), ALERTS_READ, ALERTS_READ, ALERTS_READ, counters(undefined, '{{before}}+3')],
+    ['op:getMonitoringAlerts', 'jira:GSFSE-1800'], 'The request count goes up by at least the three reads.', 'p1'),
+  read('SFS-USERS-SORT-BY-EMAIL-REFUSED', 'SFS users list: sorting by email address is refused',
+    'Confirm the users list refuses to sort by email address, so a list of people cannot be ordered by a personal detail.',
+    'Signed in as admin, GET {{api}}/v1/admin/users?sort=email answers 400 with code invalid_sort (the sortable fields are username, status and updated_at).',
+    [devLogin('admin'), { action: 'request', method: 'GET', url: '{{api}}/v1/admin/users?sort=email', headers: BEARER, expected_status: 400, poll: READ_POLL, expect_json: [{ path: 'code', equals: 'invalid_sort' }], description: 'sort by email', text: 'Ask for the users sorted by email address', expected_text: 'SFS refuses: email is not a column the list can be sorted by.' }],
+    ['op:listAdminUsers', 'jira:GSFSE-2132'], 'SFS refuses to sort the users by email address.'),
+  // GSFSE-1964 / ST-SFS-G2-list-prefs. auditor: a persona nobody uses in the console, so it keeps the defaults.
+  read('SFS-LISTPREFS-KNOWN-LIST-DEFAULTS', 'SFS list preferences: a list nobody has set up answers its defaults',
+    'Confirm a person who has never changed how a list looks gets its default layout back, so the list opens the standard way.',
+    'Signed in as auditor, GET {{api}}/v1/me/list-prefs/alerts answers 200 with list_key alerts and the defaults: columns, page_size and updated_at null, sort empty, filters {}.',
+    [devLogin('auditor'), { action: 'request', method: 'GET', url: '{{api}}/v1/me/list-prefs/alerts', headers: BEARER, expected_status: 200, poll: READ_POLL, expect_json: [{ path: 'list_key', equals: 'alerts' }, { path: 'sort', equals: '' }, { path: 'filters', exists: true }, { path: 'columns', exists: false }, { path: 'page_size', exists: false }, { path: 'updated_at', exists: false }], description: 'the alert list\'s preferences', text: 'Ask for the auditor\'s choices for the alert list', expected_text: 'SFS answers with the default layout: no columns chosen, no sort, no filters, no page size.' }],
+    ['op:getListPrefs', 'jira:GSFSE-1964'], 'The alert list answers its default layout.'),
+  read('SFS-LISTPREFS-UNKNOWN-LIST-404', 'SFS list preferences: a list that does not exist is not found',
+    'Confirm asking for the preferences of a list that does not exist is answered as not found, so a mistyped list name is noticed.',
+    'Signed in as auditor, GET {{api}}/v1/me/list-prefs/no-such-list answers 404 "No list has this key."',
+    [devLogin('auditor'), { action: 'request', method: 'GET', url: '{{api}}/v1/me/list-prefs/no-such-list', headers: BEARER, expected_status: 404, poll: READ_POLL, expect_headers: [{ name: 'content-type', contains: 'problem+json' }], description: 'an unknown list', text: 'Ask for the choices of a list that does not exist', expected_text: 'SFS says there is no such list.' }],
+    ['op:getListPrefs', 'jira:GSFSE-1964'], 'SFS says there is no such list.'),
+  read('SFS-LISTPREFS-NO-TOKEN-401', 'SFS list preferences: nobody signed in is refused',
+    'Confirm list preferences are only given to a person who is signed in, so nobody else can see how someone set up their lists.',
+    'GET {{api}}/v1/me/list-prefs/alerts without signing in answers 401.',
+    [{ action: 'request', method: 'GET', url: '{{api}}/v1/me/list-prefs/alerts', expected_status: 401, expect_headers: [{ name: 'content-type', contains: 'problem+json' }], description: 'without signing in', text: 'Ask for list preferences without signing in', expected_text: 'SFS refuses: sign-in required.' }],
+    ['op:getListPrefs', 'jira:GSFSE-1964'], 'SFS refuses: sign-in required.'),
+  onSandbox('SFS-LISTPREFS-SAVE-THEN-READ', 'SFS list preferences: a saved layout is read back as saved',
+    'Confirm a person\'s chosen layout for a list is kept and given back exactly, so the list opens the way they left it.',
+    'On the throwaway API, signed in as admin, PUT {{sandbox_api}}/v1/me/list-prefs/alerts with columns [alert_id, status], sort created_at, filters {status: [open]} and page_size 25 answers 200 or 201; GET of the same list then answers those values and an updated_at.',
+    [devLogin('admin', '{{sandbox_api}}'),
+      { action: 'request', method: 'PUT', url: '{{sandbox_api}}/v1/me/list-prefs/alerts', headers: BEARER, body: { columns: ['alert_id', 'status'], sort: 'created_at', filters: { status: ['open'] }, page_size: 25 }, expected_status: [200, 201], description: 'save a layout', text: 'Save a layout for the alert list: two columns, sorted by date, open alerts only, 25 a page', expected_text: 'SFS keeps the layout.' },
+      { action: 'request', method: 'GET', url: '{{sandbox_api}}/v1/me/list-prefs/alerts', headers: BEARER, expected_status: 200, expect_json: [{ path: 'columns', contains: 'alert_id' }, { path: 'columns', contains: 'status' }, { path: 'sort', equals: 'created_at' }, { path: 'filters.status', contains: 'open' }, { path: 'page_size', equals: 25 }, { path: 'updated_at', exists: true }], description: 'read it back', text: 'Read the alert list\'s layout back', expected_text: 'The same columns, sort, filter and page size come back, with the time they were saved.' }],
+    ['op:putListPrefs', 'op:getListPrefs', 'jira:GSFSE-1964'], 'The saved layout is read back as saved.'),
+  // GSFSE-2132. 203.0.113.10 is a documentation address (TEST-NET-3): the delivery fails without reaching anyone.
+  onSandbox('SFS-WEBHOOK-DELIVERIES-FAILED-AND-STAGE', 'SFS webhook deliveries: a delivery that cannot arrive is failed, with its stage',
+    'Confirm a webhook delivery that cannot arrive is shown as failed with the stage it reached, and that the delivery list is filtered by that stage and no longer by the old statuses, so an operator can find deliveries that are still being retried or have given up.',
+    'On the throwaway API, signed in as admin: POST {{sandbox_api}}/v1/webhooks (id wh-te-<rand>, url https://203.0.113.10/hook, a made-up secret) and POST .../dispatch queue one delivery that cannot arrive. GET .../deliveries?status=failed then lists it with status failed and a failure_stage; ?status=retrying answers 422; ?failure_stage=retrying answers 200; ?failure_stage=dead_letter lists it once its attempts run out (about 20 seconds).',
+    [devLogin('admin', '{{sandbox_api}}'),
+      { action: 'request', method: 'POST', url: '{{sandbox_api}}/v1/webhooks', headers: BEARER, body: { id: 'wh-te-{{rand}}', url: 'https://203.0.113.10/hook', secret: 'te-throwaway-signing-secret-0123456789' }, expected_status: 201, description: 'a webhook to nowhere', text: 'Register a webhook to an address that never answers', expected_text: 'SFS registers the webhook.' },
+      { action: 'request', method: 'POST', url: '{{sandbox_api}}/v1/webhooks/wh-te-{{rand}}/dispatch', headers: BEARER, body: { event_type: 'te.probe', payload: { n: 1 } }, expected_status: 201, description: 'queue a delivery', text: 'Send one event to it', expected_text: 'SFS queues the delivery.' },
+      { action: 'request', method: 'GET', url: `${DELIVERIES}?status=failed`, headers: BEARER, expected_status: 200, poll: { timeout_ms: 60000, interval_ms: 2000 }, expect_json: [{ path: 'items', some: { status: 'failed' } }, { path: 'items.0.failure_stage', matches: '^(retrying|dead_letter)$' }], description: 'failed, with its stage', text: 'List the failed deliveries', expected_text: 'The delivery is listed as failed, with the stage it reached.' },
+      { action: 'request', method: 'GET', url: `${DELIVERIES}?status=retrying`, headers: BEARER, expected_status: 422, description: 'the old status is refused', text: 'Filter by the old status "retrying"', expected_text: 'SFS refuses: retrying is no longer a status.' },
+      { action: 'request', method: 'GET', url: `${DELIVERIES}?failure_stage=retrying`, headers: BEARER, expected_status: 200, expect_json: [{ path: 'items', exists: true }], description: 'the stage filter is accepted', text: 'Filter by the stage "retrying"', expected_text: 'SFS accepts the stage filter.' },
+      { action: 'request', method: 'GET', url: `${DELIVERIES}?failure_stage=dead_letter`, headers: BEARER, expected_status: 200, poll: { timeout_ms: 90000, interval_ms: 3000 }, expect_json: [{ path: 'items', some: { status: 'failed', failure_stage: 'dead_letter' } }], description: 'given up', text: 'Filter by the stage "dead_letter"', expected_text: 'Once its attempts run out the delivery is listed as given up.' }],
+    ['op:createWebhook', 'op:dispatchWebhook', 'op:listWebhookDeliveries', 'jira:GSFSE-2132'], 'The undeliverable delivery is failed, with its stage; the old status filter is refused.'),
+];
+
 const stories = (c: CaseDef): CaseDef => {
   const op = BASELINE.operations.find((o) => c.tags.includes(`op:${o.operationId}`));
   const more = op ? STORIES(op).filter((t) => !c.tags.includes(t)) : [];
@@ -300,4 +375,5 @@ export const SFS_API_CASES: CaseDef[] = tagSource(FILE.split('/').pop()!, [
   ...REFUSALS.flatMap((o) => BASELINE.personas.filter((p) => !o.allowedPersonas.includes(p.username)).map((p) => personaCase(o, p))),
   ...REFUSALS.map(anonymousCase),
   HISTORY_OF_A_SEEDED_ALERT,
+  ...STORY_CASES,
 ].map(stories));

@@ -320,6 +320,14 @@ describe('http runner', () => {
     }
   });
 
+  it('adds numbers in a bound, so a case can ask for "went up by at least N" ({{before}}+N)', async () => {
+    const run = (bound: Record<string, string>) => runHttp({ baseUrl: base, vars: { before: '1' }, steps: [get('/data', { expect_json: [{ path: 'total', ...bound }] })] });
+    assert.equal((await run({ min: '{{before}}+2' })).status, 'passed', 'total 3 is at least 1+2');
+    assert.equal((await run({ min: '{{before}}+3' })).status, 'failed', 'total 3 is not at least 1+3');
+    assert.equal((await run({ max: '{{before}} + 2' })).status, 'passed', 'spaces around + are allowed');
+    for (const bad of ['{{before}}+x', '{{before}}+', '1-2', '{{missing}}+1']) assert.equal((await run({ min: bad })).status, 'failed', `unresolved bound ${bad}`);
+  });
+
   it('cleans up case-owned records after both pass and assertion failure', async () => {
     const cleanupSteps = [{ action: 'request', method: 'DELETE', url: '{{base}}/records/{{recordId}}', expected_status: 200 }];
     for (const shouldFail of [false, true]) {
