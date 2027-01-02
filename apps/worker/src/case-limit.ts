@@ -37,6 +37,10 @@ export function caseLimitMs(settings: CaseLimitSettings, tc: any): number {
   // shorter than that duration: it gets its duration plus 30 seconds to sign in and wind down, or its own budget if longer.
   const soakSeconds = tc?.test_type === 'performance' ? Number(tc?.validation_rules?.duration_seconds) : 0;
   const soakMs = Number.isFinite(soakSeconds) && soakSeconds > 0 ? soakSeconds * 1000 + 30_000 : 0;
-  return isSitScript(tc?.script) || soakMs ? Math.max(byType, own, soakMs) : byType;
+  // A case whose steps declare longer waits than the limit (a poll that waits out a 15-minute sign-in window) gets
+  // those waits plus 30 seconds, or its own budget if longer; waits count up to 30 minutes.
+  const polls = Array.isArray(tc?.steps) ? tc.steps.reduce((n: number, s: any) => n + (Number(s?.poll?.timeout_ms) || 0), 0) : 0;
+  const waitMs = polls > byType ? Math.min(polls, 30 * 60_000) + 30_000 : 0;
+  return isSitScript(tc?.script) || soakMs || waitMs ? Math.max(byType, own, soakMs, waitMs) : byType;
 }
 
